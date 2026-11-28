@@ -2022,6 +2022,14 @@ def test_wayfinder_ticket_transport_dry_run() -> None:
               R.NODE_TICKET_INSTRUCTION == launcher.NODE_TICKET_INSTRUCTION
               and (job / launcher.TERMINATED).read_text() == "preview"
               and (job / launcher.OUT).read_text() == "[ticket grant]")
+        check("#1066 노드 티켓 codex 는 샌드박스를 푼다(Linux 명령·Windows argv) — git 을 직접 하므로",
+              "-s danger-full-access" in calls[0][-1] and "workspace-write" not in calls[0][-1]
+              and observed["argv"][observed["argv"].index("-s") + 1] == "danger-full-access"
+              and "workspace-write" not in observed["argv"], str(observed["argv"]))
+        plain = launcher.build_argv(root, ["a.cpp"], mode="codex")
+        check("#1066 일반 조각 파견은 종전대로 workspace-write",
+              plain[plain.index("-s") + 1] == "workspace-write"
+              and "-s workspace-write" in R.agent_command(_facts(), "/repo", "x", mode="codex"), str(plain))
         check("#1065 Windows 런처 로그와 MCP 환경의 배정 ID 연결",
               'mcp_servers.ax-client.env.AX_NODE_TICKET_TRACE_ID="' + "a" * 32 + '"' in observed["argv"]
               and f"stage=launcher assignment={'a' * 32} grant=present" in (job / launcher.LOG).read_text(encoding="utf-8"))

@@ -211,10 +211,16 @@ def build_argv(root: Path, files, approvals=(), self_repo: bool = False,
                 "--dangerously-skip-permissions", text]
     if mode != "codex":
         raise ValueError(f"모르는 지휘자 모드: {mode!r}")
-    argv = [_codex_exe(), "exec", "--json", "-s", "workspace-write",
-            "-c", "sandbox_workspace_write.network_access=true"]
-    if sys.platform.startswith("win"):
-        argv += ["-c", 'windows.sandbox="unelevated"']
+    if node_issue_id is not None:
+        # `#1066` — 노드 티켓은 지휘자가 git(fetch·브랜치·커밋·push)을 직접 한다. `workspace-write` 는
+        #    작업 폴더 안의 `.git` 도 읽기 전용으로 묶고 `writable_roots` 로도 안 풀린다(실측 .43).
+        #    사용자 결정 2026-11-28: 노드 발주는 샌드박스를 푼다. 일반 조각 파견은 그대로 둔다.
+        argv = [_codex_exe(), "exec", "--json", "-s", "danger-full-access"]
+    else:
+        argv = [_codex_exe(), "exec", "--json", "-s", "workspace-write",
+                "-c", "sandbox_workspace_write.network_access=true"]
+        if sys.platform.startswith("win"):
+            argv += ["-c", 'windows.sandbox="unelevated"']
     for a in approvals or ():
         argv += ["-c", a]
     argv += ["--skip-git-repo-check", "-C", str(root), text]

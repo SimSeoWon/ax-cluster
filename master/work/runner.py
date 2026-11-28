@@ -596,6 +596,15 @@ def agent_command(facts, path: str, instr: str, *, mode: str, node_assignment_id
             f"-c {shlex.quote('mcp_servers.ax-client.env.AX_NODE_TICKET_TRACE_ID=' + json.dumps(node_assignment_id))} "
             if node_assignment_id else ""
         )
+        if node_assignment_id:
+            # `#1066` — 노드 티켓은 지휘자가 git(fetch·브랜치·커밋·push)을 직접 한다. `workspace-write` 는
+            #    작업 폴더 안의 `.git` 도 읽기 전용으로 묶고 `writable_roots` 로도 안 풀린다(실측 .43 —
+            #    `FETCH_HEAD` Read-only rc 255 · `danger-full-access` 에서는 fetch rc 0·`.git` 쓰기 O).
+            #    사용자 결정 2026-11-28: 노드 발주는 샌드박스를 푼다. 일반 조각 파견은 아래 그대로다.
+            return (f'{cd} && codex exec --json -s danger-full-access '
+                    f'{appr} '
+                    f'{ticket_trace}'
+                    f'-C "{path}" "{instr}" < {nul}')
         return (f'{cd} && codex exec --json -s workspace-write '
                 f'-c sandbox_workspace_write.network_access=true '
                 f'{win}'
