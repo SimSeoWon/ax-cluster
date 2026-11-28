@@ -48,6 +48,7 @@ import copy
 import re
 import sys
 from collections import deque
+from datetime import datetime, timezone
 
 from master import map_block as MB
 from master import map_diagram as MD
@@ -401,6 +402,23 @@ def _distributed_nodes(root_id, rm, lock_root) -> dict:
     return {n: a for n, a in IL.node_assignments(root).items() if a["root_id"] == root_id}
 
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _assignment_times(rec: dict) -> dict:
+    started = rec.get("started_at")
+    if not started:
+        return {}
+    submitted = (rec.get("result") or {}).get("at")
+    start_time = datetime.fromisoformat(started)
+    end_time = datetime.fromisoformat(submitted) if submitted else _now()
+    out = {"started_at": started, "elapsed_sec": int((end_time - start_time).total_seconds())}
+    if submitted:
+        out["submitted_at"] = submitted
+    return out
+
+
 def frontier(root_id, *, rm=None, lock_root=None) -> dict:
     """지금 집을 수 있는 노드와 상태별 개수. 상태는 메모리에서 다시 계산한 값이다(쓰지 않는다)."""
     from . import issue_lock as IL
@@ -414,7 +432,8 @@ def frontier(root_id, *, rm=None, lock_root=None) -> dict:
     for n in block.nodes:
         rec = records.get(n.id)
         if rec:
-            view.append({"id": n.id, "title": n.title, "worker": rec["worker"], "state": labels[rec["state"]]})
+            view.append({"id": n.id, "title": n.title, "worker": rec["worker"], "state": labels[rec["state"]],
+                         **_assignment_times(rec)})
             if n.state not in (DONE, REVERIFY):
                 n.state = WORKING
     out = {"frontier": _frontier_list(block), "states": _state_counts(block)}
