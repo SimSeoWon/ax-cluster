@@ -1966,6 +1966,44 @@ def test_master_windows_direct_refused() -> None:
         R.bundle._ssh = keep
 
 
+def test_node_ticket_self_repo_note() -> None:
+    """`#1067` — 노드 지시문도 AXCluster 마운트면 「검색 0건은 실패가 아니다」를 싣는다.
+
+    #1062 2차 발주에서 `.2` 노드 워커가 rg 일치 없음(rc 1)을 「rc≠0 중단」으로 읽고 착수 전에 멈췄다.
+    #783 의 사실 문장이 일반 파견에만 붙고 #1039 노드 경로(Linux·Windows)에는 빠져 있었다.
+    """
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    def linux_cmd(mounted: bool) -> str:
+        seen = []
+
+        def ssh_popen(argv, **kwargs):
+            seen.append(argv)
+            return SimpleNamespace(returncode=0, communicate=lambda **kw: ("", ""))
+
+        with patch.object(R, "_POPEN", ssh_popen), patch.object(R, "_ssh_log"), \
+                patch.object(R, "self_repo_mounted", lambda active=None: mounted):
+            R.run_node_ticket(_facts(), 1064, assignment_id="b" * 32, grant="g", mode="codex")
+        return seen[0][-1]
+
+    on, off = linux_cmd(True), linux_cmd(False)
+    check("#1067 Linux 노드: 자기 저장소면 문장이 들어간다", R.SELF_REPO_NOTE in on, on[-300:])
+    check("#1067 Linux 노드: 아니면 안 들어간다", "own repository" not in off)
+    check("#1067 Linux 노드: 티켓 지시문은 그대로 앞에", "Wayfinder ticket 1064" in on)
+
+    launcher = _load_launcher()
+    n_on = launcher.build_argv(Path("."), [], self_repo=True, node_issue_id=1064)[-1]
+    n_off = launcher.build_argv(Path("."), [], node_issue_id=1064)[-1]
+    check("#1067 Windows 노드: self_repo 참이면 끝에 문장",
+          n_on == launcher.NODE_TICKET_INSTRUCTION.format(issue_id=1064) + " " + R.SELF_REPO_NOTE)
+    check("#1067 Windows 노드: 거짓이면 종전 지시문 그대로",
+          n_off == launcher.NODE_TICKET_INSTRUCTION.format(issue_id=1064))
+    g_on = launcher.build_argv(Path("."), ["a.py"], self_repo=True)[-1]
+    check("#1067 일반 파견 argv 는 불변(문장 한 번만)",
+          g_on == launcher.instruction(["a.py"], True) and g_on.count(R.SELF_REPO_NOTE) == 1)
+
+
 def test_wayfinder_ticket_transport_dry_run() -> None:
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
@@ -2052,6 +2090,7 @@ def main() -> int:
                test_session1_cancellation,
                test_directives_followed,
                test_linux_ssh_is_stoppable, test_wayfinder_ticket_transport_dry_run,
+               test_node_ticket_self_repo_note,
                test_worker_does_not_build, test_claude_auth_runtime,
                test_delegation_calls, test_instruction_asks_delegation,
                test_delegation_failure_blocks,

@@ -1243,8 +1243,10 @@ def run_node_ticket(facts, issue_id: int, *, assignment_id: str, grant: str, mod
     if facts.windows:
         return run_worker_session1(facts, task_id, mode=mode, timeout=timeout, cancelled=lambda: False,
                                    node_issue_id=issue_id, node_ticket_grant=grant, on_exit=on_exit)
-    cmd = agent_command(facts, facts.path, NODE_TICKET_INSTRUCTION.format(issue_id=issue_id),
-                        mode=mode, node_assignment_id=assignment_id)
+    instr = NODE_TICKET_INSTRUCTION.format(issue_id=issue_id)
+    if self_repo_mounted():             # `#1067` — 일반 파견(`worker_command`)과 같은 사실 문장
+        instr += " " + SELF_REPO_NOTE
+    cmd = agent_command(facts, facts.path, instr, mode=mode, node_assignment_id=assignment_id)
     return _ssh_stoppable(facts.host, facts.user, cmd, task_id=task_id, timeout=timeout, stop=lambda: False,
                           node_ticket_grant=grant, on_exit=on_exit)
 

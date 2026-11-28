@@ -204,8 +204,10 @@ def build_argv(root: Path, files, approvals=(), self_repo: bool = False,
     `-C` 가 아니라 `run_job` 의 `cwd` 로 준다(마스터 쪽 `cd /d` 와 같은 뜻). `approvals` 는 codex 전용이다.
     목록 밖 모드는 `ValueError` — 호출부(`run_job`)가 먼저 거르므로 여기 오면 계약 위반이다.
     """
+    # `#1067` — 노드 지시문도 `self_repo` 면 같은 사실 문장을 붙인다(#1039 노드 경로가 빠뜨렸다).
     text = (instruction(files, self_repo) if node_issue_id is None else
-            NODE_TICKET_INSTRUCTION.format(issue_id=node_issue_id))
+            NODE_TICKET_INSTRUCTION.format(issue_id=node_issue_id)
+            + (" " + SELF_REPO_NOTE if self_repo else ""))
     if mode == "claude":
         return [_claude_exe(), "-p", "--output-format", "json",
                 "--dangerously-skip-permissions", text]
