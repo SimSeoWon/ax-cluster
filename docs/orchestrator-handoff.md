@@ -1,23 +1,30 @@
 # 현재 AX 작업 인수인계
 
-> #1066 마감 체크포인트(Claude, 2026-11-28 23:45). 열린 일감 잠금 없음(#1062 **보류**).
+> 세션 교대 체크포인트(Claude, 2026-11-28 23:52 — 사용자 지시로 세션 종료). 열린 일감 잠금 없음(#1062 **보류** · #1067 착수 전).
 > 다음 지휘자는 아래 「지금 할 일」부터. 결과·근거의 정본은 Redmine 노트와 reports/다.
 
-## 지금 할 일 — #1067 → #1062(P5) 3차 재발주
+## 지금 할 일 — #1067 인터뷰 이어서 → 구현 → #1062(P5) 3차 재발주
 
-- **#1066 완료·100** · 코드 `101437f` · 리포트 231. 노드 발주 codex 만 `-s danger-full-access`(Linux `runner.agent_command` ·
-  Windows `session1_conductor.build_argv`). codex `workspace-write` 는 작업 폴더 안 `.git` 을 읽기 전용으로 묶고 `writable_roots` 로도
-  안 풀린다(.43 실측). 사용자 결정 「걍 다 쓰기 가능하게 풀어」. 일반 조각 파견은 `workspace-write` 그대로.
-  wrapup: `ax-task-queue` 23:44:18 · `ax-projects` 23:44:23 재기동, 판정 깨끗. **이 커밋 직후 배달**(결과는 #1066 마감 노트).
-  [주의] 처음엔 「git 은 마스터 SSH」 우회를 설계·구현했다가 사용자 지적으로 버렸다(커밋 0) — 리포트 231 「버린 경로」.
-- **#1067 신규(버그)** — `.2` 노드 codex 가 메모리 검색 `rg` 일치 없음(rc 1)을 「rc≠0 → 중단」으로 읽고 착수 전에 멈췄다.
-  단서: 노드 지시문엔 일반 파견의 `SELF_REPO_NOTE`(「A search that finds no matches is not a failure.」)가 없다. 출력 잘림·한글 깨짐은 미판정.
-  인터뷰 전(사용자가 「결함 2개 먼저」로 순서 지정 — #1066 다음).
+- 🔴 **#1067**(버그 · `.2` 노드 codex 가 `rg` 일치 없음 rc 1 을 「rc≠0 중단」으로 읽고 착수 전 정지) — **착수 전 인터뷰 진행 중**.
+  기록됨: 분류(bug) · 조사 · 명세. **답 대기: 재현**(질문 `1bcf622b4d4b`). 남음: 파급 → 스펙 영역 → 플랜 → `issue_start`.
+  원인(확인): #783 이 일반 파견 지시문에 붙인 `SELF_REPO_NOTE`(「A search that finds no matches is not a failure.」)가 #1039 노드 경로에 없다.
+  재현(실측, LLM 0): 마운트 AXCluster(`self_repo_mounted` True)인데 Linux 노드 명령(`runner.agent_command`+`NODE_TICKET_INSTRUCTION`)·
+  Windows 노드 argv(`session1_conductor.build_argv(node_issue_id=…, self_repo=True)`)에 문장 없음 · Windows 일반 argv 엔 있음.
+  수정(두 줄): Linux `runner.run_node_ticket` 에서 `self_repo_mounted()` 면 지시문 끝에 `" " + SELF_REPO_NOTE` · Windows `build_argv` 노드 분기도
+  `self_repo` 면 같은 문장(job.json `self_repo` 는 이미 실려 온다, `runner.py:1137`). 검사 `test_runner`(노드 두 경로 포함·일반 불변) · 공식 통합 · 배달 check.
+  비범위: 워커가 보고한 출력 잘림·한글 깨짐(재발 시 별건). 파급: `runner.py`·`session1_conductor.py`(배달)·`test_runner.py` · 재기동 판정 ax-task-queue·ax-projects.
+  [주의] 사용자는 단계마다 묻는 데 매우 지쳐 있다 — 짧게, 한 줄로 묻는다. 관문은 입력 하나당 답 하나만 받는다(같은 턴 두 단계 기록 거절).
+- **#1066 완료·100** · 코드 `101437f` · 리포트 231 · 배달 완료(wrapup rc0 · check rc0 · master-local 15/15).
+  노드 발주 codex 만 `-s danger-full-access`(codex `workspace-write` 는 작업 폴더 안 `.git` 을 읽기 전용으로 묶고 `writable_roots` 로도 안 풀림 — .43 실측).
+  사용자 결정 「걍 다 쓰기 가능하게 풀어」. [주의] 처음에 「git 은 마스터 SSH」 우회를 만들었다가 버렸다 — 정본 ⑤(워커가 자기 브랜치에 커밋)를
+  보지 않고 옛 주석 원칙을 따른 판단 오류. 기억 `direct-fix-before-workaround`.
 - **#1062 = #1008 P5**(검증, 보류 · 브랜치 `issue/1062` @`dff762d` — Codex 2차 체크포인트 커밋, main 미반영). T4 차단.
   1차(22:15) 권한 결함 #1065 · 2차(23:11) .43 `.git` Read-only(#1066)·.2 rc1 중단(#1067) → 둘 다 불통과.
   #1063 = 검수 대기(제출 없음 — 재발주 전 rework 판정 필요) · #1064 = 재작업 대기.
   재개 = #1067 마감 → `issue_start_tool(1062)` → `wayfinder_dispatch_preview` → 사용자 발주 요청 → `wayfinder_dispatch_tool(confirm)`.
-- 관측 메모: 멈춤 판정 훅이 decision 질문을 등록해도 「답 대기 질문 없음」으로 막았다(23:40 · 3회+재시작) — 미등록 결함 후보.
+- 관측 메모(미등록 결함 후보 둘): ① 멈춤 판정 훅이 decision 질문을 등록해도 「답 대기 질문 없음」으로 막았다(23:40 · 3회+재시작).
+  ② 인터뷰 질문을 여러 단계 미리 등록하면 한 입력에 모두 묶여, 도구는 「이미 처리됐다」로 거절하고 훅은 「plan 미처리 답변」으로 막는다(23:49).
+  ③ 일감 하나에 확인 7회(분류~플랜) — 사용자 반발. 관문 설계 재검토 필요.
 
 ## 참고 — 오늘 main 에 반영된 것
 
