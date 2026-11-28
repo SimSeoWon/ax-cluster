@@ -162,6 +162,8 @@ def main(argv=None) -> int:
     if args.jobs < 0 or args.timeout <= 0:
         print("[sweep] --jobs 는 0 이상, --timeout 은 양수", file=sys.stderr)
         return 2
+    if not os.environ.get("AX_PROJECTS_ROOT", "").strip():
+        print("[sweep] [주의] AX_PROJECTS_ROOT 미설정 — 운영 루트에 기대는 검사(예 test_sandbox)가 실패할 수 있다", flush=True)
     if args.jobs:
         jobs, source = args.jobs, "--jobs"
     else:

@@ -5,11 +5,14 @@
 from __future__ import annotations
 
 import os
+import contextlib
+import io
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import testkit_tmp  # noqa: E402 — `#970` D14: 만든 임시 디렉터리를 끝날 때 지운다
@@ -69,11 +72,12 @@ def test_sweep_real_children() -> None:
     check("A·B 합계(크래시 파일 수치도 종전처럼 더함)",
           (s["ab_passed"], s["ab_total"]) == (17, 17), str((s["ab_passed"], s["ab_total"])))
     check("unittest 는 따로", (s["c_passed"], s["c_total"]) == (1, 1), str((s["c_passed"], s["c_total"])))
-    check("rc≠0 은 수치가 있어도 실패", s["failed"] == ["master/test_crash.py"], str(s["failed"]))
-    check("수치 못 읽음 목록", s["unread"] == ["master/test_none.py"], str(s["unread"]))
+    crash_path = str(Path("master") / "test_crash.py")
+    check("rc≠0 은 수치가 있어도 실패", s["failed"] == [crash_path], str(s["failed"]))
+    check("수치 못 읽음 목록", s["unread"] == [str(Path("master") / "test_none.py")], str(s["unread"]))
     check("SWEEP 요약 줄", any(m.startswith("SWEEP 5파일 · 17/17 통과(형식 A·B) · unittest 1/1 · 실패 파일 1개")
                                for m in logs), "\n".join(logs))
-    check("실패 로그 줄", any("[중요] 실패 master/test_crash.py — rc=3" in m for m in logs), "\n".join(logs))
+    check("실패 로그 줄", any(f"[중요] 실패 {crash_path} — rc=3" in m for m in logs), "\n".join(logs))
     check("시작 로그에 병렬 개수", any(m.startswith("[sweep] 5파일 · 병렬 3") for m in logs), logs[0])
     only = S.sweep(root, jobs=1, python=sys.executable, timeout=60, only=["a", "test_b.py"],
                    log=lambda m: None)
@@ -132,6 +136,31 @@ def test_child_tmpdir_is_isolated_and_removed_970() -> None:
     check("T10 요약 로그에 정리 건수", any("임시 정리" in m for m in logs), "\n".join(logs[-3:]))
 
 
+def test_cli_projects_root_warning() -> None:
+    warning = "[sweep] [주의] AX_PROJECTS_ROOT 미설정 — 운영 루트에 기대는 검사(예 test_sandbox)가 실패할 수 있다"
+    for value in (None, "", " \t\n", " C:/ax-root "):
+        env = dict(os.environ)
+        env.pop("AX_PROJECTS_ROOT", None)
+        if value is not None:
+            env["AX_PROJECTS_ROOT"] = value
+        for failed in ([], ["master/test_fake.py"]):
+            out = io.StringIO()
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(S, "parallel_jobs", return_value={"jobs": 2, "source": "test", "reason": "설정 사유"}), \
+                    patch.object(S, "sweep", return_value={"results": [], "failed": failed}) as sweep, \
+                    contextlib.redirect_stdout(out):
+                rc = S.main(["--timeout", "7", "--only", "fake"])
+                check(f"운영 루트 환경 보존 {value!r}", dict(os.environ) == env)
+            lines = out.getvalue().splitlines()
+            missing = value is None or not value.strip()
+            expected = ([warning] if missing else []) + ["[sweep] 설정 사유", "[sweep] 병렬 개수 출처: test"]
+            check(f"운영 루트 경고와 출력 순서 {value!r}", lines == expected, out.getvalue())
+            check(f"운영 루트 경고는 종료코드 불변 {value!r}", rc == bool(failed), str(rc))
+            check(f"운영 루트 경고는 실행 인자 불변 {value!r}",
+                  sweep.call_args.args == (S.ROOT,) and
+                  sweep.call_args.kwargs == {"jobs": 2, "timeout": 7, "only": ["fake"]})
+
+
 def test_cli_setting_source() -> None:
     """CLI 는 실제 저장소 설정을 읽는다 — `--only` 로 이 파일 하나(재귀 방지: 가벼운 대상)만."""
     repo = Path(__file__).resolve().parents[1]
@@ -154,7 +183,7 @@ def test_cli_setting_source() -> None:
 def main() -> int:
     for t in (test_parse_counts, test_sweep_real_children, test_parallel_is_actually_parallel,
               test_timeout_and_child_env, test_unittest_ok_variants_and_timeout_bytes_970, test_child_tmpdir_is_isolated_and_removed_970,
-              test_cli_setting_source):
+              test_cli_projects_root_warning, test_cli_setting_source):
         t()
     print(f"\n{PASS}/{PASS + FAIL} 통과")
     return 0 if FAIL == 0 else 1
