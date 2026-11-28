@@ -1,24 +1,27 @@
 # 현재 AX 작업 인수인계
 
-> 마감 체크포인트(Claude, 2026-11-29 00:00 — #1067 마감 직후). 열린 일감 잠금 없음(#1062 **보류**).
+> 마감 체크포인트(Claude, 2026-11-29 00:45 — #1068 마감 직후). 열린 일감 잠금 없음(#1062 **보류**).
 > 다음 지휘자는 아래 「지금 할 일」부터. 결과·근거의 정본은 Redmine 노트와 reports/다.
 
-## 지금 할 일 — #1062(P5) 3차 재발주 (사용자 선택 대기)
+## 지금 할 일 — #1008 다음 사이클 판정 · #1062 재개 (사용자 선택 대기)
 
-- **#1067 완료·100** · 코드 `b14ded5` · 리포트 232. 노드 지시문 두 경로(Linux `runner.run_node_ticket` · Windows
-  `session1_conductor.build_argv` 노드 분기)에 AXCluster 마운트일 때 `SELF_REPO_NOTE`(「A search that finds no matches is not a failure.」).
-  `test_runner` 472/472(A/B 수정 전 470) · `test_wayfinder` 268/268 · 공식 통합 223 OK. 재기동 ax-task-queue·ax-projects(23:59, 판정 깨끗).
-  배달은 이 인수인계 커밋 직후 wrapup 재실행으로 한다(C3 은 「제외 — 마감 뒤 check」, 결과는 #1067 마감 노트).
-  비범위: 워커 보고 출력 잘림·한글 깨짐(재발 시 별건).
-- **#1066 완료·100** · 코드 `101437f` · 리포트 231 — 노드 발주 codex 만 `-s danger-full-access`(.43 `.git` Read-only 해소).
-- **#1062 = #1008 P5**(검증, 보류 · 브랜치 `issue/1062` @`dff762d` — Codex 2차 체크포인트 커밋, main 미반영). T4 차단.
-  1차(22:15) 권한 결함 #1065 · 2차(23:11) .43 `.git` Read-only(#1066)·.2 rc1 중단(#1067) → 셋 다 고쳐졌다.
-  #1063 = 검수 대기(제출 없음 — 재발주 전 rework 판정 필요) · #1064 = 재작업 대기.
-  재개 = `issue_start_tool(1062)` → `wayfinder_dispatch_preview` → 사용자 발주 요청 → `wayfinder_dispatch_tool(confirm)`.
+- 🔴 **웨이파인더 분산 git 사이클 정본**(사용자 2026-11-29, 기억 `wayfinder-distributed-git-cycle`): Root 원격 브랜치 `wayfinder/<R>/root`
+  → 이번 사이클 자식 `wayfinder/<R>/r<k>/n<N>`(서버가 Root tip 에서) → 워커는 자식에 커밋·push·제출(검수 검사 안 함)
+  → 요청자 검수(시험 머지+공식 통합) → 통과면 Root 머지 · 문제면 티켓 지적 → 전부 끝나면 사이클 판정(next · close=Root→main).
+- **#1068 완료·100** · 코드 `a911fa9` · 리포트 233. 새 모듈 `master/wayfinder_branches.py`(work·Redmine 비의존 — 나중에 분산작업이
+  import 해 공용화) · `master/wayfinder_checks.py` · MCP `wayfinder_cycle_tool` · review pass = 시험 머지·검사 → 통과 때만 Root push.
+  CLI: `python -m master.wayfinder_branches status|root|merge|promote <R> [브랜치] [--confirm]`.
+  실물(C6): `wayfinder/1008/root` 생성(a911fa9) → n1063·n1064 머지 → tip `3259c4e` · 그 tip 공식 통합 224 OK.
+  재기동 ax-task-queue·ax-projects(00:41). 배달은 이 인수인계 커밋 직후 wrapup 재실행.
+  사고: 검사가 대역 없이 운영 Gitea 에 `wayfinder/500/*` 3개를 push → 사용자 승인으로 삭제 · `dispatch_cycle` 이 대역 워커+branches 대역 없음이면 거절.
+- **#1008 지도**: #1068 완료 · #1063·#1064 「재검증」(Root 머지로 확인됨 — 재검증 표시 정리는 사용자 판정) · Root 사이클 r1 open(장부 기록 없음=기본값).
+  다음: `wayfinder_cycle_tool(1008)` 현황 → 사람이 next/close 결정. close 면 Root(3259c4e) → main 시험 머지·검사 → 승인 뒤 push.
+- **#1062 = #1008 P5**(검증, 보류 · `issue/1062` @`dff762d`). C1~C5 충족, C6(리뷰 계열)은 노드 커밋이 main 에 들어가야 판정 — Root→main 반영 뒤 재개.
 - 관측 메모(미등록 결함 후보): ① 멈춤 판정 훅이 decision 질문을 등록해도 「답 대기 질문 없음」으로 막았다(11-28 23:40).
-  ② 인터뷰 질문을 여러 단계 미리 등록하면 한 입력에 묶여 거절된다(23:49). ③ 일감 하나에 확인 7회 — 사용자 반발. 관문 설계 재검토 필요.
-  ④ (#1067) 답변보다 늦게 등록한 질문은 같은 턴 답으로 기록 불가 — 플랜 동의를 한 번 더 받았다.
-  ⑤ (#1067) 체크리스트에 「마감 뒤 배달 check」처럼 마감 전 잴 수 없는 항목을 넣으면 마감이 막혀 매번 「제외」를 물어야 한다(#1060 과 같은 부류).
+  ② 인터뷰 질문을 여러 단계 미리 등록하면 한 입력에 묶여 거절된다. ③ 일감 하나에 확인 다수 — 사용자 반발. 관문 설계 재검토 필요.
+  ④ 답변보다 늦게 등록한 질문은 같은 턴 답으로 기록 불가 — 플랜 동의를 매번 한 번 더 받는다(#1067·#1068).
+  ⑤ 마감 전 잴 수 없는 체크리스트 항목(배달 check·실물)이 마감을 막아 매번 「제외」를 묻는다(#1060 부류).
+  ⑥ 워커 환경에서 공식 통합을 못 돈다(.43 venv·httpx2 없음 · .2 Windows fcntl) — 이제 요청자 몫이라 결함은 아님.
 
 ## 참고 — 오늘 main 에 반영된 것
 
