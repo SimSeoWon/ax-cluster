@@ -1068,7 +1068,9 @@ def test_node_out_changed_between():
 
 
 def test_distributed_node_display_and_guards():
+    from datetime import datetime
     from tempfile import TemporaryDirectory
+    from unittest.mock import patch
     from master import issue_infra as INF, issue_lock as IL, plan_tools as PT, redmine
 
     rm, ids = _made()
@@ -1077,11 +1079,27 @@ def test_distributed_node_display_and_guards():
     edit = WF.propose_edit(ROOT, "node_out", target=ids["ver"], reason="검증 보류", rm=rm, logf=_quiet()[1])
     before = len(rm.writes())
     with TemporaryDirectory() as tmp:
-        assigned = IL.reserve_node(tmp, n, root_id=ROOT, worker="worker-a")["record"]
+        assigned = IL.reserve_node(tmp, n, root_id=ROOT, worker="worker-a", family="codex")["record"]
         view = WF.frontier(ROOT, rm=rm, lock_root=tmp)
         check("1038 지도에서 서버 워커를 표시하고 Frontier 제외", n not in [x["id"] for x in view["frontier"]]
               and view["assignments"] == [{"id": n, "title": _map(rm).node(n).title,
                                            "worker": "worker-a", "state": "실행 중"}], str(view))
+        started = "2026-11-28T10:00:00+00:00"
+        submitted = "2026-11-28T10:02:05+00:00"
+        with patch("master.issue_lock._now", return_value=started):
+            IL.start_node_work(tmp, n, assignment_id=assigned["assignment_id"], worker="worker-a",
+                               start_rev="1" * 40, branch=f"wayfinder/{ROOT}/n{n}")
+        with patch("master.wayfinder._now", return_value=datetime.fromisoformat("2026-11-28T10:01:01+00:00")):
+            running = WF.frontier(ROOT, rm=rm, lock_root=tmp)["assignments"][0]
+        check("1063 실행 중 배정 시각·경과", running["started_at"] == started
+              and running["elapsed_sec"] == 61 and "submitted_at" not in running, str(running))
+        with patch("master.issue_lock._now", return_value=submitted):
+            IL.submit_node_result(tmp, n, assignment_id=assigned["assignment_id"], worker="worker-a",
+                                  end="2" * 40, hashes=["2" * 40], subjects=["구현"], summary="검증 통과")
+        submitted_view = WF.frontier(ROOT, rm=rm, lock_root=tmp)["assignments"][0]
+        check("1063 제출 뒤 배정 시각·경과", submitted_view["started_at"] == started
+              and submitted_view["submitted_at"] == submitted and submitted_view["elapsed_sec"] == 125,
+              str(submitted_view))
         check("1038 단독 지도 선점 거절", not WF.claim(ROOT, n, "local", rm=rm, lock_root=tmp, logf=_quiet()[1])["ok"])
         refused, _, _ = INF.lock_gate(tmp, n, log=INF.Log("test", n, logf=_quiet()[1]))
         check("1038 단독 시작 거절", refused is not None and refused["step"] == "lock", str(refused))
