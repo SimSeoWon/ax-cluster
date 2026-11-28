@@ -317,11 +317,14 @@ def release(root, issue_id, *, op: str, by: str = "", why: str = "", logf=None) 
     return {"ok": True, "issue_id": n, "op": op, "was": was, "record": dict(rec), "log": [line]}
 
 
-def reserve_node(root, issue_id: int, *, root_id: int, worker: str, family: str = "", logf=None) -> dict:
+def reserve_node(root, issue_id: int, *, root_id: int, worker: str, family: str = "", cycle: int = 0,
+                 child_branch: str = "", child_base: str = "", logf=None) -> dict:
     """마스터가 발주 조건을 확인한 노드를 예약한다. 발주·SSH 호출은 이 함수 밖에서 한다.
 
     `family` (`#1050` T2) 는 발주한 워커 지휘자 모드(`codex`/`claude`)다 — 작성 계열은 서버가 정한 이 값에서만
     온다(워커 자기신고를 받지 않는다). 비우면 기록하지 않고, 그 배정은 원격 착수가 거절된다.
+    `cycle`·`child_branch`·`child_base` (`#1068`) 는 서버가 Root 에서 만든 이번 사이클 자식 브랜치와 그 기준이다 —
+    원격 착수는 이 값을 그대로 워커에 준다. 비우면 그 배정은 원격 착수가 거절된다.
     """
     if (type(issue_id) is not int or type(root_id) is not int or min(issue_id, root_id) <= 0
             or issue_id == root_id or not isinstance(worker, str) or not worker.strip()):
@@ -347,12 +350,47 @@ def reserve_node(root, issue_id: int, *, root_id: int, worker: str, family: str 
                "state": NODE_RUNNING, "updated": _now()}
         if family:
             rec["family"] = family
+        if cycle and child_branch and re.fullmatch(r"[0-9a-f]{40}", child_base or ""):
+            rec.update(cycle=int(cycle), child_branch=child_branch, child_base=child_base)
         if prev:
             rec["rework"] = True
         nodes[key] = rec
         _record(data, "reserve_node", issue_id, worker, rec["assignment_id"])
         _save(root, data)
     return {"ok": True, "record": dict(rec), "log": [_emit(logf, issue_id, "reserve_node", worker)]}
+
+
+WAYFINDER_CYCLE_STATES = ("open", "closed")
+
+
+def wayfinder_cycle(root, root_id: int) -> dict:
+    """`#1068` — Root 의 현재 사이클 `{cycle, state}`. 기록이 없으면 사이클 1 · open.
+
+    원자 교체되는 장부를 한 번 읽는다 — 드라이런에서 파일과 flock 을 만들지 않는다(`snapshot` 과 같다).
+    """
+    data = _load(root)
+    rec = (data.get("wayfinder_cycles") or {}).get(str(root_id))
+    if not isinstance(rec, dict) or type(rec.get("cycle")) is not int or rec.get("state") not in WAYFINDER_CYCLE_STATES:
+        return {"root_id": root_id, "cycle": 1, "state": "open"}
+    return {"root_id": root_id, "cycle": rec["cycle"], "state": rec["state"]}
+
+
+def set_wayfinder_cycle(root, root_id: int, *, cycle: int, state: str, by: str, why: str, logf=None) -> dict:
+    """`#1068` — 사람이 정한 사이클 판정(다음 사이클 · 마감)을 남긴다. 사이클은 줄지 않는다."""
+    if (type(root_id) is not int or root_id <= 0 or type(cycle) is not int or cycle <= 0
+            or state not in WAYFINDER_CYCLE_STATES or not by.strip() or not why.strip()):
+        return _refuse(logf, root_id, "wayfinder_cycle", "invalid", "Root·사이클·상태·주체·근거가 필요하다")
+    with _locked(root):
+        data = _load(root)
+        cycles = data.setdefault("wayfinder_cycles", {})
+        cur = cycles.get(str(root_id)) or {"cycle": 1}
+        if cycle < int(cur.get("cycle") or 1):
+            return _refuse(logf, root_id, "wayfinder_cycle", "invalid", f"사이클은 줄지 않는다 (현재 {cur.get('cycle')})")
+        cycles[str(root_id)] = {"cycle": cycle, "state": state, "updated": _now()}
+        _record(data, f"wayfinder_cycle_{state}", root_id, by, f"r{cycle} {why}")
+        _save(root, data)
+    return {"ok": True, "root_id": root_id, "cycle": cycle, "state": state,
+            "log": [_emit(logf, root_id, "wayfinder_cycle", f"r{cycle} {state}")]}
 
 
 def advance_node_assignment(root, issue_id: int, *, assignment_id: str, to: str, by: str, why: str,

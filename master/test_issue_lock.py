@@ -297,12 +297,34 @@ def t_node_start_submit(tmp: Path):
                                 subjects=["s"], summary="late")["reason"] == "stale_assignment")
 
 
+
+def t_wayfinder_cycle(tmp):
+    """`#1068` — Root 사이클 상태와 배정의 자식 브랜치 기록."""
+    check("기록 없으면 사이클 1 · open · 파일 생성 0",
+          IL.wayfinder_cycle(tmp, 1008) == {"root_id": 1008, "cycle": 1, "state": "open"}
+          and not list(Path(tmp).iterdir()))
+    check("사이클 마감 기록", IL.set_wayfinder_cycle(tmp, 1008, cycle=1, state="closed", by="m", why="판정")["ok"]
+          and IL.wayfinder_cycle(tmp, 1008)["state"] == "closed")
+    check("다음 사이클 열기", IL.set_wayfinder_cycle(tmp, 1008, cycle=2, state="open", by="m", why="다음")["ok"]
+          and IL.wayfinder_cycle(tmp, 1008) == {"root_id": 1008, "cycle": 2, "state": "open"})
+    check("사이클은 줄지 않는다",
+          IL.set_wayfinder_cycle(tmp, 1008, cycle=1, state="open", by="m", why="x")["reason"] == "invalid")
+    check("다른 Root 는 따로", IL.wayfinder_cycle(tmp, 741)["cycle"] == 1)
+    rec = IL.reserve_node(tmp, 1063, root_id=1008, worker="a", family="codex", cycle=2,
+                          child_branch="wayfinder/1008/r2/n1063", child_base="c" * 40)["record"]
+    check("예약에 사이클·자식 브랜치·기준이 실린다",
+          rec["cycle"] == 2 and rec["child_branch"] == "wayfinder/1008/r2/n1063" and rec["child_base"] == "c" * 40)
+    bad = IL.reserve_node(tmp, 1064, root_id=1008, worker="b", family="codex", cycle=2,
+                          child_branch="wayfinder/1008/r2/n1064", child_base="zz")["record"]
+    check("기준이 40자리 해시가 아니면 자식 기록을 싣지 않는다(착수에서 거절된다)", "child_branch" not in bad)
+    check("사이클 기록이 있어도 장부를 다시 읽을 수 있다", IL.node_assignments(tmp)[1063]["cycle"] == 2)
+
 def main() -> int:
     for fn in (t_acquire_free, t_same_issue_already, t_busy_names_holder, t_pause_cycle,
                t_pause_refusals, t_release, t_corrupt_not_overwritten,
                t_concurrent_processes, t_concurrent_threads, t_history_cap, t_note_author,
                t_node_assignments, t_node_assignment_races, t_node_write_guard,
-               t_node_start_submit):
+               t_node_start_submit, t_wayfinder_cycle):
         run(fn)
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_lock: {PASS}/{total} 통과")

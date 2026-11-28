@@ -826,9 +826,6 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
             raise HTTPException(502, "node repository lookup failed")
         return git, main
 
-    def node_branch(assignment) -> str:
-        return f"wayfinder/{assignment['root_id']}/n{assignment['issue_id']}"
-
     @app.post("/api/v1/wayfinder/issue/{issue_id}/start")
     def node_ticket_start_ep(request: Request, issue_id: int, req: NodeTicketStartReq):
         from .. import issue_lock, wayfinder_dispatch
@@ -843,16 +840,18 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
                 raise HTTPException(409, f"approved plan required: {problem}")
             if assignment.get("family") not in issue_lock.NODE_FAMILIES:
                 raise HTTPException(409, "assignment has no conductor family")
-            git, main = node_git()
-            branch = node_branch(assignment)
-            rc, existing = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}")
-            if rc == 0:   # 재작업 — 남아 있는 노드 브랜치를 이어 쓴다. 기준은 main 과의 갈림점이다
-                rc, start_rev = git("merge-base", f"refs/heads/{main}", existing.strip())
-            else:
-                rc, start_rev = git("rev-parse", "--verify", f"refs/heads/{main}^{{commit}}")
-            start_rev = start_rev.strip().lower()
-            if rc != 0 or len(start_rev) != 40:
-                raise HTTPException(502, "node base revision lookup failed")
+            # `#1068` — 자식 브랜치와 기준은 발주 때 서버가 Root tip 에서 만들어 배정에 실어 둔다. 여기서는
+            #    그 값이 저장소에 실제로 있는지만 확인한다(main 기준·옛 브랜치 이어쓰기는 폐기).
+            branch, start_rev = assignment.get("child_branch") or "", assignment.get("child_base") or ""
+            if not branch or not start_rev:
+                raise HTTPException(409, "assignment has no child branch — dispatch must create it from the Root branch")
+            git, _ = node_git()
+            rc, tip = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}")
+            if rc != 0:
+                raise HTTPException(409, f"child branch {branch} is missing")
+            rc, _ = git("merge-base", "--is-ancestor", start_rev, tip.strip())
+            if rc != 0:
+                raise HTTPException(409, "child branch does not contain its recorded base")
             result = update_issue(issue_id, notes=(
                 f"웨이파인더 원격 착수 — 워커 {assignment['worker']} · 배정 {assignment['assignment_id']} · "
                 f"작성 계열 {assignment['family']} · 기준 `{start_rev[:12]}` · 브랜치 `{branch}`"))

@@ -1429,18 +1429,36 @@ def wayfinder_dispatch_tool(root_id: int, node_ids: list[int | str], confirm: bo
 @mcp.tool()
 def wayfinder_review_tool(node_id: int, verdict: str, why: str = "", confirm: bool = False,
                           user_answer: str = "") -> str:
-    """분산 노드 검수 (`#1050` T3). 기본 호출은 미리보기다(배정·제출 범위·작성 계열 표시, 쓰기 0).
+    """요청자 검수 (`#1050` T3 · `#1068`). 기본 호출은 미리보기다(Root 쓰기 0).
 
-    `verdict`: pass(통과) · rework(재작업). 원격 종료가 확인돼 검수 대기인 배정만 받는다. 작업 노드의 통과는
-    워커가 제출한 결과(커밋 범위)가 있어야 한다. 미리보기를 보이고 사용자 승인을 받은 뒤 `confirm=True` +
-    `why`(검수 근거) + `user_answer`(승인 원문)로 부른다. pass 는 티켓 「완료」·100 → 맵 갱신 → 배정 해제,
-    rework 는 근거 노트 → 같은 티켓 재작업 상태다. 실패하면 `step` 을 보고하고, 같은 호출을 다시 부르면
-    끝난 단계는 건너뛰고 이어 간다. Root 브랜치 머지는 하지 않는다.
+    `verdict`: pass(통과) · rework(문제 지적). 원격 종료가 확인돼 검수 대기인 배정만 받는다. 작업 노드의 pass
+    미리보기는 자식 브랜치를 Root 위에 시험 머지하고 요청자 검사(공식 통합)를 돌려 `merge` 로 보인다(push 0).
+    사용자 승인 뒤 `confirm=True` + `why`(검수 근거) + `user_answer`(승인 원문)로 부르면 검사 통과일 때만 Root 에
+    push → 티켓 「완료」·100 → 맵 갱신 → 배정 해제. rework 는 지적 노트 → 재작업 대기(재배정은 사이클 판정 뒤).
+    실패하면 `step` 을 보고하고, 같은 호출을 다시 부르면 끝난 단계는 건너뛰고 이어 간다.
     """
     from .. import wayfinder_dispatch
     try:
         return json.dumps(wayfinder_dispatch.review(node_id, verdict, why, confirm=confirm,
                                                     user_answer=user_answer), ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
+def wayfinder_cycle_tool(root_id: int, decision: str = "status", confirm: bool = False, user_answer: str = "",
+                         why: str = "") -> str:
+    """분산 사이클 판정 (`#1068`). `decision`: status(현황, 쓰기 0) · next(다음 사이클) · close(마감).
+
+    한 사이클 = 발주 → 워커 자식 브랜치 → 요청자 검수·Root 머지 → 원격 작업 모두 완료. next·close 는 기본
+    미리보기이고, 사람 판정 뒤 `confirm=True` + `user_answer` + `why` 로만 쓴다. next 는 사이클 번호를 올린다(재작업
+    대기 노드는 다음 발주에서 전진한 Root 의 새 자식으로). close 는 Root 를 main 위에 시험 머지·공식 통합 검사하고
+    통과면 push 한 뒤 사이클을 마감한다.
+    """
+    from .. import wayfinder_dispatch
+    try:
+        return json.dumps(wayfinder_dispatch.cycle_decide(root_id, decision, confirm=confirm,
+                                                          user_answer=user_answer, why=why), ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 

@@ -4,8 +4,32 @@ from __future__ import annotations
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from pathlib import Path
+
 from . import auth, issue_lock, map_block, plan_block, plan_start, spec_block, wayfinder
+from . import wayfinder_branches as WB
 from .work import runner
+
+OPS_REPO = Path(__file__).resolve().parents[1]     # 운영 체크아웃 — origin 이 Gitea 정본
+
+
+class GitBranches:
+    """`#1068` 발주·검수가 쓰는 브랜치 표면. 검사는 대역으로 바꿔 끼운다(실물 계약은 test_wayfinder_branches)."""
+
+    def __init__(self, repo=OPS_REPO, remote: str = WB.DEFAULT_REMOTE):
+        self.repo, self.remote = repo, remote
+
+    def ensure_root(self, root_id: int):
+        return WB.ensure_root(self.repo, root_id, remote=self.remote)
+
+    def ensure_child(self, root_id: int, cycle: int, issue_id: int):
+        return WB.ensure_child(self.repo, root_id, cycle, issue_id, remote=self.remote)
+
+    def merge_into_root(self, root_id: int, child: str, *, check, confirm: bool):
+        return WB.merge_into_root(self.repo, root_id, child, remote=self.remote, check=check, confirm=confirm)
+
+    def promote_to_main(self, root_id: int, *, check, confirm: bool):
+        return WB.promote_to_main(self.repo, root_id, remote=self.remote, check=check, confirm=confirm)
 
 
 def plan_problem(issue: dict, *, rework: bool) -> str:
@@ -41,6 +65,10 @@ def candidates(root_id: int, node_ids, *, rm=None, lock_root=None, registered_wo
                 "differences": differences}
 
     active, paused, assignments = issue_lock.snapshot(lock_root)
+    cycle = issue_lock.wayfinder_cycle(lock_root, root_id)
+    if cycle["state"] != "open":
+        return {"ok": False, "root_id": root_id, "cycle": cycle,
+                "why": f"사이클 r{cycle['cycle']} 이 마감됐다 — 다음 사이클 결정 뒤 발주한다"}
     ready, waiting = [], []
     for node_id in node_ids:
         node = block.node(node_id)
@@ -53,6 +81,9 @@ def candidates(root_id: int, node_ids, *, rm=None, lock_root=None, registered_wo
             why = "티켓을 준비하고 착수 전 인터뷰를 진행해야 한다"
         elif assignment and not rework:
             why = "실행 중이거나 검수 대기인 배정이 있다"
+        elif rework and assignment.get("cycle") == cycle["cycle"]:
+            # `#1068` — 미흡한 노드는 사이클 판정 뒤 전진한 Root 에서 새 자식 브랜치로 다시 맡긴다
+            why = f"이번 사이클 r{cycle['cycle']} 에 이미 발주했다 — 사이클 판정(다음 사이클) 뒤 재배정한다"
         elif (active and active["issue_id"] == node_id) or node_id in paused:
             why = "단독 일감 잠금으로 관리 중이다"
         elif node.state != wayfinder.FRONTIER and not (rework and node.state == wayfinder.WORKING):
@@ -73,7 +104,7 @@ def candidates(root_id: int, node_ids, *, rm=None, lock_root=None, registered_wo
             waiting.append({"id": node_id, "why": why})
         else:
             ready.append({"id": node_id, "title": node.title})
-    result = {"ok": True, "root_id": root_id, "ready": ready, "waiting": waiting}
+    result = {"ok": True, "root_id": root_id, "cycle": cycle["cycle"], "ready": ready, "waiting": waiting}
     if registered_workers is not None:
         busy = {rec["worker"].casefold() for rec in assignments.values()
                 if rec["state"] == issue_lock.NODE_RUNNING}
@@ -108,7 +139,8 @@ def preview(root_id: int, node_ids) -> dict:
     return result
 
 
-def reserve_worker(lock_root, root_id: int, issue_id: int, facts, *, mode: str, clean=None) -> dict:
+def reserve_worker(lock_root, root_id: int, issue_id: int, facts, *, mode: str, clean=None, child=None,
+                   cycle: int = 0) -> dict:
     """가용 워커를 고르고 P2의 원자 예약을 사용한다. 경쟁으로 찬 워커는 다음 후보로 넘긴다."""
     if mode not in runner.SESSION1_MODES:
         return {"ok": False, "why": f"티켓 발주를 지원하는 워커 지휘자 모드가 아니다 ({mode})"}
@@ -121,7 +153,10 @@ def reserve_worker(lock_root, root_id: int, issue_id: int, facts, *, mode: str, 
         if pick.chosen is None:
             return {"ok": False, "why": pick.summary}
         worker = pick.chosen
-        result = issue_lock.reserve_node(lock_root, issue_id, root_id=root_id, worker=worker.host, family=mode)
+        extra = ({"cycle": cycle, "child_branch": child.branch, "child_base": child.tip}
+                 if child is not None and cycle else {})
+        result = issue_lock.reserve_node(lock_root, issue_id, root_id=root_id, worker=worker.host, family=mode,
+                                         **extra)
         if result.get("ok"):
             return {"ok": True, "worker": worker, "record": result["record"]}
         if result.get("reason") != "worker_busy":
@@ -164,7 +199,8 @@ def _run_and_handoff(lock_root, rm, reservation: dict, mode: str) -> dict:
     record, worker = reservation["record"], reservation["worker"]
     issue_id = record["issue_id"]
     result = run_assignment(lock_root, record, worker, mode=mode)
-    result.update(id=issue_id, worker=record["worker"], assignment_id=record["assignment_id"])
+    result.update(id=issue_id, worker=record["worker"], assignment_id=record["assignment_id"],
+                  branch=record.get("child_branch", ""))
     if not result["termination_confirmed"]:
         result["state"] = issue_lock.NODE_RUNNING
         return result
@@ -189,7 +225,7 @@ def _run_and_handoff(lock_root, rm, reservation: dict, mode: str) -> dict:
 
 
 def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_root=None,
-                   workers=None, worker_mode=None, clean=None) -> dict:
+                   workers=None, worker_mode=None, clean=None, branches=None) -> dict:
     """승인된 사이클을 실행하고 확인된 종료를 착수 여부에 따라 인계한다."""
     if not user_answer.strip():
         return {"ok": False, "why": "사용자의 실제 발주 요청 원문이 필요하다"}
@@ -206,6 +242,7 @@ def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_ro
     if worker_mode not in runner.SESSION1_MODES:
         return {"ok": False, "root_id": checked["root_id"],
                 "why": f"티켓 발주를 지원하는 워커 지휘자 모드가 아니다 ({worker_mode})"}
+    injected = workers is not None
     if workers is None:
         from . import redmine
         from .client import bundle
@@ -234,9 +271,27 @@ def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_ro
         return {"ok": False, "root_id": checked["root_id"], "why": "발주할 수 있는 등록 워커가 없다",
                 "waiting": checked["waiting"]}
 
+    # `#1068` ① Root 원격 브랜치 → ④ 이번 사이클 자식 브랜치(지금 Root tip 에서). 이름·기준은 서버가 정한다.
+    if branches is None:
+        if injected:
+            # 검사가 대역 워커로 부르면서 브랜치 대역을 빠뜨리면 운영 Gitea 에 push 된다(실측 #1068) — 막는다
+            return {"ok": False, "root_id": checked["root_id"], "why": "대역 워커에는 branches 대역이 필요하다"}
+        branches = GitBranches()
+    cycle = checked["cycle"]
+    try:
+        root_made = branches.ensure_root(checked["root_id"])
+    except WB.BranchError as error:
+        return {"ok": False, "root_id": checked["root_id"], "why": f"Root 브랜치를 만들지 못했다 — {error}"}
+    checked["root_branch"] = {"branch": root_made.branch, "tip": root_made.tip, "created": root_made.created}
     reservations = []
     for node in checked["ready"]:
-        reserved = reserve_worker(lock_root, checked["root_id"], node["id"], workers, mode=worker_mode, clean=clean)
+        try:
+            child = branches.ensure_child(checked["root_id"], cycle, node["id"])
+        except WB.BranchError as error:
+            checked["waiting"].append({"id": node["id"], "why": f"자식 브랜치를 만들지 못했다 — {error}"})
+            continue
+        reserved = reserve_worker(lock_root, checked["root_id"], node["id"], workers, mode=worker_mode, clean=clean,
+                                  child=child, cycle=cycle)
         if reserved["ok"]:
             reservations.append(reserved)
         else:
@@ -248,7 +303,8 @@ def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_ro
             results = [job.result() for job in jobs]
     return {"ok": bool(results) and all(r.get("state") == issue_lock.NODE_REVIEW and r["rc"] == 0
                                        and not r["redmine"].startswith("[주의]") for r in results),
-            "root_id": checked["root_id"], "waiting": checked["waiting"], "results": results}
+            "root_id": checked["root_id"], "cycle": cycle, "root_branch": checked["root_branch"],
+            "waiting": checked["waiting"], "results": results}
 
 
 # ── 검수 (`#1050` T3) ───────────────────────────────────────────────────────
@@ -286,8 +342,13 @@ def _pass_note(record: dict, why: str, user_answer: str) -> str:
 
 
 def review(issue_id: int, verdict: str, why: str = "", *, confirm: bool = False, user_answer: str = "",
-           rm=None, lock_root=None, map_hook=None) -> dict:
-    """검수 대기 배정을 통과(마감·해제) 또는 재작업으로 넘긴다. 기본은 미리보기(쓰기 0)."""
+           rm=None, lock_root=None, map_hook=None, branches=None, check=None) -> dict:
+    """요청자 검수 — 통과(Root 머지·마감·해제) 또는 문제 지적(재작업 대기). 기본은 미리보기(쓰기 0).
+
+    `#1068` — 작업 노드의 pass 는 자식 브랜치를 Root 위에 시험 머지하고 요청자 검사(`check`, 기본 공식 통합)를
+    돌린다. 미리보기는 그 결과만 보이고(push 0), confirm 이면 통과일 때만 Root 에 push 한 뒤 마감한다.
+    rework 는 지적 노트를 남기고 재작업 대기로 둔다 — 재배정은 사이클 판정(다음 사이클) 뒤 사람이 정한다.
+    """
     if type(issue_id) is not int or issue_id <= 0:
         return {"ok": False, "why": "노드 일감 번호가 필요하다"}
     if verdict not in VERDICTS:
@@ -317,10 +378,23 @@ def review(issue_id: int, verdict: str, why: str = "", *, confirm: bool = False,
                        "받는다")
         elif verdict == "pass" and node_type in NEEDS_RESULT and not record.get("result"):
             problem = f"{node_type} 노드는 제출된 결과(커밋 범위)가 있어야 통과한다 — 재작업으로 돌리거나 제출을 확인한다"
+        elif verdict == "pass" and node_type in NEEDS_RESULT and not record.get("child_branch"):
+            problem = "Root 에서 갈라진 자식 브랜치가 없는 배정이다(#1068 이전 발주) — Root 머지 대상이 없다"
         if problem:
             return {"ok": False, "why": problem, "node": view}
+        merge_needed = verdict == "pass" and node_type in NEEDS_RESULT
+        if merge_needed:
+            branches = GitBranches() if branches is None else branches
+            if check is None:
+                from .wayfinder_checks import integration_check as check
         if not confirm:
-            return {"ok": True, "dry_run": True, "verdict": verdict, "node": view}
+            out = {"ok": True, "dry_run": True, "verdict": verdict, "node": view}
+            if merge_needed and record["state"] == issue_lock.NODE_REVIEW:
+                trial = branches.merge_into_root(record["root_id"], record["child_branch"], check=check,
+                                                 confirm=False)
+                out["merge"] = trial.as_dict()
+                out["ok"] = trial.ok
+            return out
         if not why.strip() or not user_answer.strip():
             return {"ok": False, "why": "검수 근거와 사용자 승인 원문이 필요하다", "node": view}
         aid, steps = record["assignment_id"], []
@@ -335,13 +409,21 @@ def review(issue_id: int, verdict: str, why: str = "", *, confirm: bool = False,
         try:
             if verdict == "rework":
                 written = rm.update_issue(issue_id, notes=(
-                    f"웨이파인더 검수 — 재작업 · 워커 {record['worker']} · 배정 {aid}\n\n"
-                    f"재작업 근거: {why}\n사용자 승인: {user_answer}"))
+                    f"웨이파인더 검수 — 문제 지적 · 워커 {record['worker']} · 배정 {aid}\n\n"
+                    f"지적 내용: {why}\n사용자 승인: {user_answer}\n\n"
+                    f"재배정은 사이클 판정(다음 사이클) 뒤 사람이 정한다 — 전진한 Root 에서 새 자식 브랜치로 시작한다."))
                 if str(written).startswith("[주의]"):
                     raise _ReviewStop("redmine", written)
                 steps.append("note")
                 advance(issue_lock.NODE_REWORK)
                 return {"ok": True, "verdict": verdict, "steps": steps, "node": view}
+            if merge_needed:
+                merged = branches.merge_into_root(record["root_id"], record["child_branch"], check=check,
+                                                  confirm=True)
+                if not merged.ok or not (merged.pushed or merged.already):
+                    why_merge = merged.error or merged.conflict or f"검사 불통과 {merged.check}"
+                    raise _ReviewStop("merge", f"Root 머지 안 함 — {why_merge}")
+                steps.append("merged" if merged.pushed else "merged_already")
             if record["state"] == issue_lock.NODE_REVIEW:
                 advance(issue_lock.NODE_ACCEPTED)
             if issue.get("status") != wayfinder.DONE:
@@ -372,3 +454,88 @@ class _ReviewStop(Exception):
     def __init__(self, step: str, why: str):
         super().__init__(why)
         self.step, self.why = step, why
+
+
+# ── 사이클 판정 (`#1068`) ────────────────────────────────────────────────────
+#
+# 사용자 정본(2026-11-29): 발주 → 워커 자식 브랜치 → 요청자 검수·Root 머지 → 원격 작업 모두 완료 체크 = 한 사이클.
+# 사이클 끝에 사람이 정한다 — 다음 사이클(미흡 노드는 전진한 Root 에서 새 자식으로 재배정) 또는 마감(Root → main).
+
+DECISIONS = ("status", "next", "close")
+_OPEN = (issue_lock.NODE_RUNNING, issue_lock.NODE_REVIEW, issue_lock.NODE_ACCEPTED)
+
+
+def cycle_status(root_id: int, *, lock_root=None) -> dict:
+    """이번 사이클의 배정 현황과 완료 여부(쓰기 0)."""
+    lock_root = issue_lock.default_root() if lock_root is None else lock_root
+    cur = issue_lock.wayfinder_cycle(lock_root, root_id)
+    _, _, assignments = issue_lock.snapshot(lock_root)
+    mine = [{"id": n, "worker": r["worker"], "state": r["state"], "cycle": r.get("cycle"),
+             "branch": r.get("child_branch", "")}
+            for n, r in sorted(assignments.items()) if r["root_id"] == root_id]
+    open_ = [a for a in mine if a["state"] in _OPEN]
+    rework = [a for a in mine if a["state"] == issue_lock.NODE_REWORK]
+    return {"ok": True, "root_id": root_id, "cycle": cur["cycle"], "state": cur["state"],
+            "assignments": mine, "all_done": not open_, "unfinished": open_, "rework": rework}
+
+
+def _ff_ops_main(repo=OPS_REPO) -> str:
+    """main 반영 뒤 운영 체크아웃을 따라 세운다 — main 이고 깨끗할 때만 fast-forward. 사유를 돌려준다."""
+    _, branch = WB._git(repo, "rev-parse", "--abbrev-ref", "HEAD", check=False)
+    _, dirty = WB._git(repo, "status", "--porcelain", "--untracked-files=no", check=False)
+    if branch != "main" or dirty:
+        return f"운영 체크아웃은 그대로 둔다(브랜치 {branch} · 변경 {'있음' if dirty else '없음'}) — 사람이 맞춘다"
+    WB._git(repo, "fetch", "--quiet", WB.DEFAULT_REMOTE)
+    rc, out = WB._git(repo, "merge", "--ff-only", f"{WB.DEFAULT_REMOTE}/main", check=False)
+    return "운영 main fast-forward" if rc == 0 else f"운영 main fast-forward 실패 — {out[-200:]}"
+
+
+def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = False, user_answer: str = "",
+                 why: str = "", lock_root=None, branches=None, check=None) -> dict:
+    """사이클 판정. 기본은 미리보기(쓰기 0) — `next`·`close` 는 confirm + 사용자 원문 + 근거로만 쓴다.
+
+    next  — 이번 사이클이 모두 끝났을 때 사이클 번호를 올린다. 재작업 대기 노드는 다음 발주에서 전진한 Root 의
+            새 자식(r<k+1>)으로 재배정된다.
+    close — 이번 사이클이 끝났고 재작업 대기가 없을 때, Root 를 main 위에 시험 머지·검사하고 confirm 이면 push 한 뒤
+            사이클을 마감한다(운영 체크아웃은 main·깨끗할 때만 따라 세운다).
+    """
+    root_id = wayfinder._issue_id(root_id, "Root")
+    if decision not in DECISIONS:
+        return {"ok": False, "why": f"판정은 {'/'.join(DECISIONS)} 중 하나다"}
+    lock_root = issue_lock.default_root() if lock_root is None else lock_root
+    status = cycle_status(root_id, lock_root=lock_root)
+    if decision == "status":
+        return status
+    if status["state"] != "open":
+        return {**status, "ok": False, "why": f"사이클 r{status['cycle']} 은 이미 마감됐다"}
+    if not status["all_done"]:
+        return {**status, "ok": False, "why": "실행 중이거나 검수가 끝나지 않은 배정이 있다 — 사이클이 끝나지 않았다"}
+    if decision == "close" and status["rework"]:
+        return {**status, "ok": False,
+                "why": "재작업 대기 노드가 있다 — 다음 사이클로 재배정하거나 정리한 뒤 마감한다"}
+    out = {**status, "decision": decision}
+    promote = None
+    if decision == "close":
+        branches = GitBranches() if branches is None else branches
+        if check is None:
+            from .wayfinder_checks import integration_check as check
+        promote = branches.promote_to_main(root_id, check=check, confirm=False)
+        out["promote"] = promote.as_dict()
+        if not promote.ok:
+            return {**out, "ok": False, "why": "Root → main 시험 머지·검사가 통과하지 않았다"}
+    if not confirm:
+        return {**out, "dry_run": True}
+    if not user_answer.strip() or not why.strip():
+        return {**out, "ok": False, "why": "사용자 승인 원문과 판정 근거가 필요하다"}
+    if decision == "next":
+        got = issue_lock.set_wayfinder_cycle(lock_root, root_id, cycle=status["cycle"] + 1, state="open",
+                                             by="master", why=f"{why} · 사용자: {user_answer}")
+        return {**out, "ok": got["ok"], "cycle": status["cycle"] + 1, "why": got.get("why", "")}
+    pushed = branches.promote_to_main(root_id, check=check, confirm=True)
+    out["promote"] = pushed.as_dict()
+    if not pushed.ok or not (pushed.pushed or pushed.already):
+        return {**out, "ok": False, "why": "Root → main push 안 함 — " + (pushed.error or pushed.conflict or "검사")}
+    got = issue_lock.set_wayfinder_cycle(lock_root, root_id, cycle=status["cycle"], state="closed",
+                                         by="master", why=f"{why} · 사용자: {user_answer}")
+    out["ops"] = _ff_ops_main() if pushed.pushed and isinstance(branches, GitBranches) else ""
+    return {**out, "ok": got["ok"], "state": "closed", "why": got.get("why", "")}

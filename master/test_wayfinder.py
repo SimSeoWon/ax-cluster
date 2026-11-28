@@ -1219,6 +1219,21 @@ def test_distributed_dispatch_preflight():
             return 0, "검증 결과 기록"
         return 255, "연결 끊김"
 
+    class FakeBranches:
+        """`#1068` — 운영 Gitea 에 push 하지 않는 브랜치 대역(실물 계약은 test_wayfinder_branches)."""
+
+        def __init__(self):
+            self.made = []
+
+        def ensure_root(self, root_id):
+            self.made.append(("root", root_id))
+            return SimpleNamespace(branch=f"wayfinder/{root_id}/root", tip="c" * 40, created=True)
+
+        def ensure_child(self, root_id, cycle, issue_id):
+            self.made.append(("child", root_id, cycle, issue_id))
+            return SimpleNamespace(branch=f"wayfinder/{root_id}/r{cycle}/n{issue_id}", tip="c" * 40, created=True)
+
+    fake_branches = FakeBranches()
     with TemporaryDirectory() as tmp, \
             patch.object(auth, "load_token", return_value=test_master_token), \
             patch.object(dispatch.runner, "run_node_ticket", side_effect=simulate_worker) as launch:
@@ -1226,8 +1241,20 @@ def test_distributed_dispatch_preflight():
         refused = dispatch.dispatch_cycle(ROOT, [issue_id, second_id], "", rm=rm, lock_root=tmp, workers=facts,
                                            worker_mode="codex")
         check("실제 발주 요청이 없으면 워커 실행 없이 거절", not refused["ok"] and not launch.called, str(refused))
+        unsafe = dispatch.dispatch_cycle(ROOT, [issue_id, second_id], "이번 묶음 발주해", rm=rm, lock_root=tmp,
+                                         workers=facts, worker_mode="codex")
+        check("#1068 대역 워커에 브랜치 대역이 없으면 실행·push 없이 거절",
+              not unsafe["ok"] and "branches" in unsafe["why"] and not launch.called, str(unsafe))
         batch = dispatch.dispatch_cycle(ROOT, [issue_id, second_id], "이번 묶음 발주해", rm=rm, lock_root=tmp,
-                                        workers=facts, worker_mode="codex")
+                                        workers=facts, worker_mode="codex", branches=fake_branches)
+        check("#1068 발주가 Root 를 만들고 사이클 r1 자식을 노드마다 만든다",
+              fake_branches.made == [("root", ROOT), ("child", ROOT, 1, issue_id), ("child", ROOT, 1, second_id)]
+              and batch["cycle"] == 1 and batch["root_branch"]["branch"] == f"wayfinder/{ROOT}/root",
+              str(fake_branches.made))
+        check("#1068 배정에 사이클·자식 브랜치·기준이 실린다",
+              issue_lock.node_assignments(tmp)[issue_id].get("child_branch") == f"wayfinder/{ROOT}/r1/n{issue_id}"
+              and issue_lock.node_assignments(tmp)[issue_id].get("child_base") == "c" * 40
+              and issue_lock.node_assignments(tmp)[issue_id].get("cycle") == 1, str(issue_lock.node_assignments(tmp)))
         state = issue_lock.node_assignments(tmp)
         check("단독 일감 잠금 유지 중 배정 두 건의 실행과 검수 인계를 대역으로 검증",
               launch.call_count == 2 and issue_lock.current(tmp)["issue_id"] == 1039
@@ -1259,6 +1286,34 @@ def test_distributed_dispatch_preflight():
               == [issue_id], str(missing))
 
 
+class _MergeBranches:
+    """`#1068` 검수·사이클 브랜치 대역 — 운영 Gitea 에 push 하지 않는다(실물은 test_wayfinder_branches)."""
+
+    def __init__(self, ok=True):
+        self.ok, self.calls, self.merged = ok, [], set()
+
+    def _trial(self, target, child, confirm):
+        from master import wayfinder_branches as WB
+        t = WB.Trial(target=target, child=child, target_tip="c" * 40, child_tip="d" * 40)
+        if child in self.merged:
+            t.already = True
+            return t
+        t.merged = "e" * 40
+        t.check = {"ok": self.ok}
+        if confirm and self.ok:
+            t.pushed = True
+            self.merged.add(child)
+        return t
+
+    def merge_into_root(self, root_id, child, *, check, confirm):
+        self.calls.append(("merge", root_id, child, confirm))
+        return self._trial(f"wayfinder/{root_id}/root", child, confirm)
+
+    def promote_to_main(self, root_id, *, check, confirm):
+        self.calls.append(("promote", root_id, confirm))
+        return self._trial("main", f"wayfinder/{root_id}/root", confirm)
+
+
 def test_distributed_review_1050():
     """`#1050` T3 — 검수 대기 배정의 통과(마감·맵·해제)와 재작업, 중간 실패 뒤 재시도."""
     from tempfile import TemporaryDirectory
@@ -1283,14 +1338,18 @@ def test_distributed_review_1050():
     with TemporaryDirectory() as tmp:
         recs = {}
         for iid, worker in ((a, "w1"), (b, "w2"), (c, "w3")):
-            recs[iid] = issue_lock.reserve_node(tmp, iid, root_id=ROOT, worker=worker, family="codex")["record"]
+            recs[iid] = issue_lock.reserve_node(tmp, iid, root_id=ROOT, worker=worker, family="codex", cycle=1,
+                                                child_branch=f"wayfinder/{ROOT}/r1/n{iid}",
+                                                child_base="1" * 40)["record"]
         rev = "1" * 40
         issue_lock.start_node_work(tmp, a, assignment_id=recs[a]["assignment_id"], worker="w1", start_rev=rev,
                                    branch=f"wayfinder/{ROOT}/n{a}")
         issue_lock.submit_node_result(tmp, a, assignment_id=recs[a]["assignment_id"], worker="w1", end="2" * 40,
                                       hashes=["2" * 40], subjects=["A 구현"], summary="test 3/3")
+        fake = _MergeBranches()
         review = lambda iid, verdict, **kw: dispatch.review(iid, verdict, kw.pop("why", "검수"), rm=rm,
-                                                            lock_root=tmp, **kw)
+                                                            lock_root=tmp, branches=kw.pop("branches", fake),
+                                                            check=lambda tree: {"ok": True}, **kw)
         check("#1050 실행 중 배정은 검수 거절", not review(a, "pass")["ok"])
         for iid in ids:
             issue_lock.advance_node_assignment(tmp, iid, assignment_id=recs[iid]["assignment_id"],
@@ -1300,6 +1359,14 @@ def test_distributed_review_1050():
         check("#1050 미리보기: 제출 범위·계열 표시 · 쓰기 0",
               preview["ok"] and preview["dry_run"] and preview["node"]["result"]["hashes"] == ["2" * 40]
               and preview["node"]["family"] == "codex" and len(rm.writes()) == before, str(preview))
+        check("#1068 미리보기는 자식을 Root 위에 시험 머지·검사만(push 0)",
+              preview["merge"]["merged"] and not preview["merge"]["pushed"]
+              and fake.calls == [("merge", ROOT, f"wayfinder/{ROOT}/r1/n{a}", False)], str(fake.calls))
+        failing = review(a, "pass", confirm=True, user_answer="통과시켜", branches=_MergeBranches(ok=False))
+        check("#1068 요청자 검사 불통과면 Root 머지·상태 변경·마감 0 (step merge)",
+              not failing["ok"] and failing["step"] == "merge"
+              and issue_lock.node_assignments(tmp)[a]["state"] == issue_lock.NODE_REVIEW
+              and len(rm.writes()) == before, str(failing))
         check("#1050 제출 없는 작업 노드는 통과 거절", "제출된 결과" in review(b, "pass")["why"])
         check("#1050 제출 없는 검증 노드는 통과 미리보기 가능", review(c, "pass")["ok"])
         check("#1050 승인 원문 없이 확정 거절",
@@ -1308,14 +1375,16 @@ def test_distributed_review_1050():
         rm.fail = {"update_issue": rm.counts.get("update_issue", 0) + 1}
         first = review(a, "pass", confirm=True, user_answer="통과시켜")
         state = issue_lock.node_assignments(tmp)[a]["state"]
-        check("#1050 마감 실패: step redmine · 배정은 승인됨 유지 · 티켓 열림",
+        check("#1050 마감 실패: step redmine · 배정은 승인됨 유지 · 티켓 열림 · #1068 Root 머지는 먼저 끝남",
               not first["ok"] and first["step"] == "redmine" and state == issue_lock.NODE_ACCEPTED
+              and first["steps"][:1] == ["merged"] and f"wayfinder/{ROOT}/r1/n{a}" in fake.merged
               and rm.issues[a]["status"] != WF.DONE, str(first))
         rm.fail = {}
         mapped_fail = review(a, "pass", confirm=True, user_answer="통과시켜",
                              map_hook=lambda iid, rm: {"ok": False, "why": "맵 대역 실패"})
         check("#1050 재시도: 승인 단계 건너뛰고 마감 · 맵 실패면 배정 유지",
-              not mapped_fail["ok"] and mapped_fail["steps"] == ["closed"] and mapped_fail["step"] == "map"
+              not mapped_fail["ok"] and mapped_fail["steps"] == ["merged_already", "closed"]
+              and mapped_fail["step"] == "map"
               and rm.issues[a]["status"] == WF.DONE and a in issue_lock.node_assignments(tmp), str(mapped_fail))
         notes = [j["notes"] for j in rm.issues[a]["journals"] if "검수 통과" in j["notes"]]
         check("#1050 마감 노트에 범위·작성 계열·근거·승인 원문",
@@ -1323,22 +1392,70 @@ def test_distributed_review_1050():
               and "통과시켜" in notes[0], str(notes))
         done = review(a, "pass", confirm=True, user_answer="통과시켜")
         check("#1050 재시도: 마감 건너뛰고 맵 갱신 → 배정 해제",
-              done["ok"] and done["steps"] == ["map", "finished"] and a not in issue_lock.node_assignments(tmp)
+              done["ok"] and done["steps"] == ["merged_already", "map", "finished"]
+              and a not in issue_lock.node_assignments(tmp)
               and len([j for j in rm.issues[a]["journals"] if "검수 통과" in j["notes"]]) == 1, str(done))
         check("#1050 해제 뒤 같은 검수 호출은 거절", not review(a, "pass", confirm=True, user_answer="x")["ok"])
 
         rw = review(b, "rework", why="테스트 누락", confirm=True, user_answer="다시 해")
-        check("#1050 재작업: 근거 노트 → 같은 티켓 재작업 상태",
+        check("#1050 재작업(#1068 문제 지적): 근거 노트 → 같은 티켓 재작업 상태",
               rw["ok"] and rw["steps"] == ["note", issue_lock.NODE_REWORK]
               and issue_lock.node_assignments(tmp)[b]["state"] == issue_lock.NODE_REWORK
               and "테스트 누락" in rm.issues[b]["journals"][-1]["notes"]
               and rm.issues[b]["status"] != WF.DONE, str(rw))
-        again = dispatch.candidates(ROOT, [b], rm=rm, lock_root=tmp)
-        check("#1050 재작업 티켓은 다음 발주 후보", [r["id"] for r in again["ready"]] == [b], str(again))
-        check("#1050 재작업 상태에서 다시 검수 거절", not review(b, "rework", confirm=True, user_answer="x")["ok"])
+        check("#1068 지적 노트는 재배정을 사이클 판정 뒤로 미룬다",
+              "다음 사이클" in rm.issues[b]["journals"][-1]["notes"])
+        same = dispatch.candidates(ROOT, [b], rm=rm, lock_root=tmp)
+        check("#1068 같은 사이클에서는 재발주 거절", not same["ready"]
+              and "이번 사이클 r1" in same["waiting"][0]["why"], str(same))
+
         from master import redmine
         gate = redmine.make_completion_gate(root_fn=lambda: tmp)
         check("#1050 검수 도구 밖의 직접 마감은 기존 관문이 계속 막는다", not gate(c)["ok"], str(gate(c)))
+
+        # 사이클 판정
+        st = dispatch.cycle_decide(ROOT, "status", lock_root=tmp)
+        check("#1068 사이클 현황: 검수 대기 C 가 남아 미완료",
+              st["cycle"] == 1 and not st["all_done"] and [u["id"] for u in st["unfinished"]] == [c]
+              and [r["id"] for r in st["rework"]] == [b], str(st))
+        check("#1068 미완료 사이클은 다음 사이클 거절",
+              not dispatch.cycle_decide(ROOT, "next", lock_root=tmp, confirm=True, user_answer="x", why="y")["ok"])
+        review(c, "pass", confirm=True, user_answer="통과")
+        check("#1068 재작업 대기가 있으면 마감 거절",
+              "재작업 대기" in dispatch.cycle_decide(ROOT, "close", lock_root=tmp, branches=fake,
+                                                     check=lambda t: {"ok": True})["why"])
+        prev = dispatch.cycle_decide(ROOT, "next", lock_root=tmp)
+        check("#1068 다음 사이클 미리보기는 쓰기 0", prev["ok"] and prev["dry_run"]
+              and issue_lock.wayfinder_cycle(tmp, ROOT)["cycle"] == 1, str(prev))
+        nxt = dispatch.cycle_decide(ROOT, "next", lock_root=tmp, confirm=True, user_answer="다음 사이클 가자",
+                                    why="B 테스트 누락")
+        again = dispatch.candidates(ROOT, [b], rm=rm, lock_root=tmp)
+        check("#1068 다음 사이클로 올리면 재작업 노드가 다시 발주 후보(r2)",
+              nxt["ok"] and nxt["cycle"] == 2 and again["cycle"] == 2
+              and [r["id"] for r in again["ready"]] == [b], str(again))
+        rb = issue_lock.reserve_node(tmp, b, root_id=ROOT, worker="w2", family="codex", cycle=2,
+                                     child_branch=f"wayfinder/{ROOT}/r2/n{b}", child_base="e" * 40)["record"]
+        issue_lock.start_node_work(tmp, b, assignment_id=rb["assignment_id"], worker="w2", start_rev="e" * 40,
+                                   branch=rb["child_branch"])
+        issue_lock.submit_node_result(tmp, b, assignment_id=rb["assignment_id"], worker="w2", end="f" * 40,
+                                      hashes=["f" * 40], subjects=["B 보강"], summary="r2")
+        issue_lock.advance_node_assignment(tmp, b, assignment_id=rb["assignment_id"], to=issue_lock.NODE_REVIEW,
+                                           by="master", why="종료")
+        r2 = review(b, "pass", confirm=True, user_answer="통과")
+        check("#1068 r2 재배정 노드는 r2 자식을 Root 에 머지하고 마감",
+              r2["ok"] and ("merge", ROOT, f"wayfinder/{ROOT}/r2/n{b}", True) in fake.calls, str(r2))
+        closing = dispatch.cycle_decide(ROOT, "close", lock_root=tmp, branches=fake, check=lambda t: {"ok": True})
+        check("#1068 마감 미리보기: Root → main 시험 머지·검사만(push 0)",
+              closing["ok"] and closing["dry_run"] and not closing["promote"]["pushed"]
+              and fake.calls[-1] == ("promote", ROOT, False), str(closing))
+        closed = dispatch.cycle_decide(ROOT, "close", lock_root=tmp, branches=fake, check=lambda t: {"ok": True},
+                                       confirm=True, user_answer="마감해", why="전부 통과")
+        check("#1068 마감: main push 뒤 사이클 closed · 운영 체크아웃은 대역이면 건드리지 않음",
+              closed["ok"] and closed["state"] == "closed" and closed["promote"]["pushed"] and closed["ops"] == ""
+              and issue_lock.wayfinder_cycle(tmp, ROOT)["state"] == "closed", str(closed))
+        check("#1068 마감된 사이클에는 발주 거절",
+              "마감" in dispatch.candidates(ROOT, [b], rm=rm, lock_root=tmp)["why"])
+        check("#1050 재작업 상태에서 다시 검수 거절", not review(b, "rework", confirm=True, user_answer="x")["ok"])
 
 
 def main() -> int:

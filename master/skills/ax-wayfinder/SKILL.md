@@ -56,7 +56,8 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
     ax-projects:wayfinder_create_tool(root_id, destination, nodes, fog, out_of_scope, confirm, user_answer)   맵 미리보기·등록
     ax-projects:wayfinder_status_tool(root_id)                         Frontier·상태 개수 + 지도/Redmine 대조 (읽기)
     ax-projects:wayfinder_dispatch_tool(root_id, node_ids, confirm, user_answer)   분산 사이클 드라이런·발주
-    ax-projects:wayfinder_review_tool(node_id, verdict, why, confirm, user_answer)   분산 노드 검수 — 통과·재작업
+    ax-projects:wayfinder_review_tool(node_id, verdict, why, confirm, user_answer)   요청자 검수 — Root 머지·지적
+    ax-projects:wayfinder_cycle_tool(root_id, decision, confirm, user_answer, why)   사이클 판정 — 현황·다음·마감
     ax-projects:wayfinder_sync_tool(root_id)                           다시 계산 — 바뀌었을 때만 Root 본문 쓰기
     ax-projects:wayfinder_propose_tool(root_id, title, type, parent, deps, summary, graduates)   새 노드 제안 (쓰기 0)
     ax-projects:wayfinder_register_tool(root_id, proposal, user_answer)   제안 등록 (사람 게이트)
@@ -94,7 +95,9 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
    손으로 지도를 고치지 않는다.
    그다음 Frontier 가 비었고 목적지에 아직 닿지 않았으면, 끝난 노드의 결과로 드러난 다음 노드를 4절로 제안한다 —
    맵은 이렇게 자란다(`#1028`). 무엇을 붙일지는 사용자와 정한다.
-6. 분산 발주는 사이클마다 반복한다.
+6. 분산 발주는 사이클마다 반복한다(`#1068`, 사용자 정본 2026-11-29). git 은 이렇게 간다 —
+   Root 원격 브랜치 `wayfinder/<R>/root` → 이번 사이클 자식 `wayfinder/<R>/r<k>/n<N>`(서버가 지금 Root tip 에서 만든다)
+   → 워커는 그 자식에 커밋·push·제출 → 요청자 검수·Root 머지 → 모두 끝나면 사이클 판정(다음 사이클 · 마감=main 반영).
    - 이번 사이클의 작업 가능한 노드를 보여 주고 사용자와 준비 대상을 정한다.
      `ax-projects:wayfinder_claim_tool(root_id, node_id, prepare_only=True)` 로 한 건씩 티켓을 준비한다.
      번호가 있는 Frontier는 그 티켓을 재사용한다. 준비한 노드는 담당 없이 Frontier에 남는다.
@@ -103,12 +106,18 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
      준비된 티켓, 대기 사유, 잠금 장부와 레지스트리 기준 예상 워커를 보여 준다.
      드라이런이 끝나면 사용자의 실제 발주 요청을 기다린다. 요청 뒤 같은 대상을
      `ax-projects:wayfinder_dispatch_tool(root_id, node_ids, confirm=True, user_answer=요청 원문)` 로 발주한다.
-   - 이번 묶음의 결과를 티켓에서 모아 검수한다(`#1050`). 워커는 착수·결과 제출을 티켓 권한으로 기록하고,
+     발주가 Root(없으면 main 에서)와 노드마다 이번 사이클 자식 브랜치를 만든다.
+   - 티켓 체크리스트에 공식 통합 같은 **검수 검사를 워커 몫으로 적지 않는다** — 검수 검사는 요청자가 한다.
+   - 이번 묶음의 결과를 티켓에서 모아 검수한다(`#1050`·`#1068`). 워커는 착수·결과 제출을 티켓 권한으로 기록하고,
      작성 계열은 발주 지휘자 모드, 커밋 범위는 서버가 저장소에서 구한 값이다.
-     `ax-projects:wayfinder_review_tool(node_id, verdict)` 미리보기로 제출 범위·계열을 보이고 사용자 판정을 받는다.
-     승인 뒤 `confirm=True` + `why`(검수 근거) + `user_answer`(승인 원문)로 부른다 — pass 는 티켓 「완료」·맵 갱신·
-     배정 해제, rework 는 근거 노트 뒤 같은 티켓을 재작업 상태로 돌린다(다음 사이클에 같은 티켓으로 다시 발주).
+     `ax-projects:wayfinder_review_tool(node_id, verdict="pass")` 미리보기가 자식을 Root 위에 시험 머지하고 공식 통합을
+     돌려 `merge` 로 보인다(push 0). 그 결과를 보이고 사용자 판정을 받는다.
+     통과면 `confirm=True` + `why` + `user_answer` 로 부른다 — 검사 통과일 때만 Root 에 push → 티켓 「완료」·맵 갱신·
+     배정 해제. 문제가 있으면 `verdict="rework"` 로 지적 노트를 남긴다 — 재배정은 이번 사이클에 하지 않는다.
      실패하면 `step` 을 보고하고 묻는다 — 같은 호출을 다시 부르면 끝난 단계는 건너뛴다.
+   - 이번 사이클 배정이 모두 끝나면 `ax-projects:wayfinder_cycle_tool(root_id)` 로 현황을 보이고 사람에게 묻는다:
+     **다음 사이클**(`decision="next"`) — 재작업 대기 노드는 다음 발주에서 전진한 Root 의 새 자식으로 재배정된다,
+     **마감**(`decision="close"`) — 미리보기가 Root 를 main 위에 시험 머지·공식 통합하고, 승인 뒤 confirm 이면 push.
      선행이 끝나거나 안개가 걷힌 노드는 다음 사이클에서 준비한다.
 7. 지도가 실제와 다르게 보이면 `ax-projects:wayfinder_sync_tool(root_id)` 로 다시 계산한다. 바뀐 것이 없으면 쓰지 않는다.
 

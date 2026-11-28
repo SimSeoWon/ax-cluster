@@ -1993,6 +1993,14 @@ def test_node_ticket_self_repo_note() -> None:
     check("#1067 Linux 노드: 티켓 지시문은 그대로 앞에", "Wayfinder ticket 1064" in on)
 
     launcher = _load_launcher()
+    text = R.NODE_TICKET_INSTRUCTION
+    check("#1068 노드 지시문: 서버가 Root 에서 만든 자식 브랜치로 전환 · 스스로 만들지 않는다",
+          "already created it from the Root branch" in text and "create it at start_rev" not in text)
+    check("#1068 노드 지시문: 검수 검사는 요청자 몫 · 제출은 변경 요약",
+          "run by the requester" in text and "summary of each verification result" not in text
+          and "summary of the changes" in text)
+    check("#1068 노드 지시문 ASCII · Linux·Windows 같은 글자",
+          text.isascii() and text == launcher.NODE_TICKET_INSTRUCTION)
     n_on = launcher.build_argv(Path("."), [], self_repo=True, node_issue_id=1064)[-1]
     n_off = launcher.build_argv(Path("."), [], node_issue_id=1064)[-1]
     check("#1067 Windows 노드: self_repo 참이면 끝에 문장",

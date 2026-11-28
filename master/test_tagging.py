@@ -773,8 +773,19 @@ def test_wayfinder_node_start_submit_live() -> None:
                 issue_lock.advance_node_assignment(lock_root, iid, assignment_id=bare_rec["assignment_id"],
                                                    to=to, by="master", why="검사 정리")
 
-            rec = issue_lock.reserve_node(lock_root, iid, root_id=root_id, worker="worker-2",
-                                          family="codex")["record"]
+            nochild = issue_lock.reserve_node(lock_root, iid, root_id=root_id, worker="worker-2",
+                                              family="codex")["record"]
+            res = c.post(base + "/start", headers=grant_for(nochild), json={})
+            check("#1068 자식 브랜치 없이 예약된 배정은 착수 거절 · 노트 0",
+                  res.status_code == 409 and "child branch" in res.text and not notes, res.text)
+            for to in (issue_lock.NODE_REVIEW, "finished"):
+                issue_lock.advance_node_assignment(lock_root, iid, assignment_id=nochild["assignment_id"],
+                                                   to=to, by="master", why="검사 정리")
+            # `#1068` — 발주가 Root 와 사이클 자식을 만든다(여기서는 bare 에 직접 세운다)
+            root_br, branch = f"wayfinder/{root_id}/root", f"wayfinder/{root_id}/r1/n{iid}"
+            run("push", "origin", f"{main_tip}:refs/heads/{root_br}", cwd=work)
+            rec = issue_lock.reserve_node(lock_root, iid, root_id=root_id, worker="worker-2", family="codex",
+                                          cycle=1, child_branch=branch, child_base=main_tip)["record"]
             H = grant_for(rec)
             api = lambda method, path, payload: c.request(method, path, headers=H, json=payload).json()
             res = c.post(base + "/start", headers=H, json={"family": "claude"})
@@ -787,9 +798,12 @@ def test_wayfinder_node_start_submit_live() -> None:
 
             res = c.post(base + "/submit", headers=H, json={"summary": "검사 통과"})
             check("#1050 착수 전 제출 거절", res.status_code == 409 and not notes, res.text)
+            res = c.post(base + "/start", headers=H, json={})
+            check("#1068 배정된 자식 브랜치가 저장소에 없으면 착수 거절 · 노트 0",
+                  res.status_code == 409 and "missing" in res.text and not notes, res.text)
+            run("push", "origin", f"{main_tip}:refs/heads/{branch}", cwd=work)
             started = client_mcp.dispatch_tool("wayfinder_node_start", {"issue_id": iid}, api=api)
-            branch = f"wayfinder/{root_id}/n{iid}"
-            check("#1050 착수: 서버가 정한 브랜치·main 기준 리비전·배정 계열",
+            check("#1068 착수: 발주가 정한 사이클 자식 브랜치·Root 기준 리비전·배정 계열",
                   started == {"ok": True, "already": False, "issue_id": iid, "branch": branch,
                               "start_rev": main_tip, "family": "codex"} and len(notes) == 1
                   and "작성 계열 codex" in notes[0] and branch in notes[0], str(started))
@@ -799,7 +813,8 @@ def test_wayfinder_node_start_submit_live() -> None:
 
             res = c.post(base + "/submit", headers=H, json={"summary": "검사 통과"})
             check("#1050 브랜치를 push 하기 전 제출 거절", res.status_code == 409 and len(notes) == 1, res.text)
-            run("switch", "-c", branch, main_tip, cwd=work)
+            run("fetch", "origin", cwd=work)
+            run("switch", "-c", branch, f"origin/{branch}", cwd=work)
             for name in ("b.txt", "c.txt"):
                 (work / name).write_text(name)
                 run("add", name, cwd=work)
@@ -820,16 +835,20 @@ def test_wayfinder_node_start_submit_live() -> None:
             for to in (issue_lock.NODE_REVIEW, issue_lock.NODE_REWORK):
                 issue_lock.advance_node_assignment(lock_root, iid, assignment_id=rec["assignment_id"],
                                                    to=to, by="master", why="검사")
-            new = issue_lock.reserve_node(lock_root, iid, root_id=root_id, worker="worker-3",
-                                          family="claude")["record"]
+            branch2 = f"wayfinder/{root_id}/r2/n{iid}"
+            run("push", "origin", f"{want[-1]}:refs/heads/{root_br}", cwd=work)      # Root 가 전진했다
+            run("push", "origin", f"{want[-1]}:refs/heads/{branch2}", cwd=work)
+            new = issue_lock.reserve_node(lock_root, iid, root_id=root_id, worker="worker-3", family="claude",
+                                          cycle=2, child_branch=branch2, child_base=want[-1])["record"]
             stale = [c.post(base + suffix, headers=H, json=body).status_code
                      for suffix, body in (("/start", {}), ("/submit", {"summary": "늦은 제출"}))]
             check("#1050 재배정 뒤 이전 권한의 착수·제출은 쓰기 0",
                   stale == [403, 403] and len(notes) == 2, str(stale))
             H3 = grant_for(new)
             res = c.post(base + "/start", headers=H3, json={})
-            check("#1050 재작업 착수는 남은 노드 브랜치의 main 갈림점에서 이어 쓴다",
-                  res.status_code == 200 and res.json()["start_rev"] == main_tip
+            check("#1068 다음 사이클 재배정 착수는 전진한 Root 에서 갈라진 새 자식 브랜치",
+                  res.status_code == 200 and res.json()["start_rev"] == want[-1]
+                  and res.json()["branch"] == branch2
                   and res.json()["family"] == "claude" and len(notes) == 3, res.text)
 
 
