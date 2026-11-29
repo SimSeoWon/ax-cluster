@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from master import status
 from master.context_synth import fix_index
-from master.webui import app, fixes_page, orchestration, routes
+from master.webui import app, fixes_page, onboarding_hub, orchestration, routes
 
 
 def _request(webui, path, query=b""):
@@ -64,8 +64,10 @@ class SideNavEverywhereTests(unittest.TestCase):
         self.assertEqual(text.count('class="item on"'), 1, re.findall(r'class="item on"[^>]*', text))
         self.assertIn(f'class="item on" href="{current}"', text)
         # 목록은 본문 앞, 본문은 <main> 안
-        self.assertLess(text.index('<nav class="side">'), text.index("<main>"))
-        self.assertLess(text.index("<main>"), text.rindex("</main>"))
+        main = re.search(r"<main(?:\s[^>]*)?>", text)
+        assert main is not None, "main element is missing"
+        self.assertLess(text.index('<nav class="side">'), main.start())
+        self.assertLess(main.start(), text.rindex("</main>"))
         self.assertLess(text.rindex("</main>"), text.lower().rindex("</body>"))
         for old in ("온보딩 →", "리뷰·플랜 →", "클러스터 상태 →", "/ 클러스터 상태"):
             self.assertNotIn(old, text)
@@ -98,6 +100,38 @@ class SideNavEverywhereTests(unittest.TestCase):
             for alias in aliases:
                 with self.subTest(alias=alias):
                     self.assertEqual(_request(self.webui, alias), (status_code, page))
+
+    def test_public_onboarding_hub_links_to_existing_flows(self):
+        status_code, page = _request(self.webui, "/onboarding")
+        self.assertEqual(status_code, 200)
+        self._assert_nav(page, "/onboarding")
+        self.assertEqual(_request(self.webui, "/onboarding/"), (200, page))
+        for text in ("AX Cluster 온보딩", "지원 기능", "요청자", "마스터", "워커", "시작 방법"):
+            self.assertIn(text, page)
+        self.assertEqual(re.findall(r'class="hub-card hub-flow" href="([^"]+)"', page),
+                         ["/distributed-work", "/commit-flow"])
+        self.assertNotRegex(page, r'<svg|<script|<(?:img|iframe)|rel="stylesheet"')
+        self.assertNotRegex(page, r'(?:\d{1,3}\.){3}\d{1,3}|/home/|(?i:api_key=|bearer\s+\S+)')
+
+    def test_onboarding_rereads_safe_markdown_and_rejects_unapproved_content(self):
+        original = onboarding_hub._SOURCE.read_text(encoding="utf-8")
+        source = self.paths.root / "onboarding.md"
+        with patch.object(onboarding_hub, "_SOURCE", source):
+            markup = "<img src=x onerror=alert(1)>"
+            source.write_text(original.replace("코드 맥락 검색", markup), encoding="utf-8")
+            code, page = _request(self.webui, "/onboarding")
+            self.assertEqual(code, 200)
+            self.assertIn("&lt;img src=x onerror=alert(1)&gt;", page)
+            self.assertNotIn(markup, page)
+
+            for value in ("10.42.0.7", "/home/internal/file", "api_key=demo",
+                          "https://example.invalid", "//example.invalid", "/api/v1/domains"):
+                with self.subTest(value=value):
+                    source.write_text(original.replace("/distributed-work", value), encoding="utf-8")
+                    code, page = _request(self.webui, "/onboarding")
+                    self.assertEqual(code, 503)
+                    self.assertIn("공개 온보딩 문서를 열 수 없습니다.", page)
+                    self.assertNotIn(value, page)
 
     def test_ontology_pages(self):
         cases = (("/ontology", ('id="treeNav"', 'class="board-shell"')),
