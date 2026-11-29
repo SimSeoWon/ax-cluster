@@ -1645,8 +1645,87 @@ def test_cycle_track_guard_1071():
         check("#1071 추적 노트 — 실패 사유", "[주의] #8881" in dispatch.track_note(tracked), dispatch.track_note(tracked))
 
 
+def test_node_author_end_to_end_1071():
+    """`#1071` C1·C5 — 실제 git(bare+클론)·실제 issue_lock·issue_track·issue_link·review_runner 로 끝까지.
+
+    발주(배정 family=codex) → 워커 커밋·제출 → 검수 통과 기록(note_node) + Root 머지 → main 반영 →
+    track_cycle_nodes → 리뷰어 선택. 다른 일감(#1062, claude·codex) 잠금이 활성이어도 노드 해시의 작성 계열은
+    ('codex',) 이고 리뷰 컨텍스트 일감은 노드다. 운영 Redmine·Gitea·트윈 쓰기 0(전부 임시 디렉터리).
+    """
+    import subprocess
+    from tempfile import TemporaryDirectory
+    from master import issue_lock
+    from master import wayfinder_branches as WB
+    from master import wayfinder_dispatch as dispatch
+    from master.context_synth import issue_context, review_runner as RR
+
+    def sh(cwd, *args):
+        return subprocess.run(args, cwd=str(cwd), capture_output=True, text=True, check=True).stdout.strip()
+
+    R, N = 1008, 1063
+    with TemporaryDirectory() as d:
+        d = Path(d)
+        bare, repo, lock = d / "origin.git", d / "repo", d / "twin"
+        lock.mkdir()
+        sh(d, "git", "init", "-q", "--bare", "-b", "main", str(bare))
+        sh(d, "git", "clone", "-q", str(bare), str(repo))
+        for k, v in (("user.name", "t"), ("user.email", "t@t")):
+            sh(repo, "git", "config", k, v)
+        (repo / "a.txt").write_text("a\n")
+        sh(repo, "git", "add", "a.txt")
+        sh(repo, "git", "commit", "-q", "-m", "init")
+        sh(repo, "git", "push", "-q", "origin", "HEAD:main")
+
+        WB.ensure_root(repo, R)
+        child = WB.ensure_child(repo, R, 1, N)
+        rec = issue_lock.reserve_node(lock, N, root_id=R, worker="192.168.0.43", family="codex", cycle=1,
+                                      child_branch=child.branch, child_base=child.tip)["record"]
+        issue_lock.start_node_work(lock, N, assignment_id=rec["assignment_id"], worker="192.168.0.43",
+                                   start_rev=child.tip, branch=child.branch)
+        sh(repo, "git", "fetch", "-q", "origin")
+        sh(repo, "git", "checkout", "-q", "-B", "w", f"origin/{child.branch}")
+        (repo / "n.txt").write_text("node\n")
+        sh(repo, "git", "add", "n.txt")
+        sh(repo, "git", "commit", "-q", "-m", "node work")
+        head = sh(repo, "git", "rev-parse", "HEAD")
+        sh(repo, "git", "push", "-q", "origin", f"HEAD:{child.branch}")
+        issue_lock.submit_node_result(lock, N, assignment_id=rec["assignment_id"], worker="192.168.0.43", end=head,
+                                      hashes=[head], subjects=["node work"], summary="ok")
+        issue_lock.advance_node_assignment(lock, N, assignment_id=rec["assignment_id"], to=issue_lock.NODE_REVIEW,
+                                           by="master", why="종료")
+        record = issue_lock.node_assignments(lock)[N]
+        merged = WB.merge_into_root(repo, R, child.branch, confirm=True)
+        noted = dispatch.note_node(lock, record)
+        issue_lock.advance_node_assignment(lock, N, assignment_id=rec["assignment_id"], to=issue_lock.NODE_ACCEPTED,
+                                           by="master", why="통과")
+        issue_lock._advance_node_assignment(lock, N, assignment_id=rec["assignment_id"], to="finished",
+                                            by="master", why="마감")
+        check("#1071 E2E 준비 — Root 머지·기록·배정 해제", merged.pushed and noted["ok"]
+              and N not in issue_lock.node_assignments(lock), f"{merged.as_dict()} {noted}")
+
+        issue_lock.acquire(lock, 1062, branch="issue/1062", start_rev="a" * 40)
+        issue_lock.note_author(lock, 1062, "claude")
+        issue_lock.note_author(lock, 1062, "codex")
+        before = RR.commit_authors(lock, head, lambda m: None)
+        check("#1071 재현 — 등록 전에는 활성 잠금 대체값(claude·codex)", before == ("claude", "codex"), str(before))
+
+        promoted = WB.promote_to_main(repo, R, confirm=True)
+        tracked = dispatch.track_cycle_nodes(R, 1, lock_root=lock, review_root=lock)
+        check("#1071 E2E — main 반영 뒤 노드 추적 등록", promoted.pushed and tracked["ok"]
+              and tracked["nodes"][0]["registered"], str(tracked))
+        logs = []
+        after = RR.commit_authors(lock, head, logs.append)
+        check("🔴 #1071 C1 재현 소멸 — 다른 잠금이 활성이어도 노드 해시의 작성 계열은 ('codex',)",
+              after == ("codex",), f"{after} {logs}")
+        check("#1071 C5 교차 계열 리뷰어 — codex 작성 → agy", RR.reviewer_for(after) == "agy")
+        ctx = issue_context.collect(sha=head, message="node work", root=lock,
+                                    get_issue=lambda n: {"id": n, "subject": "노드", "description": "", "journals": []})
+        check("#1071 C1 리뷰 컨텍스트 일감 = 노드", ctx.issue_id == N and ctx.source != "message", f"{ctx}")
+        check("#1071 C5 운영 저장소·트윈에 쓰지 않았다(전부 임시)", str(lock).startswith(str(d)))
+
+
 def main() -> int:
-    for fn in (test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+    for fn in (test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,
