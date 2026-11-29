@@ -1,10 +1,14 @@
 # 현재 AX 작업 인수인계
 
-> 세션 체크포인트(Claude, 2026-11-29 18:10 — #1072 마감 직후). 열린 일감 잠금 없음.
+> 세션 체크포인트(Claude, 2026-11-29 18:25 — #1071 마감 직후). 열린 일감 잠금 없음.
 > 다음 지휘자는 아래 「지금 할 일」부터. 결과·근거의 정본은 Redmine 노트와 reports/다.
 
-## 지금 할 일 — 사용자 선택 대기 (후속 후보 #1071)
+## 지금 할 일 — 사용자 선택 대기 (#1008 후속 셋 #1070·#1071·#1072 끝)
 
+- **#1071 완료·100** — `bd03dda`(issue_lock `note_cycle_node`·`cycle_nodes` — 검수 통과 노드의 family·범위·해시를 사이클 기록에,
+  사이클 판정이 지우지 않음) · `5db2a99`(검수 pass 때 기록 · close push 뒤 노드마다 `issue_track.register(authors=[family])`→`link_round`
+  · 실패는 Root 노트 [#1071] · 대역 branches 면 생략) · `400cd26`(끝까지 드라이런 — 등록 전 ('claude','codex') → 뒤 ('codex',) · 리뷰어 agy)
+  · 리포트 238 `b0b8772`. 실물 첫 확인은 다음 사이클 close(노드 티켓 진행·종합 리뷰 노트 · 리뷰 로그 작성 계열). 재기동 18:22. 배달은 이 인계서 커밋 직후.
 - **#1072 완료·100** — `4286a1d`(리뷰 큐 auth 갈래 — agy 「Please sign in」·codex 「401 Unauthorized」+「Missing bearer」 ·
   시도 미소비·pending · 인증 대기 상태 파일 `~/.cache/ax-review-queue/auth_hold.json` · `revive-auth` CLI) · `614fec3`(인증 만료면
   작성 계열 뺀 agy→codex 대체 1회 · claude 제외 · 리뷰 머리 「대체 리뷰어」) · `f627d58`(입력 훅 `prompt_ledger` 가 상태 파일이
@@ -25,7 +29,6 @@
   사이클 1: Root 3259c4e → main dbeb023(공식 통합 225 실패 0). 사이클 close 는 재기동·배달 단계가 없다 — 이번엔 사용자 승인으로 손으로 했다.
 - **#1069 완료·100** — `e4e4c37`(ax-projects 유닛 `RestrictSUIDSGID` 제거) · `78b55c4`(검수 검사 실패 이름·블록) · 리포트 234.
   같은 부류 위험(범위 밖): ax-task-queue·ax-broker 유닛도 같은 지시어. pkexec 는 polkit 인증 유지가 끝나면 데스크톱 창 승인을 기다린다.
-- 신규 일감(착수 전): **#1071** 노드 커밋 리뷰의 작성 계열이 활성 잠금 대체값으로 기록된다(교차 계열 #920 우연 충족 · 591ee48 리뷰 컨텍스트 no_issue)
 - [주의] 마스터 agy 가 로그아웃돼 리뷰 큐가 「Please sign in」으로 실패했다(16:49) — 사용자 재로그인 뒤 17:00 회차부터 정상.
   #1069 리뷰 R540·R541 은 마지막(3/3) 시도에서 살았다. agy 로그인 만료는 리뷰 큐를 조용히 멈춘다.
 - 🔴 **웨이파인더 분산 git 사이클 정본**(사용자 2026-11-29, 기억 `wayfinder-distributed-git-cycle`): Root 원격 브랜치 `wayfinder/<R>/root`
