@@ -33,6 +33,7 @@ class UsageNavTests(unittest.TestCase):
             ("/onboarding", "시스템 설명 · 온보딩", "지원 기능과 시작 방법"),
             ("/distributed-work", "분산 작업", "일감을 쪼개 워커에게 맡기는 흐름"),
             ("/commit-flow", "커밋 흐름", "손 커밋 → 로컬 초고 · Antigravity 리뷰"),
+            ("/wayfinder-flow", "웨이파인더", "목적지는 알고 길을 모를 때"),
             ("/cluster", "클러스터 상태", "기계 · 서비스 · 지휘 상태"),
             ("/reviews", "리뷰 · 플랜", "번호가 붙은 수정 항목"),
             ("/reports", "작업 리포트", "작업 기록 · 실증 · 연구 보고서"),
@@ -41,7 +42,7 @@ class UsageNavTests(unittest.TestCase):
             ("/", "컨텍스트 검색", "문서를 찾는다"),
         ]
         self.assertEqual([item for item in ITEMS if item[0] != "/usage"], existing)
-        self.assertEqual(len(ITEMS), 10)
+        self.assertEqual(len(ITEMS), 11)
         rendered = nav_html()
         positions = []
         for path, name, desc in existing:
