@@ -1,10 +1,16 @@
 # 현재 AX 작업 인수인계
 
-> 세션 체크포인트(Claude, 2026-11-29 17:45 — #1070 마감 직후). 열린 일감 잠금 없음.
+> 세션 체크포인트(Claude, 2026-11-29 18:10 — #1072 마감 직후). 열린 일감 잠금 없음.
 > 다음 지휘자는 아래 「지금 할 일」부터. 결과·근거의 정본은 Redmine 노트와 reports/다.
 
-## 지금 할 일 — 사용자 선택 대기 (후속 후보 #1071 · #1072)
+## 지금 할 일 — 사용자 선택 대기 (후속 후보 #1071)
 
+- **#1072 완료·100** — `4286a1d`(리뷰 큐 auth 갈래 — agy 「Please sign in」·codex 「401 Unauthorized」+「Missing bearer」 ·
+  시도 미소비·pending · 인증 대기 상태 파일 `~/.cache/ax-review-queue/auth_hold.json` · `revive-auth` CLI) · `614fec3`(인증 만료면
+  작성 계열 뺀 agy→codex 대체 1회 · claude 제외 · 리뷰 머리 「대체 리뷰어」) · `f627d58`(입력 훅 `prompt_ledger` 가 상태 파일이
+  있으면 「AX 리뷰 큐 상태: … 인증 만료 — 대기 N건」 한 줄 · 새 훅 설치 없음) · 리포트 237 `e678df9`.
+  발견: agy 로그아웃으로 11-17~29 다섯 날 61건 실패 · 14건 포기(a911fa9 포함) → 사용자 승인으로 14건 재큐, 18:06 부터 처리 중.
+  재기동 18:07(ax-task-queue·ax-projects). 배달은 이 인계서 커밋 직후.
 - **#1070 완료·100** — `6b5ed08`(`wayfinder_branches.prune_remote` — main 도달 가능한 `wayfinder/<R>/*` 만 `--force-with-lease` 원격 삭제) ·
   `134697b`(`wayfinder_dispatch.prune_cycle` — Gitea → 등록 워커 전부 SSH `fetch --prune` + 도달 가능·비체크아웃 로컬 삭제 ·
   `cycle_decide(close)` 미리보기 `cleanup` 목록 · confirm 뒤 정리+Root 노트 · 실패는 마감 유지) · 리포트 236 `fc411cf`.
@@ -19,8 +25,7 @@
   사이클 1: Root 3259c4e → main dbeb023(공식 통합 225 실패 0). 사이클 close 는 재기동·배달 단계가 없다 — 이번엔 사용자 승인으로 손으로 했다.
 - **#1069 완료·100** — `e4e4c37`(ax-projects 유닛 `RestrictSUIDSGID` 제거) · `78b55c4`(검수 검사 실패 이름·블록) · 리포트 234.
   같은 부류 위험(범위 밖): ax-task-queue·ax-broker 유닛도 같은 지시어. pkexec 는 polkit 인증 유지가 끝나면 데스크톱 창 승인을 기다린다.
-- 신규 일감(착수 전): **#1071** 노드 커밋 리뷰의 작성 계열이 활성 잠금 대체값으로 기록된다(교차 계열 #920 우연 충족 · 591ee48 리뷰 컨텍스트 no_issue) ·
-  **#1072** 리뷰 큐가 agy·Codex 인증 만료를 일시 오류로 3회 재시도 후 조용히 포기한다(즉시 알림 · 대체 리뷰어는 기존 「폴백 없음」 결정 변경 사항).
+- 신규 일감(착수 전): **#1071** 노드 커밋 리뷰의 작성 계열이 활성 잠금 대체값으로 기록된다(교차 계열 #920 우연 충족 · 591ee48 리뷰 컨텍스트 no_issue)
 - [주의] 마스터 agy 가 로그아웃돼 리뷰 큐가 「Please sign in」으로 실패했다(16:49) — 사용자 재로그인 뒤 17:00 회차부터 정상.
   #1069 리뷰 R540·R541 은 마지막(3/3) 시도에서 살았다. agy 로그인 만료는 리뷰 큐를 조용히 멈춘다.
 - 🔴 **웨이파인더 분산 git 사이클 정본**(사용자 2026-11-29, 기억 `wayfinder-distributed-git-cycle`): Root 원격 브랜치 `wayfinder/<R>/root`
