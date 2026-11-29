@@ -23,6 +23,11 @@ def _edge(source, target, right):
     if y1 < y2:
         y1 += BOX_HEIGHT
         mid = y1 + (ROW_HEIGHT - BOX_HEIGHT) // 2
+        if y2 - y1 > ROW_HEIGHT - BOX_HEIGHT:
+            channel = x1 + LANE_WIDTH // 2 - MARGIN // 2
+            turn = y2 - 9
+            path = f"M{x1},{y1} V{mid} H{channel} V{turn} H{x2} V{y2}"
+            return path, x2 + 10, turn - 6, "start", ""
         if x1 == x2:
             return f"M{x1},{y1} V{y2}", x1 + 10, mid + 4, "start", ""
         return f"M{x1},{y1} V{mid} H{x2} V{y2}", (x1 + x2) // 2, mid - 6, "middle", ""

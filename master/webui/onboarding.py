@@ -22,7 +22,10 @@ from __future__ import annotations
 import html
 
 from ..status import _CSS
+from .flow_guide import load as load_flow
+from .flow_svg import render as render_flow
 from .nav import nav_html, SIDE_CSS
+from .theme import FLOW_CSS
 
 _EXTRA = """
 .nav{display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0 1.4rem}
@@ -52,8 +55,6 @@ _EXTRA = """
 .note{border:1px solid var(--line);border-left:4px solid var(--accent);background:var(--card);
  border-radius:8px;padding:.7rem .9rem;margin:.9rem 0;font-size:.88rem}
 .note.warn{border-left-color:var(--warning)}
-.flow{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:.5rem}
-.flow svg{display:block;width:100%;height:auto}
 .legend{display:flex;gap:1rem;flex-wrap:wrap;color:var(--dim);font-size:.78rem;margin:.45rem 0 0}
 .legend b{color:var(--warning)}
 """
@@ -111,163 +112,6 @@ _GATES = [
 ]
 
 
-# ── 🔴 플로우 비주얼라이저 (사용자 요청 2026-09-05) ──────────────────────────────────
-#
-# 사용자 서술 그대로를 그린다: *"메인 작업 컴퓨터에서 대규모 일을 요청 - 마스터에서 1차로
-# 컨텍스트 문서 수집하여 전달 - 응답 받은 작업 컴퓨터는 분산 작업을 할 수 있는지 판단,
-# 분산 작업 요청, 레드마인에 일감 추가 - 마스터는 워커들에게 일감 할당 - 모두 완료되면
-# 작업 요청자에게 공지 - 머지하면서 버그 유무를 판단. 상태 전진. 추가 개선할지 물어봄"*.
-#
-# [중요] **레인이 셋인 것이 이 그림의 요점이다** — 같은 일을 누가 하느냐가 이 파이프라인에서
-#    가장 자주 틀린 것이었다(골조를 누가 만드나 · 통합을 누가 하나 · 마스터가 무엇을 판정하나).
-#    단계만 나열하면 그 경계가 안 보인다.
-# [중요] **되돌아오는 고리를 그린다** — 개선요청(라운드 +1)은 이 파이프라인의 기본 형태이고,
-#    직선으로 그리면 「한 번 돌고 끝」으로 읽힌다.
-# [주의] 외부 자원 0 — 인라인 SVG 다. 색만으로 뜻을 전하지 않는다(번호·라벨·점선이 함께 간다).
-
-_LANES = [("`.33` 요청자", "사람이 있는 자리"),
-          ("`.57` 마스터", "큐 · 파견 · 색인"),
-          ("`.2` · `.43` 워커", "코드를 채운다")]
-
-#            열, 레인, 제목, 부제, 사람게이트
-_NODES = [
-    (0, 0, "① 대규모 작업 요청", "사용자가 `claude` 로 말한다", True),
-    (1, 1, "② 컨텍스트 검색 · 전달", "**이미 색인된** 컨텍스트 문서를 벡터+BM25 로 찾아 "
-     "온톨로지·선언부와 함께 준다", False),
-    (2, 0, "③ 분산 가능 판단 · 골조", "쪼갤 수 있나 → `[DOC]`·`[PSEUDO]` 골조 push", True),
-    (3, 1, "④ 등록", "큐에 work · **레드마인 이슈 발행**", False),
-    (4, 1, "⑤ 분해 · 파견", "조각마다 서브 브랜치 · 병렬 배분", False),
-    (5, 2, "⑥ 본문 작성 · 커밋", "LLM 레인으로 채우고 자기 브랜치에", False),
-    (6, 1, "⑦ 완료 공지", "전부 끝나면 요청자에게", False),
-    (7, 0, "⑧ 머지 · 통합 빌드", "버그 유무 판단 → **전진** → 더 고칠까?", True),
-    (8, 0, "⑨ 마감", "`main` 머지 · 이슈 「완료」", True),
-]
-
-# [중요] **세로다** (사용자 2026-09-05: *"세로 방향으로 바꿀까 영역이 부족해보이는데"*).
-#    레인을 가로로 눕히면 단계 9개가 1,700px 이 되어 화면 밖으로 나간다 — 레인을 **열**로 세우고
-#    단계가 아래로 흐르게 하면 폭 안에 들어오고, 세로 스크롤은 페이지가 원래 하는 일이다.
-# 🔴 간선마다 **어느 채널로 가는지** 적는다 (사용자 요청 2026-09-05: *"화살표에도 명시해줘"*).
-#    [중요] 이 파이프라인은 **채널이 셋 섞여 있고 방향이 비대칭이다** — 마스터는 워커에 SSH 로
-#    밀 수 있지만 `.33` 에서 마스터로 가는 SSH 는 없다(그래서 요청자는 journalctl 을 못 보고,
-#    「왜 안 걸렸나」를 큐가 말해야 한다 = `#364`). 그림이 그것을 말하지 않으면 다음 사람은
-#    전부 SSH 라고 읽는다 — 실제로 그 질문을 받았다.
-#    실측: `git remote -v` (gitea@…:Sim/NS.git) · 마스터→워커 scp/ssh 호출부 · 클라 MCP 는 HTTP.
-_EDGES = [
-    "HTTP 8103 · ax-client MCP",          # ① → ②
-    "HTTP 응답 (검색 결과)",               # ② → ③
-    "git SSH push + HTTP 8103 등재",       # ③ → ④  (트리거 둘)
-    "마스터 내부 (큐)",                    # ④ → ⑤
-    "SSH · scp (마스터가 민다)",           # ⑤ → ⑥
-    "git SSH push + HTTP 8101 종결",       # ⑥ → ⑦
-    "HTTP 8101 · 세션 훅이 당긴다",         # ⑦ → ⑧
-    "git SSH push + HTTP 8101",            # ⑧ → ⑨
-]
-
-_LANE_X0, _LANE_W, _LANE_GAP = 18, 300, 22
-_HEAD_H, _ROW_H, _BOX_H = 46, 92, 66
-_CHANNEL = 34                       # 오른쪽 여백 — 되돌아오는 고리가 지나는 길
-
-
-def _lane_x(l: int) -> int:
-    return _LANE_X0 + l * (_LANE_W + _LANE_GAP)
-
-
-def _row_y(r: int) -> int:
-    return _HEAD_H + r * _ROW_H
-
-
-def flow_svg() -> str:
-    """자립형 인라인 SVG. **세로 흐름 · 3열 스윔레인** — 폭에 맞춰 줄어든다(viewBox)."""
-    e = html.escape
-    w = _lane_x(2) + _LANE_W + _CHANNEL
-    h = _row_y(len(_NODES) - 1) + _BOX_H + 46
-    p = [f'<svg viewBox="0 0 {w} {h}" width="100%" height="auto" role="img" '
-         f'preserveAspectRatio="xMidYMin meet" '
-         f'aria-label="분산 작업 파이프라인 — 요청자·마스터·워커 3영역과 라운드 반복 고리">',
-         '<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" '
-         'markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/></marker>'
-         '<marker id="ahl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" '
-         'markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#d29922"/></marker>'
-         '</defs>']
-
-    # 레인(열) 배경 + 머리말
-    for i, (name, sub) in enumerate(_LANES):
-        x = _lane_x(i)
-        fill = "#161b22" if i % 2 == 0 else "#12171e"
-        p.append(f'<rect x="{x}" y="0" width="{_LANE_W}" height="{h}" rx="10" fill="{fill}" '
-                 f'stroke="#30363d"/>')
-        p.append(f'<text x="{x + 14}" y="24" fill="#e6edf3" font-size="13.5" font-weight="650" '
-                 f'font-family="ui-monospace,Menlo,monospace">{e(name.replace("`", ""))}</text>')
-        p.append(f'<text x="{x + 14}" y="39" fill="#8b949e" font-size="11">{e(sub)}</text>')
-
-    # 단계 상자 — 한 행에 하나. 행이 곧 순서다
-    for idx, (_c, l, title, sub, human) in enumerate(_NODES):
-        x, y = _lane_x(l) + 12, _row_y(idx)
-        bw = _LANE_W - 24
-        edge = "#d29922" if human else "#30363d"
-        p.append(f'<rect x="{x}" y="{y}" width="{bw}" height="{_BOX_H}" rx="9" fill="#0d1117" '
-                 f'stroke="{edge}" stroke-width="{2 if human else 1}"/>')
-        if human:                     # 사람 게이트 — 색 말고 표식으로도 말한다
-            p.append(f'<rect x="{x}" y="{y}" width="4" height="{_BOX_H}" rx="2" fill="#d29922"/>')
-        p.append(f'<text x="{x + 14}" y="{y + 25}" fill="#e6edf3" font-size="13.5" '
-                 f'font-weight="650">{e(title)}</text>')
-        words, line, lines = e(sub.replace("**", "").replace("`", "")).split(), "", []
-        for word in words:
-            trial = (line + " " + word).strip()
-            if len(trial) > 34 and line:
-                lines.append(line); line = word
-            else:
-                line = trial
-        lines.append(line)
-        for k, ln in enumerate(lines[:2]):
-            p.append(f'<text x="{x + 14}" y="{y + 44 + k * 15}" fill="#8b949e" '
-                     f'font-size="11.5">{ln}</text>')
-
-    # 상자 사이 화살표 — 같은 레인이면 곧게, 레인이 바뀌면 ㄱ자로
-    for idx, ((_c1, l1, *_), (_c2, l2, *_)) in enumerate(zip(_NODES, _NODES[1:])):
-        y1 = _row_y(idx) + _BOX_H
-        y2 = _row_y(idx + 1)
-        x1 = _lane_x(l1) + _LANE_W // 2
-        x2 = _lane_x(l2) + _LANE_W // 2
-        mid = y1 + (y2 - y1) // 2
-        d = f"M{x1},{y1} V{mid} H{x2} V{y2}" if l1 != l2 else f"M{x1},{y1} V{y2}"
-        p.append(f'<path d="{d}" fill="none" stroke="#8b949e" stroke-width="1.5" '
-                 f'marker-end="url(#ah)"/>')
-        # 채널 라벨 — 레인이 바뀌면 가로 구간 위에, 같은 레인이면 세로선 오른쪽에
-        lab = _EDGES[idx] if idx < len(_EDGES) else ""
-        if lab:
-            if l1 != l2:
-                p.append(f'<text x="{(x1 + x2) // 2}" y="{mid - 6}" fill="#8b949e" '
-                         f'font-size="10.5" text-anchor="middle" '
-                         f'font-family="ui-monospace,Menlo,monospace">{e(lab)}</text>')
-            else:
-                p.append(f'<text x="{x1 + 10}" y="{mid + 4}" fill="#8b949e" font-size="10.5" '
-                         f'font-family="ui-monospace,Menlo,monospace">{e(lab)}</text>')
-
-    # 🔴 되돌아오는 고리 — 개선요청(라운드 +1). 오른쪽 여백 길로 올라간다
-    ch = w - _CHANNEL // 2
-    y_from = _row_y(7) + _BOX_H // 2                     # ⑧ 머지·전진
-    y_to = _row_y(3) + _BOX_H // 2                       # ④ 등록
-    p.append(f'<path d="M{_lane_x(0) + _LANE_W - 12},{y_from} H{ch} V{y_to} '
-             f'H{_lane_x(1) + _LANE_W - 12}" fill="none" stroke="#d29922" stroke-width="1.8" '
-             f'stroke-dasharray="6 4" marker-end="url(#ahl)"/>')
-    # [주의] **라벨을 세로로 쓰지 않는다** (사용자 2026-09-05: *"세로로 적지 말고 … 가로로 적어
-    #    글을 읽을 수 없잖아"*). 90도 돌린 글자는 읽히지 않는다. 고리가 ⑧ 에서 **옆으로
-    #    빠지는 그 자리**에 가로로 적는다 — 선이 시작하는 곳이 사람이 눈으로 따라가는 곳이다.
-    p.append(f'<text x="{_lane_x(0) + _LANE_W + 4}" y="{y_from - 10}" fill="#d29922" '
-             f'font-size="12.5" font-weight="650">'
-             f'더 고칠 것이 있다 → 개선요청 · 라운드 +1</text>')
-    p.append(f'<text x="{_lane_x(0) + _LANE_W + 4}" y="{y_from + 32}" fill="#8b949e" '
-             f'font-size="10.5" font-family="ui-monospace,Menlo,monospace">'
-             f'HTTP 8103 /work/improve + git SSH 골조 push</text>')
-    p.append(f'<text x="{_lane_x(0) + _LANE_W + 4}" y="{y_from + 16}" fill="#8b949e" '
-             f'font-size="11">브랜치가 r2 · r3 … 로 갈린다 · ⑧ 머지 대상은 그 라운드만</text>')
-    p.append(f'<text x="{_lane_x(0) + 12}" y="{h - 14}" fill="#d29922" font-size="11.5">'
-             f'■ 사람이 정하는 자리 — ① 요청 · ③ 골조 · ⑧ 전진 · ⑨ 마감</text>')
-    p.append("</svg>")
-    return "".join(p)
-
-
 def _steps_html() -> str:
     out = []
     for n, title, who, body in _STEPS:
@@ -298,11 +142,11 @@ def _gates_html() -> str:
 
 def render() -> str:
     """자립형 HTML — 외부 자원 0 (상태 화면과 같은 규약)."""
-    flow = flow_svg()
+    flow = render_flow(load_flow("distributed-work"), "distributed-work")
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AX 클러스터 — 분산 작업</title>
-<style>{_CSS}{_EXTRA}{SIDE_CSS}</style></head><body>
+<style>{_CSS}{_EXTRA}{SIDE_CSS}{FLOW_CSS}</style></head><body>
 <div class="shell">{nav_html("/onboarding")}<main>
 <h1>분산 작업 — 일감 하나가 세 기계를 어떻게 도나</h1>
 <div class="sub">에이전트 역할 · 파이프라인 7단계 · 사람이 개입하는 자리</div>
@@ -319,7 +163,7 @@ def render() -> str:
 <b>채운다</b>. 이 경계가 흐려지면 같은 일을 두 곳이 하거나 아무도 안 한다.</div>
 
 <h2>플로우 — 요청 하나가 세 기계를 어떻게 도나</h2>
-<div class="flow">{flow}</div>
+{flow}
 <div class="legend"><span><b>■</b> 사람이 정하는 자리</span>
   <span>주황 점선 = 개선요청으로 되돌아가는 고리 (라운드 +1)</span></div>
 <div class="note"><b>채널은 셋이고 방향이 비대칭이다.</b>
