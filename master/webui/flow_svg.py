@@ -1,4 +1,4 @@
-"""Render flow guides as accessible inline SVG and linked HTML details."""
+"""Render flow guides as accessible inline SVG with stage details."""
 from html import escape
 from textwrap import wrap
 
@@ -7,6 +7,64 @@ from .flow_guide import Guide, KINDS
 
 LANE_WIDTH, LANE_GAP, MARGIN = 290, 20, 12
 HEAD_HEIGHT, ROW_HEIGHT, BOX_HEIGHT = 58, 112, 76
+
+_DIALOG_SCRIPT = """
+<script>
+(() => {
+    const guide = document.currentScript.parentElement;
+    const dialog = guide.querySelector(".flow-dialog");
+    if (typeof dialog.showModal !== "function") return;
+
+    const details = guide.querySelector(".flow-details");
+    const content = dialog.querySelector(".flow-dialog-content");
+    const fragment = link => link.getAttribute("href");
+    const links = new Map(Array.from(guide.querySelectorAll(".flow-stage"), link => {
+        link.setAttribute("aria-haspopup", "dialog");
+        return [fragment(link), link];
+    }));
+    let activeLink;
+
+    function openStage(link) {
+        if (dialog.open && activeLink === link) return;
+        const detail = document.getElementById(fragment(link).slice(1));
+        if (!details.contains(detail)) return;
+        if (content.firstElementChild) details.append(content.firstElementChild);
+        content.append(detail);
+        activeLink = link;
+        dialog.setAttribute("aria-label", detail.querySelector("h4").textContent);
+        if (!dialog.open) dialog.showModal();
+        dialog.scrollTop = 0;
+    }
+
+    guide.addEventListener("click", event => {
+        const link = event.target.closest(".flow-stage");
+        if (!link || event.button !== 0 || event.ctrlKey || event.metaKey ||
+            event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openStage(link);
+        history.replaceState(history.state, "", fragment(link));
+    });
+
+    dialog.addEventListener("close", () => {
+        if (dialog.open || !activeLink) return;
+        details.append(content.firstElementChild);
+        if (location.hash === fragment(activeLink)) {
+            history.replaceState(history.state, "", location.pathname + location.search);
+        }
+        activeLink.focus({preventScroll: true});
+        activeLink = undefined;
+    });
+
+    function syncHash() {
+        const link = links.get(location.hash);
+        if (link) openStage(link);
+        else if (dialog.open) dialog.close();
+    }
+    window.addEventListener("hashchange", syncHash);
+    syncHash();
+})();
+</script>
+"""
 
 
 def _lane_x(column):
@@ -96,8 +154,11 @@ def render(guide: Guide, prefix: str) -> str:
         )
     return (
         f'<div class="guide-flow"><div class="flow-diagram">{svg(guide, prefix)}</div>'
-        '<section class="flow-inspector" aria-label="단계 상세"><h3>단계 상세</h3>'
+        '<div class="flow-details">'
         + "".join(details)
-        + '<p class="flow-prompt">흐름도에서 단계를 선택하면 역할과 입출력을 볼 수 있습니다.</p>'
-        '</section></div>'
+        + '</div><dialog class="flow-dialog" aria-label="단계 상세">'
+        '<form class="flow-dialog-controls" method="dialog"><button autofocus>닫기</button></form>'
+        '<div class="flow-dialog-content"></div></dialog>'
+        + _DIALOG_SCRIPT
+        + '</div>'
     )

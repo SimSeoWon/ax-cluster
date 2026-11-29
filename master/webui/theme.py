@@ -21,21 +21,28 @@ HUB_CSS = """
 FLOW_CSS = """
 .guide-flow{--guide-surface:#131922;--guide-raised:#1c2532;--guide-border:#687995;
  --guide-text:#eaf0f6;--guide-muted:#a7b4c6;--guide-accent:#81c4ff;--guide-human:#f0bc69;
- --guide-local:#74d993;--guide-commercial:#c5a7ff;display:grid;
- grid-template-columns:minmax(0,1fr) minmax(13rem,24%);gap:1rem;align-items:start}
-.flow-diagram,.flow-inspector{background:var(--guide-surface);color:var(--guide-text);
+ --guide-local:#74d993;--guide-commercial:#c5a7ff}
+.flow-diagram,.flow-dialog,.flow-details .flow-detail:target{
+ background:var(--guide-surface);color:var(--guide-text);
  border:1px solid var(--guide-border);border-radius:10px}
 .flow-diagram{overflow:auto;padding:.5rem}
 .flow-diagram svg{display:block;width:100%;height:auto;min-width:48rem}
-.flow-inspector{position:sticky;top:1rem;padding:1rem;scroll-margin-top:1rem}
-.flow-inspector h3,.flow-inspector h4{margin:0 0 .5rem;color:var(--guide-text)}
-.flow-inspector p{margin:.35rem 0;color:var(--guide-muted)}
-.flow-inspector dl{margin:.65rem 0 0}
-.flow-inspector dt{font-weight:650;color:var(--guide-text)}
-.flow-inspector dd{margin:0 0 .55rem;overflow-wrap:anywhere}
-.flow-detail{display:none;scroll-margin-top:1rem}
-.flow-detail:target{display:block}
-.flow-detail:target~.flow-prompt{display:none}
+.flow-dialog{width:min(34rem,calc(100vw - 2rem));max-height:85vh;
+ max-height:min(85dvh,calc(100dvh - 2rem));padding:0;overflow:auto;overscroll-behavior:contain}
+.flow-dialog::backdrop{background:rgba(7,10,16,.75)}
+.flow-dialog-controls{display:flex;justify-content:flex-end;position:sticky;top:0;
+ background:var(--guide-surface);padding:.6rem 1rem;border-bottom:1px solid var(--guide-border)}
+.flow-dialog-controls button{min-height:2.75rem;padding:.4rem .8rem;font:inherit;color:inherit;
+ background:var(--guide-raised);border:1px solid var(--guide-border);border-radius:6px;cursor:pointer}
+.flow-dialog-controls button:focus-visible{outline:2px solid var(--guide-accent);outline-offset:2px}
+.flow-dialog-content{padding:1rem}
+.flow-detail h4{margin:0 0 .5rem;font-size:1.15rem}
+.flow-detail p{margin:.35rem 0;color:var(--guide-muted)}
+.flow-detail dl{margin:.65rem 0 0}
+.flow-detail dt{font-weight:650}
+.flow-detail dd{margin:0 0 .55rem;overflow-wrap:anywhere}
+.flow-details .flow-detail{display:none}
+.flow-details .flow-detail:target{display:block;margin-top:.75rem;padding:1rem;scroll-margin-top:1rem}
 .flow-lane{fill:var(--guide-surface);stroke:var(--guide-border)}
 .flow-label,.flow-title{fill:var(--guide-text);font-size:15px;font-weight:650}
 .flow-summary,.flow-edge-label{fill:var(--guide-muted);font-size:13px}
@@ -48,8 +55,4 @@ FLOW_CSS = """
 .flow-stage.local .flow-kind{fill:var(--guide-local)}
 .flow-stage.commercial .flow-kind{fill:var(--guide-commercial)}
 .flow-stage:hover .flow-box,.flow-stage:focus .flow-box{stroke:var(--guide-accent);stroke-width:3}
-@media(max-width:1250px){
- .guide-flow{grid-template-columns:minmax(0,1fr)}
- .flow-inspector{position:static}
-}
 """
