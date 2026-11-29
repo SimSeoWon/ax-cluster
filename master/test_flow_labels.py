@@ -48,7 +48,9 @@ def text_width(text: str) -> float:
 
 def layout(name: str):
     svg = FS.svg(load(name), name)
-    width, height = (int(v) for v in _SIZE.search(svg).groups())
+    size = _SIZE.search(svg)
+    assert size is not None, "SVG 크기 속성 없음"
+    width, height = (int(v) for v in size.groups())
     boxes = [tuple(map(float, m)) for m in _BOX.findall(svg)]
     labels = []
     for x, y, anchor, raw in _LABEL.findall(svg):

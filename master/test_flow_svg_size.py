@@ -63,7 +63,10 @@ def test_알려진_크기():
     sizes = {name: _expected(load(name)) for name, _m in PAGES}
     check("② 레인 3 흐름도 폭 954", sizes["distributed-work"][0] == 954 and sizes["commit-flow"][0] == 954,
           str(sizes))
-    check("② 웨이파인더 폭 1264 · 높이 858", sizes["wayfinder"] == (1264, 858), str(sizes["wayfinder"]))
+    check("② 웨이파인더 폭 1264 · 높이 1074 (#1086 행 104)", sizes["wayfinder"] == (1264, 1074),
+          str(sizes["wayfinder"]))
+    check("② 레인 3 흐름도 높이 970 (#1086 행 104)",
+          sizes["distributed-work"][1] == 970 and sizes["commit-flow"][1] == 970, str(sizes))
 
 
 def test_테마():

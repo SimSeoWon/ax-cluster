@@ -1,11 +1,13 @@
 """Render flow guides as accessible inline SVG with stage details."""
 from html import escape
+from unicodedata import east_asian_width
 
 from .flow_guide import Guide, KINDS
 
 
 LANE_WIDTH, LANE_GAP, MARGIN = 290, 20, 12
-HEAD_HEIGHT, ROW_HEIGHT, BOX_HEIGHT = 58, 80, 48
+HEAD_HEIGHT, ROW_HEIGHT, BOX_HEIGHT = 58, 104, 48
+GAP = ROW_HEIGHT - BOX_HEIGHT   # #1086 — 상자 사이 빈칸 56px: 라벨이 상자에 닿지 않는 높이
 # #1083 — 흐름도를 원래 크기보다 키우지 않고, 글자가 이 비율 아래로 줄어들 폭이면 칸 안에서 가로 스크롤한다.
 MIN_SCALE = 0.85
 
@@ -77,24 +79,45 @@ def _row_y(row):
 
 
 def _edge(source, target, right):
+    """연결선 경로와 라벨 자리 — `(경로, x, y, 기준, 종류, 대체 y)`.
+
+    #1086: 라벨은 상자 사이 빈칸(GAP) 안에만 놓는다. 기본 자리는 가로선 위, 그 자리가 다른 라벨과
+    겹치면 `svg` 가 대체 y(가로선 아래)로 옮긴다. 글자 높이는 기준선 위 11px·아래 3px 로 본다.
+    """
     x1, y1 = source
     x2, y2 = target
     if y1 < y2:
         y1 += BOX_HEIGHT
-        mid = y1 + (ROW_HEIGHT - BOX_HEIGHT) // 2
-        if y2 - y1 > ROW_HEIGHT - BOX_HEIGHT:
+        mid = y1 + GAP // 2
+        above, below = mid - 5, mid + 19
+        if y2 - y1 > GAP:
             channel = x1 + LANE_WIDTH // 2 - MARGIN // 2
-            turn = y2 - 9
+            turn = y2 - GAP // 2
             path = f"M{x1},{y1} V{mid} H{channel} V{turn} H{x2} V{y2}"
-            return path, x2 + 10, turn - 6, "start", ""
+            return path, (x1 + channel) // 2, above, "middle", "", below
         if x1 == x2:
-            return f"M{x1},{y1} V{y2}", x1 + 10, mid + 4, "start", ""
-        return f"M{x1},{y1} V{mid} H{x2} V{y2}", (x1 + x2) // 2, mid - 6, "middle", ""
+            return f"M{x1},{y1} V{y2}", x1 + 10, mid + 5, "start", "", mid + 5
+        return f"M{x1},{y1} V{mid} H{x2} V{y2}", (x1 + x2) // 2, above, "middle", "", below
 
     y1 += BOX_HEIGHT + 6
     y2 += BOX_HEIGHT // 2
     d = f"M{x1},{y1 - 6} V{y1} H{right} V{y2} H{x2 + LANE_WIDTH // 2 - MARGIN}"
-    return d, right - 8, y1 + 15, "end", " loop"
+    return d, right - 8, y1 + 15, "end", " loop", y1 + 39
+
+
+def _text_width(text: str) -> float:
+    """13px 라벨 글자 폭 근사 — 전각 13px · 그 밖 7.2px (`test_flow_labels` 와 같은 기준)."""
+    return sum(13 if east_asian_width(c) in "WF" else 7.2 for c in text)
+
+
+def _label_box(text, x, y, anchor):
+    w = _text_width(text)
+    left = x if anchor == "start" else x - w if anchor == "end" else x - w / 2
+    return (left, y - 11, w, 14)
+
+
+def _overlaps(a, b) -> bool:
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
 
 def svg(guide: Guide, prefix: str) -> str:
@@ -119,8 +142,12 @@ def svg(guide: Guide, prefix: str) -> str:
             f'<text class="flow-label" x="{x + 14}" y="23">{escape(lane.title)}</text>',
             f'<text class="flow-summary" x="{x + 14}" y="42">{escape(lane.summary)}</text>',
         ])
+    placed: list[tuple[float, float, float, float]] = []
     for edge in guide.edges:
-        path, x, y, anchor, kind = _edge(points[edge.source], points[edge.target], width - 9)
+        path, x, y, anchor, kind, alt = _edge(points[edge.source], points[edge.target], width - 9)
+        if any(_overlaps(_label_box(edge.label, x, y, anchor), other) for other in placed):
+            y = alt   # 같은 빈칸의 다른 라벨과 겹치면 가로선 아래로 옮긴다(#1086)
+        placed.append(_label_box(edge.label, x, y, anchor))
         parts.extend([
             f'<path class="flow-edge{kind}" d="{path}" marker-end="url(#{marker})"/>',
             f'<text class="flow-edge-label" x="{x}" y="{y}" text-anchor="{anchor}">{escape(edge.label)}</text>',
