@@ -1,5 +1,23 @@
 """Shared styles for the public flow guides."""
 
+HUB_CSS = """
+.onboarding-hub{max-width:68rem}
+.onboarding-hub header{padding:clamp(1rem,3vw,2rem);background:#131922;
+ border:1px solid #46566e;border-radius:12px}
+.onboarding-hub h1{font-size:clamp(1.5rem,3vw,2.15rem);line-height:1.25}
+.onboarding-hub header p{max-width:70ch;margin:.65rem 0 0;color:#b6c3d4}
+.onboarding-hub h2{margin:1.7rem 0 .65rem;font-size:1.1rem;color:var(--fg)}
+.hub-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr));gap:.65rem}
+.hub-card{padding:.75rem 1rem;border:1px solid #46566e;border-radius:10px;background:#161e29}
+.hub-card h3{font-size:1rem;margin:0}
+.hub-card p{margin:.3rem 0 0;color:#b6c3d4}
+.hub-flow{display:block;text-decoration:none}
+.hub-flow h3{color:#81c4ff;text-decoration:underline;text-underline-offset:.16em}
+.hub-flow:hover,.hub-flow:focus-visible{background:#1c2a3b;outline:2px solid #81c4ff;outline-offset:2px}
+.hub-steps{margin:0;padding-left:1.5rem;max-width:74ch}
+.hub-steps li{margin:.3rem 0}
+"""
+
 FLOW_CSS = """
 .guide-flow{--guide-surface:#131922;--guide-raised:#1c2532;--guide-border:#687995;
  --guide-text:#eaf0f6;--guide-muted:#a7b4c6;--guide-accent:#81c4ff;--guide-human:#f0bc69;

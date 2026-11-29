@@ -62,6 +62,13 @@ def _constants():
     }
 
 
+def public_text(value: str) -> str:
+    """Validate text before exposing it in a public guide."""
+    if "{{" in value or "}}" in value or _PRIVATE.search(value):
+        raise ValueError("Invalid public flow guide text")
+    return value
+
+
 def _public(value, constants):
     def replace(found):
         name = found[1]
@@ -69,13 +76,10 @@ def _public(value, constants):
             raise ValueError(f"Unknown flow guide placeholder: {name}")
         return constants[name]
 
-    value = _PLACEHOLDER.sub(replace, value)
-    if "{{" in value or "}}" in value or _PRIVATE.search(value):
-        raise ValueError("Invalid public flow guide text")
-    return value
+    return public_text(_PLACEHOLDER.sub(replace, value))
 
 
-def _table(sections, title, columns):
+def markdown_table(sections, title, columns):
     lines = sections.get(title, [])
     if len(lines) < 3 or any(not row.startswith("|") or not row.endswith("|") for row in lines):
         raise ValueError(f"Missing or invalid flow guide table: {title}")
@@ -121,17 +125,17 @@ def parse(text: str) -> Guide:
     constants = _constants()
     lanes = tuple(
         Lane(key, _public(name, constants), _public(summary, constants))
-        for key, name, summary in _table(sections, "레인", ["키", "제목", "설명"])
+        for key, name, summary in markdown_table(sections, "레인", ["키", "제목", "설명"])
     )
     stages = tuple(
         Stage(key, lane, kind, *(_public(value, constants) for value in fields))
-        for key, lane, kind, *fields in _table(
+        for key, lane, kind, *fields in markdown_table(
             sections, "단계", ["키", "레인", "유형", "제목", "요약", "입력", "출력"]
         )
     )
     edges = tuple(
         Edge(source, target, _public(label, constants))
-        for source, target, label in _table(sections, "연결", ["출발", "도착", "설명"])
+        for source, target, label in markdown_table(sections, "연결", ["출발", "도착", "설명"])
     )
     lane_keys, stage_keys = _keys(lanes), _keys(stages)
     if any(stage.lane not in lane_keys or stage.kind not in KINDS for stage in stages):
