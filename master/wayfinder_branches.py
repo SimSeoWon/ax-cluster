@@ -231,13 +231,96 @@ def promote_to_main(repo, root_id: int, *, remote: str = DEFAULT_REMOTE, base: s
                   message=f"wayfinder #{root_id}: close — merge {root_branch(root_id)}")
 
 
+_OLD_CHILD = re.compile(r"^wayfinder/(\d+)/n(\d+)$")       # #1068 이전 노드 브랜치(r<k> 없음)
+
+
+def is_ours(branch: str, root_id: int) -> bool:
+    """이 Root 가 만든 브랜치인가 — Root 잎 · 사이클 자식 · 옛 노드 브랜치만. 그 밖의 이름은 건드리지 않는다."""
+    if branch == root_branch(root_id):
+        return True
+    child = parse_child(branch)
+    if child:
+        return child["root_id"] == root_id
+    m = _OLD_CHILD.match(branch)
+    return bool(m) and int(m.group(1)) == root_id
+
+
+@dataclass
+class Pruned:
+    """`#1070` 원격 정리 결과. planned = 지울 것(main 도달 가능) · kept = 남긴 것과 이유."""
+    root_id: int
+    base: str = ""
+    base_tip: str = ""
+    planned: list = field(default_factory=list)     # [(branch, tip)]
+    deleted: list = field(default_factory=list)     # [(branch, tip)]
+    kept: list = field(default_factory=list)        # [(branch, tip, why)]
+    errors: list = field(default_factory=list)
+    confirmed: bool = False
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+    def as_dict(self) -> dict:
+        return {"root_id": self.root_id, "base": self.base, "base_tip": self.base_tip,
+                "planned": [list(x) for x in self.planned], "deleted": [list(x) for x in self.deleted],
+                "kept": [list(x) for x in self.kept], "errors": list(self.errors),
+                "confirmed": self.confirmed, "ok": self.ok}
+
+
+def prune_remote(repo, root_id: int, *, remote: str = DEFAULT_REMOTE, base: str = DEFAULT_BASE,
+                 base_tip: str = "", confirm: bool = False) -> Pruned:
+    """`#1070` 사이클 마감 뒤 Root 의 원격 브랜치를 지운다 — **main 에서 도달 가능한 것만**.
+
+    도달 불가는 남기고 이유를 적는다(잃는 커밋 0). 기본은 미리보기(쓰기 0). `base_tip` 을 주면 그 커밋을
+    기준으로 판정한다 — close 미리보기가 push 전 시험 머지 커밋으로 「마감하면 지워질 것」을 보일 때 쓴다.
+    삭제는 `--force-with-lease=<ref>:<tip>` 로 한다: 판정 뒤 그 브랜치가 움직였으면 git 이 거절한다.
+    """
+    root_id = _pos(root_id, "Root 번호")
+    p = Pruned(root_id=root_id, base=base, confirmed=confirm)
+    try:
+        found = remote_branches(repo, f"{PREFIX}/{root_id}", remote=remote)
+        p.base_tip = base_tip or remote_tip(repo, base, remote=remote)
+        if not p.base_tip:
+            p.errors.append(f"원격 {remote}/{base} 가 없다 — 도달 가능을 판정할 기준이 없다")
+            return p
+        _git(repo, "fetch", "--quiet", remote)
+    except BranchError as error:
+        p.errors.append(str(error))
+        return p
+    for branch, tip in sorted(found.items()):
+        if not is_ours(branch, root_id):
+            p.kept.append((branch, tip, "이 Root 의 브랜치 이름 규약 밖 — 건드리지 않는다"))
+            continue
+        rc, _ = _git(repo, "merge-base", "--is-ancestor", tip, p.base_tip, check=False)
+        if rc == 0:
+            p.planned.append((branch, tip))
+        else:
+            p.kept.append((branch, tip, f"{base} 에 병합되지 않았다 — 지우면 커밋을 잃을 수 있다"))
+    if confirm:
+        for branch, tip in p.planned:
+            rc, out = _git(repo, "push", "--quiet", f"--force-with-lease=refs/heads/{branch}:{tip}",
+                           remote, f":refs/heads/{branch}", check=False)
+            if rc == 0:
+                p.deleted.append((branch, tip))
+                _log(f"{branch} 원격 삭제 (tip {tip[:12]} · {base} 도달 가능)")
+            else:
+                p.errors.append(f"{branch} 삭제 실패 — {out[-200:]}")
+                _log(f"{branch} 원격 삭제 실패 — {out[-120:]}")
+    _log(f"Root #{root_id} 원격 정리 {'적용' if confirm else '미리보기'} — 지울 것 {len(p.planned)} · "
+         f"지움 {len(p.deleted)} · 남김 {len(p.kept)} · 오류 {len(p.errors)}")
+    for branch, tip, why in p.kept:
+        _log(f"  남김 {branch} ({tip[:12]}) — {why}")
+    return p
+
+
 def _main(argv=None) -> int:
-    """사람용 표면: `python -m master.wayfinder_branches status|root|merge|promote <R> [브랜치] [--confirm]`."""
+    """사람용 표면: `python -m master.wayfinder_branches status|root|merge|promote|prune <R> [브랜치] [--confirm]`."""
     import argparse
     import json
 
     ap = argparse.ArgumentParser(prog="python -m master.wayfinder_branches")
-    ap.add_argument("op", choices=("status", "root", "merge", "promote"))
+    ap.add_argument("op", choices=("status", "root", "merge", "promote", "prune"))
     ap.add_argument("root_id", type=int)
     ap.add_argument("branch", nargs="?", default="")
     ap.add_argument("--repo", default=str(Path(__file__).resolve().parents[1]))
@@ -262,6 +345,8 @@ def _main(argv=None) -> int:
             ap.error("merge 는 자식 브랜치 이름이 필요하다")
         out = merge_into_root(a.repo, a.root_id, a.branch, remote=a.remote, check=check,
                               confirm=a.confirm).as_dict()
+    elif a.op == "prune":            # 원격만 — 워커 정리까지는 `python -m master.wayfinder_dispatch prune`
+        out = prune_remote(a.repo, a.root_id, remote=a.remote, confirm=a.confirm).as_dict()
     else:
         out = promote_to_main(a.repo, a.root_id, remote=a.remote, check=check, confirm=a.confirm).as_dict()
     print(json.dumps(out, ensure_ascii=False, indent=1))

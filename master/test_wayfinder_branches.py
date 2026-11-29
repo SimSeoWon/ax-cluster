@@ -139,6 +139,60 @@ def test_root_and_children() -> None:
               len(sh(repo, "git", "worktree", "list").splitlines()) == 1)
 
 
+def heads(bare: Path) -> dict:
+    out = sh(bare, "git", "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/")
+    return dict(line.split() for line in out.splitlines() if line.strip())
+
+
+def test_prune_remote() -> None:
+    """`#1070` — main 도달 가능한 이 Root 의 브랜치만 지운다 · 도달 불가·규약 밖·다른 Root 는 남긴다."""
+    with tempfile.TemporaryDirectory() as name:
+        bare, repo = world(Path(name))
+        WB.ensure_root(repo, R)
+        merged = WB.ensure_child(repo, R, 1, 1063)
+        commit_on(repo, merged.branch, "n.txt", "n\n")
+        WB.merge_into_root(repo, R, merged.branch, confirm=True)
+        old = "wayfinder/1008/n1064"                                   # #1068 이전 이름
+        sh(repo, "git", "push", "-q", "origin", f"origin/{WB.root_branch(R)}:refs/heads/{old}")
+        stray = WB.ensure_child(repo, R, 1, 1065)
+        commit_on(repo, stray.branch, "s.txt", "unmerged\n")             # main 에 안 들어갈 커밋
+        sh(repo, "git", "push", "-q", "origin", "origin/main:refs/heads/wayfinder/1008/human")   # 규약 밖
+        sh(repo, "git", "push", "-q", "origin", "origin/main:refs/heads/wayfinder/999/root")     # 다른 Root
+        promoted = WB.promote_to_main(repo, R, confirm=True)
+        check("준비: Root 가 main 에 들어갔다", promoted.pushed, str(promoted.as_dict()))
+        before = heads(bare)
+
+        dry = WB.prune_remote(repo, R)
+        check("미리보기는 쓰기 0", heads(bare) == before)
+        planned = {b for b, _ in dry.planned}
+        check("미리보기 — 도달 가능한 Root·사이클 자식·옛 노드 브랜치가 지울 것",
+              planned == {WB.root_branch(R), merged.branch, old}, str(dry.as_dict()))
+        kept = {b: why for b, _, why in dry.kept}
+        check("도달 불가 자식은 남기고 이유", stray.branch in kept and "병합되지 않았다" in kept[stray.branch], str(kept))
+        check("규약 밖 이름은 남긴다", "wayfinder/1008/human" in kept, str(kept))
+        check("다른 Root 는 후보도 아니다", not any(b.startswith("wayfinder/999/") for b in planned | set(kept)))
+
+        done = WB.prune_remote(repo, R, confirm=True)
+        after = heads(bare)
+        check("적용 — 지울 것만 지웠다", done.ok and {b for b, _ in done.deleted} == planned
+              and not (planned & set(after)), str(done.as_dict()))
+        check("적용 — 남길 것은 그대로", {stray.branch, "wayfinder/1008/human", "wayfinder/999/root", "main"}
+              <= set(after), str(after))
+        again = WB.prune_remote(repo, R, confirm=True)
+        check("다시 불러도 멱등(지울 것 0)", again.ok and not again.planned and not again.deleted, str(again.as_dict()))
+
+        sh(repo, "git", "push", "-q", "origin", f"origin/main:refs/heads/{WB.root_branch(R)}")
+        seen = WB.prune_remote(repo, R)
+        tip = dict(seen.planned).get(WB.root_branch(R), "")
+        commit_on(repo, WB.root_branch(R), "late.txt", "late\n")          # 판정 뒤 Root 가 움직였다
+        raced = WB.prune_remote(repo, R, base_tip=tip, confirm=True)
+        check("판정 뒤 움직인 브랜치는 지우지 않는다(도달 불가로 남김)",
+              WB.root_branch(R) in heads(bare) and WB.root_branch(R) not in {b for b, _ in raced.deleted},
+              str(raced.as_dict()))
+        empty = WB.prune_remote(repo, R, base="nope")
+        check("기준 브랜치가 없으면 오류로 멈춘다(지움 0)", not empty.ok and not empty.deleted, str(empty.as_dict()))
+
+
 def test_independent_module() -> None:
     src = Path(WB.__file__).read_text(encoding="utf-8")
     names = set()
@@ -152,7 +206,7 @@ def test_independent_module() -> None:
 
 
 def main() -> int:
-    for fn in (test_names, test_root_and_children, test_independent_module):
+    for fn in (test_names, test_root_and_children, test_prune_remote, test_independent_module):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_wayfinder_branches: {PASS}/{total} 통과")
