@@ -26,7 +26,7 @@ FLOW_CSS = """
  background:var(--guide-surface);color:var(--guide-text);
  border:1px solid var(--guide-border);border-radius:10px}
 .flow-diagram{overflow:auto;padding:.5rem}
-.flow-diagram svg{display:block;width:100%;height:auto;min-width:48rem}
+.flow-diagram svg{display:block;width:100%;height:auto}
 .flow-dialog{width:min(34rem,calc(100vw - 2rem));max-height:85vh;
  max-height:min(85dvh,calc(100dvh - 2rem));padding:0;overflow:auto;overscroll-behavior:contain}
 .flow-dialog::backdrop{background:rgba(7,10,16,.75)}

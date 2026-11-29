@@ -1,12 +1,13 @@
 """Render flow guides as accessible inline SVG with stage details."""
 from html import escape
-from textwrap import wrap
 
 from .flow_guide import Guide, KINDS
 
 
 LANE_WIDTH, LANE_GAP, MARGIN = 290, 20, 12
-HEAD_HEIGHT, ROW_HEIGHT, BOX_HEIGHT = 58, 112, 76
+HEAD_HEIGHT, ROW_HEIGHT, BOX_HEIGHT = 58, 80, 48
+# #1083 — 흐름도를 원래 크기보다 키우지 않고, 글자가 이 비율 아래로 줄어들 폭이면 칸 안에서 가로 스크롤한다.
+MIN_SCALE = 0.85
 
 _DIALOG_SCRIPT = """
 <script>
@@ -104,7 +105,8 @@ def svg(guide: Guide, prefix: str) -> str:
               for i, stage in enumerate(guide.stages)}
     marker = escape(f"{prefix}-arrow")
     parts = [
-        f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="group" '
+        f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+        f'style="max-width:{width}px;min-width:{round(width * MIN_SCALE)}px" role="group" '
         f'aria-label="{escape(guide.title)}">',
         f'<defs><marker id="{marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" '
         'markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/>'
@@ -133,10 +135,8 @@ def svg(guide: Guide, prefix: str) -> str:
             f'<rect class="flow-box" x="{x}" y="{y}" width="{LANE_WIDTH - 2 * MARGIN}" height="{BOX_HEIGHT}" rx="9"/>',
             f'<text class="flow-kind" x="{x + 12}" y="{y + 16}">{KINDS[stage.kind]}</text>',
             f'<text class="flow-title" x="{x + 12}" y="{y + 36}">{title}</text>',
-        ])
-        for i, line in enumerate(wrap(stage.summary, width=29, max_lines=2, placeholder="…")):
-            parts.append(f'<text class="flow-summary" x="{x + 12}" y="{y + 53 + i * 15}">{escape(line)}</text>')
-        parts.append('</a>')
+            '</a>',
+        ])  # 요약은 상자에 쓰지 않는다 — 단계 상세 팝업에만 있다(#1083).
     return "".join(parts) + "</svg>"
 
 
