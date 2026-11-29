@@ -1,20 +1,19 @@
 # 현재 AX 작업 인수인계
 
-> 세션 교대 체크포인트(Claude, 2026-11-29 00:55 — 사용자 지시로 인수인계만 작성). 열린 일감 잠금 없음(#1062 **보류**).
+> 세션 체크포인트(Claude, 2026-11-29 16:40 — #1069 마감 직후). 열린 일감 잠금 없음(#1062 **보류**).
 > 다음 지휘자는 아래 「지금 할 일」부터. 결과·근거의 정본은 Redmine 노트와 reports/다.
 
-## 지금 할 일 — #1069 착수 전 인터뷰 → 고침 → #1008 사이클 1 마감 → #1062 재개 (착수는 사용자 선택)
+## 지금 할 일 — #1008 사이클 1 판정 다시 → #1062 재개 (착수는 사용자 선택)
 
-- 🔴 **#1069 신규(버그/개선, 착수 전)** — 웨이파인더 요청자 검수 검사(`master/wayfinder_checks.integration_check` = 공식 통합)가
-  ax-projects 서비스 안에서 돌면 유닛의 `RestrictSUIDSGID=true` 가 `master/test_events.py:192` `chmod(0o2750)`(setgid, :223 도 같은 부류)을
-  EPERM 으로 막아 **항상 1건 실패**(Ran 197 · failures=1). 셸·같은 env·사용자 systemd 는 224/224 OK.
-  `pkexec systemd-run` 으로 유닛과 같은 샌드박스(User=sim · ProtectSystem=strict · ReadWritePaths=/home/sim/ax-cluster · NoNewPrivileges ·
-  PrivateTmp · RestrictSUIDSGID)를 세워 재현·확정(코드 변경 0). 영향: 서비스에서 도는 `wayfinder_review_tool` pass·`wayfinder_cycle_tool close` 가 막힌다.
-  범위 후보(인터뷰에서): 검사 실행 위치를 샌드박스 밖으로 · test_events 의 setgid 의존 제거 · 검사 결과에 실패 검사 이름 남기기(지금 마지막 4줄만).
-- **#1008 사이클 1 마감 보류** — `wayfinder/1008/root` = `3259c4e`(main a911fa9 + n1063·n1064 머지, 그 tip 공식 통합 224 OK). main 미반영.
-  `wayfinder_cycle_tool(1008, "close")` 미리보기 2회 모두 #1069 로 불통과(push 0 · 사이클 상태 변경 0). 사이클 r1 open · 배정 0.
+- **#1069 완료·100** — 커밋 `e4e4c37`(ax-projects 유닛에서 `RestrictSUIDSGID` 제거 · `NoNewPrivileges` 유지) · `78b55c4`
+  (검수 검사 실패 시 `got.failed`·`got.detail` 에 FAIL/ERROR 검사 이름·첫 실패 블록) · `db94af6` 리포트 234.
+  유닛 설치·재기동(ax-projects 16:33:08 → wrapup 16:34:43 · ax-task-queue 16:34:38). 재기동 뒤 `wayfinder_cycle_tool(1008, close)`
+  미리보기(push 0)에서 test_events 실패는 사라졌다. 남은 1건 test_handoff_size 는 이 인계서 옛 제목(일감 셋 + 「마감」)이었다 — 이번 판에서 고쳤다.
+  배달은 이 인계서 커밋 직후(결과는 Redmine #1069 노트). 같은 부류 위험(범위 밖, 사용자 결정): ax-task-queue·ax-broker 유닛도 같은 지시어. pkexec 는 polkit 인증 유지가 끝나면 데스크톱 창 승인을 기다린다.
+- **#1008 사이클 1** — `wayfinder/1008/root` = `3259c4e`(main 위 시험 머지 b95796d). main 미반영 · 사이클 r1 open · 배정 0.
+  다음: `wayfinder_cycle_tool(1008, "close")` 미리보기를 다시 돌려 통과를 보고 사람 판정 뒤 `confirm=True`.
   #1063·#1064 는 지도에 「재검증」 표시 — Root 머지로 확인됨, 표시 정리는 사용자 판정.
-- **#1062 = #1008 P5**(검증, 보류 · `issue/1062` @`dff762d`). C1~C5 충족 · C6(리뷰 계열)은 노드 커밋이 main 에 들어가야 판정 → #1008 마감 뒤 재개.
+- **#1062 = #1008 P5**(검증, 보류 · `issue/1062` @`dff762d`). C1~C5 충족 · C6(리뷰 계열)은 노드 커밋이 main 에 들어가야 판정 → #1008 사이클 1 판정 뒤 재개.
 - 🔴 **웨이파인더 분산 git 사이클 정본**(사용자 2026-11-29, 기억 `wayfinder-distributed-git-cycle`): Root 원격 브랜치 `wayfinder/<R>/root`
   → 이번 사이클 자식 `wayfinder/<R>/r<k>/n<N>`(서버가 Root tip 에서) → 워커는 자식에 커밋·push·제출(검수 검사 안 함)
   → 요청자 검수(시험 머지+공식 통합) → 통과면 Root 머지 · 문제면 티켓 지적 → 전부 끝나면 사이클 판정(next · close=Root→main).
