@@ -431,6 +431,13 @@ def review(issue_id: int, verdict: str, why: str = "", *, confirm: bool = False,
                     why_merge = merged.error or merged.conflict or f"검사 불통과 {merged.check}"
                     raise _ReviewStop("merge", f"Root 머지 안 함 — {why_merge}")
                 steps.append("merged" if merged.pushed else "merged_already")
+            if merge_needed:
+                # `#1071` — 배정 기록은 아래 `finished` 에서 지워진다. 그 전에 작성 계열·커밋 범위를 사이클 기록에
+                #    남긴다 — 사이클 close 가 이것으로 노드마다 마감 추적을 등록해야 리뷰가 실제 작성 계열을 본다.
+                noted = note_node(lock_root, record)
+                if not noted["ok"]:
+                    raise _ReviewStop("cycle_node", noted.get("why") or str(noted))
+                steps.append("cycle_node")
             if record["state"] == issue_lock.NODE_REVIEW:
                 advance(issue_lock.NODE_ACCEPTED)
             if issue.get("status") != wayfinder.DONE:
@@ -455,6 +462,56 @@ def review(issue_id: int, verdict: str, why: str = "", *, confirm: bool = False,
             return {"ok": False, "verdict": verdict, "step": stop.step, "why": stop.why, "steps": steps,
                     "retry": "같은 호출을 다시 부르면 끝난 단계는 건너뛰고 이어 간다", "node": view}
         return {"ok": True, "verdict": verdict, "steps": steps, "node": view}
+
+
+def note_node(lock_root, record: dict) -> dict:
+    """`#1071` 검수 통과한 배정의 {family·base·end·해시}를 그 사이클 기록에 남긴다(멱등)."""
+    result = record.get("result") or {}
+    cycle = record.get("cycle") or issue_lock.wayfinder_cycle(lock_root, record["root_id"])["cycle"]
+    return issue_lock.note_cycle_node(lock_root, record["root_id"], cycle=int(cycle), issue_id=record["issue_id"],
+                                      family=record.get("family") or "", base=result.get("base") or "",
+                                      end=result.get("end") or "", hashes=result.get("hashes") or ())
+
+
+REVIEW_PROJECT = "AXCluster"        # issue_flow.REVIEW_PROJECT 와 같다 — 노드 커밋도 AXCluster 트윈에서 리뷰된다
+
+
+def track_cycle_nodes(root_id: int, cycle: int, *, lock_root, review_root=None, register=None, link=None,
+                      logf=None) -> dict:
+    """`#1071` 사이클 close 의 main push 뒤 — 노드마다 마감 추적 라운드(authors=[family])를 등록하고 잇는다.
+
+    issue_finish ④⑤ 와 같은 순서다(`issue_track.register` → `issue_link.link_round`). 등록이 되면 리뷰 쪽은
+    기존 경로가 작성 계열·노드 일감 컨텍스트·해시별 진행 노트·종합(범위) 리뷰를 그대로 한다.
+    실패는 모아서 돌려준다 — 마감은 이미 끝났으므로 되돌리지 않는다.
+    """
+    from .context_synth import issue_link, issue_track
+    log = logf or (lambda m: None)
+    review_root = lock_root if review_root is None else review_root
+    register = register or (lambda root, n, **kw: issue_track.register(root, n, **kw))
+    link = link or (lambda root, n, **kw: issue_link.link_round(root, n, **kw))
+    rows, errors = [], []
+    for node in issue_lock.cycle_nodes(lock_root, root_id, cycle):
+        n = node["issue_id"]
+        try:
+            got = register(review_root, n, project=REVIEW_PROJECT, base=node["base"], end=node["end"],
+                           hashes=node["hashes"], by="wayfinder-cycle", authors=[node["family"]])
+        except Exception as error:                                    # noqa: BLE001 — 한 노드가 나머지를 막지 않는다
+            got = {"ok": False, "why": f"{type(error).__name__}: {error}"}
+        row = {"issue_id": n, "family": node["family"], "hashes": len(node["hashes"]),
+               "registered": bool(got.get("ok")), "already": bool(got.get("already")), "why": got.get("why", "")}
+        if got.get("ok"):
+            try:
+                linked = link(review_root, n, logf=logf)
+                row["linked"] = linked.get("linked", linked.get("ok")) if isinstance(linked, dict) else linked
+            except Exception as error:                                # noqa: BLE001 — 다음 동기화 회차가 잇는다
+                row["linked"] = f"[주의] {type(error).__name__}: {error}"
+        else:
+            errors.append(f"#{n}: 추적 등록 실패 — {row['why']}")
+        log(f"[wayfinder-track] Root #{root_id} r{cycle} 노드 #{n} 작성 계열 {node['family']} · 해시 {row['hashes']} · "
+            f"{'등록' if row['registered'] else '등록 실패'}{' (이미)' if row['already'] else ''}")
+        rows.append(row)
+    log(f"[wayfinder-track] Root #{root_id} r{cycle} 노드 {len(rows)}건 마감 추적 — 실패 {len(errors)}")
+    return {"ok": not errors, "nodes": rows, "errors": errors}
 
 
 class _ReviewStop(Exception):
@@ -499,7 +556,7 @@ def _ff_ops_main(repo=OPS_REPO) -> str:
 
 def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = False, user_answer: str = "",
                  why: str = "", lock_root=None, branches=None, check=None, rm=None, targets=None,
-                 ssh=None) -> dict:
+                 ssh=None, review_root=None, register=None, link=None) -> dict:
     """사이클 판정. 기본은 미리보기(쓰기 0) — `next`·`close` 는 confirm + 사용자 원문 + 근거로만 쓴다.
 
     next  — 이번 사이클이 모두 끝났을 때 사이클 번호를 올린다. 재작업 대기 노드는 다음 발주에서 전진한 Root 의
@@ -556,6 +613,13 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
                                          by="master", why=f"{why} · 사용자: {user_answer}")
     out["ops"] = _ff_ops_main() if pushed.pushed and real else ""
     if got["ok"]:
+        # `#1071` — 노드 커밋이 이제 main 에 있다. 대역 branches 로 부르면 주입한 register 가 있을 때만 등록한다
+        #    (#1068·#1070 대역 사고 부류 — 검사가 운영 트윈의 마감 추적에 쓰지 않게).
+        if real or register is not None:
+            out["tracked"] = track_cycle_nodes(root_id, status["cycle"], lock_root=lock_root, review_root=review_root,
+                                               register=register, link=link, logf=_tlog)
+        else:
+            out["tracked"] = {"ok": True, "skipped": "대역 branches — 마감 추적 등록 생략", "nodes": [], "errors": []}
         try:
             out["cleanup"] = prune_cycle(root_id, confirm=True, branches=branches, targets=targets, ssh=ssh)
         except Exception as error:                                   # noqa: BLE001 — 마감은 이미 끝났다
@@ -564,7 +628,7 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
         if rm is not None or real:
             try:
                 out["cleanup"]["redmine"] = str(wayfinder._port(rm).update_issue(
-                    root_id, notes=prune_note(out["cleanup"])))
+                    root_id, notes=prune_note(out["cleanup"]) + "\n" + track_note(out["tracked"])))
             except Exception as error:                               # noqa: BLE001
                 out["cleanup"]["redmine"] = f"[주의] Root 노트 실패 — {type(error).__name__}: {error}"
     return {**out, "ok": got["ok"], "state": "closed", "why": got.get("why", "")}
@@ -693,6 +757,23 @@ def prune_note(result: dict) -> str:
                      f"원격추적 남음 {len(w['tracking'])}" + (" · fetch --prune 함" if w["fetched"] else ""))
         lines += [f"  - 남김 `{b}` {t[:12]} — {why}" for b, t, why in w["kept"]]
     lines += [f"- [주의] {e}" for e in result["errors"]]
+    return "\n".join(lines)
+
+
+def _tlog(msg: str) -> None:
+    import sys
+    print(msg, file=sys.stderr, flush=True)
+
+
+def track_note(tracked: dict) -> str:
+    """`#1071` Root 노트 — 노드별 마감 추적 등록 결과(사실만)."""
+    if tracked.get("skipped"):
+        return f"[#1071] 노드 마감 추적 — {tracked['skipped']}"
+    lines = [f"[#1071] 노드 마감 추적 등록 — 노드 {len(tracked.get('nodes') or [])}건 · 실패 {len(tracked.get('errors') or [])}"]
+    lines += [f"- #{r['issue_id']}: 작성 계열 {r['family']} · 해시 {r['hashes']} · "
+              f"{'등록' if r['registered'] else '실패'}{' (이미)' if r.get('already') else ''}"
+              for r in tracked.get("nodes") or ()]
+    lines += [f"- [주의] {e}" for e in tracked.get("errors") or ()]
     return "\n".join(lines)
 
 

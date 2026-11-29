@@ -1415,7 +1415,7 @@ def test_distributed_review_1050():
         mapped_fail = review(a, "pass", confirm=True, user_answer="통과시켜",
                              map_hook=lambda iid, rm: {"ok": False, "why": "맵 대역 실패"})
         check("#1050 재시도: 승인 단계 건너뛰고 마감 · 맵 실패면 배정 유지",
-              not mapped_fail["ok"] and mapped_fail["steps"] == ["merged_already", "closed"]
+              not mapped_fail["ok"] and mapped_fail["steps"] == ["merged_already", "cycle_node", "closed"]
               and mapped_fail["step"] == "map"
               and rm.issues[a]["status"] == WF.DONE and a in issue_lock.node_assignments(tmp), str(mapped_fail))
         notes = [j["notes"] for j in rm.issues[a]["journals"] if "검수 통과" in j["notes"]]
@@ -1424,10 +1424,15 @@ def test_distributed_review_1050():
               and "통과시켜" in notes[0], str(notes))
         done = review(a, "pass", confirm=True, user_answer="통과시켜")
         check("#1050 재시도: 마감 건너뛰고 맵 갱신 → 배정 해제",
-              done["ok"] and done["steps"] == ["merged_already", "map", "finished"]
+              done["ok"] and done["steps"] == ["merged_already", "cycle_node", "map", "finished"]
               and a not in issue_lock.node_assignments(tmp)
               and len([j for j in rm.issues[a]["journals"] if "검수 통과" in j["notes"]]) == 1, str(done))
         check("#1050 해제 뒤 같은 검수 호출은 거절", not review(a, "pass", confirm=True, user_answer="x")["ok"])
+        noded = issue_lock.cycle_nodes(tmp, ROOT, 1)
+        check("#1071 검수 통과한 작업 노드가 사이클 기록에 남는다(배정이 지워진 뒤에도)",
+              [n["issue_id"] for n in noded] == [a] and noded[0]["family"] == "codex"
+              and noded[0]["base"] == "1" * 40 and noded[0]["end"] == "2" * 40 and noded[0]["hashes"] == ["2" * 40],
+              str(noded))
 
         rw = review(b, "rework", why="테스트 누락", confirm=True, user_answer="다시 해")
         check("#1050 재작업(#1068 문제 지적): 근거 노트 → 같은 티켓 재작업 상태",
@@ -1484,10 +1489,30 @@ def test_distributed_review_1050():
               fake.calls[-1] == ("prune", ROOT, False, "e" * 40)
               and closing["cleanup"]["remote"]["planned"] and not closing["cleanup"]["remote"]["deleted"]
               and closing["cleanup"]["workers"] == [], str(closing.get("cleanup")))
+        check("#1071 재작업 노드는 판정 때 기록하지 않았고 r2 통과로 r2 에 기록",
+              [n["issue_id"] for n in issue_lock.cycle_nodes(tmp, ROOT, 2)] == [b]
+              and b not in [n["issue_id"] for n in issue_lock.cycle_nodes(tmp, ROOT, 1)])
+        check("#1071 검증 노드(제출 없음)는 기록하지 않는다",
+              c not in [n["issue_id"] for n in issue_lock.cycle_nodes(tmp, ROOT, 1)])
         fake.prune_fail = True
         before_notes = len(rm.issues[ROOT]["journals"])
+        order = []
+        real_promote = fake.promote_to_main
+
+        def promote_logged(root_id, **kw):
+            order.append(("promote", kw["confirm"]))
+            return real_promote(root_id, **kw)
+        fake.promote_to_main = promote_logged
+
+        def reg(root, n, **kw):
+            order.append(("register", n, tuple(kw["authors"]), kw["project"], kw["end"]))
+            return {"ok": False, "why": "대역 등록 실패"} if n == 999 else {"ok": True}
         closed = dispatch.cycle_decide(ROOT, "close", lock_root=tmp, branches=fake, check=lambda t: {"ok": True},
-                                       confirm=True, user_answer="마감해", why="전부 통과", rm=rm)
+                                       confirm=True, user_answer="마감해", why="전부 통과", rm=rm,
+                                       register=reg, link=lambda root, n, **kw: order.append(("link", n)) or {"ok": True})
+        check("#1071 close 순서 — push → 이 사이클 노드 추적 등록(authors=[family]) → link",
+              order[-3:] == [("promote", True), ("register", b, ("codex",), "AXCluster", "f" * 40), ("link", b)]
+              and closed["tracked"]["ok"] and closed["tracked"]["nodes"][0]["registered"], str(order))
         check("#1068 마감: main push 뒤 사이클 closed · 운영 체크아웃은 대역이면 건드리지 않음",
               closed["ok"] and closed["state"] == "closed" and closed["promote"]["pushed"] and closed["ops"] == ""
               and issue_lock.wayfinder_cycle(tmp, ROOT)["state"] == "closed", str(closed))
@@ -1497,6 +1522,9 @@ def test_distributed_review_1050():
         notes = rm.issues[ROOT]["journals"][before_notes:]
         check("#1070 정리 결과가 Root 노트에 남는다(실패 사유 포함)",
               any("[#1070]" in j["notes"] and "원격 삭제 실패" in j["notes"] for j in notes), str(notes[-1:]))
+        check("#1071 추적 등록 결과도 Root 노트에", any("[#1071]" in j["notes"] and f"#{b}: 작성 계열 codex" in j["notes"]
+                                                  for j in notes), str(notes[-1:]))
+
         check("#1068 마감된 사이클에는 발주 거절",
               "마감" in dispatch.candidates(ROOT, [b], rm=rm, lock_root=tmp)["why"])
         check("#1050 재작업 상태에서 다시 검수 거절", not review(b, "rework", confirm=True, user_answer="x")["ok"])
@@ -1586,8 +1614,39 @@ def test_prune_worker_1070():
           and "192.168.0.43" in note and "[주의] bad:" in note, note)
 
 
+def test_cycle_track_guard_1071():
+    """`#1071` — 대역 branches 면 추적 등록 0 · 등록 실패해도 closed · 실패가 응답·노트에."""
+    from tempfile import TemporaryDirectory
+    from master import issue_lock
+    from master import wayfinder_dispatch as dispatch
+    with TemporaryDirectory() as tmp:
+        issue_lock.note_cycle_node(tmp, 777, cycle=1, issue_id=7771, family="codex", base="a" * 40,
+                                   end="b" * 40, hashes=["b" * 40])
+        out = dispatch.cycle_decide(777, "close", lock_root=tmp, branches=_MergeBranches(),
+                                    check=lambda t: {"ok": True}, confirm=True, user_answer="마감", why="검사")
+        check("#1071 대역 branches + register 없음 → 추적 등록 생략(운영 트윈 쓰기 0)",
+              out["ok"] and out["state"] == "closed" and out["tracked"].get("skipped"), str(out.get("tracked")))
+    with TemporaryDirectory() as tmp:
+        for n in (8881, 8882):
+            issue_lock.note_cycle_node(tmp, 888, cycle=1, issue_id=n, family="claude", base="a" * 40,
+                                       end="b" * 40, hashes=["b" * 40])
+
+        def reg(root, n, **kw):
+            if n == 8881:
+                raise RuntimeError("등록 폭발")
+            return {"ok": True}
+        out = dispatch.cycle_decide(888, "close", lock_root=tmp, branches=_MergeBranches(),
+                                    check=lambda t: {"ok": True}, confirm=True, user_answer="마감", why="검사",
+                                    register=reg, link=lambda *a, **k: {"ok": True})
+        tracked = out["tracked"]
+        check("#1071 한 노드 등록 실패가 나머지를 막지 않고 closed 유지",
+              out["state"] == "closed" and not tracked["ok"] and [r["registered"] for r in tracked["nodes"]] == [False, True]
+              and "#8881" in tracked["errors"][0], str(tracked))
+        check("#1071 추적 노트 — 실패 사유", "[주의] #8881" in dispatch.track_note(tracked), dispatch.track_note(tracked))
+
+
 def main() -> int:
-    for fn in (test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+    for fn in (test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,
