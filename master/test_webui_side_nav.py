@@ -78,6 +78,27 @@ class SideNavEverywhereTests(unittest.TestCase):
                        "Ontology Viewer →"):
             self.assertIn(marker, text)
 
+    def test_public_flow_guides_and_aliases(self):
+        for route, aliases, prefix, other in (
+            ("/onboarding", ("/onboarding/", "/onboarding.html"), "distributed-work", "/commit-flow"),
+            ("/commit-flow", ("/commit-flow/",), "commit-flow", "/onboarding"),
+        ):
+            status_code, page = _request(self.webui, route)
+            self.assertEqual(status_code, 200)
+            self._assert_nav(page, route)
+            self.assertIn(f'href="{other}"', page)
+            self.assertIn('<svg ', page)
+            self.assertIn('<dt>입력</dt>', page)
+            self.assertIn('<dt>출력</dt>', page)
+            targets = re.findall(r'href="#(' + prefix + r'-stage-[a-z-]+)"', page)
+            self.assertEqual(len(set(targets)), 9)
+            self.assertCountEqual(targets, re.findall(r'class="flow-detail" id="([^"]+)"', page))
+            self.assertNotRegex(page, r'<script|<(?:img|iframe)|rel="stylesheet"')
+            self.assertNotRegex(page, r'(?:\d{1,3}\.){3}\d{1,3}|/home/|(?i:api_key=|bearer\s+\S+)')
+            for alias in aliases:
+                with self.subTest(alias=alias):
+                    self.assertEqual(_request(self.webui, alias), (status_code, page))
+
     def test_ontology_pages(self):
         cases = (("/ontology", ('id="treeNav"', 'class="board-shell"')),
                  ("/ontology/domain/Any", ('id="treeNav"', 'class="layout"', 'id="sidebar"')),

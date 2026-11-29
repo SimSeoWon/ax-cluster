@@ -1,6 +1,11 @@
 """Tests for the public flow guide format and its SVG/HTML rendering."""
+from pathlib import Path
+import sys
 import unittest
 from unittest.mock import patch
+
+# The official integration runner executes this file as a script.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from master.webui import flow_guide, flow_svg
 
