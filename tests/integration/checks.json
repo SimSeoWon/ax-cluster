@@ -1070,6 +1070,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_issue_flow_page.py",
+    "count_pattern": "(?m)^(?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_wayfinder_flow_page.py",
     "count_pattern": "(?m)^(?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180
