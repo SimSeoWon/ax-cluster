@@ -1,0 +1,148 @@
+"""Read the structured Markdown used by the public flow guides."""
+from dataclasses import dataclass
+from pathlib import Path
+import re
+
+
+GUIDES = Path(__file__).resolve().parents[2] / "docs" / "webui" / "flows"
+_KEY = re.compile(r"[a-z][a-z0-9-]*")
+_PLACEHOLDER = re.compile(r"\{\{([^{}]+)\}\}")
+_PRIVATE = re.compile(
+    r"(?i)\b(?:\d{1,3}\.){3}\d{1,3}\b|"
+    r"(?:[a-z]:[\\/]|/(?:home|root|etc|tmp|var|mnt|srv|Users)/)|"
+    r"\b(?:bearer\s+\S+|(?:api[_ -]?key|token|password)\s*[:=]\s*\S+)|"
+    r"\b[\w.-]+@(?:localhost|[\w.-]+\.[a-z]{2,})\b"
+)
+KINDS = {"human": "사람", "local": "로컬", "commercial": "상용", "system": "시스템"}
+
+
+@dataclass(frozen=True)
+class Lane:
+    key: str
+    title: str
+    summary: str
+
+
+@dataclass(frozen=True)
+class Stage:
+    key: str
+    lane: str
+    kind: str
+    title: str
+    summary: str
+    consumes: str
+    produces: str
+
+
+@dataclass(frozen=True)
+class Edge:
+    source: str
+    target: str
+    label: str
+
+
+@dataclass(frozen=True)
+class Guide:
+    title: str
+    lanes: tuple[Lane, ...]
+    stages: tuple[Stage, ...]
+    edges: tuple[Edge, ...]
+
+
+def _constants():
+    from ..context_synth.review_runner import DRAFT_MODEL
+    from ..context_synth.synth import LOCAL_MODEL, SYNTH_CHAIN, SYNTH_MODEL
+
+    labels = {"agy": "Antigravity", "codex": "Codex"}
+    return {
+        "DRAFT_MODEL": DRAFT_MODEL,
+        "LOCAL_MODEL": LOCAL_MODEL,
+        "SYNTH_MODEL": SYNTH_MODEL,
+        "SYNTH_CHAIN": " → ".join(labels.get(model, model) for model in SYNTH_CHAIN),
+    }
+
+
+def _public(value, constants):
+    def replace(found):
+        name = found[1]
+        if name not in constants:
+            raise ValueError(f"Unknown flow guide placeholder: {name}")
+        return constants[name]
+
+    value = _PLACEHOLDER.sub(replace, value)
+    if "{{" in value or "}}" in value or _PRIVATE.search(value):
+        raise ValueError("Invalid public flow guide text")
+    return value
+
+
+def _table(sections, title, columns):
+    lines = sections.get(title, [])
+    if len(lines) < 3 or any(not row.startswith("|") or not row.endswith("|") for row in lines):
+        raise ValueError(f"Missing or invalid flow guide table: {title}")
+    header, separator, *rows = [
+        [cell.strip() for cell in row[1:-1].split("|")] for row in lines
+    ]
+    if header != columns or len(separator) != len(columns) or any(
+        not re.fullmatch(r"-{3,}", cell) for cell in separator
+    ):
+        raise ValueError(f"Invalid flow guide table header: {title}")
+    if any(len(row) != len(columns) or not all(row) for row in rows):
+        raise ValueError(f"Invalid flow guide table row: {title}")
+    return rows
+
+
+def _keys(rows):
+    keys = {row.key for row in rows}
+    if len(keys) != len(rows) or any(not _KEY.fullmatch(key) for key in keys):
+        raise ValueError("Invalid or duplicate flow guide key")
+    return keys
+
+
+def parse(text: str) -> Guide:
+    """Accept a title and three Markdown tables with plain text cells."""
+    title, *lines = text.strip().splitlines()
+    if not title.startswith("# ") or not title[2:].strip():
+        raise ValueError("Missing flow guide title")
+    sections: dict[str, list[str]] = {}
+    current = None
+    for line in lines:
+        line = line.strip()
+        if line.startswith("## "):
+            current = line[3:]
+            if current in sections:
+                raise ValueError("Duplicate flow guide section")
+            sections[current] = []
+        elif line:
+            if current is None:
+                raise ValueError("Expected a flow guide table section")
+            sections[current].append(line)
+    if set(sections) != {"레인", "단계", "연결"}:
+        raise ValueError("Invalid flow guide sections")
+    constants = _constants()
+    lanes = tuple(
+        Lane(key, _public(name, constants), _public(summary, constants))
+        for key, name, summary in _table(sections, "레인", ["키", "제목", "설명"])
+    )
+    stages = tuple(
+        Stage(key, lane, kind, *(_public(value, constants) for value in fields))
+        for key, lane, kind, *fields in _table(
+            sections, "단계", ["키", "레인", "유형", "제목", "요약", "입력", "출력"]
+        )
+    )
+    edges = tuple(
+        Edge(source, target, _public(label, constants))
+        for source, target, label in _table(sections, "연결", ["출발", "도착", "설명"])
+    )
+    lane_keys, stage_keys = _keys(lanes), _keys(stages)
+    if any(stage.lane not in lane_keys or stage.kind not in KINDS for stage in stages):
+        raise ValueError("Unknown flow guide lane or stage kind")
+    if any(edge.source not in stage_keys or edge.target not in stage_keys or
+           edge.source == edge.target for edge in edges):
+        raise ValueError("Invalid flow guide connection")
+    return Guide(_public(title[2:], constants), lanes, stages, edges)
+
+
+def load(name: str) -> Guide:
+    if not _KEY.fullmatch(name):
+        raise ValueError("Invalid flow guide name")
+    return parse((GUIDES / f"{name}.md").read_text(encoding="utf-8"))

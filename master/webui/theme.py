@@ -1,0 +1,37 @@
+"""Shared styles for the public flow guides."""
+
+FLOW_CSS = """
+.guide-flow{--guide-surface:#131922;--guide-raised:#1c2532;--guide-border:#687995;
+ --guide-text:#eaf0f6;--guide-muted:#a7b4c6;--guide-accent:#81c4ff;--guide-human:#f0bc69;
+ --guide-local:#74d993;--guide-commercial:#c5a7ff;display:grid;
+ grid-template-columns:minmax(0,1fr) minmax(13rem,24%);gap:1rem;align-items:start}
+.flow-diagram,.flow-inspector{background:var(--guide-surface);color:var(--guide-text);
+ border:1px solid var(--guide-border);border-radius:10px}
+.flow-diagram{overflow:auto;padding:.5rem}
+.flow-diagram svg{display:block;width:100%;height:auto;min-width:48rem}
+.flow-inspector{position:sticky;top:1rem;padding:1rem;scroll-margin-top:1rem}
+.flow-inspector h3,.flow-inspector h4{margin:0 0 .5rem;color:var(--guide-text)}
+.flow-inspector p{margin:.35rem 0;color:var(--guide-muted)}
+.flow-inspector dl{margin:.65rem 0 0}
+.flow-inspector dt{font-weight:650;color:var(--guide-text)}
+.flow-inspector dd{margin:0 0 .55rem;overflow-wrap:anywhere}
+.flow-detail{display:none;scroll-margin-top:1rem}
+.flow-detail:target{display:block}
+.flow-detail:target~.flow-prompt{display:none}
+.flow-lane{fill:var(--guide-surface);stroke:var(--guide-border)}
+.flow-label,.flow-title{fill:var(--guide-text);font-size:15px;font-weight:650}
+.flow-summary,.flow-edge-label{fill:var(--guide-muted);font-size:13px}
+.flow-edge-label{paint-order:stroke;stroke:var(--guide-surface);stroke-width:5px;stroke-linejoin:round}
+.flow-edge{fill:none;stroke:var(--guide-border);stroke-width:2}
+.flow-edge.loop{stroke:var(--guide-human);stroke-dasharray:6 4}
+.flow-box{fill:var(--guide-raised);stroke:var(--guide-border);stroke-width:1.25}
+.flow-kind{fill:var(--guide-muted);font-size:12px;font-weight:650}
+.flow-stage.human .flow-kind{fill:var(--guide-human)}
+.flow-stage.local .flow-kind{fill:var(--guide-local)}
+.flow-stage.commercial .flow-kind{fill:var(--guide-commercial)}
+.flow-stage:hover .flow-box,.flow-stage:focus .flow-box{stroke:var(--guide-accent);stroke-width:3}
+@media(max-width:1250px){
+ .guide-flow{grid-template-columns:minmax(0,1fr)}
+ .flow-inspector{position:static}
+}
+"""
