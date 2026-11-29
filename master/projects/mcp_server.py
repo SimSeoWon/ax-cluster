@@ -1453,7 +1453,9 @@ def wayfinder_cycle_tool(root_id: int, decision: str = "status", confirm: bool =
     한 사이클 = 발주 → 워커 자식 브랜치 → 요청자 검수·Root 머지 → 원격 작업 모두 완료. next·close 는 기본
     미리보기이고, 사람 판정 뒤 `confirm=True` + `user_answer` + `why` 로만 쓴다. next 는 사이클 번호를 올린다(재작업
     대기 노드는 다음 발주에서 전진한 Root 의 새 자식으로). close 는 Root 를 main 위에 시험 머지·공식 통합 검사하고
-    통과면 push 한 뒤 사이클을 마감한다.
+    통과면 push 한 뒤 사이클을 마감한다. `#1070` — close 는 이어서 main 에서 도달 가능한 `wayfinder/<R>/*` 를
+    Gitea 와 등록 워커 체크아웃(SSH · fetch --prune)에서 지우고 Root 노트를 남긴다. 미리보기 `cleanup` 은 지울 목록만,
+    정리 실패는 마감을 되돌리지 않는다(`cleanup.errors`).
     """
     from .. import wayfinder_dispatch
     try:

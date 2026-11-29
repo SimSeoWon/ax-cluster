@@ -31,6 +31,13 @@ class GitBranches:
     def promote_to_main(self, root_id: int, *, check, confirm: bool):
         return WB.promote_to_main(self.repo, root_id, remote=self.remote, check=check, confirm=confirm)
 
+    def prune_remote(self, root_id: int, *, confirm: bool, base_tip: str = ""):
+        return WB.prune_remote(self.repo, root_id, remote=self.remote, base_tip=base_tip, confirm=confirm)
+
+    def reachable(self, tip: str, base_tip: str) -> bool:
+        """마스터 저장소에서 `tip` 이 `base_tip` 에 들어 있나. 마스터에 없는 커밋(그 기계에만 있다)은 False."""
+        return WB._git(self.repo, "merge-base", "--is-ancestor", tip, base_tip, check=False)[0] == 0
+
 
 def plan_problem(issue: dict, *, rework: bool) -> str:
     body = issue.get("description") or ""
@@ -491,13 +498,17 @@ def _ff_ops_main(repo=OPS_REPO) -> str:
 
 
 def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = False, user_answer: str = "",
-                 why: str = "", lock_root=None, branches=None, check=None) -> dict:
+                 why: str = "", lock_root=None, branches=None, check=None, rm=None, targets=None,
+                 ssh=None) -> dict:
     """사이클 판정. 기본은 미리보기(쓰기 0) — `next`·`close` 는 confirm + 사용자 원문 + 근거로만 쓴다.
 
     next  — 이번 사이클이 모두 끝났을 때 사이클 번호를 올린다. 재작업 대기 노드는 다음 발주에서 전진한 Root 의
             새 자식(r<k+1>)으로 재배정된다.
     close — 이번 사이클이 끝났고 재작업 대기가 없을 때, Root 를 main 위에 시험 머지·검사하고 confirm 이면 push 한 뒤
             사이클을 마감한다(운영 체크아웃은 main·깨끗할 때만 따라 세운다).
+            `#1070` — 이어서 브랜치를 정리한다(prune_cycle): 미리보기는 시험 머지 커밋 기준으로 지울 목록만 보이고,
+            confirm 은 push·마감 기록 뒤 Gitea → 워커 순으로 지운 뒤 Root 노트를 남긴다. 정리 실패는 마감을 되돌리지
+            않는다(`cleanup.errors` 로 보고). 대역 branches 에 워커 대상(targets)을 주지 않으면 워커 정리는 건너뛴다.
     """
     root_id = wayfinder._issue_id(root_id, "Root")
     if decision not in DECISIONS:
@@ -523,7 +534,13 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
         out["promote"] = promote.as_dict()
         if not promote.ok:
             return {**out, "ok": False, "why": "Root → main 시험 머지·검사가 통과하지 않았다"}
+    real = isinstance(branches, GitBranches)
+    if targets is None and decision == "close" and not real:
+        targets = []                 # 대역 브랜치로 부르면 실제 워커에 SSH 하지 않는다(#1068 대역 사고와 같은 부류)
     if not confirm:
+        if decision == "close":
+            out["cleanup"] = prune_cycle(root_id, confirm=False, branches=branches, targets=targets, ssh=ssh,
+                                         base_tip=promote.merged if promote and not promote.already else "")
         return {**out, "dry_run": True}
     if not user_answer.strip() or not why.strip():
         return {**out, "ok": False, "why": "사용자 승인 원문과 판정 근거가 필요하다"}
@@ -537,5 +554,167 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
         return {**out, "ok": False, "why": "Root → main push 안 함 — " + (pushed.error or pushed.conflict or "검사")}
     got = issue_lock.set_wayfinder_cycle(lock_root, root_id, cycle=status["cycle"], state="closed",
                                          by="master", why=f"{why} · 사용자: {user_answer}")
-    out["ops"] = _ff_ops_main() if pushed.pushed and isinstance(branches, GitBranches) else ""
+    out["ops"] = _ff_ops_main() if pushed.pushed and real else ""
+    if got["ok"]:
+        try:
+            out["cleanup"] = prune_cycle(root_id, confirm=True, branches=branches, targets=targets, ssh=ssh)
+        except Exception as error:                                   # noqa: BLE001 — 마감은 이미 끝났다
+            out["cleanup"] = {"ok": False, "confirmed": True, "errors": [f"{type(error).__name__}: {error}"],
+                              "remote": {"deleted": [], "kept": []}, "workers": []}
+        if rm is not None or real:
+            try:
+                out["cleanup"]["redmine"] = str(wayfinder._port(rm).update_issue(
+                    root_id, notes=prune_note(out["cleanup"])))
+            except Exception as error:                               # noqa: BLE001
+                out["cleanup"]["redmine"] = f"[주의] Root 노트 실패 — {type(error).__name__}: {error}"
     return {**out, "ok": got["ok"], "state": "closed", "why": got.get("why", "")}
+
+
+# ── `#1070` 사이클 마감 뒤 브랜치 정리 ─────────────────────────────────────────────────────────
+#
+# 규칙: 브랜치는 tip 이 main 에서 도달 가능할 때만 지운다 · 워커 체크아웃은 임시 저장소다(push 뒤 조각
+# 브랜치·원격추적 캐시를 지운다) · 워커는 브랜치를 지우지 않는다 — 서버가 SSH 로 한다.
+# 원격(Gitea)을 먼저 지우고 워커에서 `fetch --prune` 해야 원격추적 캐시가 걷힌다.
+
+PRUNE_TIMEOUT = 90
+
+
+def prune_targets(registry=None) -> list:
+    """그 프로젝트(AXCluster)의 등록 워커 체크아웃 전부 — [(host, user, path)]. 파견 가용성(dispatch)과 무관하다."""
+    from .projects.config import DRIVEN_SSH, ROLE_WORKER, Registry
+
+    config = (registry or Registry.load()).config_of(runner.SELF_PROJECT)
+    return [(shop.host, shop.user, shop.path) for shop in config.workshops.values()
+            if shop.role == ROLE_WORKER and shop.driven == DRIVEN_SSH and shop.user and shop.path]
+
+
+def _plog(msg: str) -> None:
+    import sys
+    print(f"[wayfinder-prune] {msg}", file=sys.stderr, flush=True)
+
+
+def prune_worker(host: str, user: str, path: str, root_id: int, *, confirm: bool, ssh=None,
+                 base: str = WB.DEFAULT_BASE, reachable=None) -> dict:
+    """워커 체크아웃 하나 — `fetch --prune` 뒤 `wayfinder/<R>/*` 로컬 브랜치 중 base 도달 가능·체크아웃 아님만 삭제.
+
+    미리보기(confirm=False)는 fetch 도 하지 않는다(쓰기 0). 그 기계의 `origin/<base>` 는 낡았을 수 있으므로
+    (실측: `.43` 이 마감 뒤 fetch 전이라 병합된 n1063 을 「미병합」으로 보였다) 미리보기 판정은 `reachable(tip)`
+    — 마스터 저장소 기준 — 으로 한다. 적용은 fetch 뒤 그 기계에서 판정한다(그 기계에만 있는 커밋은 지우지 않는다).
+    명령은 `--format` 없이 쓴다: 괄호 인용이 셸마다 달라 한쪽만 조용히 깨진 실측이 있다(cleanup.fmt_arg).
+    """
+    if ssh is None:
+        from .client import bundle
+        ssh = bundle._ssh
+    out = {"host": host, "path": path, "planned": [], "deleted": [], "kept": [], "tracking": [], "errors": [],
+           "fetched": False}
+
+    def git(args: str) -> tuple:
+        return ssh(host, user, f'git -C "{path}" {args}', timeout=PRUNE_TIMEOUT)
+
+    prefix = f"{WB.PREFIX}/{root_id}/"
+    if confirm:
+        rc, text = git("fetch --prune --quiet origin")
+        if rc != 0:
+            out["errors"].append(f"fetch --prune 실패(rc={rc}) — {text[-160:]}")
+            _plog(f"{host} fetch --prune 실패 — 아무것도 지우지 않았다")
+            return out
+        out["fetched"] = True
+    rc, current = git("branch --show-current")
+    if rc != 0:
+        out["errors"].append(f"현재 브랜치를 읽지 못했다(rc={rc}) — {current[-160:]}")
+        return out
+    current = current.strip()
+    rc, listing = git(f"for-each-ref refs/heads/{prefix} refs/remotes/origin/{prefix}")
+    if rc != 0:
+        out["errors"].append(f"브랜치 목록 실패(rc={rc}) — {listing[-160:]}")
+        return out
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        tip, ref = parts[0], parts[-1]
+        if ref.startswith("refs/remotes/"):
+            out["tracking"].append(ref.removeprefix("refs/remotes/"))
+            continue
+        name = ref.removeprefix("refs/heads/")
+        if not WB.is_ours(name, root_id):
+            out["kept"].append([name, tip, "이 Root 의 브랜치 이름 규약 밖"])
+        elif name == current:
+            out["kept"].append([name, tip, "체크아웃 중 — 지우지 않는다"])
+        elif (reachable(tip) if (reachable is not None and not confirm)
+              else git(f"merge-base --is-ancestor {tip} origin/{base}")[0] == 0):
+            out["planned"].append([name, tip])
+        else:
+            out["kept"].append([name, tip, f"origin/{base} 에 병합되지 않았다 — 그 기계에만 있는 커밋일 수 있다"])
+    if confirm:
+        for name, tip in out["planned"]:
+            rc, text = git(f"branch -D {name}")
+            if rc == 0:
+                out["deleted"].append([name, tip])
+            else:
+                out["errors"].append(f"{name} 삭제 실패 — {text[-160:]}")
+    _plog(f"{host} {'적용' if confirm else '미리보기'} — 지울 것 {len(out['planned'])} · 지움 {len(out['deleted'])} · "
+          f"남김 {len(out['kept'])} · 원격추적 {len(out['tracking'])}{'(prune 뒤 남음)' if confirm else ''} · "
+          f"오류 {len(out['errors'])}")
+    return out
+
+
+def prune_cycle(root_id: int, *, confirm: bool = False, branches=None, targets=None, ssh=None,
+                base_tip: str = "") -> dict:
+    """원격(Gitea) → 워커 순서로 정리한다. 기본은 미리보기(쓰기 0). 실패는 모아서 돌려주고 되돌리지 않는다."""
+    root_id = wayfinder._issue_id(root_id, "Root")
+    branches = GitBranches() if branches is None else branches
+    targets = prune_targets() if targets is None else targets
+    remote = branches.prune_remote(root_id, confirm=confirm, base_tip=base_tip)
+    judge = getattr(branches, "reachable", None)
+    reachable = (lambda tip: judge(tip, remote.base_tip)) if judge and remote.base_tip else None
+    workers = []
+    for host, user, path in targets:
+        try:
+            workers.append(prune_worker(host, user, path, root_id, confirm=confirm, ssh=ssh, reachable=reachable))
+        except Exception as error:                                   # noqa: BLE001 — 한 기계가 나머지를 막지 않는다
+            workers.append({"host": host, "path": path, "planned": [], "deleted": [], "kept": [], "tracking": [],
+                            "errors": [f"{type(error).__name__}: {error}"], "fetched": False})
+    errors = list(remote.errors) + [f"{w['host']}: {e}" for w in workers for e in w["errors"]]
+    return {"ok": not errors, "confirmed": confirm, "root_id": root_id, "remote": remote.as_dict(),
+            "workers": workers, "errors": errors}
+
+
+def prune_note(result: dict) -> str:
+    """Root 노트 — 지운 것·남긴 것과 이유. 사실만 싣는다(자동 경로 글에 명령형을 쓰지 않는다)."""
+    remote = result["remote"]
+    lines = [f"[#1070] 사이클 마감 뒤 브랜치 정리 — {'적용' if result['confirmed'] else '미리보기'}"
+             f" · 오류 {len(result['errors'])}",
+             f"- Gitea: 지움 {len(remote['deleted'])} · 남김 {len(remote['kept'])}"]
+    lines += [f"  - 지움 `{b}` {t[:12]}" for b, t in remote["deleted"]]
+    lines += [f"  - 남김 `{b}` {t[:12]} — {why}" for b, t, why in remote["kept"]]
+    for w in result["workers"]:
+        lines.append(f"- {w['host']}: 지움 {len(w['deleted'])} · 남김 {len(w['kept'])} · "
+                     f"원격추적 남음 {len(w['tracking'])}" + (" · fetch --prune 함" if w["fetched"] else ""))
+        lines += [f"  - 남김 `{b}` {t[:12]} — {why}" for b, t, why in w["kept"]]
+    lines += [f"- [주의] {e}" for e in result["errors"]]
+    return "\n".join(lines)
+
+
+def _main(argv=None) -> int:
+    """사람용 표면: `python -m master.wayfinder_dispatch prune <R> [--confirm]` — 기본은 미리보기(쓰기 0)."""
+    import argparse
+    import json
+
+    ap = argparse.ArgumentParser(prog="python -m master.wayfinder_dispatch")
+    ap.add_argument("op", choices=("prune",))
+    ap.add_argument("root_id", type=int)
+    ap.add_argument("--confirm", action="store_true")
+    ap.add_argument("--note", action="store_true", help="결과를 Root 노트로 남긴다(적용일 때)")
+    a = ap.parse_args(argv)
+    result = prune_cycle(a.root_id, confirm=a.confirm)
+    if a.confirm and a.note:
+        from . import redmine
+        result["redmine"] = str(redmine.update_issue(a.root_id, notes=prune_note(result)))
+    print(json.dumps(result, ensure_ascii=False, indent=1))
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(_main())

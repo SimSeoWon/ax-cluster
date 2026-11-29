@@ -1331,6 +1331,20 @@ class _MergeBranches:
         self.calls.append(("promote", root_id, confirm))
         return self._trial("main", f"wayfinder/{root_id}/root", confirm)
 
+    prune_fail = False
+
+    def prune_remote(self, root_id, *, confirm, base_tip=""):
+        """`#1070` 원격 정리 대역 — 실물 계약은 test_wayfinder_branches.test_prune_remote."""
+        from master import wayfinder_branches as WB
+        self.calls.append(("prune", root_id, confirm, base_tip))
+        p = WB.Pruned(root_id=root_id, base="main", base_tip=base_tip or "e" * 40, confirmed=confirm)
+        p.planned = [(f"wayfinder/{root_id}/root", "c" * 40)]
+        if self.prune_fail:
+            p.errors.append("원격 삭제 실패(대역)")
+        elif confirm:
+            p.deleted = list(p.planned)
+        return p
+
 
 def test_distributed_review_1050():
     """`#1050` T3 — 검수 대기 배정의 통과(마감·맵·해제)와 재작업, 중간 실패 뒤 재시도."""
@@ -1465,19 +1479,115 @@ def test_distributed_review_1050():
         closing = dispatch.cycle_decide(ROOT, "close", lock_root=tmp, branches=fake, check=lambda t: {"ok": True})
         check("#1068 마감 미리보기: Root → main 시험 머지·검사만(push 0)",
               closing["ok"] and closing["dry_run"] and not closing["promote"]["pushed"]
-              and fake.calls[-1] == ("promote", ROOT, False), str(closing))
+              and ("promote", ROOT, False) in fake.calls, str(closing))
+        check("#1070 마감 미리보기: 정리는 시험 머지 커밋 기준 목록만(삭제 0) · 대역이면 워커 SSH 0",
+              fake.calls[-1] == ("prune", ROOT, False, "e" * 40)
+              and closing["cleanup"]["remote"]["planned"] and not closing["cleanup"]["remote"]["deleted"]
+              and closing["cleanup"]["workers"] == [], str(closing.get("cleanup")))
+        fake.prune_fail = True
+        before_notes = len(rm.issues[ROOT]["journals"])
         closed = dispatch.cycle_decide(ROOT, "close", lock_root=tmp, branches=fake, check=lambda t: {"ok": True},
-                                       confirm=True, user_answer="마감해", why="전부 통과")
+                                       confirm=True, user_answer="마감해", why="전부 통과", rm=rm)
         check("#1068 마감: main push 뒤 사이클 closed · 운영 체크아웃은 대역이면 건드리지 않음",
               closed["ok"] and closed["state"] == "closed" and closed["promote"]["pushed"] and closed["ops"] == ""
               and issue_lock.wayfinder_cycle(tmp, ROOT)["state"] == "closed", str(closed))
+        check("#1070 마감 뒤 정리를 이어서 부르고, 정리 실패는 마감을 되돌리지 않는다",
+              ("prune", ROOT, True, "") in fake.calls and not closed["cleanup"]["ok"]
+              and closed["cleanup"]["errors"] and closed["state"] == "closed", str(closed.get("cleanup")))
+        notes = rm.issues[ROOT]["journals"][before_notes:]
+        check("#1070 정리 결과가 Root 노트에 남는다(실패 사유 포함)",
+              any("[#1070]" in j["notes"] and "원격 삭제 실패" in j["notes"] for j in notes), str(notes[-1:]))
         check("#1068 마감된 사이클에는 발주 거절",
               "마감" in dispatch.candidates(ROOT, [b], rm=rm, lock_root=tmp)["why"])
         check("#1050 재작업 상태에서 다시 검수 거절", not review(b, "rework", confirm=True, user_answer="x")["ok"])
 
 
+def test_prune_worker_1070():
+    """`#1070` 워커 정리 — 가짜 SSH: 도달 가능·비체크아웃만 삭제 · 체크아웃·도달 불가·규약 밖 보존 · 실패 보고."""
+    from master import wayfinder_dispatch as dispatch
+
+    def fake_ssh(heads, current="main", unreachable=(), fail=None):
+        calls = []
+
+        def ssh(host, user, cmd, *, timeout=0):
+            calls.append((host, cmd))
+            if fail and fail in cmd:
+                return 255, "연결 끊김"
+            if "branch --show-current" in cmd:
+                return 0, current
+            if "for-each-ref" in cmd:
+                return 0, "\n".join(f"{tip} commit\t{ref}" for ref, tip in heads)
+            if "merge-base --is-ancestor" in cmd:
+                return (1 if any(u in cmd for u in unreachable) else 0), ""
+            return 0, ""
+        return ssh, calls
+
+    R = 1008
+    heads = [("refs/heads/wayfinder/1008/n1063", "a" * 40), ("refs/heads/wayfinder/1008/r1/n1064", "b" * 40),
+             ("refs/heads/wayfinder/1008/r1/n1065", "c" * 40), ("refs/heads/wayfinder/1008/human", "d" * 40),
+             ("refs/heads/wayfinder/1008/root", "e" * 40), ("refs/remotes/origin/wayfinder/1008/root", "e" * 40)]
+    ssh, calls = fake_ssh(heads, current="wayfinder/1008/root", unreachable=("c" * 40,))
+    dry = dispatch.prune_worker("192.168.0.2", "janus", r"C:\trunk\AXCluster", R, confirm=False, ssh=ssh)
+    check("#1070 워커 미리보기는 fetch·삭제 0", not dry["fetched"]
+          and not any("fetch" in c or "branch -D" in c for _, c in calls), str(calls))
+    check("#1070 워커 경로를 큰따옴표로 감싼다(윈도우 경로)", all('git -C "C:\\trunk\\AXCluster"' in c for _, c in calls),
+          str(calls[:1]))
+    check("#1070 --format 인자를 쓰지 않는다(셸 인용 차이)", not any("--format" in c for _, c in calls))
+    planned = {n for n, _ in dry["planned"]}
+    kept = {n: why for n, _, why in dry["kept"]}
+    check("#1070 도달 가능·비체크아웃인 옛 노드·사이클 자식만 지울 것",
+          planned == {"wayfinder/1008/n1063", "wayfinder/1008/r1/n1064"}, str(dry))
+    check("#1070 체크아웃 중·도달 불가·규약 밖은 남기고 이유",
+          "체크아웃" in kept.get("wayfinder/1008/root", "") and "병합되지 않았다" in kept.get("wayfinder/1008/r1/n1065", "")
+          and "규약 밖" in kept.get("wayfinder/1008/human", ""), str(kept))
+    check("#1070 원격추적은 따로 센다", dry["tracking"] == ["origin/wayfinder/1008/root"], str(dry["tracking"]))
+
+    ssh, calls = fake_ssh(heads[:2], unreachable=("a" * 40,))
+    judged = dispatch.prune_worker("192.168.0.43", "sim", "/p", R, confirm=False, ssh=ssh,
+                                   reachable=lambda tip: True)
+    check("#1070 미리보기는 마스터 기준 판정(reachable)을 쓴다 — 워커의 낡은 origin/main 을 믿지 않는다",
+          {n for n, _ in judged["planned"]} == {"wayfinder/1008/n1063", "wayfinder/1008/r1/n1064"}
+          and not any("merge-base" in c for _, c in calls), str(judged))
+    ssh, calls = fake_ssh(heads[:2])
+    done = dispatch.prune_worker("192.168.0.43", "sim", "/home/sim/trunk/AXCluster", R, confirm=True, ssh=ssh)
+    order = [c for _, c in calls]
+    check("#1070 적용 — fetch --prune 먼저, 그다음 지울 것만 branch -D",
+          done["fetched"] and "fetch --prune" in order[0]
+          and [c.split()[-1] for c in order if "branch -D" in c] == ["wayfinder/1008/n1063", "wayfinder/1008/r1/n1064"]
+          and len(done["deleted"]) == 2 and not done["errors"], str(order))
+
+    ssh, calls = fake_ssh(heads, fail="fetch --prune")
+    broken = dispatch.prune_worker("192.168.0.33", "user", r"C:\trunk\AXCluster", R, confirm=True, ssh=ssh)
+    check("#1070 fetch 실패면 아무것도 지우지 않고 보고", broken["errors"] and not broken["deleted"]
+          and not any("branch -D" in c for _, c in calls), str(broken))
+
+    class Br:
+        def prune_remote(self, root_id, *, confirm, base_tip=""):
+            from master import wayfinder_branches as WB
+            p = WB.Pruned(root_id=root_id, confirmed=confirm)
+            p.deleted = [("wayfinder/1008/root", "e" * 40)] if confirm else []
+            return p
+
+    order_log = []
+    ssh_ok, _ = fake_ssh(heads[:1])
+
+    def tracking_ssh(host, user, cmd, *, timeout=0):
+        order_log.append(host)
+        if host == "bad":
+            raise OSError("ssh 없음")
+        return ssh_ok(host, user, cmd, timeout=timeout)
+    res = dispatch.prune_cycle(R, confirm=True, branches=Br(), ssh=tracking_ssh,
+                               targets=[("bad", "u", "/p"), ("192.168.0.43", "sim", "/p")])
+    check("#1070 한 워커 예외가 나머지를 막지 않고 오류로 모인다",
+          not res["ok"] and any(e.startswith("bad:") for e in res["errors"])
+          and res["workers"][1]["deleted"], str(res))
+    note = dispatch.prune_note(res)
+    check("#1070 Root 노트 — 지운 것·워커별 결과·오류", "[#1070]" in note and "wayfinder/1008/root" in note
+          and "192.168.0.43" in note and "[주의] bad:" in note, note)
+
+
 def main() -> int:
-    for fn in (test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+    for fn in (test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,
