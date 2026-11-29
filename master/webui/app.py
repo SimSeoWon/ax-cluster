@@ -32,7 +32,7 @@ from . import routes
 #    매번 하나를 빠뜨려 401/404 가 났다. **목록을 하나로 모으면 그 부류가 사라진다** —
 #    `viewer.Router` 와 `projects/__main__` 이 이 상수를 import 해서 쓴다.
 PREFIXES = ("/ontology", "/ontology-static", "/api/v1", "/cluster", "/onboarding",
-            "/distributed-work", "/commit-flow", "/reviews", "/reports", "/usage", "/rag-logs")
+            "/distributed-work", "/commit-flow", "/wayfinder-flow", "/reviews", "/reports", "/usage", "/rag-logs")
 # 정확히 이 경로만(접두어가 아니라 완전 일치) 이 앱이 가져간다
 EXACT = ("/", "", "/cluster.html")
 
@@ -350,6 +350,11 @@ class WebUI:
         if path in ("/commit-flow", "/commit-flow/"):
             from . import commit_flow
             return await _send(send, 200, commit_flow.page(), HTML)
+
+        # 웨이파인더 지도·사이클 흐름 (`#1081`, Root #962 노드).
+        if path in ("/wayfinder-flow", "/wayfinder-flow/"):
+            from . import wayfinder_flow
+            return await _send(send, 200, wayfinder_flow.page(), HTML)
         # 🔴 리뷰·플랜 목록 (`#629`, 사용자 요청 2026-09-16) — 번호로 부르는 수정 항목의 입구.
         #    [중요] 요약만 그린다 — 본문은 8101(토큰)이다. `?project=` 로 등록된 프로젝트를 고른다.
         if path in ("/reviews", "/reviews/"):

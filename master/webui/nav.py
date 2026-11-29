@@ -19,6 +19,7 @@ _GUIDE_ITEMS = [
     ("/onboarding", "시스템 설명 · 온보딩", "지원 기능과 시작 방법"),
     ("/distributed-work", "분산 작업", "일감을 쪼개 워커에게 맡기는 흐름"),
     ("/commit-flow", "커밋 흐름", "손 커밋 → 로컬 초고 · Antigravity 리뷰"),
+    ("/wayfinder-flow", "웨이파인더", "목적지는 알고 길을 모를 때"),
 ]
 _OPERATIONS_ITEMS = [
     ("/cluster", "클러스터 상태", "기계 · 서비스 · 지휘 상태"),

@@ -9,7 +9,7 @@ from .nav import SIDE_CSS, nav_html
 from .theme import HUB_CSS
 
 _SOURCE = Path(__file__).resolve().parents[2] / "docs" / "webui" / "onboarding-guide.md"
-_FLOW_PATHS = {"/distributed-work", "/commit-flow"}
+_FLOW_PATHS = {"/distributed-work", "/commit-flow", "/wayfinder-flow"}
 
 
 def _sections(text: str) -> dict[str, list[str]]:

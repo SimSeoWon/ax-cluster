@@ -112,7 +112,7 @@ class SideNavEverywhereTests(unittest.TestCase):
         for text in ("AX Cluster 온보딩", "지원 기능", "요청자", "마스터", "워커", "시작 방법"):
             self.assertIn(text, page)
         self.assertEqual(re.findall(r'class="hub-card hub-flow" href="([^"]+)"', page),
-                         ["/distributed-work", "/commit-flow"])
+                         ["/distributed-work", "/commit-flow", "/wayfinder-flow"])
         self.assertNotRegex(page, r'<svg|<script|<(?:img|iframe)|rel="stylesheet"')
         self.assertNotRegex(page, r'(?:\d{1,3}\.){3}\d{1,3}|/home/|(?i:api_key=|bearer\s+\S+)')
 

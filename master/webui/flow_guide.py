@@ -52,6 +52,8 @@ class Guide:
 def _constants():
     from ..context_synth.review_runner import DRAFT_MODEL
     from ..context_synth.synth import LOCAL_MODEL, SYNTH_CHAIN, SYNTH_MODEL
+    from ..map_block import NODE_TYPES, STATES
+    from ..wayfinder_branches import PREFIX
 
     labels = {"agy": "Antigravity", "codex": "Codex"}
     return {
@@ -59,6 +61,11 @@ def _constants():
         "LOCAL_MODEL": LOCAL_MODEL,
         "SYNTH_MODEL": SYNTH_MODEL,
         "SYNTH_CHAIN": " → ".join(labels.get(model, model) for model in SYNTH_CHAIN),
+        # 웨이파인더 흐름도(#1081) — 노드 표 규약과 브랜치 이름 규칙은 코드에서 읽는다.
+        "WAYFINDER_NODE_TYPES": " · ".join(NODE_TYPES),
+        "WAYFINDER_NODE_STATES": " · ".join(STATES),
+        "WAYFINDER_ROOT_BRANCH": f"{PREFIX}/<R>/root",
+        "WAYFINDER_CHILD_BRANCH": f"{PREFIX}/<R>/r<k>/n<N>",
     }
 
 
