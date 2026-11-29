@@ -35,7 +35,9 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectKernelTunables=true
 ProtectControlGroups=true
-RestrictSUIDSGID=true
+# RestrictSUIDSGID 는 두지 않는다 (#1069) — 웨이파인더 요청자 검수가 이 서비스 안에서 공식 통합을
+# 돌리는데, 그 지시어가 test_events 의 setgid chmod 를 EPERM 으로 막아 셸과 다른 판정을 냈다.
+# 권한 상승은 NoNewPrivileges 가 그대로 막는다.
 # projects.yaml 과 각 프로젝트 디렉토리를 쓴다. bare 저장소는 읽기만 한다.
 ProtectHome=false
 ReadWritePaths=/home/sim/ax-cluster

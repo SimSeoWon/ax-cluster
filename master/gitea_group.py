@@ -5,7 +5,7 @@
 bare 저장소는 `gitea` 그룹으로 읽는다(§8.5). 그래서 호출부들이 `sg gitea -c '<cmd>'` 로
 감쌌는데, **서비스 컨텍스트에서 그것이 죽는다**:
 
-    ax-projects 유닛   User=sim · NoNewPrivileges=true · RestrictSUIDSGID=true
+    ax-projects 유닛   User=sim · NoNewPrivileges=true · RestrictSUIDSGID=true (당시 — #1069 에서 뒤엣것은 걷었다)
     실측 오류          bare 를 읽지 못했다 — `setgid: 명령을 허용하지 않음`
 
 [중요] **정작 서비스는 `sg` 가 필요 없다.** `User=sim` 이라 `sim` 의 보조 그룹을 그대로
