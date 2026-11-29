@@ -50,10 +50,13 @@ def check(name: str, cond: bool, detail: str = "") -> None:
         print(f"  [실패] {name}" + (f" — {detail}" if detail else ""))
 
 
-def run(root: Path, payload, mode: str = "ok", extra=(), hook: Path = HOOK) -> tuple[subprocess.CompletedProcess, dict]:
+def run(root: Path, payload, mode: str = "ok", extra=(), hook: Path = HOOK,
+        hold: Path | None = None) -> tuple[subprocess.CompletedProcess, dict]:
     calls = root / "calls.json"
     calls.unlink(missing_ok=True)
-    env = {"CALLS": str(calls), "FAKE_MODE": mode, "PATH": "/usr/bin:/bin", "PYTHONIOENCODING": "utf-8"}
+    env = {"CALLS": str(calls), "FAKE_MODE": mode, "PATH": "/usr/bin:/bin", "PYTHONIOENCODING": "utf-8",
+           # `#1072` 검사는 실제 홈의 인증 대기 파일을 읽지 않는다
+           "AX_REVIEW_AUTH_HOLD": str(hold or (root / "no-auth-hold.json"))}
     p = subprocess.run([sys.executable, "-I", str(hook), "--root", str(root), *extra],
                        input=payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False),
                        capture_output=True, text=True, env=env, timeout=30)
@@ -112,6 +115,38 @@ def t_repo_client_path(tmp: Path) -> None:
                   f"rc={p.returncode} stderr={p.stderr[:200]} hits={got}")
     finally:
         srv.shutdown()
+
+
+def t_auth_notice_1072(root: Path) -> None:
+    """`#1072` — 리뷰 큐 인증 대기 파일이 있을 때만 사실 한 줄을 덧붙인다."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from master.context_synth import review_queue as Q             # noqa: PLC0415
+    spec = __import__("importlib.util").util.spec_from_file_location("prompt_ledger_t", HOOK)
+    mod = __import__("importlib.util").util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    check("#1072 훅의 상태 파일 자리 = 리뷰 큐의 자리", mod.AUTH_HOLD_ENV == Q.AUTH_HOLD_ENV
+          and mod.AUTH_HOLD_DEFAULT == Q.AUTH_HOLD_DEFAULT, f"{mod.AUTH_HOLD_DEFAULT} {Q.AUTH_HOLD_DEFAULT}")
+    hold = root / "auth_hold.json"
+    hold.write_text(json.dumps({"reviewers": {"agy": {"first_at": "2026-11-29T16:49:02+09:00",
+                                                      "last_at": "2026-11-29T17:00:00+09:00", "waiting": 2}}}),
+                    encoding="utf-8")
+    p, _ = run(root, {"prompt": "다음", "session_id": "s-2"}, hold=hold)
+    ctx = json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"] if p.stdout.strip() else ""
+    check("#1072 상태 파일 있음 → prompt_id 줄 유지 + 사실 한 줄",
+          ctx.startswith("AX interview prompt_id for this user turn: test-prompt")
+          and "Antigravity(agy) 인증 만료 — 대기 2건 · 첫 관측 16:49 · 마지막 17:00" in ctx, ctx)
+    check("#1072 고지에 명령형 없음", not any(w in ctx for w in ("하세요", "하라", "해라", "please", "Please")), ctx)
+    p, _ = run(root, {"prompt": "x"}, mode="raise", hold=hold)
+    ctx = json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"] if p.stdout.strip() else ""
+    check("#1072 장부 실패여도 고지는 싣는다(fail-open)", p.returncode == 0 and ctx.startswith("AX 리뷰 큐 상태:")
+          and "인증 만료" in ctx, p.stdout)
+    hold.write_text("{깨짐", encoding="utf-8")
+    p, _ = run(root, {"prompt": "다음", "session_id": "s-3"}, hold=hold)
+    check("#1072 깨진 파일 → 종전 출력 그대로", json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"]
+          == "AX interview prompt_id for this user turn: test-prompt", p.stdout)
+    hold.write_text(json.dumps({"reviewers": {}}), encoding="utf-8")
+    p, _ = run(root, {"prompt": "x"}, mode="raise", hold=hold)
+    check("#1072 대기 없음 + 장부 실패 → stdout 0", p.stdout.strip() == "", p.stdout)
 
 
 def main() -> int:
@@ -185,6 +220,7 @@ def main() -> int:
         check("[중요] #1049 — 저장소 클라 경로가 실제로 있다", (REPO_ROOT / "client" / "runtime" / "client_mcp.py").is_file()
               and "클라가 없다" not in p.stderr, p.stderr)
         t_repo_client_path(root)
+        t_auth_notice_1072(root)
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_prompt_ledger_hook: {PASS}/{total} 통과")
     return 1 if FAIL else 0

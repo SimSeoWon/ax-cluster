@@ -15,10 +15,44 @@
   stderr 한 줄. 관문이 켜진 프로젝트에서는 장부가 비어 기록이 거절되므로 실패가 조용히 묻히지 않는다.
 - 성공하면 모델 컨텍스트에 현재 턴의 입력 장부 ID만 전달한다. 사용자 원문은 장부에 남긴다.
 - 마스터 자신은 배달된 `.ax/lib` 이 없다 → `--root`(ax-client 설정 디렉토리)를 받고 저장소의 클라를 쓴다.
+- `#1072` 리뷰 큐 인증 대기 — 상태 파일(`review_queue.AUTH_HOLD_DEFAULT` 와 같은 자리)이 있으면 사실 한 줄을
+  같은 `additionalContext` 에 덧붙인다. 그 파일은 리뷰 큐가 도는 마스터에만 생기므로 워커·`.33` 에서는 출력이 없다.
+  [중요] 자동 경로 글이라 **사실만** 싣는다 — 명령형을 쓰면 세션이 주입으로 거부한다(리포트 60).
+  읽기 실패·깨진 파일은 조용히 건너뛴다(fail-open).
 """
 import json
+import os
 import sys
 from pathlib import Path
+
+# `master/context_synth/review_queue.py` 의 AUTH_HOLD_ENV·AUTH_HOLD_DEFAULT 와 같은 값이다 — 이 훅은 배달되는
+# 단독 스크립트라 master 를 import 하지 않는다(test_prompt_ledger_hook 이 두 값이 같은지 대조한다).
+AUTH_HOLD_ENV = "AX_REVIEW_AUTH_HOLD"
+AUTH_HOLD_DEFAULT = Path.home() / ".cache" / "ax-review-queue" / "auth_hold.json"
+_REVIEWER_LABEL = {"agy": "Antigravity(agy)", "codex": "Codex"}
+
+
+def _hhmm(stamp) -> str:
+    text = str(stamp or "")
+    return text[11:16] if len(text) >= 16 else text
+
+
+def auth_notice() -> str:
+    """리뷰 큐 인증 대기 사실 한 줄. 없거나 못 읽으면 빈 문자열."""
+    try:
+        path = Path(os.environ.get(AUTH_HOLD_ENV) or AUTH_HOLD_DEFAULT)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        rows = data.get("reviewers") if isinstance(data, dict) else None
+        if not isinstance(rows, dict) or not rows:
+            return ""
+        parts = []
+        for name, row in sorted(rows.items()):
+            row = row if isinstance(row, dict) else {}
+            parts.append(f"{_REVIEWER_LABEL.get(name, name)} 인증 만료 — 대기 {int(row.get('waiting') or 0)}건 · "
+                         f"첫 관측 {_hhmm(row.get('first_at'))} · 마지막 {_hhmm(row.get('last_at'))}")
+        return "AX 리뷰 큐 상태: " + " / ".join(parts)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return ""
 
 HTTP_TIMEOUT_SEC = 5
 # 이 파일은 <저장소>/master/client/workshop/hooks/ 에 있다 → parents[4] 가 저장소 루트(`#1049` — parents[3] 은 master/ 였다)
@@ -62,6 +96,7 @@ def main(argv=None, stdin=None) -> int:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from hook_paths import checkout_root           # noqa: PLC0415
         root = checkout_root(data.get("cwd"))
+    lines = []
     try:
         client = _load_client(root)
         client.HTTP_TIMEOUT = HTTP_TIMEOUT_SEC
@@ -71,16 +106,21 @@ def main(argv=None, stdin=None) -> int:
         if isinstance(got, dict) and got.get("ok"):
             prompt_id = got.get("id")
             if isinstance(prompt_id, str) and prompt_id and data.get("session_id"):
-                print(json.dumps({"hookSpecificOutput": {
-                    "hookEventName": "UserPromptSubmit",
-                    "additionalContext": f"AX interview prompt_id for this user turn: {prompt_id}",
-                }}))
+                lines.append(f"AX interview prompt_id for this user turn: {prompt_id}")
         else:
             why = got.get("why") or got.get("status") if isinstance(got, dict) else got
             print(f"[입력 장부] 기록 안 됨 — {str(why)[:160]}", file=sys.stderr)
     except Exception as e:                              # noqa: BLE001 — fail-open
         print(f"[입력 장부] 건너뜀 — {str(e).splitlines()[0][:160] if str(e) else type(e).__name__}",
               file=sys.stderr)
+    notice = auth_notice()
+    if notice:
+        lines.append(notice)
+    if lines:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": "\n".join(lines),
+        }}))
     return 0
 
 
