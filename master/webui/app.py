@@ -32,7 +32,7 @@ from . import routes
 #    매번 하나를 빠뜨려 401/404 가 났다. **목록을 하나로 모으면 그 부류가 사라진다** —
 #    `viewer.Router` 와 `projects/__main__` 이 이 상수를 import 해서 쓴다.
 PREFIXES = ("/ontology", "/ontology-static", "/api/v1", "/cluster", "/onboarding",
-            "/commit-flow", "/reviews", "/reports", "/usage", "/rag-logs")
+            "/distributed-work", "/commit-flow", "/reviews", "/reports", "/usage", "/rag-logs")
 # 정확히 이 경로만(접두어가 아니라 완전 일치) 이 앱이 가져간다
 EXACT = ("/", "", "/cluster.html")
 
@@ -336,14 +336,17 @@ class WebUI:
         if _TASK_PAGE.match(path):
             return await _send(send, 200,
                                routes.inject_cluster_link(routes.page("task.html")), HTML)
-        # 🔴 온보딩 — **에이전트가 무엇인가** (사용자 요청 2026-09-05). 상태(`/cluster`)가
-        #    *"지금 어떤가"* 라면 여기는 *"무엇인가"* 다. 생성물이 아니라 코드에서 바로 낸다 —
-        #    스냅샷이 아니므로 낡을 자리가 없다.
-        if path in ("/onboarding", "/onboarding/", "/onboarding.html"):
+        if path in ("/onboarding", "/onboarding/"):
+            from . import onboarding_hub
+            status, body = onboarding_hub.page()
+            return await _send(send, status, body, HTML)
+
+        # The older .html address still serves the distributed-work guide.
+        if path in ("/distributed-work", "/distributed-work/", "/onboarding.html"):
             from . import onboarding
             return await _send(send, 200, onboarding.page(), HTML)
 
-        # 손 커밋 흐름 (`#633` 축) — 분산 작업(`/onboarding`)과 **다른 흐름**이다.
+        # 손 커밋 흐름 (`#633` 축).
         if path in ("/commit-flow", "/commit-flow/"):
             from . import commit_flow
             return await _send(send, 200, commit_flow.page(), HTML)

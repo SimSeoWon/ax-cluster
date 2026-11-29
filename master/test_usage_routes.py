@@ -169,7 +169,7 @@ class UsageRouteTests(unittest.TestCase):
                 self.assertEqual((status, body), (207, b"reviews"))
                 self.assertEqual(headers[b"content-type"], app.HTML)
                 reviews.assert_called_with("AXCluster")
-            for path in ("/onboarding", "/onboarding/", "/onboarding.html"):
+            for path in ("/distributed-work", "/distributed-work/", "/onboarding.html"):
                 status, headers, body = _request(webui, path)
                 self.assertEqual((status, body), (200, b"onboarding"))
                 self.assertEqual(headers[b"content-type"], app.HTML)

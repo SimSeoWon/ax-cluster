@@ -253,7 +253,7 @@ ax-cluster/
 |---|---|---|
 | 작업 큐 | 8101 | `ax-task-queue.service` |
 | 추론 브로커 | 8102 | `ax-broker.service` |
-| 프로젝트 레지스트리 (MCP) + **웹 UI** | 8103 | `ax-projects.service` (`/`·`/ontology`·`/cluster`·`/commit-flow`·`/rag-logs`·`/reviews`·`/reports`·`/usage`·`/onboarding`) |
+| 프로젝트 레지스트리 (MCP) + **웹 UI** | 8103 | `ax-projects.service` (`/`·`/ontology`·`/cluster`·`/onboarding`·`/distributed-work`·`/commit-flow`·`/rag-logs`·`/reviews`·`/reports`·`/usage`) |
 | ↳ 지휘 제어 표면 | 8103 | `/control/*` — **요청자 토큰 전용** (무인증 401 · 워커 403) |
 | 색인기 | — | `ax-indexer.path`(inotify) → `ax-indexer.service` |
 | 리뷰 큐 소비자 | — | `ax-review-queue.timer`(10분) → `ax-review-queue.service` |
@@ -316,7 +316,9 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update              # �
 .venv/bin/python -m master.status html                   # → <프로젝트>/cluster.html 한 장
 #   [중요] 다른 머신에서 보기: http://192.168.0.57:8103  ← 인증 없음 (원전 웹 UI)
 #      / = Context Server · /ontology = 도메인 뷰어+그래프 · /cluster = 클러스터 상태
-#      /reviews = 리뷰·플랜 · /usage = LLM 사용량(기간별 작업·토큰) · /onboarding = 분산 작업 흐름
+#      /reviews = 리뷰·플랜 · /usage = LLM 사용량(기간별 작업·토큰)
+#      /onboarding = 시스템 설명·온보딩 · /distributed-work = 분산 작업 흐름
+#      기존 /onboarding.html도 분산 작업 흐름을 연다.
 #      좌측 목록의 /reports = 작업 리포트(작업 기록·실증·연구 보고서)
 #      화면마다 같은 좌측 목록으로 이동한다(목록 정본: master/webui/nav.py)
 #      [중요] /cluster 상단 「지휘 상태」 = 마스터 담당(claude/codex) + 워커 실행 모드

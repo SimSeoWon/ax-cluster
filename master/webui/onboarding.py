@@ -1,4 +1,4 @@
-"""온보딩 화면 — **에이전트가 무엇이고 누가 무엇을 하는가** (`/onboarding`).
+"""분산 작업 플로우차트와 역할 안내 (`/distributed-work`).
 
 사용자 요청 2026-09-05: *"웹UX에 에이전트를 설명할 수 있는 온보딩 페이지가 추가되어야해!"*
 
@@ -147,7 +147,7 @@ def render() -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AX 클러스터 — 분산 작업</title>
 <style>{_CSS}{_EXTRA}{SIDE_CSS}{FLOW_CSS}</style></head><body>
-<div class="shell">{nav_html("/onboarding")}<main>
+<div class="shell">{nav_html("/distributed-work")}<main>
 <h1>분산 작업 — 일감 하나가 세 기계를 어떻게 도나</h1>
 <div class="sub">에이전트 역할 · 파이프라인 7단계 · 사람이 개입하는 자리</div>
 <div class="note">🔴 <b>손으로 그냥 커밋했을 때</b>의 흐름은 다른 화면이다 →

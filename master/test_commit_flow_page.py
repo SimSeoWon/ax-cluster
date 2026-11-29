@@ -102,7 +102,7 @@ def test_좌측_목록():
     on = re.findall(r'<a class="item on" href="([^"]+)"', h)
     check("⑥ 지금 화면만 on", on == ["/commit-flow"], str(on))
     ob_on = re.findall(r'<a class="item on" href="([^"]+)"', OB.render())
-    check("⑥ 온보딩에서는 온보딩이 on", ob_on == ["/onboarding"], str(ob_on))
+    check("⑥ 분산 작업에서는 분산 작업이 on", ob_on == ["/distributed-work"], str(ob_on))
 
 
 def test_죽은_링크가_없다():
@@ -118,9 +118,9 @@ def test_죽은_링크가_없다():
 
 def test_두_흐름이_서로를_가리킨다():
     ob, cf = OB.render(), CF.render()
-    check("🔴 ⑧ 온보딩이 커밋 흐름을 가리킨다", '/commit-flow' in ob)
-    check("🔴 ⑧ 커밋 흐름이 분산 작업과 다름을 말한다",
-          "/onboarding" in cf and ("겹치지 않" in cf or "다른 흐름" in cf))
+    check("🔴 ⑧ 분산 작업이 커밋 흐름을 가리킨다", 'href="/commit-flow"' in ob)
+    check("🔴 ⑧ 커밋 흐름 본문에서 분산 작업으로 이동한다",
+          '<a href="/distributed-work">분산 작업</a>' in cf)
     check("⑧ 손 커밋이 게이트를 안 지난다는 것을 말한다", "게이트" in cf)
 
 

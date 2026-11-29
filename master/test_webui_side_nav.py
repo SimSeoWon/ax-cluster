@@ -80,8 +80,8 @@ class SideNavEverywhereTests(unittest.TestCase):
 
     def test_public_flow_guides_and_aliases(self):
         for route, aliases, prefix, other in (
-            ("/onboarding", ("/onboarding/", "/onboarding.html"), "distributed-work", "/commit-flow"),
-            ("/commit-flow", ("/commit-flow/",), "commit-flow", "/onboarding"),
+            ("/distributed-work", ("/distributed-work/", "/onboarding.html"), "distributed-work", "/commit-flow"),
+            ("/commit-flow", ("/commit-flow/",), "commit-flow", "/distributed-work"),
         ):
             status_code, page = _request(self.webui, route)
             self.assertEqual(status_code, 200)

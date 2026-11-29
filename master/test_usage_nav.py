@@ -30,7 +30,8 @@ class UsageNavTests(unittest.TestCase):
 
     def test_existing_links_remain(self):
         existing = [
-            ("/onboarding", "분산 작업", "일감을 쪼개 워커에게 맡기는 흐름"),
+            ("/onboarding", "시스템 설명 · 온보딩", "지원 기능과 시작 방법"),
+            ("/distributed-work", "분산 작업", "일감을 쪼개 워커에게 맡기는 흐름"),
             ("/commit-flow", "커밋 흐름", "손 커밋 → 로컬 초고 · Antigravity 리뷰"),
             ("/cluster", "클러스터 상태", "기계 · 서비스 · 지휘 상태"),
             ("/reviews", "리뷰 · 플랜", "번호가 붙은 수정 항목"),
@@ -40,7 +41,7 @@ class UsageNavTests(unittest.TestCase):
             ("/", "컨텍스트 검색", "문서를 찾는다"),
         ]
         self.assertEqual([item for item in ITEMS if item[0] != "/usage"], existing)
-        self.assertEqual(len(ITEMS), 9)
+        self.assertEqual(len(ITEMS), 10)
         rendered = nav_html()
         positions = []
         for path, name, desc in existing:
@@ -53,7 +54,8 @@ class UsageNavTests(unittest.TestCase):
                 self.assertIn(link.replace('class="item"', 'class="item on"'), active)
                 self.assertEqual(active.count('class="item on"'), 1)
         self.assertEqual(positions, sorted(positions))
-        self.assertTrue(rendered.startswith('<nav class="side"><h2>화면</h2>'))
+        self.assertTrue(rendered.startswith('<nav class="side"><h2>가이드</h2>'))
+        self.assertIn("<h2>운영 · 조회</h2>", rendered)
         self.assertTrue(rendered.endswith("</nav>"))
 
 
