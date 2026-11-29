@@ -82,21 +82,22 @@ def _edge(source, target, right):
     """연결선 경로와 라벨 자리 — `(경로, x, y, 기준, 종류, 대체 y)`.
 
     #1086: 라벨은 상자 사이 빈칸(GAP) 안에만 놓는다. 기본 자리는 가로선 위, 그 자리가 다른 라벨과
-    겹치면 `svg` 가 대체 y(가로선 아래)로 옮긴다. 글자 높이는 기준선 위 11px·아래 3px 로 본다.
+    겹치면 `svg` 가 대체 y(가로선 아래)로 옮긴다. 글자 높이는 기준선 위 15px·아래 5px 로 본다(Chrome
+    getBBox 실측 약 19px).
     """
     x1, y1 = source
     x2, y2 = target
     if y1 < y2:
         y1 += BOX_HEIGHT
         mid = y1 + GAP // 2
-        above, below = mid - 5, mid + 19
+        above, below = mid - 6, mid + 21
         if y2 - y1 > GAP:
             channel = x1 + LANE_WIDTH // 2 - MARGIN // 2
             turn = y2 - GAP // 2
             path = f"M{x1},{y1} V{mid} H{channel} V{turn} H{x2} V{y2}"
             return path, (x1 + channel) // 2, above, "middle", "", below
         if x1 == x2:
-            return f"M{x1},{y1} V{y2}", x1 + 10, mid + 5, "start", "", mid + 5
+            return f"M{x1},{y1} V{y2}", x1 + 10, above, "start", "", below
         return f"M{x1},{y1} V{mid} H{x2} V{y2}", (x1 + x2) // 2, above, "middle", "", below
 
     y1 += BOX_HEIGHT + 6
@@ -113,7 +114,7 @@ def _text_width(text: str) -> float:
 def _label_box(text, x, y, anchor):
     w = _text_width(text)
     left = x if anchor == "start" else x - w if anchor == "end" else x - w / 2
-    return (left, y - 11, w, 14)
+    return (left, y - 15, w, 20)
 
 
 def _overlaps(a, b) -> bool:

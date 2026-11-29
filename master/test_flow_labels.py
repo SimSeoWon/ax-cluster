@@ -1,7 +1,8 @@
 """흐름도 연결 라벨 겹침 검사 (`#1086`, 버그 `#1085`).
 
 선 위 라벨 글자가 단계 상자나 다른 라벨에 가리지 않아야 한다. 라벨이 차지하는 칸은 렌더링 엔진 없이
-근사한다 — 13px 글꼴에서 전각(한글 등) 13px · 그 밖 7.2px 폭, 기준선 위 11px·아래 3px 높이.
+근사한다 — 13px 글꼴에서 전각(한글 등) 13px · 그 밖 7.2px 폭, 기준선 위 15px·아래 5px 높이
+(Chrome getBBox 실측: 폭은 근사보다 좁고 높이는 약 19px — 높이 14px 근사는 라벨끼리 겹침 2건을 놓쳤다).
 
 검증하는 것:
 
@@ -57,7 +58,7 @@ def layout(name: str):
         x, y, text = float(x), float(y), html.unescape(raw)
         w = text_width(text)
         left = x if anchor == "start" else x - w if anchor == "end" else x - w / 2
-        labels.append((text, (left, y - 11, w, 14)))
+        labels.append((text, (left, y - 15, w, 20)))
     return width, height, boxes, labels
 
 
