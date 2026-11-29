@@ -66,6 +66,7 @@ QUOTA = "quota"
 TRANSIENT = "transient"
 FORMAT = "format"
 WAIT = "wait"           # `#880` — 입력이 아직 안 왔다(범위 끝 커밋이 미러에 없음). 회차당 1번 · 상한 12
+AUTH = "auth"           # `#1072` — 리뷰어 로그인 만료. 재시도로 낫지 않고 사람이 재로그인해야 한다
 
 MAX_ATTEMPTS = {
     ENV: 1,             # 재시도는 토큰만 쓴다
@@ -75,8 +76,23 @@ MAX_ATTEMPTS = {
     # `#880` (사용자 결정 2026-11-03) — 색인기 fetch 는 push 뒤 27분이 걸린 적이 있다(23:13→23:40).
     #    회차(약 10분)당 1번이므로 12 ≈ 2시간. 끝내 안 오는 커밋(강제 push 등)도 언젠가 종결된다.
     WAIT: 12,
-    # QUOTA 는 여기 없다 — 시도 횟수를 소비하지 않는다 (아래 `is_quota`)
+    # QUOTA·AUTH 는 여기 없다 — 시도 횟수를 소비하지 않는다 (아래 `keeps_attempts`)
 }
+
+# 🔴 `#1072` — 리뷰어 인증 만료 표지. 실측 문구 그대로다(2026-11-29):
+#    agy   「Error: Please sign in to view available models. Launch the CLI without arguments to sign in.」
+#          (리뷰 큐 이력 61건 · 11-17·25·26·27·29 — 전부 transient 로 3회를 태우고 14건이 abandoned)
+#    codex 「unexpected status 401 Unauthorized: Missing bearer or basic authentication in header」
+#          (빈 CODEX_HOME 으로 codex exec 를 돌려 얻은 로그아웃 문구)
+#    [중요] 공용 `work/revise.AUTH_MARKERS` 에 넣지 않는다 — 그 목록은 runner(Claude 인증 캐시 무효화)·
+#    workmodel(조각 실패 종류)이 Claude OAuth 뜻으로 쓴다. `#847` model cooldown 과 같은 리뷰 큐 로컬 규칙이다.
+#    항목 하나는 「전부 들어 있어야 하는」 문구 묶음이다(401 한 단어로는 판정하지 않는다).
+REVIEWER_AUTH_MARKERS = (
+    ("agy", ("Please sign in",)),
+    ("codex", ("401 Unauthorized", "Missing bearer")),
+)
+AUTH_HOLD_ENV = "AX_REVIEW_AUTH_HOLD"       # 검사가 상태 파일 위치를 바꿔 끼운다
+AUTH_HOLD_DEFAULT = Path.home() / ".cache" / "ax-review-queue" / "auth_hold.json"
 
 # 결정적 실패 — 재시도가 의미 없는 사유. 실측 3건이 전부 이 문구였다.
 DETERMINISTIC_MARKERS = (
@@ -108,6 +124,8 @@ def classify(why: str) -> str:
     from ..work import revise as _rv
     text = why or ""
     low = text.lower()
+    if auth_reviewer(text):
+        return AUTH
     if any(m.lower() in low for m in _rv.QUOTA_MARKERS):
         return QUOTA
     # 🔴 `#847` — agy 쿨다운(`agy_models`: 「<모델>: model cooldown Ns」)은 호출 **전에** 막힌 것이고
@@ -127,9 +145,80 @@ def classify(why: str) -> str:
     return TRANSIENT
 
 
+def auth_reviewer(why: str) -> str:
+    """`#1072` 실패 사유가 리뷰어 인증 만료면 그 리뷰어(`agy`·`codex`), 아니면 빈 문자열."""
+    text = why or ""
+    for reviewer, needles in REVIEWER_AUTH_MARKERS:
+        if all(n in text for n in needles):
+            return reviewer
+    return ""
+
+
 def is_quota(kind: str) -> bool:
     """한도 소진은 시도 횟수를 **소비하지 않는다** — 지연 후 재큐."""
     return kind == QUOTA
+
+
+def keeps_attempts(kind: str) -> bool:
+    """시도 횟수를 소비하지 않는 갈래 — 한도 소진(공용 자원)과 인증 만료(사람이 재로그인할 때까지 대기)."""
+    return kind in (QUOTA, AUTH)
+
+
+# ── `#1072` 인증 대기 상태 파일 — 입력 훅(`prompt_ledger`)이 읽어 사람에게 사실 한 줄을 싣는다 ─────
+
+def auth_hold_path() -> Path:
+    import os
+    return Path(os.environ.get(AUTH_HOLD_ENV) or AUTH_HOLD_DEFAULT)
+
+
+def read_auth_hold() -> dict:
+    """없거나 깨졌으면 `{}` — 알림 보조 파일이라 큐 판정에 쓰지 않는다."""
+    try:
+        data = json.loads(auth_hold_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_auth_hold(hold: dict, log) -> None:
+    f = auth_hold_path()
+    try:
+        if not hold.get("reviewers"):
+            if f.exists():
+                f.unlink()
+                log(f"[리뷰큐] 인증 대기 해제 — 상태 파일 삭제 {f}")
+            return
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(hold, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(f)
+    except OSError as e:
+        log(f"[리뷰큐] [주의] 인증 대기 상태 파일을 쓰지 못했다 — {type(e).__name__}: {e}")
+
+
+def _auth_waiting(data: dict, reviewer: str) -> int:
+    return sum(1 for x in data["items"] if x.get("state") == "pending" and x.get("last_kind") == AUTH
+               and auth_reviewer(x.get("last_why") or "") == reviewer)
+
+
+def _note_auth(data: dict, reviewer: str, why: str, log) -> None:
+    hold = read_auth_hold()
+    rows = hold.setdefault("reviewers", {})
+    row = rows.setdefault(reviewer, {"first_at": _now()})
+    row.update(last_at=_now(), waiting=_auth_waiting(data, reviewer), why=(why or "")[-200:])
+    _write_auth_hold(hold, log)
+
+
+def clear_auth(reviewer: str, *, logf=None) -> bool:
+    """그 리뷰어로 리뷰가 성공하면 부른다 — 인증이 돌아왔다. 지운 것이 있으면 True."""
+    log = logf or (lambda m: None)
+    hold = read_auth_hold()
+    if reviewer not in (hold.get("reviewers") or {}):
+        return False
+    del hold["reviewers"][reviewer]
+    log(f"[리뷰큐] {reviewer} 인증 회복 — 성공 리뷰 확인")
+    _write_auth_hold(hold, log)
+    return True
 
 
 def cap(kind: str) -> int:
@@ -356,12 +445,17 @@ def finish(root, item_id: str, *, ok: bool, why: str = "", note: str = "",
         it["last_kind"] = k
         it["last_why"] = why
         it["history"].append({"at": _now(), "result": "failed", "kind": k, "why": why})
-        if is_quota(k):
-            # [중요] 횟수를 되돌린다 — 한도 소진은 이 항목의 잘못이 아니다.
+        if keeps_attempts(k):
+            # [중요] 횟수를 되돌린다 — 한도 소진·인증 만료는 이 항목의 잘못이 아니다.
             it["attempts"] = max(0, int(it.get("attempts") or 1) - 1)
             it["state"] = "pending"
             _write(root, data)
-            log(f"[리뷰큐] 한도 — {_short(it['key'])} 시도 미소비 · 재큐 ({why[:60]})")
+            if k == AUTH:
+                who = auth_reviewer(why)
+                _note_auth(data, who, why, log)
+                log(f"[리뷰큐] 인증 만료 — {who} · {_short(it['key'])} 시도 미소비 · 대기 유지(재로그인은 사람 몫)")
+            else:
+                log(f"[리뷰큐] 한도 — {_short(it['key'])} 시도 미소비 · 재큐 ({why[:60]})")
             return it
         limit = cap(k)
         if int(it.get("attempts") or 0) >= limit:
@@ -431,3 +525,65 @@ def counts(root) -> dict:
 def items(root, *, state: str = "") -> list:
     data = _read(root)
     return [it for it in data["items"] if not state or it.get("state") == state]
+
+
+def auth_abandoned(data: dict) -> list:
+    """`#1072` 인증 만료로만 포기된 항목 — 실패 이력이 전부 리뷰어 인증 만료 문구다(갈래 기록과 무관하게 다시 판정)."""
+    out = []
+    for it in data["items"]:
+        if it.get("state") != "abandoned":
+            continue
+        fails = [h for h in it.get("history") or () if h.get("result") == "failed"]
+        if fails and all(auth_reviewer(h.get("why") or "") for h in fails):
+            out.append(it)
+    return out
+
+
+def revive_auth(root, *, confirm: bool = False, logf=None) -> dict:
+    """`#1072` 인증 만료로만 포기된 항목을 `pending`·시도 0 으로 되돌린다. 기본은 미리보기(쓰기 0).
+
+    다른 갈래가 하나라도 섞인 항목은 건드리지 않는다 — 그건 인증이 아니라 그 항목의 문제일 수 있다.
+    """
+    log = logf or (lambda m: None)
+    with _locked(root):
+        data = _read(root)
+        picked = auth_abandoned(data)
+        rows = [{"id": it["id"], "kind": it.get("kind"), "key": it.get("key"),
+                 "fails": len([h for h in it.get("history") or () if h.get("result") == "failed"]),
+                 "updated_at": it.get("updated_at")} for it in picked]
+        if confirm and picked:
+            for it in picked:
+                it["state"], it["attempts"], it["last_kind"], it["last_why"] = "pending", 0, "", ""
+                it["updated_at"] = _now()
+                it["history"].append({"at": _now(), "result": "revived",
+                                      "note": "#1072 인증 만료로만 포기된 항목을 되살렸다"})
+            _write(root, data)
+    log(f"[리뷰큐] 인증 만료 포기 되살리기 {'적용' if confirm else '미리보기'} — {len(rows)}건"
+        + "".join(f"\n  {r['kind']}={_short(str(r['key']))} 실패 {r['fails']}회" for r in rows))
+    return {"ok": True, "confirmed": confirm, "items": rows}
+
+
+def _main(argv=None) -> int:
+    """사람용 표면: `python -m master.context_synth.review_queue revive-auth [--project P] [--confirm]`."""
+    import argparse
+    import sys
+
+    from ..context_search.paths import resolve
+
+    ap = argparse.ArgumentParser(prog="python -m master.context_synth.review_queue")
+    ap.add_argument("op", choices=("revive-auth", "auth-hold"))
+    ap.add_argument("--project", default="AXCluster")
+    ap.add_argument("--confirm", action="store_true")
+    a = ap.parse_args(argv)
+    if a.op == "auth-hold":
+        print(json.dumps(read_auth_hold(), ensure_ascii=False, indent=1))
+        return 0
+    out = revive_auth(resolve(a.project).root, confirm=a.confirm,
+                      logf=lambda m: print(m, file=sys.stderr, flush=True))
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    _sys.exit(_main())

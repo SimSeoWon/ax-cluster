@@ -321,8 +321,71 @@ def test_set_priority():
     shutil.rmtree(root)
 
 
+AGY_SIGNIN = ("리뷰 생성 실패: Antigravity 실패 — agy model policy: RuntimeError: agy models rc=1: Fetching available "
+              "models...\nError: Please sign in to view available models. Launch the CLI without arguments to sign in.")
+CODEX_401 = ("리뷰 생성 실패: Codex 실패 — ERROR: unexpected status 401 Unauthorized: Missing bearer or basic "
+             "authentication in header, url: https://api.openai.com/v1/responses")
+
+
+def test_auth_kind_1072():
+    """`#1072` — 리뷰어 인증 만료는 auth 갈래 · 시도 미소비 · 포기 안 함 · 상태 파일 · 되살리기."""
+    import os
+    hold = make_root() / "hold.json"
+    os.environ[Q.AUTH_HOLD_ENV] = str(hold)
+    try:
+        check("#1072 기록된 agy 문구 → auth", Q.classify(AGY_SIGNIN) == Q.AUTH, Q.classify(AGY_SIGNIN))
+        check("#1072 codex 401 로그아웃 문구 → auth", Q.classify(CODEX_401) == Q.AUTH)
+        check("#1072 리뷰어 판독", Q.auth_reviewer(AGY_SIGNIN) == "agy" and Q.auth_reviewer(CODEX_401) == "codex")
+        check("#1072 401 한 단어만으로는 auth 아님", Q.classify("status 401 이 났다") != Q.AUTH)
+        check("#1072 인증 외 갈래 회귀 0", Q.classify("둘 다 응답 없음") == Q.TRANSIENT
+              and Q.classify("429 session limit") == Q.QUOTA and Q.classify("diff 를 읽지 못했다") == Q.DETERMINISTIC)
+
+        root = make_root()
+        Q.enqueue(root, key="a1")
+        Q.enqueue(root, key="a2")
+        for _ in range(5):
+            r = Q.finish(root, Q.claim(root, exclude={"commit:a2"})["id"], ok=False, why=AGY_SIGNIN)
+        check("#1072 인증 만료로는 포기하지 않는다(재현 소멸)", r["state"] == "pending" and r["last_kind"] == Q.AUTH)
+        check("#1072 인증 만료는 시도를 소비하지 않는다", r["attempts"] == 0, str(r["attempts"]))
+        h = Q.read_auth_hold()
+        check("#1072 상태 파일 — 리뷰어·대기 건수·첫 관측", hold.exists() and h["reviewers"]["agy"]["waiting"] == 1
+              and h["reviewers"]["agy"]["first_at"], str(h))
+        check("#1072 다른 리뷰어 성공은 agy 대기를 지우지 않는다", not Q.clear_auth("codex") and hold.exists())
+        check("#1072 그 리뷰어 성공이면 상태 파일 삭제", Q.clear_auth("agy") and not hold.exists())
+        check("#1072 이미 지웠으면 다시 지울 것 없음", not Q.clear_auth("agy"))
+        shutil.rmtree(root)
+
+        root = make_root()
+        data = {"schema": Q.SCHEMA, "items": [
+            {"id": "commit:x1", "kind": "commit", "key": "x1", "state": "abandoned", "attempts": 3,
+             "history": [{"result": "failed", "why": AGY_SIGNIN}] * 3},
+            {"id": "commit:x2", "kind": "commit", "key": "x2", "state": "abandoned", "attempts": 3,
+             "history": [{"result": "failed", "why": AGY_SIGNIN}, {"result": "failed", "why": "타임아웃 240초"}]},
+            {"id": "commit:x3", "kind": "commit", "key": "x3", "state": "abandoned", "attempts": 1,
+             "history": [{"result": "failed", "why": "diff 를 읽지 못했다"}]},
+            {"id": "commit:x4", "kind": "commit", "key": "x4", "state": "done", "attempts": 1,
+             "history": [{"result": "failed", "why": AGY_SIGNIN}, {"result": "done"}]}]}
+        Q.queue_dir(root).mkdir(parents=True)
+        Q.queue_path(root).write_text(json.dumps(data), encoding="utf-8")
+        before = Q.queue_path(root).read_text(encoding="utf-8")
+        dry = Q.revive_auth(root)
+        check("#1072 되살리기 미리보기 — 인증 만료로만 포기된 것만", [r["id"] for r in dry["items"]] == ["commit:x1"],
+              str(dry))
+        check("#1072 되살리기 미리보기는 쓰기 0", Q.queue_path(root).read_text(encoding="utf-8") == before)
+        done = Q.revive_auth(root, confirm=True)
+        x1 = next(i for i in Q.items(root) if i["id"] == "commit:x1")
+        check("#1072 적용 — pending · 시도 0 · 되살림 이력", done["confirmed"] and x1["state"] == "pending"
+              and x1["attempts"] == 0 and x1["history"][-1]["result"] == "revived", str(x1))
+        check("#1072 섞인 실패·다른 갈래·done 은 그대로",
+              [i["state"] for i in Q.items(root) if i["id"] != "commit:x1"] == ["abandoned", "abandoned", "done"])
+        shutil.rmtree(root)
+    finally:
+        os.environ.pop(Q.AUTH_HOLD_ENV, None)
+        shutil.rmtree(hold.parent, ignore_errors=True)
+
+
 if __name__ == "__main__":
-    for fn in (test_classify, test_caps, test_enqueue_and_claim, test_outcomes,
+    for fn in (test_auth_kind_1072, test_classify, test_caps, test_enqueue_and_claim, test_outcomes,
                test_format_violation_does_not_block, test_broken_queue_and_location,
                test_concurrent_claim, test_orphan_running_is_reclaimed, test_claim_exclude,
                test_wait_kind, test_set_priority):
