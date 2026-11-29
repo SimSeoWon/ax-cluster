@@ -64,7 +64,7 @@ class PublicFlowGuideTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "public flow"):
                 flow_guide.parse(EXAMPLE)
 
-    def test_renders_native_fragment_links_details_and_back_edge(self):
+    def test_renders_dialog_fragment_links_details_and_back_edge(self):
         guide = flow_guide.parse(EXAMPLE.replace("변경 파일", "<img src=x onerror=alert(1)>"))
         result = flow_svg.render(guide, "demo")
         self.assertIn('<svg ', result)
@@ -72,8 +72,12 @@ class PublicFlowGuideTests(unittest.TestCase):
         self.assertIn('id="demo-stage-push" tabindex="-1"', result)
         self.assertIn('<dt>입력</dt><dd>&lt;img src=x onerror=alert(1)&gt;', result)
         self.assertIn('class="flow-edge loop"', result)
+        self.assertIn('<dialog class="flow-dialog" aria-label="단계 상세">', result)
+        self.assertIn('method="dialog"><button autofocus>닫기</button>', result)
+        self.assertNotIn("flow-inspector", result)
         self.assertNotIn("<img", result)
-        self.assertNotIn("<script", result)
+        self.assertEqual(result.count("<script>"), 1)
+        self.assertNotRegex(result, r"<script\b[^>]*\bsrc\s*=")
 
 
 if __name__ == "__main__":

@@ -90,12 +90,15 @@ class SideNavEverywhereTests(unittest.TestCase):
             self._assert_nav(page, route)
             self.assertIn(f'href="{other}"', page)
             self.assertIn('<svg ', page)
+            self.assertEqual(page.count('<dialog class="flow-dialog"'), 1)
+            self.assertNotIn("flow-inspector", page)
             self.assertIn('<dt>입력</dt>', page)
             self.assertIn('<dt>출력</dt>', page)
             targets = re.findall(r'href="#(' + prefix + r'-stage-[a-z-]+)"', page)
             self.assertEqual(len(set(targets)), 9)
             self.assertCountEqual(targets, re.findall(r'class="flow-detail" id="([^"]+)"', page))
-            self.assertNotRegex(page, r'<script|<(?:img|iframe)|rel="stylesheet"')
+            self.assertEqual(page.count("<script>"), 1)
+            self.assertNotRegex(page, r'<script\b[^>]*\bsrc\s*=|<(?:img|iframe)|rel="stylesheet"')
             self.assertNotRegex(page, r'(?:\d{1,3}\.){3}\d{1,3}|/home/|(?i:api_key=|bearer\s+\S+)')
             for alias in aliases:
                 with self.subTest(alias=alias):

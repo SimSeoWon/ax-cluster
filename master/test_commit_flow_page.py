@@ -40,7 +40,8 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 def test_자립형():
     h = CF.render()
-    check("① 외부 스크립트가 없다", "<script" not in h.lower())
+    check("① 단계 팝업 인라인 스크립트 하나만 쓴다", h.count("<script>") == 1 and not
+          re.search(r"<script\b[^>]*\bsrc\s*=", h, re.IGNORECASE))
     check("① 외부 링크 자원이 없다", 'rel="stylesheet"' not in h and "://" not in
           re.sub(r'aria-label="[^"]*"', "", h).split("<style>")[0])
     check("① SVG 가 인라인이다", "<svg" in h and "<img" not in h)
