@@ -319,12 +319,42 @@ def t_wayfinder_cycle(tmp):
     check("기준이 40자리 해시가 아니면 자식 기록을 싣지 않는다(착수에서 거절된다)", "child_branch" not in bad)
     check("사이클 기록이 있어도 장부를 다시 읽을 수 있다", IL.node_assignments(tmp)[1063]["cycle"] == 2)
 
+def t_cycle_nodes_1071(tmp):
+    """`#1071` — 검수 통과 노드의 작성 계열·커밋 범위를 사이클 기록에 남기고, 사이클 판정이 지우지 않는다."""
+    b, e, h = "b" * 40, "e" * 40, "f" * 40
+    check("#1071 기록 없으면 빈 목록 · 파일 생성 0", IL.cycle_nodes(tmp, 1008, 1) == [] and not list(Path(tmp).iterdir()))
+    got = IL.note_cycle_node(tmp, 1008, cycle=1, issue_id=1063, family="codex", base=b, end=e, hashes=[h, e])
+    check("#1071 기록", got["ok"] and not got["already"], str(got))
+    again = IL.note_cycle_node(tmp, 1008, cycle=1, issue_id=1063, family="codex", base=b, end=e, hashes=[h, e])
+    check("#1071 같은 값은 멱등", again["ok"] and again["already"], str(again))
+    IL.note_cycle_node(tmp, 1008, cycle=1, issue_id=1064, family="claude", base=b, end=h, hashes=[h])
+    IL.note_cycle_node(tmp, 1008, cycle=2, issue_id=1065, family="codex", base=e, end=h, hashes=[h])
+    rows = IL.cycle_nodes(tmp, 1008, 1)
+    check("#1071 조회 — 사이클 1 의 노드 둘(번호 순) · 값 그대로",
+          [r["issue_id"] for r in rows] == [1063, 1064] and rows[0]["family"] == "codex"
+          and rows[0]["hashes"] == [h, e] and rows[0]["base"] == b and rows[0]["end"] == e, str(rows))
+    check("#1071 사이클별 구분", [r["issue_id"] for r in IL.cycle_nodes(tmp, 1008, 2)] == [1065])
+    check("#1071 다른 Root 는 따로", IL.cycle_nodes(tmp, 741, 1) == [])
+    IL.set_wayfinder_cycle(tmp, 1008, cycle=1, state="closed", by="m", why="마감")
+    check("#1071 close 뒤에도 노드 기록 유지", [r["issue_id"] for r in IL.cycle_nodes(tmp, 1008, 1)] == [1063, 1064])
+    IL.set_wayfinder_cycle(tmp, 1008, cycle=2, state="open", by="m", why="다음")
+    check("#1071 next 뒤에도 유지(두 사이클 모두)", len(IL.cycle_nodes(tmp, 1008, 1)) == 2
+          and len(IL.cycle_nodes(tmp, 1008, 2)) == 1 and IL.wayfinder_cycle(tmp, 1008)["cycle"] == 2)
+    for kw, label in (({"family": "agy"}, "family 밖"), ({"base": "zz"}, "base 형식"),
+                      ({"hashes": []}, "해시 없음"), ({"hashes": ["XYZ"]}, "해시 형식")):
+        args = dict(cycle=1, issue_id=1066, family="codex", base=b, end=e, hashes=[e])
+        args.update(kw)
+        check(f"#1071 잘못된 값 거절 — {label}", IL.note_cycle_node(tmp, 1008, **args)["reason"] == "invalid")
+    check("#1071 장부를 다시 읽을 수 있다(형식 검사 통과)", IL.wayfinder_cycle(tmp, 1008)["state"] == "open"
+          and IL.node_assignments(tmp) == {})
+
+
 def main() -> int:
     for fn in (t_acquire_free, t_same_issue_already, t_busy_names_holder, t_pause_cycle,
                t_pause_refusals, t_release, t_corrupt_not_overwritten,
                t_concurrent_processes, t_concurrent_threads, t_history_cap, t_note_author,
                t_node_assignments, t_node_assignment_races, t_node_write_guard,
-               t_node_start_submit, t_wayfinder_cycle):
+               t_node_start_submit, t_wayfinder_cycle, t_cycle_nodes_1071):
         run(fn)
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_lock: {PASS}/{total} 통과")

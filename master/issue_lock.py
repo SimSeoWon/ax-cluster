@@ -386,11 +386,55 @@ def set_wayfinder_cycle(root, root_id: int, *, cycle: int, state: str, by: str, 
         cur = cycles.get(str(root_id)) or {"cycle": 1}
         if cycle < int(cur.get("cycle") or 1):
             return _refuse(logf, root_id, "wayfinder_cycle", "invalid", f"사이클은 줄지 않는다 (현재 {cur.get('cycle')})")
-        cycles[str(root_id)] = {"cycle": cycle, "state": state, "updated": _now()}
+        # `#1071` — 노드 기록(`nodes`)은 사이클 판정이 지우지 않는다(next·close 뒤 마감 추적 등록이 그것을 읽는다)
+        cycles[str(root_id)] = {"cycle": cycle, "state": state, "updated": _now(),
+                                **({"nodes": cur["nodes"]} if isinstance(cur.get("nodes"), dict) else {})}
         _record(data, f"wayfinder_cycle_{state}", root_id, by, f"r{cycle} {why}")
         _save(root, data)
     return {"ok": True, "root_id": root_id, "cycle": cycle, "state": state,
             "log": [_emit(logf, root_id, "wayfinder_cycle", f"r{cycle} {state}")]}
+
+
+def note_cycle_node(root, root_id: int, *, cycle: int, issue_id: int, family: str, base: str, end: str,
+                    hashes, by: str = "master", logf=None) -> dict:
+    """`#1071` — 검수 통과한 노드의 작성 계열과 커밋 범위를 사이클 기록에 남긴다(멱등).
+
+    배정 기록(`node_assignments`)은 검수 마감(`finished`) 때 지워진다. 그런데 노드 커밋은 issue_finish 를
+    거치지 않아 마감 추적(issue_track)에도 없으므로, 리뷰가 실제 작성 계열을 찾을 자리가 사라진다
+    (실측 2026-11-29 591ee48·6059343 이 활성 잠금 #1062 의 계열로 리뷰됐다). 사이클 close 가 이 기록으로
+    노드마다 추적 라운드를 등록한다. `family` 는 서버가 발주 때 정한 값(#1050)이다 — 워커 자기신고가 아니다.
+    """
+    sha = re.compile(r"[0-9a-f]{40}")
+    hashes = [h for h in (hashes or ())]
+    if (type(root_id) is not int or root_id <= 0 or type(cycle) is not int or cycle <= 0
+            or type(issue_id) is not int or issue_id <= 0 or family not in NODE_FAMILIES
+            or not sha.fullmatch(base or "") or not sha.fullmatch(end or "")
+            or not hashes or not all(isinstance(h, str) and sha.fullmatch(h) for h in hashes)):
+        return _refuse(logf, issue_id, "cycle_node", "invalid",
+                       f"Root·사이클·노드·작성 계열({'/'.join(NODE_FAMILIES)})·base·end·해시(40자리)가 필요하다")
+    entry = {"issue_id": issue_id, "family": family, "base": base, "end": end, "hashes": hashes}
+    with _locked(root):
+        data = _load(root)
+        cycles = data.setdefault("wayfinder_cycles", {})
+        rec = cycles.setdefault(str(root_id), {"cycle": 1, "state": "open", "updated": _now()})
+        nodes = rec.setdefault("nodes", {}).setdefault(str(cycle), {})
+        prev = nodes.get(str(issue_id))
+        if prev and {k: prev.get(k) for k in entry} == entry:
+            return {"ok": True, "already": True, "entry": entry,
+                    "log": [_emit(logf, issue_id, "cycle_node", f"이미 기록됨 — Root #{root_id} r{cycle}")]}
+        nodes[str(issue_id)] = {**entry, "at": _now()}
+        _record(data, "cycle_node", issue_id, by, f"Root #{root_id} r{cycle} · {family} · {end[:12]} · 해시 {len(hashes)}")
+        _save(root, data)
+    return {"ok": True, "already": False, "entry": entry,
+            "log": [_emit(logf, issue_id, "cycle_node", f"Root #{root_id} r{cycle} 기록 — {family} · {end[:12]}")]}
+
+
+def cycle_nodes(root, root_id: int, cycle: int) -> list:
+    """`#1071` — 그 사이클에 검수 통과로 기록된 노드들(읽기 전용 · 파일을 만들지 않는다)."""
+    data = _load(root)
+    rec = (data.get("wayfinder_cycles") or {}).get(str(root_id)) or {}
+    nodes = ((rec.get("nodes") or {}).get(str(cycle)) or {}) if isinstance(rec, dict) else {}
+    return [dict(v) for _, v in sorted(nodes.items(), key=lambda kv: int(kv[0])) if isinstance(v, dict)]
 
 
 def advance_node_assignment(root, issue_id: int, *, assignment_id: str, to: str, by: str, why: str,
