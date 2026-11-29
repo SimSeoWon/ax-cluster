@@ -52,7 +52,9 @@ class Guide:
 def _constants():
     from ..context_synth.review_runner import DRAFT_MODEL
     from ..context_synth.synth import LOCAL_MODEL, SYNTH_CHAIN, SYNTH_MODEL
+    from .. import interview, interview_categories, plan_state
     from ..map_block import NODE_TYPES, STATES
+    from ..plan_steps import STEPS
     from ..wayfinder_branches import PREFIX
 
     labels = {"agy": "Antigravity", "codex": "Codex"}
@@ -66,6 +68,13 @@ def _constants():
         "WAYFINDER_NODE_STATES": " · ".join(STATES),
         "WAYFINDER_ROOT_BRANCH": f"{PREFIX}/<R>/root",
         "WAYFINDER_CHILD_BRANCH": f"{PREFIX}/<R>/r<k>/n<N>",
+        # 일감 생명주기 흐름도(#1084) — 분류·인터뷰 단계·태스크 상태·7단계 표는 코드에서 읽는다.
+        "ISSUE_CATEGORIES": " · ".join(
+            c.label.split(" — ")[0] for c in interview_categories.load().values()),
+        "INTERVIEW_STEPS": " → ".join(interview.LABELS[s] for s in interview.ORDER),
+        "TASK_STATES": " · ".join((plan_state.WAITING, plan_state.WORKING, plan_state.DONE,
+                                    plan_state.BLOCKED, plan_state.SKIPPED)),
+        "PLAN_STEPS": " → ".join(name for _no, name in STEPS),
     }
 
 
