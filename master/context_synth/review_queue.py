@@ -209,6 +209,15 @@ def _note_auth(data: dict, reviewer: str, why: str, log) -> None:
     _write_auth_hold(hold, log)
 
 
+def note_auth(root, reviewer: str, why: str, *, logf=None) -> None:
+    """`#1072` 러너가 대체 리뷰어로 넘기기 전에 부른다 — 대체가 성공해도 사람은 그 리뷰어가 만료된 걸 알아야 한다."""
+    try:
+        data = _read(root)
+    except ReviewQueueError:
+        data = {"items": []}
+    _note_auth(data, reviewer, why, logf or (lambda m: None))
+
+
 def clear_auth(reviewer: str, *, logf=None) -> bool:
     """그 리뷰어로 리뷰가 성공하면 부른다 — 인증이 돌아왔다. 지운 것이 있으면 True."""
     log = logf or (lambda m: None)

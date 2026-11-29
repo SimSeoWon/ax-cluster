@@ -1164,8 +1164,139 @@ def test_동명_클래스_고지_971():
     shutil.rmtree(root)
 
 
+AGY_SIGNIN = ("Antigravity 실패 — agy model policy: RuntimeError: agy models rc=1: Fetching available models...\n"
+              "Error: Please sign in to view available models. Launch the CLI without arguments to sign in.")
+
+
+def _hold_env():
+    import os
+    d = Path(tempfile.mkdtemp(prefix="ax-hold-"))
+    os.environ[Q.AUTH_HOLD_ENV] = str(d / "hold.json")
+    return d
+
+
+def _drop_hold_env(d):
+    import os
+    os.environ.pop(Q.AUTH_HOLD_ENV, None)
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def test_인증_만료면_교차_계열_대체_1072():
+    """`#1072` — agy 인증 만료면 작성 계열을 뺀 codex 로 한 번 · 머리 표시 · agy 대기는 남는다."""
+    hold = _hold_env()
+    try:
+        check("#1072 대체 후보 — 작성 claude → codex", R.fallback_for("agy", ("claude",)) == "codex")
+        check("#1072 대체 후보 — 작성 codex → 없음(claude 는 후보 아님)", R.fallback_for("agy", ("codex",)) == "")
+        check("#1072 대체 후보 — 작성 agy(리뷰어 codex) → 없음", R.fallback_for("codex", ("agy",)) == "")
+        check("#1072 claude 는 대체 순서에 없다", "claude" not in R.FALLBACK_ORDER)
+
+        root, head = make_repo()
+        IT.register(root, 5, project="P", base="a" * 40, end=head, hashes=[head], authors=["claude"])
+        Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
+        calls, lines = [], []
+
+        def agy_out(_p, **kw):
+            calls.append("agy")
+            raise RG.ReviewChatError(AGY_SIGNIN)
+        orig = _patched_reviewers(calls)
+        R.agy_only = agy_out
+        try:
+            r = R.run_once(Paths(root), logf=lines.append)
+        finally:
+            _restore_reviewers(orig)
+        body = Path(r.written).read_text(encoding="utf-8") if r.written else ""
+        check("#1072 agy 인증 만료 → codex 로 한 번", calls == ["agy", ("codex", calls[1][1])] if len(calls) == 2 else False,
+              str(calls))
+        check("#1072 리뷰 머리에 대체 리뷰어·사유", "대체 리뷰어 — 사유: Antigravity 인증 만료" in body, body[:300])
+        check("#1072 대체 성공이면 항목 done", r.state == "done" and Q.items(root)[0]["state"] == "done", r.state)
+        check("#1072 로그 — 대체 한 줄", any("대체 리뷰어 Codex" in x for x in lines), str(lines)[-300:])
+        h = Q.read_auth_hold()
+        check("#1072 대체가 성공해도 agy 인증 대기는 남는다(사람 알림)", "agy" in (h.get("reviewers") or {}), str(h))
+        shutil.rmtree(root)
+
+        root, head = make_repo()
+        IT.register(root, 6, project="P", base="a" * 40, end=head, hashes=[head], authors=["codex"])
+        Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
+        calls, lines = [], []
+        orig = _patched_reviewers(calls)
+        R.agy_only = agy_out
+        try:
+            r = R.run_once(Paths(root), logf=lines.append)
+        finally:
+            _restore_reviewers(orig)
+        it = Q.items(root)[0]
+        check("#1072 작성 codex — 대체 없음 · codex 를 부르지 않는다", calls == ["agy"], str(calls))
+        check("#1072 대체 없으면 auth 대기(시도 0 · pending)", it["state"] == "pending" and it["last_kind"] == Q.AUTH
+              and it["attempts"] == 0, str(it))
+        check("#1072 로그 — 대체 없음 사유", any("대체 리뷰어 없음" in x for x in lines), str(lines)[-300:])
+        shutil.rmtree(root)
+
+        root, head = make_repo()
+        IT.register(root, 7, project="P", base="a" * 40, end=head, hashes=[head], authors=["claude"])
+        Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
+        calls = []
+
+        def agy_slow(_p, **kw):
+            calls.append("agy")
+            raise RG.ReviewChatError("Antigravity 실패 — 타임아웃 240초")
+        orig = _patched_reviewers(calls)
+        R.agy_only = agy_slow
+        try:
+            R.run_once(Paths(root))
+        finally:
+            _restore_reviewers(orig)
+        check("#1072 인증 외 실패는 폴백하지 않는다(종전 결정)", calls == ["agy"], str(calls))
+        shutil.rmtree(root)
+
+        Q.clear_auth("agy")
+        root, head = make_repo()
+        IT.register(root, 8, project="P", base="a" * 40, end=head, hashes=[head], authors=["claude"])
+        Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
+        Q.note_auth(root, "agy", AGY_SIGNIN)
+        calls = []
+        orig = _patched_reviewers(calls)
+        try:
+            R.run_once(Paths(root))
+        finally:
+            _restore_reviewers(orig)
+        check("#1072 agy 로 성공하면 agy 인증 대기를 지운다", "agy" not in (Q.read_auth_hold().get("reviewers") or {}),
+              str(Q.read_auth_hold()))
+        shutil.rmtree(root)
+
+        # 범위 리뷰도 같은 감싸기를 탄다
+        root, end = make_repo()
+        repo = Path(root) / "repo"
+        base = git(repo, "rev-parse", "HEAD~1").stdout.strip()
+        IT.register(root, 9, project="P", base=base, end=end, hashes=[end], authors=["claude"])
+        Q.enqueue(root, kind="range", key=f"{base}..{end}", files=["Source/M/A.cpp"],
+                  meta={"issue_id": 9, "base": base, "end": end})
+        used = []
+
+        def range_agy(_p, **kw):
+            used.append("agy")
+            raise RG.ReviewChatError(AGY_SIGNIN)
+
+        def range_codex(_p, **kw):
+            used.append("codex")
+            return _review_body()
+        r = R.run_once(Paths(root), review_call=range_agy, fallback_calls={"codex": range_codex},
+                       range_noter=lambda issue, **kw: "노트")
+        body = Path(r.written).read_text(encoding="utf-8") if r.written else ""
+        check("#1072 범위 리뷰 — agy 인증 만료 → codex 대체 · 머리 표시",
+              used == ["agy", "codex"] and r.state == "done" and "대체 리뷰어" in body, f"{used} {r.state} {r.why}")
+        r2_root, end2 = make_repo()
+        Q.enqueue(r2_root, key=end2, files=["Source/M/A.cpp"])
+        used.clear()
+        R.run_once(Paths(r2_root), draft_call=lambda p: "없음", review_call=range_agy)
+        check("#1072 대역 주입에 대체 대역이 없으면 대체하지 않는다(종전 검사 보존)", used == ["agy"], str(used))
+        shutil.rmtree(root)
+        shutil.rmtree(r2_root)
+    finally:
+        _drop_hold_env(hold)
+
+
 if __name__ == "__main__":
-    for fn in (test_동명_클래스_고지_971, test_로컬뒤_antigravity가_퇴고한다, test_커밋_리뷰도_범위밖_파일을_싣는다_970, test_range_context_annotation_970,
+    for fn in (test_인증_만료면_교차_계열_대체_1072, test_동명_클래스_고지_971, test_로컬뒤_antigravity가_퇴고한다, test_커밋_리뷰도_범위밖_파일을_싣는다_970, test_range_context_annotation_970,
                test_로컬_없음이어도_antigravity가_본다,
                test_초안_실패여도_antigravity가_마무리한다,
                test_기존_초안_재사용과_실패_보존,

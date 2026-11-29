@@ -345,6 +345,53 @@ def reviewer_for(authors) -> str:
     return "codex" if "agy" in (authors or ()) else "agy"
 
 
+# 🔴 `#1072` (사용자 결정 2026-11-29) — 리뷰어 **인증 만료일 때만** 다른 계열로 한 번 넘긴다.
+#    후보는 agy → codex 뿐이다: claude 는 넣지 않는다(2026-09-19 비용 결정 — 호출당 자동 로드 ≈2만 토큰).
+#    작성 계열은 후보에서 빠진다(교차 계열 `#920`). 인증 만료가 아닌 실패는 지금처럼 폴백하지 않는다
+#    (2026-11-08 결정). 대체가 없으면 원래 실패가 그대로 큐로 가서 auth 대기가 된다.
+FALLBACK_ORDER = ("agy", "codex")
+
+
+def fallback_for(reviewer: str, authors) -> str:
+    for cand in FALLBACK_ORDER:
+        if cand != reviewer and cand not in (authors or ()):
+            return cand
+    return ""
+
+
+def auth_fallback(primary, reviewer: str, authors, make_ask, *, root, provenance: dict, log):
+    """리뷰 호출을 감싼다 — 인증 만료면 대체 리뷰어로 한 번 바꾸고, 그 뒤 호출(형식 재시도)도 대체로 한다.
+
+    `make_ask(reviewer)` 가 None 이면 대체하지 않는다(대역 주입 검사가 대체 대역을 안 준 경우).
+    돌려주는 `state["used"]` 가 실제로 리뷰한 리뷰어다 — 성공 뒤 그 리뷰어의 인증 대기를 지운다.
+    """
+    state = {"used": reviewer, "ask": primary}
+
+    def chat(prompt, **kw):
+        try:
+            return state["ask"](prompt, **kw)
+        except rg.ReviewChatError as error:
+            if state["used"] != reviewer:
+                raise
+            who = rq.auth_reviewer(str(error))
+            if not who:
+                raise
+            rq.note_auth(root, who, str(error), logf=log)
+            alt = fallback_for(reviewer, authors)
+            alt_ask = make_ask(alt) if alt else None
+            if alt_ask is None:
+                log(f"[리뷰큐] {_REVIEWERS[reviewer][0]} 인증 만료 — 대체 리뷰어 없음"
+                    f"(작성 계열 {list(authors) or '미상'} · claude 는 후보 아님) · 대기로 둔다")
+                raise
+            label, alt_label = _REVIEWERS[reviewer][0], _REVIEWERS[alt][0]
+            log(f"[리뷰큐] {label} 인증 만료 — 대체 리뷰어 {alt_label} 로 한 번 (작성 계열 {list(authors) or '미상'})")
+            provenance["review_model"] = f"{alt_label} (대체 리뷰어 — 사유: {label} 인증 만료)"
+            state.update(used=alt, ask=alt_ask)
+            return alt_ask(prompt, **kw)
+
+    return chat, state
+
+
 def _ask(reviewer: str, *, workdir, log, timeout: int):
     fn = globals()[_REVIEWERS[reviewer][1]]               # 이름으로 찾는다 — 시험 대역이 먹게
     return lambda p, **kw: fn(p, workdir=workdir, log=log, **{"timeout": timeout, **kw})
@@ -504,7 +551,8 @@ def range_context(paths, issue, base: str, end: str, collect, *, logf=None) -> t
 
 def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
              write=None, review_call=None, range_noter=None,
-             exclude=(), scope_chat=None, context_collect=None) -> RunnerResult | None:
+             exclude=(), scope_chat=None, context_collect=None,
+             fallback_calls=None) -> RunnerResult | None:
     """큐에서 하나를 꺼내 로컬 초안 → Antigravity 최종 리뷰까지 만든다.
 
     `context_collect` (`#946`) — 일감·태스크 컨텍스트 수집기(`issue_context.collect`). **기본 None = 수집 안 함**
@@ -512,7 +560,9 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
     추적 기록(issue_track)이 있는 트윈에서 이 함수를 불러도 실 Redmine 에 닿지 않게 하려는 것이다.
 
     `exclude` — 꺼내지 않을 항목 id(`#880`, `drain` 이 이번 회차에 꺼낸 것을 넘긴다).
-    `scope_chat` — 범위 플랜(`kind=scope`, `#639`)의 플랜 생성 호출 대역(테스트 자리)."""
+    `scope_chat` — 범위 플랜(`kind=scope`, `#639`)의 플랜 생성 호출 대역(테스트 자리).
+    `fallback_calls` (`#1072`) — 인증 만료 대체 리뷰어 대역 {리뷰어: chat}. `review_call` 을 주입하고 이것을 안
+    주면 대체하지 않는다(종전 검사 그대로)."""
     log = logf or (lambda m: None)
     res = RunnerResult()
     item = rq.claim(paths.root, exclude=exclude, logf=log)
@@ -523,7 +573,8 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
 
     if item.get("kind") == "range":
         return run_range(paths, item, res, logf=log, review_call=review_call,
-                         range_noter=range_noter, context_collect=context_collect)
+                         range_noter=range_noter, context_collect=context_collect,
+                         fallback_calls=fallback_calls)
     if item.get("kind") == "scope":
         # `#639` — 범위 플랜. 산출물은 리뷰가 아니라 플랜이다(`plans/_scope/`). 본체는 `scope_plan`.
         from . import scope_plan                                   # noqa: PLC0415
@@ -653,6 +704,11 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
             log(f"[리뷰큐] {label} 작업 디렉터리 {empty} (빈 디렉터리) @ {commit[:8]}"
                 f" · 한도 {COMMIT_REVIEW_TIMEOUT}초")
             ask = _ask(reviewer, workdir=empty, log=log, timeout=COMMIT_REVIEW_TIMEOUT)
+            make_alt = lambda alt: _ask(alt, workdir=empty, log=log, timeout=COMMIT_REVIEW_TIMEOUT)  # noqa: E731
+        else:
+            make_alt = lambda alt: (fallback_calls or {}).get(alt)                                  # noqa: E731
+        provenance = {"draft_model": model, "review_model": label}
+        ask, used = auth_fallback(ask, reviewer, authors, make_alt, root=paths.root, provenance=provenance, log=log)
         # `#728` — 퇴고(agy)도 초고와 **같은 task_id** 로 트윈의 `usage_log.jsonl` 에 남긴다.
         #    초고는 `local:<모델>`, 퇴고는 `agy` 레인으로 갈린다(기록은 `layer2_verify.call_agy_why`).
         with usage_mod.sink(paths.usage_log, source="review", task_id=str(commit)[:12]):
@@ -660,7 +716,7 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
             # `#970` — 거르기 전 목록을 넘긴다. review_gen 이 같은 필터로 다시 거르고, 뺀 파일 이름을 프롬프트에 싣는다
             reviewed = rg.review_commit(
                 paths, commit, files, chat=ask, grounding=grounding_text(body, decls, homonyms),
-                provenance={"draft_model": model, "review_model": label},
+                provenance=provenance,
                 diff_max_chars=None, message=message, issue_context=issue_section,
                 issue_tasks=issue_tasks,
                 logf=lambda _kind, msg: log(f"[리뷰큐] {label} {msg}"))
@@ -689,8 +745,9 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
     rq.finish(paths.root, item["id"], ok=True,
               note=Path(res.written).name + (f" ({res.serial})" if res.serial else ""),
               logf=log)
+    rq.clear_auth(used["used"], logf=log)                     # `#1072` 그 리뷰어로 성공했다 — 인증이 돌아왔다
     res.state = "done"
-    log(f"[리뷰큐] Antigravity 퇴고 저장 {Path(res.written).name}"
+    log(f"[리뷰큐] {_REVIEWERS[used['used']][0]} 퇴고 저장 {Path(res.written).name}"
         + (f" ({res.serial})" if res.serial else "") + " — 주간 플랜 입력")
     return res
 
@@ -953,7 +1010,8 @@ def retry_range_notes(paths, *, noter=None, logf=None) -> int:
 
 
 def run_range(paths, item: dict, res: RunnerResult, *, logf=None,
-              review_call=None, range_noter=None, context_collect=None) -> RunnerResult:
+              review_call=None, range_noter=None, context_collect=None,
+              fallback_calls=None) -> RunnerResult:
     """일감 범위 항목(`kind=range`, `#879`) — 합친 diff 를 Antigravity 로 한 번 리뷰한다.
 
     커밋 경로와 다른 점: 로컬 초고를 만들지 않는다(근거는 결정적 선언부만 — 초고는 사실 게이트를
@@ -1068,11 +1126,16 @@ def run_range(paths, item: dict, res: RunnerResult, *, logf=None,
                 return res
             log(f"[리뷰큐] {label} 작업 디렉터리 {tree} @ {end[:8]} · 한도 {RANGE_REVIEW_TIMEOUT}초")
             ask = _ask(reviewer, workdir=tree, log=log, timeout=RANGE_REVIEW_TIMEOUT)
+            make_alt = lambda alt: _ask(alt, workdir=tree, log=log, timeout=RANGE_REVIEW_TIMEOUT)  # noqa: E731
+        else:
+            make_alt = lambda alt: (fallback_calls or {}).get(alt)                                # noqa: E731
+        provenance = {"review_model": label}
+        ask, used = auth_fallback(ask, reviewer, authors, make_alt, root=paths.root, provenance=provenance, log=log)
         with usage_mod.sink(paths.usage_log, source="review", task_id=f"issue{issue}"):
             # `#970` — 거르기 전 목록(뺀 파일 이름이 프롬프트에 실린다)
             reviewed = rg.review_range(
                 paths, issue, base, end, files, chat=ask, grounding=grounding_text("", decls, homonyms),
-                provenance={"review_model": label}, commits=len(commits),
+                provenance=provenance, commits=len(commits),
                 issue_round=rnum, findings=findings, uncovered=uncovered,
                 issue_context=issue_section, issue_tasks=issue_tasks,
                 logf=lambda _kind, msg: log(f"[리뷰큐] {label} {msg}"))
@@ -1090,6 +1153,7 @@ def run_range(paths, item: dict, res: RunnerResult, *, logf=None,
         rq.set_meta(paths.root, item["id"], serial=res.serial)
     rq.finish(paths.root, item["id"], ok=True,
               note=Path(res.written).name + (f" ({res.serial})" if res.serial else ""), logf=log)
+    rq.clear_auth(used["used"], logf=log)                     # `#1072`
     res.state = "done"
     log(f"[리뷰큐] 범위 {tag} 리뷰 저장 {Path(res.written).name}"
         + (f" ({res.serial})" if res.serial else "") + " — 주간 플랜 제외")
