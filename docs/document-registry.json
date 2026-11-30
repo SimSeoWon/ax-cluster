@@ -82,6 +82,54 @@
       "protected": false,
       "instructions": "현재 체크포인트 한 벌로 덮어쓴다. 「이전 체크포인트」를 쌓지 않으며 지난 내용은 reports/·Redmine 노트가 보존한다(2026-10-21까지 원문은 docs/orchestrator-handoff-history.md, 이력 전용 · #842). 입력에 최신 Redmine·배포·검증 근거가 없으면 해당 상태를 추정하지 말고 unchanged로 남긴다.",
       "evidence": ["master/skills/ax-handoff/SKILL.md", "docs/orchestrator-rules.md", "docs/snapshots/redmine-open.md", "docs/snapshots/ops-state.md"]
+    },
+    {
+      "id": "flow-onboarding",
+      "path": "docs/webui/onboarding-guide.md",
+      "role": "공개 온보딩 허브 안내",
+      "protected": false,
+      "instructions": "공개 온보딩 안내(무인증 8103 공개). 구획 제목(지원 기능·역할·시작 방법·플로우차트)과 표 머리, 플로우차트 표의 주소 목록을 그대로 둔다 — 적용 단계가 바뀐 것을 거절한다(#1088). 실제 화면·명령 근거와 달라진 설명만 고친다. IP·절대경로·토큰·이메일은 넣지 않는다. 근거로 확인되지 않으면 unchanged.",
+      "evidence": ["master/webui/onboarding_hub.py", "master/webui/nav.py", "master/webui/flow_guide.py"]
+    },
+    {
+      "id": "flow-distributed-work",
+      "path": "docs/webui/flows/distributed-work.md",
+      "role": "공개 흐름도 — 분산 작업 파이프라인",
+      "protected": false,
+      "instructions": "공개 흐름도 정의(무인증 8103 공개). 표 머리(레인·단계·연결의 열)와 레인·단계 키, 연결 쌍, {{자리표시자}} 를 그대로 둔다 — 적용 단계가 바뀐 것을 거절한다(#1088). 사실값(모델·횟수·규칙 이름)은 문장에 숫자·이름으로 박지 않고 자리표시자로 둔다. 근거 코드와 달라진 설명 문장·요약·입력·출력 칸만 고친다. IP·절대경로·토큰·이메일은 넣지 않는다. 근거로 확인되지 않으면 unchanged.",
+      "evidence": ["master/webui/onboarding.py", "master/webui/flow_guide.py", "master/work/autodispatch.py", "master/work/review.py", "master/work/followup.py"]
+    },
+    {
+      "id": "flow-commit",
+      "path": "docs/webui/flows/commit-flow.md",
+      "role": "공개 흐름도 — 커밋과 자동 리뷰",
+      "protected": false,
+      "instructions": "공개 흐름도 정의(무인증 8103 공개). 표 머리(레인·단계·연결의 열)와 레인·단계 키, 연결 쌍, {{자리표시자}} 를 그대로 둔다 — 적용 단계가 바뀐 것을 거절한다(#1088). 사실값(모델·횟수·규칙 이름)은 문장에 숫자·이름으로 박지 않고 자리표시자로 둔다. 근거 코드와 달라진 설명 문장·요약·입력·출력 칸만 고친다. IP·절대경로·토큰·이메일은 넣지 않는다. 근거로 확인되지 않으면 unchanged.",
+      "evidence": ["master/webui/commit_flow.py", "master/webui/flow_guide.py", "master/events/consumer.py", "master/context_synth/synth.py", "master/context_synth/review_queue.py", "master/context_synth/review_runner.py"]
+    },
+    {
+      "id": "flow-wayfinder",
+      "path": "docs/webui/flows/wayfinder.md",
+      "role": "공개 흐름도 — 웨이파인더 지도·사이클",
+      "protected": false,
+      "instructions": "공개 흐름도 정의(무인증 8103 공개). 표 머리(레인·단계·연결의 열)와 레인·단계 키, 연결 쌍, {{자리표시자}} 를 그대로 둔다 — 적용 단계가 바뀐 것을 거절한다(#1088). 사실값(모델·횟수·규칙 이름)은 문장에 숫자·이름으로 박지 않고 자리표시자로 둔다. 근거 코드와 달라진 설명 문장·요약·입력·출력 칸만 고친다. IP·절대경로·토큰·이메일은 넣지 않는다. 근거로 확인되지 않으면 unchanged.",
+      "evidence": ["master/webui/wayfinder_flow.py", "master/webui/flow_guide.py", "master/wayfinder.py", "master/map_block.py", "master/wayfinder_branches.py", "master/wayfinder_dispatch.py"]
+    },
+    {
+      "id": "flow-issue",
+      "path": "docs/webui/flows/issue-flow.md",
+      "role": "공개 흐름도 — 일감 생명주기",
+      "protected": false,
+      "instructions": "공개 흐름도 정의(무인증 8103 공개). 표 머리(레인·단계·연결의 열)와 레인·단계 키, 연결 쌍, {{자리표시자}} 를 그대로 둔다 — 적용 단계가 바뀐 것을 거절한다(#1088). 사실값(모델·횟수·규칙 이름)은 문장에 숫자·이름으로 박지 않고 자리표시자로 둔다. 근거 코드와 달라진 설명 문장·요약·입력·출력 칸만 고친다. IP·절대경로·토큰·이메일은 넣지 않는다. 근거로 확인되지 않으면 unchanged.",
+      "evidence": ["master/webui/issue_flow_page.py", "master/webui/flow_guide.py", "master/interview.py", "master/interview_categories.py", "master/plan_state.py", "master/plan_steps.py", "master/issue_flow.py"]
+    },
+    {
+      "id": "flow-gate",
+      "path": "docs/webui/flows/gate-flow.md",
+      "role": "공개 흐름도 — 분산 작업 검증 게이트",
+      "protected": false,
+      "instructions": "공개 흐름도 정의(무인증 8103 공개). 표 머리(레인·단계·연결의 열)와 레인·단계 키, 연결 쌍, {{자리표시자}} 를 그대로 둔다 — 적용 단계가 바뀐 것을 거절한다(#1088). 사실값(모델·횟수·규칙 이름)은 문장에 숫자·이름으로 박지 않고 자리표시자로 둔다. 근거 코드와 달라진 설명 문장·요약·입력·출력 칸만 고친다. IP·절대경로·토큰·이메일은 넣지 않는다. 근거로 확인되지 않으면 unchanged.",
+      "evidence": ["master/webui/gate_flow_page.py", "master/webui/flow_guide.py", "master/work/skeleton_gate.py", "master/work/wcommit.py", "master/work/layer1.py", "master/layer2_verify.py", "master/work/revise.py", "master/work/followup.py", "master/work/pystatic.py"]
     }
-  ]
+]
 }
