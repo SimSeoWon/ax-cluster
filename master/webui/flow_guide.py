@@ -75,6 +75,30 @@ def _constants():
         "TASK_STATES": " · ".join((plan_state.WAITING, plan_state.WORKING, plan_state.DONE,
                                     plan_state.BLOCKED, plan_state.SKIPPED)),
         "PLAN_STEPS": " → ".join(name for _no, name in STEPS),
+        **gate_constants(),
+    }
+
+
+def gate_constants() -> dict:
+    """검증 게이트 흐름도(#1087) — 시도 상한·차단 규칙·층2 체인·골조 게이트 방식·kind 목록.
+
+    [주의] 값만 읽는다 — `layer2_verify` 의 원격 호스트 같은 사설 값은 싣지 않는다.
+    """
+    from ..layer2_verify import BACKENDS
+    from ..work.followup import KINDS
+    from ..work.pystatic import BLOCKING_FLAKES, BLOCKING_MYPY
+    from ..work.revise import MAX_ATTEMPTS
+    from ..work.skeleton_gate import MODE_PY, MODE_UHT
+
+    labels = {"agy": "Antigravity", "claude": "Claude", "codex": "Codex"}
+    return {
+        "GATE_MAX_ATTEMPTS": str(MAX_ATTEMPTS),
+        "GATE_LAYER2_CHAIN": " → ".join(labels.get(name, name) for name, _fn in BACKENDS),
+        "GATE_FLAKES": " · ".join(BLOCKING_FLAKES),
+        "GATE_MYPY": " · ".join(BLOCKING_MYPY),
+        "GATE_KINDS": " · ".join(KINDS),
+        "GATE_SKELETON_UNREAL": MODE_UHT.upper(),
+        "GATE_SKELETON_CODE": MODE_PY,
     }
 
 
