@@ -21,6 +21,7 @@ _GUIDE_ITEMS = [
     ("/commit-flow", "커밋 흐름", "손 커밋 → 로컬 초고 · Antigravity 리뷰"),
     ("/wayfinder-flow", "웨이파인더", "목적지는 알고 길을 모를 때"),
     ("/issue-flow", "일감 생명주기", "지시에서 main 반영까지"),
+    ("/gate-flow", "검증 게이트", "무엇이 무엇을 막는가"),
 ]
 _OPERATIONS_ITEMS = [
     ("/cluster", "클러스터 상태", "기계 · 서비스 · 지휘 상태"),
