@@ -1,44 +1,27 @@
 # 현재 AX 작업 인수인계
 
-> 세션 체크포인트(Claude, 2026-11-30 22:53 KST — #962 P2 → #1087 검증 게이트 흐름도 완료).
+> 세션 체크포인트(Claude, 2026-11-30 23:10 KST — #962 P2 #1087 검증 게이트 흐름도 · P4 #1088 흐름 문서 docsync 등록 완료).
 > 다음 지휘자는 아래 「지금 할 일」부터. 결과·근거의 정본은 Redmine 노트와 reports/다.
 
-## 지금 할 일 — #962 남은 Frontier P4
+## 지금 할 일 — #962 Frontier 비었음 · 다음은 사용자 결정
 
-- **#1087 완료·100** (P2 선점, 분류 신규 기능, 단독) — 공개 화면 `/gate-flow`: 레인 4·단계 10·고리 2(실패 갈래→본문 작성 · 전진 판단→골조 게이트)·
-  라운드 끝 kind 갈림·사람 게이트 둘(⑦ 전진·마감). 값은 `flow_guide.gate_constants`(revise.MAX_ATTEMPTS · layer2_verify.BACKENDS 이름 ·
-  pystatic.BLOCKING_* · followup.KINDS · skeleton_gate 모드). 커밋 `c151650`·`37d6f59`·`611dfbb` · test_gate_flow_page 42/42 · 공식 통합 231/231 ·
-  pystatic 차단 0. ax-projects 재기동 22:51:43 · 운영 8103 `/gate-flow` 200(루프백·LAN) · 메뉴 링크 보임. 배달은 이 인계서 커밋 직후.
-- 🔴 **사용자 결정 「코드대로 그려」** — 스펙의 「조각별 UE5 빌드·RunTests」는 호출부가 없다(wcommit 층1→층2→커밋 · `run_tests_on_workshop` 검사 밖 호출 0 ·
-  ⑦ unreal 은 요청자 로컬 빌드뿐). 화면에 「지금 배선되지 않았다」 한 줄. **후속 후보(미등록):** 자동 로드 문서(저장소 CLAUDE.md·machines/sim-desktop.md)의
-  「층3 = 조각별 UE5 빌드 + RunTests」 서술이 코드와 다르다 — 수정은 동의 대상.
-- 같이 넣음(사용자 동의): `test_flow_labels`·`test_flow_svg_size` 에 #1084 에서 빠진 issue-flow 추가 — 이제 다섯 흐름.
-- 측정 요령 변경: Chrome 확장 브라우저는 마스터에 없다(127.0.0.1 임시 서버에 못 닿음). 마스터 `google-chrome --headless=new` + CDP(`websocket` 모듈)로
-  getBBox·팝업·Esc 초점을 쟀다 — 다섯 흐름 1900·390px 겹침 0.
-- **다음 결정(사용자)** — #962 Frontier P4(공개 흐름 문서 docsync 등록) 하나 남음. 지도: 완료 9 · Frontier 1.
-
-## 이전 체크포인트 — #962 (2026-11-29)
-
-- **#1080 완료·100** (P1 선점 → 일감 #1080, 분류 검증, 단독 처리) — 리포트 242 `8936a6f`. 기능 인벤토리 16 · 후보 10 · 판정 기준 a~f 충족.
-  순위: 1 일감 생명주기 · 2 검증 게이트(kind별) · 3 웨이파인더 지도·사이클 · 4 색인→검색 · 5 에이전트 역할 · 6 프로젝트 붙이기 · 7 백그라운드 유닛 · 8~10 온톨로지·리뷰 후속·문서 최신화.
-  후보 표에 「문서 최신화 연동 근거」 열(사용자 선택 — 코드 상수 자동 반영 / 문서 갱신 필요 구분).
-- **#962 지도 반영 완료(사용자 동의)** — 목적지를 리포트 242 §6 수정안으로 변경(상위 3흐름도 명시 · 나머지는 사이클마다 결정 · 사실값 코드 상수 · 흐름 Markdown docsync 등록). 예정 노드 P1 일감 생명주기 · P2 검증 게이트 · P3 웨이파인더 흐름도(선행 #1074) · P4 흐름 문서 docsync 등록(선행 #1076) — 모두 #1080 파생.
-  재검증 #1074·#1076·#1080 완료 복귀(main 6f15624: test_commit_flow_page 45/45 · flow_guide·usage_nav·usage_routes·side_nav OK · 운영 4개 주소 200 · #1080 은 §6 대조). 지도 Frontier P1~P4 · 완료 4 · 재검증 0 · 차이 0.
-- **#1081 완료·100** (P3 선점 → 일감 #1081, 분류 신규 기능, 단독) — 공개 화면 `/wayfinder-flow`: 레인 4·단계 10·고리 2·사람 게이트 3·단독 갈래, 사실값은 map_block·wayfinder_branches 상수. 좌측 메뉴·허브 표(동의로 onboarding_hub._FLOW_PATHS·test_webui_side_nav 범위 추가).
-  커밋 `d1eb66f`·`14bbffb` · 새 검사 29/29 · 공식 통합 227/227 · pystatic 차단 0 · 리눅스 Chrome(작업 트리 임시 서버) 팝업·Esc 초점 복귀·Tab/Enter·390px(iframe) 확인. 사용자 정의: 웨이파인더 = 골은 명확·경로를 모를 때, Redmine·Git 서버가 한 스텝씩 모름을 걷는 플로우.
-- **#1083 완료·100** (새 노드 P5, 사용자 지적 「시인성이 떨어지네 크기도 너무 커지고 … 최대 크기 지정」) — 흐름도 SVG 에 max-width=원래 폭·min-width=원래 폭×0.85(`flow_svg.MIN_SCALE`), 넘치면 칸 안 가로 스크롤 · 단계 상자는 유형·제목만(요약은 팝업에만, 사용자 추가 요구) · 상자 48·행 80 · theme 의 min-width:48rem 제거. 세 흐름 화면 공통.
-  커밋 `7c67c62`·`c94d714` · test_flow_svg_size 28/28 · 공식 통합 228/228 · Chrome: 넓은 창 원래 폭 멈춤, 좁은 폭 배율 0.85 고정·칸 안 스크롤, 웨이파인더 높이 1180→858.
-  P5 등록으로 재검증된 #1074·#1076·#1078·#1080 은 main `c94d714` 회귀 검사와 재기동 뒤 8103 확인으로 복귀.
-- **#1086 완료·100 · 버그 #1085** (새 노드 P5 「흐름도 단계 간격·연결 라벨 배치」, 사용자 지적 「노드들이 너무 가까워서 … 선 위의 글자들이 겹치고 있어」) — 행 80→104(빈칸 56px), 라벨은 빈칸 안 가로선 위·아래 두 자리 중 겹치지 않는 쪽, 라벨 높이 20px(Chrome getBBox 실측 약 19px — 14px 근사는 라벨끼리 2건을 놓쳤다). 새 test_flow_labels(수정 전 겹침 12 → 0).
-  커밋 `6f8d542`·`26613db`·`160a5cb` · 공식 통합 229/229 · Chrome 실측 세 화면 1900·390px 겹침 0. 높이 970/970/1074.
-- **#1084 완료·100** (P1 일감 생명주기 흐름도, 리포트 242 1위) — 공개 화면 `/issue-flow`: 레인 4·단계 11·고리 1(진행 마킹→다음 태스크)·사람 게이트 3(인터뷰 답·플랜 동의·마감 승인)·「코드가 막는 자리」·웨이파인더 갈림. 사실값은 interview_categories·interview·plan_state·plan_steps 상수. 좌측 메뉴·허브 표(링크 4).
-  커밋 `ef82a1e`·`3f620b8`·`aac7784` · test_issue_flow_page 30/30 · 공식 통합 230/230 · Chrome getBBox 네 흐름 1900·390px 라벨 겹침 0.
-- **다음 결정(사용자)** — #962 Frontier P2(검증 게이트 흐름도)·P4(공개 흐름 문서 docsync 등록) 중 무엇부터. 지도: 완료 8 · Frontier 2 · 재검증 0 · 차이 0 (00:02 조회).
-- **세션 종료 메모(Claude, 2026-11-30 00:05, 토큰 소진)** — 진행 중 일감·잠금 없음, main=origin/main `3cc2316` 뒤 이 메모만 미커밋. ax-projects 재기동 00:01:16.
-  흐름도 작업 요령: 새 흐름은 `docs/webui/flows/<name>.md` + 페이지 모듈 + app 라우트·PREFIXES + nav + onboarding_hub._FLOW_PATHS·onboarding-guide.md 표 + test_usage_nav·test_webui_side_nav 기대값(#1081·#1084 선례). 라벨 겹침은 test_flow_labels 로, 실물은 작업 트리 임시 서버(127.0.0.1:18103, WebUI 를 uvicorn 으로) + 리눅스 Chrome getBBox 로 잰다 — 근사 검사만 믿지 말 것(#1086 에서 14px 근사가 2건 놓침).
-  관측(미등록): 인터뷰 장부는 질문을 답보다 먼저 `interview_ask` 로 등록해야 답을 받는다(관측 ④ 재현) · 노드 등록이 선행 노드를 재검증으로 돌려 새 노드가 Frontier 에 못 오르는 순환(#1086 등록 때 #1083 을 근거로 먼저 복귀) · 레인 순서 서술 불일치(lanes.py:54 agy→codex→claude→로컬 vs 자동 로드 문서 codex→agy→로컬, 리포트 242 §8).
-- **후속 후보(미등록)** — 레인 순서 서술 불일치: `master/work/lanes.py:54` 는 `agy → codex → claude → 로컬`, 자동 로드 문서(저장소 CLAUDE.md·machines/sim-desktop.md)는 `codex → agy → 로컬` — 자동 로드 문서라 수정은 동의 대상. 인터뷰 장부: 등록 전에 받은 답은 기록 불가(#1080 분류에서 재현, 관측 ④).
-- **인계 상태** — 마스터 마지막 담당 기록 Claude(11-28, 이번 세션은 기록 변경 안 함) · 워커 전역 Codex(`state`). 이 세션이 `cf12393`(직전 인수인계서) 커밋·push.
+- **#962 노드 전부 완료**(#1074·#1076·#1078·#1080·#1081·#1083·#1086·#1084·#1087·#1088). Frontier 0 — 목적지 대조·Root 마감 여부,
+  또는 리포트 242 의 4~7위 후보를 새 노드로 올릴지는 사용자 결정(웨이파인더 §4·§6 — 미리보기 `wayfinder_close_tool(962)`).
+- **#1088 완료·100** (P4, 분류 기존 기능 수정) — `docs/document-registry.json` 에 flow-onboarding·flow-distributed-work·flow-commit·
+  flow-wayfinder·flow-issue·flow-gate(14건, 기존 8건 줄 그대로). `doc_sync/apply._check_public_guide` — `docs/webui/flows/*.md`·
+  `onboarding-guide.md`(경로 판정) 수정안은 화면 파서·공개 제약 통과 + 레인·단계·연결·자리표시자(안내는 주소 순서) 동일일 때만 적용.
+  커밋 `8d66329`·`fa7f952`·`926d05e` · test_doc_sync_apply 25 · 공식 통합 231/231 · `--since c151650..37d6f59` 드라이런에 flow-gate.
+  재기동 불필요(wrapup 판정). 배달은 이 인계서 커밋 직후. 실제 LLM 수정안 생성·적용은 하지 않았다(비범위).
+- **#1087 완료·100** (P2) — 공개 화면 `/gate-flow`(코드대로: 골조 게이트 → 층1 → 층2 → 커밋 · 실패 갈래 · kind 별 통합 검사 · 사람 게이트 둘),
+  값은 `flow_guide.gate_constants`. 커밋 `c151650`·`37d6f59`·`611dfbb`. 운영 8103 200(재기동 22:51:43).
+- **후속 후보(미등록)** — ① 자동 로드 문서(저장소 CLAUDE.md·machines/sim-desktop.md)의 「층3 = 조각별 UE5 빌드 + RunTests」가 코드와 다르다
+  (호출부 없음 — 사용자 「코드대로 그려」) ② 레인 순서 서술 불일치(`master/work/lanes.py:54` `agy → codex → claude → 로컬` vs 자동 로드 문서
+  `codex → agy → 로컬`) — 둘 다 자동 로드 문서라 수정은 동의 대상.
+- 흐름도 측정 요령: Chrome 확장 브라우저는 마스터에 없다 — 작업 트리 임시 서버(127.0.0.1:18103, WebUI 를 uvicorn 으로, paths 는
+  `SimpleNamespace(root=...)`) + 마스터 `google-chrome --headless=new` + CDP(`websocket`)로 getBBox·팝업·Esc 초점을 잰다. 새 흐름은
+  `docs/webui/flows/<name>.md` + 페이지 모듈 + app 라우트·PREFIXES + nav + `_FLOW_PATHS`·onboarding-guide 표 + 메뉴 기대값 +
+  test_flow_labels·test_flow_svg_size 목록 + **등록부 항목(#1088)**.
+- **인계 상태** — 마스터 마지막 담당 기록 Claude(11-28, 이번 세션은 기록 변경 안 함) · 워커 전역 Codex(`state`). 진행 중 일감·잠금 없음.
 - **#1079 절차 오류 ① 프리필 생략** — 기존 #962 보고서는 UI 디자인·공통 렌더러·`ax-docsync` 연동 설계와 구현 순서까지였다. 실제 지원 기능을 두루 찾아 시각화 가치와 우선순위를 비교한 근거는 확인되지 않았다. 기존 자료가 충분하다고 해석해 후보 조사보다 #1074 구현을 먼저 놓았고, 이후에도 여섯 항목을 고정한 채 문서 연동을 앞세웠다. 사용자 지적 「일단 무슨 기능이 좋을지 선행으로 검색했어야 되겠는데? 그냥 저 6개만 쓰지말고 쫌」.
 - **#1079 절차 오류 ② Root 직접 조사** — 프리필 등록·선점 전에 Root #962로 `search_context_tool`을 실행했다(`request_id=a6d4bd4a98d94fe1ac1ef8a32d392167`, 검색 12건). 사용자 정정 「노드를 만들라고」, 「웨이 파인더에서 왜 작업을 하는데」. Root에서 하는 일은 지도·목적지·노드 관리다. 실제 조사와 구현은 선점된 하위 일감에서 한다. 이번 직접 실행은 검색까지였고 소스 변경은 없었다. #1075는 마감 뒤 다음 단계 안내 누락을 다루는 별개 일감이다.
 
