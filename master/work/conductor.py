@@ -183,10 +183,60 @@ def record_master(agent, why, by=""):
             os.unlink(name)
     return {"ok": True, "master": data}
 
-def snapshot():
+HANDOFF_PATH = "docs/orchestrator-handoff.md"
+ISSUE_READ_FAILED = "활성 일감 잠금·인계서 이력을 읽지 못했다 — 마스터 로그·잠금 장부를 직접 본다"
+
+
+def _handoff_commits(repo, start_rev, branch, run=None):
+    """`start_rev..branch` 중 인계서를 바꾼 커밋 `[{sha, subject}]` (최신 먼저)."""
+    import subprocess
+    run = run or (lambda argv: subprocess.run(argv, capture_output=True, text=True, timeout=20))
+    r = run(["git", "-C", str(repo), "log", "--format=%H%x09%s", f"{start_rev}..{branch}", "--", HANDOFF_PATH])
+    if r.returncode != 0:
+        raise OSError(f"git log rc={r.returncode}: {(r.stderr or '').strip()[:200]}")
+    rows = [line.split("\t", 1) for line in (r.stdout or "").splitlines() if line.strip()]
+    return [{"sha": sha[:12], "subject": subject} for sha, subject in rows]
+
+
+def issue_handoff(*, lock_root=None, workspace=None, run=None):
+    """활성 일감의 인계 위치 (`#1055`) — 일감 도중 인계서가 작업 브랜치에만 커밋된 경우를 알린다.
+
+    잠금이 없으면 `{"active": None}`. 있으면 일감·브랜치·시작 리비전·worktree 와
+    `handoff_commits`(start_rev..branch 중 `docs/orchestrator-handoff.md` 변경 커밋) · `newer_handoff`.
+    [주의] 읽기 실패는 이 조회를 죽이지 않는다 — `error` 에 **고정 문구**만(경로·예외 문자열 없음).
+    주입점: lock_root(잠금 장부 위치) · workspace(`() -> (repo, worktree_root|None, why)`) · run(git).
+    """
+    import sys
+    try:
+        from .. import issue_lock
+        cur = issue_lock.current(lock_root if lock_root is not None else issue_lock.default_root())
+        if not cur:
+            return {"active": None}
+        if workspace is None:
+            from .. import issue_flow
+            workspace = issue_flow._workspace
+            repo, wt_root, _why = workspace(None, None)
+        else:
+            repo, wt_root, _why = workspace()
+        n = int(cur["issue_id"])
+        branch = str(cur.get("branch") or f"issue/{n}")
+        start_rev = str(cur.get("start_rev") or "")
+        worktree = str(Path(wt_root) / str(n)) if wt_root else None
+        if worktree and not Path(worktree).is_dir():
+            worktree = None
+        commits = _handoff_commits(repo, start_rev, branch, run=run) if start_rev else []
+        return {"active": n, "branch": branch, "start_rev": start_rev[:12], "worktree": worktree,
+                "handoff_path": HANDOFF_PATH, "handoff_commits": commits, "newer_handoff": bool(commits)}
+    except Exception as exc:                                  # noqa: BLE001 — 조회 표면은 살아 있어야 한다
+        print(f"[conductor] 활성 일감 인계 조회 실패 — {type(exc).__name__}: {exc}", file=sys.stderr)
+        return {"error": ISSUE_READ_FAILED}
+
+
+def snapshot(*, issue=None):
     selected, source = mode.current()
     return {"ok": True, "master": master_record(),
             "worker": {"mode": selected, "source": source, "state": mode.read_state()},
+            "issue": issue() if issue is not None else issue_handoff(),
             "note": "마스터는 마지막 담당 기록이며 실행 중임을 보증하지 않는다"}
 
 # [DOC] #392 ② (사용자 결정 2026-10-05 · 2026-10-11 A안) — **이 work 만** 지휘자를 바꾼다.
