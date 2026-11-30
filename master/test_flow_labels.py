@@ -6,7 +6,7 @@
 
 검증하는 것:
 
-    ① 세 흐름(분산 작업 · 커밋 흐름 · 웨이파인더)에서 라벨 × 단계 상자 겹침 0
+    ① 다섯 흐름(분산 작업 · 커밋 흐름 · 웨이파인더 · 일감 생명주기 · 검증 게이트 — 뒤 둘은 #1087 에서 추가)에서 라벨 × 단계 상자 겹침 0
     ② 같은 흐름 안 라벨 × 라벨 겹침 0
     ③ 라벨이 흐름도 바깥(SVG 폭·높이 밖)으로 나가지 않는다
 
@@ -28,7 +28,7 @@ from master.webui import flow_svg as FS                           # noqa: E402
 from master.webui.flow_guide import load                          # noqa: E402
 
 PASS = FAIL = 0
-FLOWS = ("distributed-work", "commit-flow", "wayfinder")
+FLOWS = ("distributed-work", "commit-flow", "wayfinder", "issue-flow", "gate-flow")
 _BOX = re.compile(r'class="flow-box" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"')
 _LABEL = re.compile(r'class="flow-edge-label" x="([\d.-]+)" y="([\d.-]+)" text-anchor="(\w+)">([^<]*)<')
 _SIZE = re.compile(r'width="(\d+)" height="(\d+)"')

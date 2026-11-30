@@ -2,7 +2,7 @@
 
 검증하는 것:
 
-    ① 세 흐름 화면의 SVG 가 max-width = 원래 폭, min-width = 원래 폭 × MIN_SCALE 을 싣는다
+    ① 흐름 화면(#1087 부터 다섯)의 SVG 가 max-width = 원래 폭, min-width = 원래 폭 × MIN_SCALE 을 싣는다
     ② 원래 폭·높이는 레인·단계 수에서 계산된 값이다 (레인 3 = 954, 레인 4 = 1264)
     ③ 테마가 SVG 를 고정 최소 폭(48rem)으로 다시 묶지 않는다 — 칸(overflow:auto) 안 가로 스크롤
     ④ 🔴 단계 상자에는 유형·제목만 — 요약 문장은 상자에 없고 단계 상세 팝업에만 있다
@@ -19,13 +19,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from master.webui import commit_flow as CF                        # noqa: E402
 from master.webui import flow_svg as FS                           # noqa: E402
+from master.webui import gate_flow_page as GF                     # noqa: E402
+from master.webui import issue_flow_page as IF                    # noqa: E402
 from master.webui import onboarding as OB                         # noqa: E402
 from master.webui import theme as TH                              # noqa: E402
 from master.webui import wayfinder_flow as WF                     # noqa: E402
 from master.webui.flow_guide import load                          # noqa: E402
 
 PASS = FAIL = 0
-PAGES = (("distributed-work", OB), ("commit-flow", CF), ("wayfinder", WF))
+PAGES = (("distributed-work", OB), ("commit-flow", CF), ("wayfinder", WF), ("issue-flow", IF),
+         ("gate-flow", GF))
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
