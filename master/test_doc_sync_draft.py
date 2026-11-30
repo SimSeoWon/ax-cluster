@@ -26,6 +26,18 @@ def response(**changes):
                        "citations": ["src.py:2"], **changes})
 
 
+def rejected(case, artifact, pattern=None):
+    """문서 단위 실패는 raise 가 아니라 failures 로 남는다 (#1042) — 성공 문서 0 · 실패 1."""
+    case.assertEqual(artifact["documents"], [])
+    case.assertEqual(len(artifact["failures"]), 1)
+    failure = artifact["failures"][0]
+    case.assertEqual(failure["id"], "readme")
+    case.assertIn("문서 수정안 실패 (readme)", failure["reason"])
+    if pattern:
+        case.assertRegex(failure["reason"], pattern)
+    return failure
+
+
 class DraftTests(unittest.TestCase):
     def test_edits_assemble_full_content_in_order(self):
         data = {"decision": "update", "reason": "근거", "citations": ["src.py:1"],
@@ -41,16 +53,14 @@ class DraftTests(unittest.TestCase):
         for edits in invalid:
             value = {"decision": "update", "reason": "근거", "citations": ["src.py:1"],
                      "edits": edits}
-            with self.subTest(edits=edits), self.assertRaises(DocSyncError):
-                generate(plan(), generator=lambda *args: json.dumps(value))
-        with self.assertRaises(DocSyncError):
-            generate(plan(), generator=lambda *args: response(edits=[]))
+            with self.subTest(edits=edits):
+                rejected(self, generate(plan(), generator=lambda *args: json.dumps(value)))
+        rejected(self, generate(plan(), generator=lambda *args: response(edits=[])))
         data = plan()
         data["documents"][0]["before"] = "old old"
         value = {"decision": "update", "reason": "근거", "citations": ["src.py:1"],
                  "edits": [{"before": "old", "after": "new"}]}
-        with self.assertRaises(DocSyncError):
-            generate(data, generator=lambda *args: json.dumps(value))
+        rejected(self, generate(data, generator=lambda *args: json.dumps(value)), "정확히 한 번")
 
     def test_update_prompt_and_no_input_mutation(self):
         original = plan()
@@ -81,18 +91,39 @@ class DraftTests(unittest.TestCase):
                   response(citations=["other.py:1"]), response(citations="src.py:1"),
                   response(content="\ud800")]
         for value in values:
-            with self.subTest(value=value), self.assertRaises(DocSyncError):
-                generate(plan(), generator=lambda *args: value)
+            with self.subTest(value=value):
+                failure = rejected(self, generate(plan(), generator=lambda *args: value))
+                self.assertEqual(failure["raw_response"], value)
 
-    def test_multiple_documents_and_stop_on_failure(self):
+    def test_multiple_documents_and_failure_isolated(self):
         data = plan()
         data["documents"].append(copy.deepcopy(data["documents"][0]))
         generator = unittest.mock.Mock(side_effect=[response(), response(decision="unchanged")])
-        self.assertEqual(len(generate(data, generator=generator)["documents"]), 2)
+        artifact = generate(data, generator=generator)
+        self.assertEqual((len(artifact["documents"]), artifact["failures"]), (2, []))
         generator = unittest.mock.Mock(side_effect=RuntimeError("fail"))
-        with self.assertRaises(DocSyncError):
-            generate(data, generator=generator)
-        self.assertEqual(generator.call_count, 1)
+        artifact = generate(data, generator=generator)
+        # 🔴 #1042 — 실패가 배치를 끝내지 않는다: 두 문서 모두 시도하고 둘 다 failures 에 남는다
+        self.assertEqual(generator.call_count, 2)
+        self.assertEqual(artifact["documents"], [])
+        self.assertEqual([f["raw_response"] for f in artifact["failures"]], [None, None])
+        self.assertTrue(all("fail" in f["reason"] for f in artifact["failures"]))
+
+    def test_middle_failure_keeps_neighbours(self):
+        """#1042 재현: a·b·c 중 b 만 실패하면 a·c 수정안이 남고 b 는 사유·원문과 failures 에."""
+        data = plan()
+        for ident in ("a", "b", "c"):
+            doc = copy.deepcopy(plan()["documents"][0])
+            doc.update(id=ident, path=f"{ident}.md", target=f"{ident}.md")
+            data["documents"].append(doc)
+        data["documents"] = data["documents"][1:]
+        answers = iter([response(), "not json", response(decision="unchanged")])
+        calls = []
+        artifact = generate(data, generator=lambda *args: calls.append(1) or next(answers))
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([d["id"] for d in artifact["documents"]], ["a", "c"])
+        self.assertEqual([(f["id"], f["raw_response"]) for f in artifact["failures"]], [("b", "not json")])
+        self.assertIn("JSON", artifact["failures"][0]["reason"])
 
     def test_real_usage_success_and_parse_failure_recorded(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -107,8 +138,7 @@ class DraftTests(unittest.TestCase):
                 self.assertNotEqual(Path(workdir), Path.cwd())
             with patch("master.doc_sync.draft.L2.call_codex_why",
                        return_value=("bad json", events, "")):
-                with self.assertRaises(DocSyncError):
-                    generate(plan(), usage_log=logfile)
+                rejected(self, generate(plan(), usage_log=logfile))
             records = [json.loads(line) for line in logfile.read_text().splitlines()]
             self.assertEqual([item["rc"] for item in records], [0, 1])
             self.assertTrue(all(item["source"] == "doc-sync" for item in records))
@@ -119,9 +149,16 @@ class DraftTests(unittest.TestCase):
             logfile = Path(directory) / "usage.jsonl"
             with patch("master.doc_sync.draft.L2.call_codex_why",
                        return_value=(None, "", "timeout")):
-                with self.assertRaisesRegex(DocSyncError, "timeout"):
-                    generate(plan(), usage_log=logfile)
+                rejected(self, generate(plan(), usage_log=logfile), "timeout")
             self.assertEqual(json.loads(logfile.read_text())["rc"], 1)
+
+    def test_metering_failure_still_raises(self):
+        """#1042 — 문서 실패는 failures 지만 계측 기록 실패는 그대로 막는다(계측 없는 실제 호출 금지)."""
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("master.doc_sync.draft.usage.record", return_value={"error": "disk"}):
+            with self.assertRaisesRegex(DocSyncError, "계측 기록 실패"):
+                generate(plan(), generator=lambda *args: response(),
+                         usage_log=Path(directory) / "usage.jsonl")
 
     def test_no_unmetered_real_call_or_lane_fallback(self):
         with patch("master.doc_sync.draft.L2.call_codex_why") as call:
@@ -166,9 +203,8 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(artifact["documents"][0]["after"], "new\n")
         for bad in ("설명\n```json\n" + response() + "\n```",
                     "```python\n" + response() + "\n```"):
-            with self.assertRaisesRegex(DocSyncError, "JSON") as caught:
-                generate(plan(), generator=lambda *args, text=bad: text)
-            self.assertEqual(caught.exception.raw_response, bad)
+            failure = rejected(self, generate(plan(), generator=lambda *args, text=bad: text), "JSON")
+            self.assertEqual(failure["raw_response"], bad)
 
     def test_claude_lane_failure_recorded_without_fallback(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -176,8 +212,7 @@ class DraftTests(unittest.TestCase):
             with patch("master.doc_sync.draft.L2.call_codex_why") as codex, \
                     patch("master.doc_sync.draft.L2.call_claude_why",
                           return_value=(None, "rc=1: limit")):
-                with self.assertRaisesRegex(DocSyncError, "limit"):
-                    generate(plan(), lane="claude", usage_log=logfile)
+                rejected(self, generate(plan(), lane="claude", usage_log=logfile), "limit")
             codex.assert_not_called()
             record = json.loads(logfile.read_text())
             self.assertEqual((record["rc"], record["lane"], record["measured"]), (1, "claude", False))
@@ -214,9 +249,8 @@ class InventoryDraftTests(unittest.TestCase):
         result = generate(self.inventory_plan(), generator=lambda *args: response(
             decision="unchanged", citations=[]))
         self.assertEqual(result["documents"][0]["decision"], "unchanged")
-        with self.assertRaises(DocSyncError):
-            generate(self.inventory_plan(), generator=lambda *args: response(
-                citations=["inventory:master:3"]))
+        rejected(self, generate(self.inventory_plan(), generator=lambda *args: response(
+            citations=["inventory:master:3"])))
 
     def test_plain_document_prompt_has_no_section(self):
         seen = []

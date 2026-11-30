@@ -138,7 +138,10 @@ def _call_claude(prompt, timeout, workdir):
 
 
 def generate(plan, *, lane="codex", timeout=180, generator=None, usage_log=None):
-    """계획을 보존한 수정안. 실제 CLI 호출은 사용량 기록 경로가 필수다."""
+    """계획을 보존한 수정안. 실제 CLI 호출은 사용량 기록 경로가 필수다.
+
+    문서 단위 실패는 raise 하지 않고 `artifact["failures"]` 에 적는다(`#1042`) — `documents` 는 성공분만.
+    """
     if lane not in LANES:
         raise DocSyncError(f"읽기 전용 격리 실행 계약을 지원하는 레인은 {', '.join(LANES)}뿐이다: {lane}")
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
@@ -149,6 +152,11 @@ def generate(plan, *, lane="codex", timeout=180, generator=None, usage_log=None)
         raise DocSyncError("문서 계획이 유효하지 않다")
     artifact = deepcopy(plan)
     artifact["lane"] = lane
+    # 🔴 `#1042` — 문서 하나의 실패가 배치를 끝내지 않는다. 성공 문서만 `documents` 에 남기고 실패는
+    #    `failures` 에 사유·응답 원문과 함께 따로 적는다(apply 는 documents 만 보므로 계약 그대로).
+    #    그대로 raise 하는 것: 위의 인자 검증과 아래 계측 기록 실패(계측 없는 실제 호출을 넘기지 않는다).
+    produced, failures = [], []
+    artifact["failures"] = failures
     for document in artifact["documents"]:
         meta = {"cost_unknown": True}
         started = time.monotonic()
@@ -179,11 +187,13 @@ def generate(plan, *, lane="codex", timeout=180, generator=None, usage_log=None)
                                 fromfile=document["path"], tofile=document["path"])),
                             usage_meta=meta)
         except Exception as exc:
-            error = str(exc)
-            failure = DocSyncError(f'문서 수정안 실패 ({document.get("id", "?")}): {exc}')
+            error = str(exc) or type(exc).__name__
             # 해석 실패 진단용 — 받은 원문을 호출자가 파일로 남길 수 있게 싣는다
-            failure.raw_response = response if isinstance(response, str) else None
-            raise failure from exc
+            failures.append({"id": document.get("id", "?"),
+                             "reason": f'문서 수정안 실패 ({document.get("id", "?")}): {error}',
+                             "raw_response": response if isinstance(response, str) else None})
+        else:
+            produced.append(document)
         finally:
             if usage_log:
                 recorded = usage.record(usage_log, meta, lane=lane, source="doc-sync",
@@ -195,5 +205,6 @@ def generate(plan, *, lane="codex", timeout=180, generator=None, usage_log=None)
                     if not error:
                         raise DocSyncError(f'계측 기록 실패: {recorded["error"]}')
             print(f'[doc-sync] 생성 {"실패" if error else "완료"}: '
-                  f'{document.get("id", "?")}', file=sys.stderr)
+                  f'{document.get("id", "?")}' + (f' — {error}' if error else ''), file=sys.stderr)
+    artifact["documents"] = produced
     return artifact
