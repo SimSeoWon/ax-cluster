@@ -33,6 +33,7 @@ import time
 import threading
 import json
 import os
+import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -303,7 +304,6 @@ def commit_class_files(paths, commit: str, doc: str) -> dict:
     인정 판정은 `verify.declared_by_file` 그대로다 — 경로 없음·`?`·틀린 파일은 계속 거부된다.
     읽기·파싱 실패는 그 경로를 근거에서 뺄 뿐이다(통과가 아니다).
     """
-    import subprocess
     from ..graph import pyparse
     out: dict = {}
     seen: set = set()
@@ -535,7 +535,39 @@ def collect_related(paths: ProjectPaths, key: str, files: list[str], existing: s
     return out
 
 
-def collect_grounding(paths: ProjectPaths, files: list[str]) -> prompt_mod.Grounding:
+def _git_source_output(repo: Path, *args: str) -> bytes | None:
+    try:
+        result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def _read_commit_source(paths: ProjectPaths, commit: str, file: str,
+                        gitlinks: dict[str, str]) -> source_text.Decoded | None:
+    """커밋의 blob을 읽는다. 선언된 서브모듈은 상위 커밋의 gitlink를 따른다."""
+    repo = paths.repo
+    for submodule in paths.scope.submodules:
+        if not file.startswith(submodule + "/"):
+            continue
+        if submodule not in gitlinks:
+            record = _git_source_output(repo, "--literal-pathspecs", "ls-tree", "-z",
+                                        commit, "--", submodule)
+            header = (record or b"").partition(b"\t")[0]
+            mode, _, oid = header.partition(b" commit ")
+            gitlinks[submodule] = oid.decode("ascii") if mode == b"160000" else ""
+        repo = repo / submodule
+        commit = gitlinks[submodule]
+        if not commit or not (repo / ".git").exists():
+            return None
+        file = file.removeprefix(submodule + "/")
+        break
+    raw = _git_source_output(repo, "cat-file", "blob", f"{commit}:{file}")
+    return source_text.decode(raw) if raw is not None else None
+
+
+def collect_grounding(paths: ProjectPaths, files: list[str], *,
+                      bodies: dict[str, str] | None = None) -> prompt_mod.Grounding:
     """관계 그래프에서 실측 근거를 모은다. **베스트에포트** — 그래프가 없으면 빈 근거다.
 
     [중요] 그래프가 없다고 합성을 막지는 않는다. 다만 `Grounding.empty` 가 True 면 호출자가
@@ -545,7 +577,12 @@ def collect_grounding(paths: ProjectPaths, files: list[str]) -> prompt_mod.Groun
     declared: list[str] = []
     for f in files:
         try:
-            classes, _ = gparse.parse_file(paths.repo / f)
+            if bodies is None:
+                classes, _ = gparse.parse_file(paths.repo / f)
+            elif f in bodies and Path(f).suffix.lower() in gparse.PARSE_EXTS:
+                classes = gparse.parse_source(bodies[f])
+            else:
+                continue
         except gparse.ParserUnavailable as e:
             # [중요] **말한다.** 선언 근거가 없으면 모델이 파일을 혼동하고, 그것이 사실 게이트
             #    거부로 나타난다(NS 실측 2026-08-23: 「실측 선언 클래스를 하나도 언급하지
@@ -786,14 +823,15 @@ def _synthesize_group(paths: ProjectPaths, key: str, files: list[str], *,
     t0 = time.monotonic()
 
     bodies: dict[str, str] = {}
+    gitlinks: dict[str, str] = {}
     for f in files:
-        d = source_text.read(paths.repo / f)
+        d = _read_commit_source(paths, commit, f, gitlinks) if commit else source_text.read(paths.repo / f)
         if tally is not None:
             tally.add(d)
         if d is not None:
             bodies[f] = d.text
     if not bodies:
-        res.reason = "소스를 읽지 못했다"
+        res.reason = f"고정 소스를 읽지 못했다 ({commit[:12]})" if commit else "소스를 읽지 못했다"
         return res
 
     out = doc_path(paths, key)
@@ -802,7 +840,7 @@ def _synthesize_group(paths: ProjectPaths, key: str, files: list[str], *,
         e = source_text.read(out)
         existing = e.text if e else ""
 
-    grounding = collect_grounding(paths, files)
+    grounding = collect_grounding(paths, files, bodies=bodies)
     if related is not None:
         grounding.related = related
     elif caller is None or searcher is not None:

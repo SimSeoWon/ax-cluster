@@ -18,6 +18,7 @@ LLM 은 주입한다 — 실제 호출 없이 규칙을 검증한다.
 from __future__ import annotations
 
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -69,6 +70,17 @@ def make_project(root: Path) -> ProjectPaths:
         '#include "Monster.h"\nvoid AMonster::Tick(float d) {}\n', encoding="utf-8")
     p.context.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def _fixture_git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def _fixture_commit(repo: Path) -> str:
+    _fixture_git(repo, "add", "-A")
+    _fixture_git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "fixture")
+    return _fixture_git(repo, "rev-parse", "HEAD")
 
 
 def llm(*responses):
@@ -129,6 +141,8 @@ def test_attempt_records(tmp):
     files = ["Source/Game/Monster.h", "Source/Game/Monster.cpp"]
     key = "Source/Game/Monster"
     p = make_project(tmp / "attempt-success")
+    _fixture_git(p.repo, "init", "-q")
+    commit = _fixture_commit(p.repo)
     seen = []
     raw = "```markdown\n" + GOOD + "```\n"
     def caller(_url, payload):
@@ -142,7 +156,7 @@ def test_attempt_records(tmp):
         before_finalize.append(rows[0]["raw"] == response and rows[0]["status"] == "received")
         return real_finalize(response, **kwargs)
     with patch.object(md, "finalize", side_effect=finalize):
-        r = injected_group(p, key, files, caller=caller, commit="capture123")
+        r = injected_group(p, key, files, caller=caller, commit=commit)
     rows = [json.loads(f.read_text(encoding="utf-8"))
             for f in (p.root / "synth_attempts").glob("*.json")]
     row = rows[0]
@@ -150,11 +164,11 @@ def test_attempt_records(tmp):
     check("성공 기록의 prompt/raw는 실제 호출과 글자 그대로 동일",
           r.written and row["prompt"] == seen[0] and row["raw"] == raw)
     check("사실 검증 대상 정규화 문서도 원문과 구별해 보존",
-          row["normalized_doc"] == real_finalize(raw, commit="capture123")[0]
+          row["normalized_doc"] == real_finalize(raw, commit=commit)[0]
           and row["normalized_doc"] != raw)
     check("형식·사실·쓰기 결과가 동일 시도에 연결",
           len(rows) == 1 and row["format"]["ok"] and row["facts"]["ok"]
-          and row["status"] == "written" and row["commit"] == "capture123"
+          and row["status"] == "written" and row["commit"] == commit
           and row["group"] == key and "AMonster" in row["declared"])
     check("합성 결과에서 실제 기록 파일을 찾을 수 있음", len(r.attempt_records) == 1
           and Path(r.attempt_records[0]).is_file())
@@ -525,18 +539,20 @@ def main() -> int:
 
     print("\n[8] 합성 — 한 그룹")
     p1 = make_project(tmp)
+    _fixture_git(p1.repo, "init", "-q")
+    commit = _fixture_commit(p1.repo)
     r1 = injected_group(p1, "Source/Game/Monster", FILES,
-                                commit="aa11", caller=llm(GOOD))
+                                commit=commit, caller=llm(GOOD))
     check("문서를 쓴다", r1.written, r1.reason)
     out = synth.doc_path(p1, "Source/Game/Monster")
     check("경로가 stem 규칙과 맞는다", out.is_file(), str(out))
     body = out.read_text(encoding="utf-8")
-    check("스탬프가 들어있다", "content_hash: " in body and "source_commit: aa11" in body)
+    check("스탬프가 들어있다", "content_hash: " in body and md.read_source_commit(body) == commit)
 
     print("\n[9] [중요] 게이트 거부는 기존 문서를 지키고, 실패로 센다")
     before = out.read_text(encoding="utf-8")
     r2 = injected_group(p1, "Source/Game/Monster", FILES,
-                                commit="bb22", caller=llm("망가진 응답"))
+                                commit=commit, caller=llm("망가진 응답"))
     check("쓰지 않는다", not r2.written)
     check("[중요] 기존 문서가 그대로다", out.read_text(encoding="utf-8") == before)
     check("사유와 preview 를 들고 나온다", "게이트" in r2.reason and "preview" in r2.reason,
@@ -553,7 +569,8 @@ def main() -> int:
     for i in range(4):
         (p2.source / "Game" / f"F{i}.h").write_text(f"class AF{i} {{}};\n", encoding="utf-8")
     allf = FILES + [f"Source/Game/F{i}.h" for i in range(4)]
-    st = injected_run(p2, changed=allf, commit="c9", caller=honest_llm)
+    _fixture_git(p2.repo, "init", "-q")
+    st = injected_run(p2, changed=allf, commit=_fixture_commit(p2.repo), caller=honest_llm)
     check("그룹 수", st.groups == 5, str(st.groups))
     check("전부 작성", st.written == 5, st.summary)
     check("유실 0", st.lost == 0, st.summary)
@@ -886,10 +903,10 @@ UActiveThing 은 ULegacyLoader 를 통해 FOldPayload 를 비동기로 관리한
                 f"{_am.DEFAULT_MODEL}\tGemini 3.8 Flash (Medium)\n"
             _l2.shutil.which = lambda n, *a, **k: "/usr/bin/agy" if n == "agy" \
                 else real_which(n, *a, **k)
-            # `#848` — 픽스처는 git 저장소가 아니고 커밋도 가짜다. 여기서 재는 것은 사용량·사슬이라
-            #    작업 디렉터리 공급자만 주입한다(실제 진입점 `call_*_why` → `_run_raw` 는 그대로 탄다).
+            # 사용량·사슬 검사에는 작업 디렉터리 공급자만 주입한다.
+            # 실제 진입점 `call_*_why` → `_run_raw` 는 그대로 탄다.
             #    고정 트리 자체는 `test_cloud_lanes_run_in_pinned_tree` 가 진짜 git 으로 잰다.
-            rr = synth.synthesize_group(pu, K, FILES, commit="c727", dry_run=True, chain=old_chain,
+            rr = synth.synthesize_group(pu, K, FILES, dry_run=True, chain=old_chain,
                                         tree=lambda: tmp / name)
         finally:
             (_ur.urlopen, _gen.auth_headers, _l2._codex_run, _l2._run_raw,
@@ -935,6 +952,9 @@ UActiveThing 은 ULegacyLoader 를 통해 FOldPayload 를 비동기로 관리한
     test_homonym_fallback(tmp)
     print("\n[#972] 관계 근거는 합성 대상 커밋의 선언 파일")
     test_commit_pinned_related(tmp)
+    print("\n[#976] 합성 본문과 선언은 대상 커밋의 동일한 소스에서 읽는다")
+    test_commit_pinned_sources(tmp)
+    test_commit_pinned_submodule_sources(tmp)
     print("\n[#840] cloud 순서·quota 전용 로컬 대체·재검증 경계")
     test_gemini_primary(tmp)
     print("\n[#782] 레인별 프롬프트 — 상용 무제한 · 로컬 종전 상한")
@@ -1081,13 +1101,13 @@ def test_cloud_lanes_run_in_pinned_tree():
                          text=True).stdout
         check("#848 worktree 등록도 걷혔다", listed.count("\n") == 1, listed)
 
-        # git 이 아닌 저장소 — 트리를 못 만들면 상용 레인은 실패하고 라이브로 가지 않는다
+        # git 이 아닌 저장소 — 소스를 고정할 수 없으면 작업 트리 생성·상용 호출 전에 끝난다.
         seen.clear()
         q = make_project(tmp / "nogit")
         r = synth.synthesize_group(q, "Source/Game/Monster", ["Source/Game/Monster.h"],
                                    commit="c848", dry_run=True, chain=("agy",))
         check("#848 트리 실패면 agy 를 부르지 않는다", seen == [], str(seen))
-        check("#848 사유가 남는다", "고정 트리" in (r.reason or ""), r.reason)
+        check("#976 대상 커밋을 읽지 못한 사유가 남는다", "고정 소스를 읽지 못했다 (c848)" == r.reason, r.reason)
     finally:
         _l2._run_raw, _l2.shutil.which, _am._catalog_run = saved
         if old_state is None:
@@ -1280,6 +1300,80 @@ def test_commit_pinned_related(tmp):
                             caller=llm(doc("Plan: pkg/a.py", "Task: pkg/a.py")))
     check("#972 실제 합성 진입점(커밋 고정)이 그 커밋 기준 관계 문서를 저장한다",
           result.written and out.is_file() and "Plan: pkg/a.py" in out.read_text(encoding="utf-8"), result.reason)
+
+
+def _captured_source_prompt(paths, key, files, *, commit=""):
+    captured = []
+
+    def capture(_url, payload):
+        captured.append(payload["prompt"])
+        return "입력 포착"
+
+    result = injected_group(paths, key, files, caller=capture, commit=commit, dry_run=True)
+    if not captured:
+        return result, "", set()
+    preamble, _, source = captured[0].partition("\n파일 경로: ")
+    evidence = preamble.partition("[실측 — 이 파일이 정의하는 클래스")[2]
+    declarations = {line[4:] for line in evidence.partition("[요약 작성 지시]")[0].splitlines()
+                    if line.startswith("  - ")}
+    return result, source, declarations
+
+
+def test_commit_pinned_sources(tmp):
+    paths = make_project(tmp / "pinned-source")
+    key = "Source/Game/Monster"
+    header, impl = f"{key}.h", f"{key}.cpp"
+    before = "// 커밋에 보존된 선언\nclass ARecorded {};\n"
+    (paths.repo / header).write_bytes(before.encode("cp949"))
+    (paths.repo / impl).unlink()
+    _fixture_git(paths.repo, "init", "-q")
+    target = _fixture_commit(paths.repo)
+    (paths.repo / header).write_text("class ACurrent {};\n", encoding="utf-8")
+    (paths.repo / impl).write_text("class AHeadOnly {};\n", encoding="utf-8")
+    _fixture_commit(paths.repo)
+
+    _, body, declarations = _captured_source_prompt(paths, key, [header, impl], commit=target)
+    check("#976 대상 Git blob의 CP949 본문과 선언이 프롬프트에 들어간다",
+          before in body and "ACurrent" not in body and declarations == {"ARecorded"})
+    check("#976 대상에 없는 짝 파일은 미러의 본문과 선언을 섞지 않는다",
+          "AHeadOnly" not in body and "AHeadOnly" not in declarations)
+    missing, missing_body, _ = _captured_source_prompt(paths, key, [impl], commit=target)
+    check("#976 대상에서 전부 읽지 못하면 합성 입력을 만들지 않는다",
+          not missing_body and "고정 소스를 읽지 못했다" in missing.reason, missing.reason)
+
+    (paths.repo / header).write_text("class ALiveEdit {};\n", encoding="utf-8")
+    _, body, declarations = _captured_source_prompt(paths, key, [header, impl])
+    check("#976 커밋 생략 시 미커밋 현재 파일을 읽는다",
+          "class ALiveEdit {};" in body and declarations == {"ALiveEdit", "AHeadOnly"})
+
+
+def test_commit_pinned_submodule_sources(tmp):
+    from master.context_search.paths import SourceScope
+
+    origin = tmp / "dep-origin"
+    origin.mkdir()
+    _fixture_git(origin, "init", "-q")
+    leaf = "Thing.h"
+    (origin / leaf).write_text("class AOldDependency {};\n", encoding="utf-8")
+    old = _fixture_commit(origin)
+    (origin / leaf).write_text("class ANewDependency {};\n", encoding="utf-8")
+    new = _fixture_commit(origin)
+
+    module = "vendor/dep"
+    paths = ProjectPaths(name="SUB", root=tmp / "pinned-submodule",
+                         scope=SourceScope(roots=(module,), submodules=(module,)))
+    paths.repo.mkdir(parents=True)
+    _fixture_git(paths.repo, "init", "-q")
+    _fixture_git(paths.repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(origin), module)
+    _fixture_git(paths.repo / module, "checkout", "-q", "--detach", old)
+    target = _fixture_commit(paths.repo)
+    _fixture_git(paths.repo / module, "checkout", "-q", "--detach", new)
+    _fixture_commit(paths.repo)
+
+    _, body, declarations = _captured_source_prompt(paths, f"{module}/Thing", [f"{module}/{leaf}"], commit=target)
+    check("#976 상위 커밋의 gitlink에서 서브모듈의 본문과 선언을 읽는다",
+          "class AOldDependency {};" in body and "ANewDependency" not in body
+          and declarations == {"AOldDependency"})
 
 
 def test_cloud_scope_rules_only_for_cloud():
