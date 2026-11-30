@@ -124,6 +124,55 @@ class CliTests(unittest.TestCase):
         self.assertEqual(raw.read_text(), "not json")
         self.assertIn("응답 원문 저장", error)
 
+    def test_draft_middle_failure_keeps_successes(self):
+        """#1042 — 셋 중 가운데가 실패해도 성공 2 · 실패 1(사유)이 결과 파일에 남고 rc 1,
+        실패 문서 원문은 <out>.<id>.raw.txt, apply --approve <실패 id> 는 거절."""
+        readme_before = (self.root / "README.md").read_text(encoding="utf-8")
+        for name in ("guide", "notes"):
+            (self.root / f"{name}.md").write_text("old\n", encoding="utf-8")
+        self.registry.write_text(json.dumps({"version": 1, "documents": [
+            {"id": doc_id, "path": path, "role": "r", "protected": False,
+             "instructions": "근거만 사용", "evidence": ["source.py"]}
+            for doc_id, path in (("readme", "README.md"), ("guide", "guide.md"), ("notes", "notes.md"))]}),
+            encoding="utf-8")
+        from master.doc_sync.draft import generate as actual_generate
+        answers = iter([json.dumps({"decision": "update", "content": "new\n", "reason": "근거",
+                                    "citations": ["source.py:1"]}),
+                        "not json",
+                        json.dumps({"decision": "unchanged", "reason": "일치", "citations": []})])
+
+        def generate(plan, **kwargs):
+            return actual_generate(plan, generator=lambda *args: next(answers))
+
+        output_path = self.root / "partial.json"
+        with patch("master.context_search.paths.resolve_mounted_only", return_value=SimpleNamespace(
+                usage_log=self.root / "usage.jsonl")), \
+                patch("master.doc_sync.draft.generate", side_effect=generate):
+            rc, output, error = self.run_cli("draft", "--project", "T", "--out", str(output_path))
+        self.assertEqual(rc, 1)
+        result = json.loads(output)
+        self.assertFalse(result["ok"])
+        self.assertEqual([d["id"] for d in result["documents"]], ["readme", "notes"])
+        self.assertEqual([f["id"] for f in result["failures"]], ["guide"])
+        saved = json.loads(output_path.read_text())
+        self.assertEqual([d["id"] for d in saved["documents"]], ["readme", "notes"])
+        self.assertEqual(len(saved["failures"]), 1)
+        self.assertIn("JSON", saved["failures"][0]["reason"])
+        self.assertEqual(Path(f"{output_path}.guide.raw.txt").read_text(), "not json")
+        self.assertIn("실패 문서 1건 · 성공 2건", error)
+        # 실패 문서는 documents 에 없으므로 승인할 수 없다 — 쓰기 0
+        rc, _, error = self.run_cli("apply", "--artifact", str(output_path), "--confirm",
+                                    "--approve", "guide")
+        self.assertEqual(rc, 1)
+        self.assertIn("승인 ID가 수정안에 없음", error)
+        self.assertEqual((self.root / "guide.md").read_text(), "old\n")
+        self.assertEqual((self.root / "README.md").read_text(), readme_before)
+        # 성공분은 그대로 적용된다
+        rc, output, _ = self.run_cli("apply", "--artifact", str(output_path), "--confirm",
+                                     "--approve", "readme")
+        self.assertEqual((rc, json.loads(output)["changed"]), (0, ["readme"]))
+        self.assertEqual((self.root / "README.md").read_text(), "new\n")
+
     def test_apply_requires_explicit_ids_and_is_repeatable(self):
         output_path = self.root / "proposal.json"
         output_path.write_text(json.dumps(self.artifact()), encoding="utf-8")

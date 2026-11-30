@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 
 from . import LANES, DocSyncError, read_text
@@ -44,6 +45,12 @@ def _save(path, artifact, plan):
             stream.write("\n")
     except OSError as exc:
         raise DocSyncError(f"수정안을 저장할 수 없다(기존 파일 덮기 금지): {destination}: {exc}") from exc
+
+
+def _raw_path(out, doc_id):
+    """문서별 응답 원문 파일 — `<out>.<id>.raw.txt` (`#1042`). id 는 파일 이름에 안전한 글자만 남긴다."""
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(doc_id)) or "unknown"
+    return Path(f"{out}.{safe}.raw.txt")
 
 
 def _save_raw(path, raw):
@@ -102,13 +109,25 @@ def main(argv=None):
                     raise DocSyncError("수정안 출력은 존재하지 않는 파일·존재하는 부모 디렉토리여야 한다")
                 artifact = generate(plan, lane=args.lane, timeout=args.timeout,
                                     usage_log=paths.usage_log)
+                # 🔴 `#1042` — 문서 단위 실패가 있어도 성공분은 저장한다. 실패는 사유와 함께 따로 보이고
+                #    응답 원문은 문서마다 `<out>.<id>.raw.txt` 로 남긴다. 실패가 하나라도 있으면 rc 1.
+                failures = artifact.get("failures") or []
                 _save(args.out, artifact, plan)
-                result = {"ok": True, "artifact": str(args.out.absolute()),
+                for failure in failures:
+                    if failure.get("raw_response"):
+                        _save_raw(_raw_path(args.out, failure.get("id", "")), failure["raw_response"])
+                result = {"ok": not failures, "artifact": str(args.out.absolute()),
                           "documents": [{"id": doc["id"], "decision": doc["decision"],
                                          "reason": doc["reason"], "diff": doc["diff"]}
-                                        for doc in artifact["documents"]]}
+                                        for doc in artifact["documents"]],
+                          "failures": [{"id": f.get("id"), "reason": f.get("reason")} for f in failures]}
                 if "selection" in artifact:
                     result["selection"] = artifact["selection"]
+                if failures:
+                    print(json.dumps(result, ensure_ascii=False, indent=2))
+                    print(f"[doc-sync] 실패 문서 {len(failures)}건 · 성공 {len(artifact['documents'])}건 — "
+                          f"성공분은 {args.out} 에 저장했다", file=sys.stderr)
+                    return 1
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (DocSyncError, OSError, ValueError, TypeError) as exc:
