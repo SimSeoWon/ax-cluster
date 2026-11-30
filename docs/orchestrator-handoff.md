@@ -5,6 +5,12 @@
 
 ## 지금 할 일 — 진행 중 일감 없음 · 다음 일감은 사용자 선택
 
+- **#1055 완료·100**(기존 기능 수정, 사용자 「B」) — `get_orchestration_tool`(=`conductor.snapshot`)에 `issue` 키:
+  잠금 없음 `{"active": null}` · 활성이면 일감·브랜치·start_rev·worktree·`handoff_commits`(start_rev..branch 중
+  인계서 변경)·`newer_handoff`. `ax-handoff` 「작업 복원」은 `newer_handoff` 참이면 worktree 인계서를 먼저 읽는다.
+  🔴 **일감 도중 인계는 작업 브랜치에 커밋해도 된다 — 받는 세션이 이 키로 찾는다.** 커밋 `499a7f3`·`94e2459`·`48c9be7` ·
+  검사 6 · 공식 통합 232/232. 재기동 23:42(ax-task-queue·ax-projects) 뒤 운영 조회 `issue.active` null 확인. 배달은 이 인계서 커밋 직후.
+
 - **#1042 완료·100**(버그) — doc_sync draft 가 문서 하나의 실패로 배치 전체를 끝내던 것을 고쳤다. 성공 문서만 `documents`,
   실패는 `failures=[{id, reason, raw_response}]` + `<out>.<id>.raw.txt`, 결과 파일은 저장하고 rc 1. `apply --approve <실패>` 는
   기존 「승인 ID가 수정안에 없음」으로 거절. 인자 검증·계측 기록 실패는 그대로 raise. 커밋 `7eb2dfa`·`0a7ef18`·`eec284c` ·
