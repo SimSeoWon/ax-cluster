@@ -46,6 +46,53 @@ def _check_text(before, after, target):
         raise DocSyncError(f"새 깨진 문서 링크: {target}: {sorted(broken)}")
 
 
+# 공개 흐름 문서(#1088) — 8103 무인증 화면이 그대로 읽는 Markdown 이다. 등록부 값이 아니라 **경로**로 고른다:
+#   등록부에서 표시를 빠뜨려도 검사가 빠지지 않게.
+_FLOW_DIR = "docs/webui/flows/"
+_ONBOARDING_GUIDE = "docs/webui/onboarding-guide.md"
+
+
+def _flow_shape(text):
+    """흐름 정의의 계약 — 제목·레인 키·단계 (키, 레인)·연결 쌍·자리표시자 집합. 파서·공개 제약을 통과해야 한다."""
+    from master.webui import flow_guide
+    guide = flow_guide.parse(text)
+    return {"lanes": [lane.key for lane in guide.lanes],
+            "stages": [(stage.key, stage.lane) for stage in guide.stages],
+            "edges": [(edge.source, edge.target) for edge in guide.edges],
+            "placeholders": sorted(set(flow_guide._PLACEHOLDER.findall(text)))}
+
+
+def _onboarding_shape(text):
+    """온보딩 안내의 계약 — 화면 파서 통과(구획·표 머리·플로우차트 주소 집합)와 주소 순서."""
+    from master.webui import flow_guide, onboarding_hub
+    onboarding_hub._body(text)
+    sections = onboarding_hub._sections(text)
+    flows = flow_guide.markdown_table(sections, "플로우차트", ["제목", "주소", "설명"])
+    return {"flow_paths": [path for _title, path, _summary in flows]}
+
+
+def _check_public_guide(relative, before, after):
+    """공개 흐름 문서 수정안이 화면 계약을 깨지 않는지 본다 (#1088). 대상이 아니면 아무것도 안 한다."""
+    relative = str(relative).replace("\\", "/")
+    if relative.startswith(_FLOW_DIR) and relative.endswith(".md"):
+        shape = _flow_shape
+    elif relative == _ONBOARDING_GUIDE:
+        shape = _onboarding_shape
+    else:
+        return
+    try:
+        now = shape(after)
+    except ValueError as exc:
+        raise DocSyncError(f"공개 흐름 문서 계약 위반(파서·공개 제약): {relative}: {exc}") from exc
+    try:
+        was = shape(before)
+    except ValueError as exc:
+        raise DocSyncError(f"공개 흐름 문서 원본을 읽지 못한다: {relative}: {exc}") from exc
+    changed = [key for key in was if was[key] != now[key]]
+    if changed:
+        raise DocSyncError(f"공개 흐름 문서 계약 위반 — 바뀐 항목 {changed}: {relative}")
+
+
 def _replace(target, data, mode):
     name = None
     try:
@@ -129,6 +176,7 @@ def apply_draft(root, registry_path, artifact, *, confirm=False,
         if live not in (before, after):
             raise DocSyncError(f"문서가 수정안 생성 후 변경됨: {ident}")
         _check_text(before, after, target)
+        _check_public_guide(expected["target"], before, after)
         if confirm and ident not in approved:
             skipped.append(ident)
             continue
