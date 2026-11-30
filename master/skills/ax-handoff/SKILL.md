@@ -26,6 +26,12 @@ description: AX 마스터 Claude/Codex 세션을 교대하거나 토큰 소진 �
 목표·승인 대상·남은 작업·실패·실행 중 작업을 복원한다. 진입 지침이 요구하는 마일스톤·
 다중 프로젝트 문서와 `reports/` 전문 읽기도 따른다. 개인 기억을 정본으로 삼지 않는다.
 
+**활성 일감의 인계서를 먼저 본다** (`#1055`). 읽기 전에 `ax-projects:get_orchestration_tool()` 의 `issue`
+를 확인한다. `issue.active` 가 일감 번호이고 `issue.newer_handoff` 가 참이면, 그 일감 도중의 인계서가
+작업 브랜치에만 커밋돼 있다는 뜻이다 — `issue.worktree` 의 `docs/orchestrator-handoff.md`(없으면
+`git show <issue.branch>:docs/orchestrator-handoff.md`)를 main 인계서보다 **먼저** 읽고 둘을 대조한다.
+`issue.handoff_commits` 가 그 커밋들이다. `issue.error` 면 조회 실패만 보고하고 잠금 장부를 직접 본다.
+
 - HEAD·브랜치·작업 트리와 dirty diff, 관련 Redmine 일감, 프로세스·서비스·로그를 실제 상태와
   대조한다. 오래된 완료 주장만으로 작업을 중복 실행하지 않는다.
 - 확인한 상태와 인계 기록의 주장·미조회·미검증을 구분해 보고한다. 조회 실패를 서비스 장애나
