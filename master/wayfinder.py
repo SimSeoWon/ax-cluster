@@ -294,6 +294,34 @@ def _brief(n: MB.MapNode) -> dict:
     return {"id": n.id, "title": n.title, "type": n.type, "state": n.state}
 
 
+def _recommend(block: MB.MapBlock, frontier: list[dict]) -> dict:
+    """🔴 `#1091` ④ — 양 극단은 순차일 필요가 없다. 추천 순서: 골 리서치(골 쪽 프리필)가 아직 안 끝났으면 골 쪽
+    먼저(골이 더 명확하고, 바닥 판정의 기준이 된다) → 그다음 바닥 상태 체크(바닥 쪽 프리필) → 나머지는 id 순."""
+    done = [n for n in block.nodes if n.state == DONE and n.type == PREFILL]
+    goal_done = any(side_of(block, n.id) == "goal" for n in done)
+    floor_done = any(side_of(block, n.id) == "floor" for n in done)
+
+    def rank(x):
+        side, pre = side_of(block, x["id"]), x["type"] == PREFILL
+        if not goal_done:
+            r = 0 if (side == "goal" and pre) else 1 if side == "goal" else 2
+        elif not floor_done:
+            r = 0 if (side == "floor" and pre) else 1
+        else:
+            r = 0
+        return (r, MB.id_key(x["id"]))
+    order = sorted(frontier, key=rank)
+    top = order[0]
+    side = side_of(block, top["id"])
+    if not goal_done and side == "goal":
+        why = "골 리서치가 아직 없다 — 골을 먼저 분명히 해야 바닥 상태를 판정할 기준이 생긴다"
+    elif goal_done and not floor_done and side == "floor" and top["type"] == PREFILL:
+        why = "골 리서치가 끝났다 — 그 골을 기준으로 지금 상태를 판정할 차례다(판정표)"
+    else:
+        why = "번호 순"
+    return {"order": order, "why": why}
+
+
 def next_action(block: MB.MapBlock) -> dict:
     """🔴 `#1075` — 지금 지도에서 **다음 행동**. 노드 마감 응답·상태 조회가 함께 싣는다(쓰기 0, 순수 계산).
 
@@ -312,9 +340,12 @@ def next_action(block: MB.MapBlock) -> dict:
                 "say": f"재검증할 노드가 있다: {labels(reverify)} — 결과가 아직 맞는지 확인하고 근거와 함께 "
                        "wayfinder_verified_tool 로 완료한다(그 뒤 다음 행동이 다시 계산된다)"}
     if frontier:
-        return {"kind": "frontier", "nodes": frontier, "fog": fog, "options": ["wayfinder_claim_tool"],
-                "say": f"바로 착수할 수 있는 노드: {labels(frontier)} — 어느 노드를 집을지 사용자에게 묻고 "
-                       "wayfinder_claim_tool 로 선점한 뒤 그 노드 일감에서 ax-plan 으로 진행한다"}
+        rec = _recommend(block, frontier)
+        return {"kind": "frontier", "nodes": rec["order"], "fog": fog, "options": ["wayfinder_claim_tool"],
+                "recommend": {"id": rec["order"][0]["id"], "why": rec["why"]},
+                "say": f"바로 착수할 수 있는 노드: {labels(rec['order'])} — 추천 {MB.label(rec['order'][0]['id'])}"
+                       f"({rec['why']}). 어느 노드를 집을지 사용자에게 묻고 wayfinder_claim_tool 로 선점한 뒤 그 노드 "
+                       "일감에서 ax-plan 으로 진행한다"}
     if working and not stuck:
         return {"kind": "working", "nodes": working, "fog": fog, "options": [],
                 "say": f"작업 중인 노드만 남았다: {labels(working)} — 그 노드가 마감되면 다음 행동이 다시 계산된다"}
@@ -382,6 +413,23 @@ def _load(rm, root_id: int) -> tuple[str, MB.MapBlock]:
 def load(root_id, *, rm=None) -> MB.MapBlock:
     """Root 본문의 지도. 읽기 실패는 `WayfinderTransportError`, 영역 없음·깨짐은 `WayfinderError`."""
     return _load(_port(rm), _issue_id(root_id, "Root"))[1]
+
+
+def _verdict_candidates(rm, block: MB.MapBlock, nid) -> dict | None:
+    """🔴 `#1091` ⓑ — 바닥 쪽 프리필이 마감되면 그 판정표의 틀림 → 수정 노드 후보, 모름 → 안개 후보(쓰기 0)."""
+    from master import verdict_block as VB
+    n = block.node(nid)
+    if n is None or n.type != PREFILL or side_of(block, nid) == "goal":
+        return None
+    try:
+        items = VB.parse(_get(rm, nid).get("description") or "") or []
+    except (VB.VerdictError, WayfinderError):
+        return None
+    if not items:
+        return None
+    return {"fix": [v.target for v in items if v.verdict == VB.WRONG],
+            "fog": [v.target for v in items if v.verdict == VB.UNKNOWN],
+            "right": [v.target for v in items if v.verdict == VB.RIGHT]}
 
 
 def side_of(block: MB.MapBlock, nid) -> str:
@@ -871,6 +919,13 @@ def _sync(rid: int, closed_node, note: str, rm, log: _Log) -> dict:
     else:
         log(f"Root #{rid} 지도 변화 없음 — 쓰지 않는다")
     nxt = next_action(new)
+    if closed_node is not None:
+        cand = _verdict_candidates(rm, new, _issue_id(closed_node, "마감 노드"))
+        if cand:
+            nxt["candidates"] = cand
+            nxt["say"] += (" · 판정표 후보 — 「현재 문제점 수정」 노드: " + (", ".join(cand["fix"]) or "없음")
+                           + " / 안개: " + (", ".join(cand["fog"]) or "없음")
+                           + " (등록은 제안·동의 뒤, wayfinder_propose_tool·wayfinder_edit_propose_tool fog_add)")
     log(f"다음 행동({nxt['kind']}) — {nxt['say']}")
     return {"ok": True, "changed": changed, "frontier": _frontier_list(new), "next": nxt, "log": log.lines}
 

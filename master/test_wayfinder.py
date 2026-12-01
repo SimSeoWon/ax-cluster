@@ -1984,8 +1984,38 @@ def test_verdict_gate_1091():
     check("#1091 ⓒ 판정표에 없는 근거는 종전대로 통과", out["ok"], str(out))
 
 
+def test_recommend_candidates_1091():
+    """🔴 `#1091` ④ⓑ — 추천 순서(골 리서치 → 바닥 상태 체크)와 판정표 후보."""
+    rm = _fresh()
+    lg = _quiet()[1]
+    first = [{"key": "floor", "title": "현재 상태 체크", "type": "프리필", "parent": "Root", "deps": [], "summary": ""},
+             {"key": "goal", "title": "골 리서치", "type": "프리필", "parent": "목적지", "deps": [], "summary": ""}]
+    WF.create_map(ROOT, "목적", first, confirm=True, user_answer="응", rm=rm, logf=lg)
+    nx = WF.frontier(ROOT, rm=rm)["next"]
+    check("#1091 ④ 골 리서치 전 — 골 쪽 추천(번호가 뒤여도)", nx["recommend"]["id"] == "P2"
+          and [x["id"] for x in nx["nodes"]] == ["P2", "P1"] and "골" in nx["recommend"]["why"], str(nx))
+    goal = WF.claim(ROOT, "P2", "claude", rm=rm, logf=lg)["id"]
+    rm.issues[goal]["status"] = "완료"
+    WF.on_node_closed(goal, rm=rm, logf=lg)
+    nx = WF.frontier(ROOT, rm=rm)["next"]
+    check("#1091 ④ 골 리서치 뒤 — 바닥 상태 체크 추천", nx["recommend"]["id"] == "P1"
+          and "판정" in nx["recommend"]["why"], str(nx))
+    floor = WF.claim(ROOT, "P1", "claude", rm=rm, logf=lg)["id"]
+    rm.issues[floor]["description"] += VERDICT
+    rm.issues[floor]["status"] = "완료"
+    before = len(rm.writes())
+    out = WF.on_node_closed(floor, rm=rm, logf=lg)
+    cand = out["next"].get("candidates")
+    check("#1091 ⓑ 바닥 마감 뒤 판정표 후보 — 틀림 → 수정, 모름 → 안개",
+          cand == {"fix": ["master/bad.py"], "fog": ["저장 형식"], "right": ["master/ok.py"]}, str(out["next"]))
+    check("#1091 ⓑ 후보는 say 에도 · 등록은 동의 뒤", "master/bad.py" in out["next"]["say"]
+          and "동의 뒤" in out["next"]["say"], out["next"]["say"])
+    check("#1091 ⓑ 후보 계산은 노드·안개를 쓰지 않는다(지도 갱신 한 번뿐)",
+          len(rm.writes()) - before == 1 and _map(rm).fog == [], str(rm.writes()[before:]))
+
+
 def main() -> int:
-    for fn in (test_verdict_gate_1091, test_bidirectional_1091, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+    for fn in (test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,
