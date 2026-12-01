@@ -1050,6 +1050,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_verdict_block.py",
+    "count_pattern": "(?m)^OK test_verdict_block: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 120
+  },
+  {
     "path": "master/test_wayfinder.py",
     "count_pattern": "(?m)^OK test_wayfinder: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180

@@ -636,6 +636,10 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     bad = INF.checklist_gate(n, getter=getter, injected=injected, log=log)
     if bad:
         return bad
+    # ⓪-2 웨이파인더 바닥 쪽 프리필 노드의 판정표(#1091 ⓐ)
+    bad = INF.verdict_gate(n, getter=getter, injected=injected, log=log)
+    if bad:
+        return bad
 
     # ① 위치·상태
     rc, cur = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")

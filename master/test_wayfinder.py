@@ -1925,8 +1925,67 @@ def test_bidirectional_1091():
           and _map(rm).node(gid).state == "Frontier", str(_map(rm).node(gid)))
 
 
+VERDICT = ("\n<!-- ax:verdict:begin v=1 -->\n| 대상 | 판정 | 근거 |\n|---|---|---|\n"
+           "| master/ok.py | 맞음 | rag:r1 |\n| master/bad.py | 틀림 | rag:r2 |\n| 저장 형식 | 모름 | 온톨로지:Save |\n"
+           "<!-- ax:verdict:end -->\n")
+
+
+def test_verdict_gate_1091():
+    """🔴 `#1091` ⓐⓒ — 바닥 쪽 프리필은 판정표 없이 못 마감 · 근거는 판정에서 맞음인 것만."""
+    from master import issue_infra as INF
+    rm = _fresh()
+    lg = _quiet()[1]
+    first = [{"key": "goal", "title": "골 리서치", "type": "프리필", "parent": "목적지", "deps": [], "summary": ""},
+             {"key": "floor", "title": "현재 상태 체크", "type": "프리필", "parent": "Root", "deps": [], "summary": ""}]
+    WF.create_map(ROOT, "목적", first, confirm=True, user_answer="응", rm=rm, logf=lg)
+    goal = WF.claim(ROOT, "P1", "claude", rm=rm, logf=lg)["id"]
+    floor = WF.claim(ROOT, "P2", "claude", rm=rm, logf=lg)["id"]
+    got = WF.verdict_gate(floor, get=rm.get_issue, logf=lg)
+    check("#1091 ⓐ 판정표 없는 바닥 프리필 마감 거절", got and got["refused"] and "판정표" in got["why"], str(got))
+    check("#1091 ⓐ 골 쪽 프리필은 해당 없음", WF.verdict_gate(goal, get=rm.get_issue, logf=lg) is None)
+    rm.add(77, description="그냥 일감")
+    check("#1091 ⓐ 노드 아닌 일감은 해당 없음", WF.verdict_gate(77, get=rm.get_issue, logf=lg) is None)
+    rm.issues[floor]["description"] += "\n<!-- ax:verdict:begin v=1 -->\n| 대상 | 판정 | 근거 |\n|---|---|---|\n" \
+                                       "| a | 맞음 | 그냥 |\n<!-- ax:verdict:end -->\n"
+    got = WF.verdict_gate(floor, get=rm.get_issue, logf=lg)
+    check("#1091 ⓐ 근거 형식 오류도 거절", got and "근거" in got["why"], str(got))
+    body = rm.issues[floor]["description"]
+    rm.issues[floor]["description"] = body[:body.index("\n<!-- ax:verdict")] + VERDICT
+    lines, lg2 = _quiet()
+    check("#1091 ⓐ 판정표 있으면 통과", WF.verdict_gate(floor, get=rm.get_issue, logf=lg2) is None)
+    check("#1091 ⓐ 통과 로그에 판정 수", any("맞음 1 · 틀림 1 · 모름 1" in x for x in lines), str(lines))
+    check("#1091 ⓐ 읽기 실패는 거절(fail-closed)", WF.verdict_gate(9999, get=rm.get_issue, logf=lg)["refused"])
+
+    class _L:                                     # issue_infra 의 로그 대역
+        issue_id = floor
+        lines = []
+
+        def __call__(self, step, msg):
+            self.lines.append(f"{step}: {msg}")
+    rm.issues[floor]["description"] = body[:body.index("\n<!-- ax:verdict")]
+    out = INF.verdict_gate(floor, getter=rm.get_issue, injected=True, log=_L())
+    check("#1091 ⓐ 공용 마감 관문(issue_infra) — step verdict 거절", out and out["step"] == "verdict", str(out))
+    check("#1091 ⓐ 대역 실행·getter 없음은 생략", INF.verdict_gate(floor, getter=None, injected=True, log=_L()) is None)
+
+    rm.issues[floor]["description"] = body[:body.index("\n<!-- ax:verdict")] + VERDICT
+    rm.issues[floor]["status"] = "완료"
+    WF.on_node_closed(floor, rm=rm, logf=lg)
+    out = WF.propose_node(ROOT, "x 고치기", "작업", "Root",
+                          basis={"material": "master/bad.py", "question": "무엇을 고칠까"}, rm=rm, logf=lg)
+    check("#1091 ⓒ 근거가 틀림 판정이면 거절", out.get("refused") and out["basis_verdict"]["verdict"] == "틀림", str(out))
+    out = WF.propose_node(ROOT, "x 고치기", "작업", "Root",
+                          basis={"material": "저장 형식", "question": "어떻게"}, rm=rm, logf=lg)
+    check("#1091 ⓒ 근거가 모름 판정이면 거절", out.get("refused"), str(out))
+    out = WF.propose_node(ROOT, "x 쓰기", "작업", "Root",
+                          basis={"material": "master/ok.py", "question": "무엇을"}, rm=rm, logf=lg)
+    check("#1091 ⓒ 근거가 맞음 판정이면 통과", out["ok"], str(out))
+    out = WF.propose_node(ROOT, "y", "작업", "Root",
+                          basis={"material": "리포트 242", "question": "무엇을"}, rm=rm, logf=lg)
+    check("#1091 ⓒ 판정표에 없는 근거는 종전대로 통과", out["ok"], str(out))
+
+
 def main() -> int:
-    for fn in (test_bidirectional_1091, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+    for fn in (test_verdict_gate_1091, test_bidirectional_1091, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,

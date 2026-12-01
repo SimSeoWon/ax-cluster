@@ -140,6 +140,21 @@ def checklist_gate(issue_id, *, getter, injected: bool, log: Log, **extra) -> di
     return None
 
 
+def verdict_gate(issue_id, *, getter, injected: bool, log: Log, **extra) -> dict | None:
+    """🔴 `#1091` ⓐ — 웨이파인더 바닥 쪽 프리필 노드는 판정표가 있어야 마감된다. 두 마감 경로 공용.
+
+    대역 주입 실행이 `getter` 를 안 주면 운영 Redmine 을 읽지 않으려고 건너뛴다(로그로 남긴다).
+    """
+    from master import wayfinder as WF
+    if getter is None and injected:
+        log("verdict", "대역 실행 — getter 없음, 판정표 관문 생략")
+        return None
+    got = WF.verdict_gate(issue_id, get=getter, logf=lambda line: log("verdict", line))
+    if got is None:
+        return None
+    return refuse(log, "verdict", got["why"], **extra)
+
+
 def default_noter(issue_id, *, notes: str, status_name: str = "", done_ratio=None) -> str:
     from master import redmine
     return redmine.update_issue(issue_id, notes=notes, status_name=status_name, done_ratio=done_ratio)
@@ -680,6 +695,9 @@ def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=Non
     if bad:
         return {**bad, "project": project}
     bad = checklist_gate(n, getter=getter, injected=injected, log=log, project=project)   # #963 T4
+    if bad:
+        return bad
+    bad = verdict_gate(n, getter=getter, injected=injected, log=log, project=project)     # #1091 ⓐ
     if bad:
         return bad
     if not b:                                             # base 생략 — 잠금의 시작 리비전

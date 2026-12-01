@@ -384,6 +384,83 @@ def load(root_id, *, rm=None) -> MB.MapBlock:
     return _load(_port(rm), _issue_id(root_id, "Root"))[1]
 
 
+def side_of(block: MB.MapBlock, nid) -> str:
+    """`#1091` — 노드가 어느 쪽 나무인가: 부모 사슬이 「목적지」에 닿으면 "goal", 아니면(Root) "floor"."""
+    cur = block.node(nid)
+    seen = set()
+    while cur is not None and cur.parent is not None and cur.parent != MB.GOAL and cur.id not in seen:
+        seen.add(cur.id)
+        cur = block.node(cur.parent)
+    return "goal" if cur is not None and cur.parent == MB.GOAL else "floor"
+
+
+def verdict_gate(issue_id, *, get=None, logf=None) -> dict | None:
+    """🔴 `#1091` ⓐ — 바닥 쪽 프리필 노드는 일감 본문에 **판정표**(`verdict_block`)가 있어야 마감된다.
+
+    노드 표지가 없거나 프리필이 아니거나 골 쪽이면 None(해당 없음). 바닥 쪽 프리필인데 판정표가 없거나 형식이
+    어긋나면 규칙 거절 dict. 본문·Root 지도를 못 읽으면 거절(fail-closed). 판정 내용은 보지 않는다.
+    """
+    from master import verdict_block as VB
+    log = _log_of(logf)
+    get = get or (lambda i: _port(None).get_issue(i))
+    try:
+        iid = _issue_id(issue_id, "일감")
+    except WayfinderError:
+        return None
+    iss = get(iid)
+    if not isinstance(iss, dict) or iss.get("error"):
+        return _refuse(log, f"#{iid} 를 읽지 못해 판정표 관문을 판정할 수 없다 — "
+                            f"{iss.get('error') if isinstance(iss, dict) else iss}", gate="verdict")
+    body = iss.get("description") or ""
+    try:
+        marker = MB.parse_node(body)
+    except MB.MapError as e:
+        return _refuse(log, f"#{iid} 노드 표지가 깨졌다 — {e}", gate="verdict")
+    if marker is None or marker.type != PREFILL:
+        return None
+    root = get(marker.root)
+    if not isinstance(root, dict) or root.get("error"):
+        return _refuse(log, f"Root #{marker.root} 를 읽지 못해 판정표 관문을 판정할 수 없다", gate="verdict")
+    try:
+        block = _parse_map(root.get("description") or "", marker.root)
+    except WayfinderError as e:
+        return _refuse(log, str(e), gate="verdict")
+    if block.node(iid) is None or side_of(block, iid) == "goal":
+        return None
+    try:
+        items = VB.parse(body)
+    except VB.VerdictError as e:
+        return _refuse(log, f"#{iid} 판정표 형식 오류 — {e}", gate="verdict")
+    if items is None:
+        return _refuse(log, f"#{iid} 는 바닥 쪽 프리필(골 기준 상태 체크)이다 — 일감 본문에 판정표가 있어야 마감한다"
+                            "(대상 · 맞음/틀림/모름 · 근거 rag:<request_id> 또는 온톨로지:<항목>). 기존 코드가 골과 "
+                            "어긋날 수 있으므로 목록이 아니라 판정을 남긴다(#1091)", gate="verdict")
+    counts = {v: sum(1 for x in items if x.verdict == v) for v in VB.VERDICTS}
+    log(f"#{iid} 판정표 통과 — " + " · ".join(f"{k} {n}" for k, n in counts.items()))
+    return None
+
+
+def map_verdicts(block: MB.MapBlock, *, get=None) -> dict:
+    """`#1091` ⓒ — 지도의 완료된 바닥 쪽 프리필 노드들의 판정표를 모은다: 대상 → (판정, 노드). 읽기만 한다.
+    못 읽거나 깨진 판정표는 건너뛴다(마감 관문이 이미 막는 자리다)."""
+    from master import verdict_block as VB
+    get = get or (lambda i: _port(None).get_issue(i))
+    out: dict = {}
+    for n in block.nodes:
+        if n.type != PREFILL or n.state != DONE or isinstance(n.id, str) or side_of(block, n.id) == "goal":
+            continue
+        iss = get(n.id)
+        if not isinstance(iss, dict) or iss.get("error"):
+            continue
+        try:
+            items = VB.parse(iss.get("description") or "") or []
+        except VB.VerdictError:
+            continue
+        for v in items:
+            out[v.target] = (v.verdict, n.id)
+    return out
+
+
 ROOT_NOT_WORK = ("Root #{rid} 는 지도다 — 작업하는 영역이 아니다. 처리할 일이 있으면 노드를 추가하고"
                  "(wayfinder_propose_tool → 사용자 동의 → wayfinder_register_tool) 선점해"
                  "(wayfinder_claim_tool) 그 노드 번호로 진행한다")
@@ -826,7 +903,7 @@ def on_node_closed(issue_id, *, rm=None, logf=None) -> dict:
 # ── 새 노드 ──────────────────────────────────────────────────────────────
 
 def _proposal(block: MB.MapBlock, rid: int, title, type_, parent, deps, summary,
-              graduates=None, *, exact: bool = False, basis=None) -> dict:
+              graduates=None, *, exact: bool = False, basis=None, verdicts=None) -> dict:
     title = _check_text(title, "제목", required=True)
     grad = None if graduates is None else _pick(block.fog, graduates, "안개", exact=exact)
     summary = _check_text(summary or "", "요약", required=False)
@@ -882,6 +959,13 @@ def _proposal(block: MB.MapBlock, rid: int, title, type_, parent, deps, summary,
     prefilled = any(block.node(i).type == PREFILL for i in [*path, *dep_ids] if not MB.is_fog_key(i))
     if type_ == WORK and not prefilled and basis is None:
         raise _RuleRefusal(_basis_missing_why([f"「{title}」"]), missing_basis=[title])
+    # 🔴 #1091 ⓒ — 근거가 바닥 판정표의 대상이면 그 판정이 「맞음」이어야 한다(잘못 짜인 기존 코드를 근거로 삼지 않는다).
+    if basis is not None and verdicts and basis["material"] in verdicts:
+        got, by = verdicts[basis["material"]]
+        if got != "맞음":
+            raise _RuleRefusal(f"근거 「{basis['material']}」는 {MB.label(by)} 판정표에서 「{got}」이다 — 맞음인 것만 "
+                               "근거가 된다. 틀림이면 그것을 고치는 노드를, 모름이면 안개를 먼저 둔다(#1091)",
+                               basis_verdict={"target": basis["material"], "verdict": got, "node": by})
     return {"proposal": {"root": rid, "title": title, "type": type_, "parent": parent_id,
                          "deps": dep_ids, "summary": summary, "graduates": grad, "basis": basis},
             "duplicates": duplicates, "reverify": sorted(reverify, key=MB.id_key), "path": [*path, rid]}
@@ -904,7 +988,8 @@ def propose_node(root_id, title, type, parent, *, deps=(), summary="", graduates
     rid = _issue_id(root_id, "Root")
     block = compute_states(_load(rm, rid)[1])
     try:
-        p = _proposal(block, rid, title, type, parent, deps, summary, graduates, basis=basis)
+        p = _proposal(block, rid, title, type, parent, deps, summary, graduates, basis=basis,
+                      verdicts=map_verdicts(block, get=rm.get_issue) if basis else None)
     except _RuleRefusal as e:
         return _refuse(log, str(e), **e.extra)
     except WayfinderError as e:
@@ -945,7 +1030,8 @@ def register_node(root_id, proposal, *, user_answer, project="", rm=None, logf=N
     try:
         p = _proposal(compute_states(block), rid, proposal.get("title"), proposal.get("type"),
                       proposal.get("parent"), proposal.get("deps"), proposal.get("summary", ""),
-                      proposal.get("graduates"), exact=True, basis=proposal.get("basis"))
+                      proposal.get("graduates"), exact=True, basis=proposal.get("basis"),
+                      verdicts=map_verdicts(block, get=rm.get_issue) if proposal.get("basis") else None)
     except _Conflict as e:
         return _refuse(log, f"Root #{rid} 지도가 제안 뒤 바뀌었다 — 등록하지 않는다 ({e})")
     except _RuleRefusal as e:
