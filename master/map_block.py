@@ -45,6 +45,11 @@ import re
 from dataclasses import dataclass, field
 
 FORMAT_VERSION = 1
+
+
+class MapError(ValueError):
+    """지도 영역·노드 표지의 형식이 어긋났다 — 사유 문장을 담는다."""
+
 BEGIN_RE = re.compile(r"<!-- ax:map:begin v=(\d+) -->")
 END_TAG = "<!-- ax:map:end -->"
 SECTIONS = ("목적지", "다이어그램", "노드", "안개", "범위 밖")
@@ -53,6 +58,9 @@ NODE_TYPES = ("프리필", "작업", "검증")
 STATES = ("대기", "Frontier", "작업중", "완료", "차단", "재검증")
 NO_DEPS = "—"
 ROOT = "Root"
+# 🔴 `#1091` — 골 쪽 나무의 끝. 부모 칸에 쓰는 예약어로, Root 처럼 부모 사슬이 여기서 끝난다(표 밖 부모 허용).
+#    목적지에서 거꾸로 자라는 노드(골 리서치·분석과 그 뒤로 붙는 것)는 부모 사슬이 「목적지」에 닿는다.
+GOAL = "목적지"
 DEP_SEP = "·"
 
 NODE_VERSION = 1
@@ -64,6 +72,55 @@ _ID_RE = re.compile(r"#(\d+)")
 #    그때 키가 `#번호` 로 바뀐다. 노드 id 는 `int`(일감 번호) 또는 `str`(예정 키 "P<n>") 둘 중 하나다.
 PLANNED_RE = re.compile(r"P(\d+)")
 PLANNED_PREFIX = "P"
+# 🔴 `#1091` — 안개 줄의 안정 키. 안개 줄은 「F<n> 글」로 쓰고, 노드 선행에 F<n> 를 걸 수 있다(그 안개가 걷히기
+#    전엔 차단 — 판정은 wayfinder). 키 없는 옛 줄도 읽고, 쓰기(render) 때 빈 번호를 매겨 키를 붙인다.
+FOG_KEY_RE = re.compile(r"F(\d+)")
+FOG_LINE_RE = re.compile(r"(F\d+) (\S.*)")
+FOG_PREFIX = "F"
+
+
+def is_fog_key(ref) -> bool:
+    """안개 키("F<n>")인가 — 노드가 아니라 아직 모르는 것을 선행으로 건 자리다."""
+    return isinstance(ref, str) and FOG_KEY_RE.fullmatch(ref) is not None
+
+
+def fog_key(line: str) -> str | None:
+    """안개 줄의 키. 키 없는 옛 줄이면 None."""
+    m = FOG_LINE_RE.fullmatch(line or "")
+    return m.group(1) if m else None
+
+
+def fog_text(line: str) -> str:
+    """안개 줄에서 키를 뺀 글."""
+    m = FOG_LINE_RE.fullmatch(line or "")
+    return m.group(2) if m else (line or "")
+
+
+def keyed_fog(lines: list[str]) -> list[str]:
+    """키 없는 줄에 빈 번호(지금 키의 최댓값 다음부터)를 붙인 **새 목록**. 이미 키가 있는 줄은 그대로다."""
+    used = [int(k[1:]) for k in (fog_key(x) for x in lines) if k]
+    nxt = max(used, default=0) + 1
+    out = []
+    for x in lines:
+        if fog_key(x):
+            out.append(x)
+        else:
+            out.append(f"{FOG_PREFIX}{nxt} {x}")
+            nxt += 1
+    return out
+
+
+def fog_keys(lines: list[str]) -> dict[str, str]:
+    """키 → 줄. 키가 겹치면 `MapError`."""
+    out: dict[str, str] = {}
+    for x in lines:
+        k = fog_key(x)
+        if k is None:
+            continue
+        if k in out:
+            raise MapError(f"안개 키가 겹친다: {k}")
+        out[k] = x
+    return out
 
 
 def is_planned(nid) -> bool:
@@ -77,20 +134,22 @@ def label(nid) -> str:
 
 
 def id_key(nid) -> tuple:
-    """정렬 열쇠 — 번호 노드 먼저(번호순), 그다음 예정 노드(키 숫자순). int·str 이 섞여도 된다."""
+    """정렬 열쇠 — 번호 노드 먼저(번호순), 그다음 예정 노드(키 숫자순), 그다음 안개 키. int·str 이 섞여도 된다."""
     if isinstance(nid, str):
         m = PLANNED_RE.fullmatch(nid)
-        return (1, int(m.group(1)) if m else 0, nid)
+        if m:
+            return (1, int(m.group(1)), nid)
+        f = FOG_KEY_RE.fullmatch(nid)
+        return (2, int(f.group(1)) if f else 0, nid)
     return (0, nid, "")
 
 
-class MapError(ValueError):
-    """지도 영역·노드 표지의 형식이 어긋났다 — 사유 문장을 담는다."""
 
 
 @dataclass
 class MapNode:
-    """노드 표 한 줄. `parent` 가 None 이면 Root, `owner` 가 "" 이면 담당 없음(—)."""
+    """노드 표 한 줄. `parent` 가 None 이면 Root, `GOAL`(「목적지」)이면 골 쪽 나무의 끝(`#1091`),
+    `owner` 가 "" 이면 담당 없음(—). `deps` 에는 노드 id 외에 안개 키 「F<n>」가 올 수 있다(`#1091`)."""
     id: int | str                     # 일감 번호(int) 또는 예정 키("P<n>", `#1036`)
     title: str
     type: str
@@ -148,13 +207,15 @@ def _cells(line: str) -> list[str]:
     return [p.strip() for p in s[1:-1].split("|")]
 
 
-def _node_id(text: str, what: str) -> int | str:
+def _node_id(text: str, what: str, *, fog: bool = False) -> int | str:
     m = _ID_RE.fullmatch(text)
     if m:
         return int(m.group(1))
     if PLANNED_RE.fullmatch(text):
         return text
-    raise MapError(f"{what} 는 #<숫자> 또는 예정 키 P<숫자> 다: {text!r}")
+    if fog and FOG_KEY_RE.fullmatch(text):
+        return text
+    raise MapError(f"{what} 는 #<숫자> 또는 예정 키 P<숫자>{' 또는 안개 키 F<숫자>' if fog else ''} 다: {text!r}")
 
 
 def _deps(text: str, nid) -> list:
@@ -162,7 +223,7 @@ def _deps(text: str, nid) -> list:
         return []
     out: list = []
     for part in text.split(DEP_SEP):
-        d = _node_id(part.strip(), f"{label(nid)} 선행")
+        d = _node_id(part.strip(), f"{label(nid)} 선행", fog=True)
         if d == nid:
             raise MapError(f"{label(nid)}: 자기 자신을 선행으로 둘 수 없다")
         if d in out:
@@ -178,9 +239,13 @@ def _check_node(n: MapNode) -> None:
             raise MapError(f"노드 id 는 음이 아닌 정수 또는 예정 키 P<숫자> 다: {n.id!r}")
     elif not isinstance(n.id, int) or isinstance(n.id, bool) or n.id < 0:
         raise MapError(f"노드 id 는 음이 아닌 정수 또는 예정 키 P<숫자> 다: {n.id!r}")
-    for ref in ([n.parent] if n.parent is not None else []) + list(n.deps):
-        if not (is_planned(ref) or (isinstance(ref, int) and not isinstance(ref, bool) and ref >= 0)):
-            raise MapError(f"{label(n.id)}: 부모·선행은 #<숫자> 또는 P<숫자> 다: {ref!r}")
+    def _ok(ref) -> bool:
+        return is_planned(ref) or (isinstance(ref, int) and not isinstance(ref, bool) and ref >= 0)
+    if n.parent is not None and n.parent != GOAL and not _ok(n.parent):
+        raise MapError(f"{label(n.id)}: 부모는 Root·{GOAL}·#<숫자>·P<숫자> 다: {n.parent!r}")
+    for ref in n.deps:
+        if not (_ok(ref) or is_fog_key(ref)):
+            raise MapError(f"{label(n.id)}: 선행은 #<숫자>·P<숫자>·F<숫자> 다: {ref!r}")
     if not n.title.strip():
         raise MapError(f"{label(n.id)}: 제목이 비었다")
     if n.type not in NODE_TYPES:
@@ -204,15 +269,15 @@ def _check_tree(nodes: list[MapNode]) -> None:
         seen.add(n.id)
     by_id = {n.id: n for n in nodes}
     for n in nodes:
-        if n.parent is not None and n.parent not in by_id:
-            raise MapError(f"{label(n.id)}: 부모 {label(n.parent)} 가 표에 없다 (표 밖 부모는 Root 만)")
-        missing = [d for d in n.deps if d not in by_id]
+        if n.parent is not None and n.parent != GOAL and n.parent not in by_id:
+            raise MapError(f"{label(n.id)}: 부모 {label(n.parent)} 가 표에 없다 (표 밖 부모는 Root·{GOAL} 만)")
+        missing = [d for d in n.deps if d not in by_id and not is_fog_key(d)]
         if missing:
             raise MapError(f"{label(n.id)}: 없는 선행 " + ", ".join(label(d) for d in missing))
     for n in nodes:
         walked = {n.id}
         cur = n
-        while cur.parent is not None:
+        while cur.parent is not None and cur.parent != GOAL:
             if cur.parent in walked:
                 raise MapError(f"{label(n.id)}: 부모 사슬이 순환한다 — Root 에 닿지 않는다")
             walked.add(cur.parent)
@@ -276,7 +341,7 @@ def _parse_nodes(lines: list[str]) -> list[MapNode]:
             raise MapError(f"칸 수가 {len(c)}개다 (필요 {len(COLUMNS)}): {ln.strip()[:80]!r}")
         nid_s, title, typ, parent_s, state, deps_s, owner, summary = c
         nid = _node_id(nid_s, "노드")
-        parent = None if parent_s == ROOT else _node_id(parent_s, f"{label(nid)} 부모")
+        parent = None if parent_s == ROOT else GOAL if parent_s == GOAL else _node_id(parent_s, f"{label(nid)} 부모")
         n = MapNode(nid, title, typ, parent, state, _deps(deps_s, nid),
                     "" if owner == NO_DEPS else owner, summary)
         if not owner:
@@ -299,13 +364,25 @@ def parse(body: str) -> MapBlock | None:
     destination = "\n".join(sec["목적지"])
     if not destination.strip():
         raise MapError("목적지가 비었다")
+    nodes = _parse_nodes(sec["노드"])
+    fog = _bullets(sec["안개"], "안개")
+    _check_fog_refs(nodes, fog)
     return MapBlock(
         destination=destination,
         diagram="\n".join(sec["다이어그램"]),
-        nodes=_parse_nodes(sec["노드"]),
-        fog=_bullets(sec["안개"], "안개"),
+        nodes=nodes,
+        fog=fog,
         out_of_scope=_bullets(sec["범위 밖"], "범위 밖"),
     )
+
+
+def _check_fog_refs(nodes: list[MapNode], fog: list[str]) -> None:
+    """`#1091` — 선행의 안개 키는 지금 안개 절에 있어야 한다(걷힌 안개를 가리키면 거절). 안개 키 중복도 거절."""
+    keys = fog_keys(fog)
+    for n in nodes:
+        gone = [d for d in n.deps if is_fog_key(d) and d not in keys]
+        if gone:
+            raise MapError(f"{label(n.id)}: 안개에 없는 선행 키 " + ", ".join(gone))
 
 
 def exists(body: str) -> bool:
@@ -365,7 +442,9 @@ def render(block: MapBlock) -> str:
                  _cell(n.owner, f"{label(n.id)} 담당") or NO_DEPS,
                  _cell(n.summary, f"{label(n.id)} 요약"))
         rows.append("|" + "".join(f" {x} |" if x else " |" for x in cells))
-    fog = ["- " + _item(x, "안개") for x in block.fog]
+    fog_lines = keyed_fog([_item(x, "안개") for x in block.fog])
+    _check_fog_refs(block.nodes, fog_lines)
+    fog = ["- " + x for x in fog_lines]
     oos = ["- " + _item(x, "범위 밖") for x in block.out_of_scope]
 
     parts = [f"<!-- ax:map:begin v={FORMAT_VERSION} -->"]

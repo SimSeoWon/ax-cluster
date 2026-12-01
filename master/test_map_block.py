@@ -42,7 +42,7 @@ def _sample() -> MB.MapBlock:
             MB.MapNode(1002, "HUD", "작업", 1001, "Frontier", [1001], "", ""),
             MB.MapNode(1003, "검증", "검증", 1002, "대기", [1001, 1002], "codex", "끝 검사"),
         ],
-        fog=["아직 모르는 것"],
+        fog=["F1 아직 모르는 것"],      # `#1091` — 쓰기는 안개 줄에 키를 붙인다(키 있는 줄은 그대로 왕복)
         out_of_scope=["멀티플레이 — 이번 목적 밖"],
     )
 
@@ -304,8 +304,42 @@ def test_planned_keys_1036():
                        MB.MapNode("P1", "b", "작업", None, "Frontier")], [], [])), "겹친다"))
 
 
+def test_fog_keys_goal_1091():
+    """🔴 `#1091` — 안개 키 F<n> · 선행에 F<n> · 부모 예약어 「목적지」."""
+    old = MB.MapBlock("목적", "", [MB.MapNode("P1", "현재 상태 체크", "프리필", None, "Frontier")],
+                      ["모르는 것 하나", "F3 키 있는 것", "모르는 것 둘"], [])
+    text = MB.render(old)
+    back = MB.parse(text)
+    check("#1091 옛 안개(키 없음)는 쓰기 때 빈 번호 키를 받는다(있는 키 보존)",
+          back.fog == ["F4 모르는 것 하나", "F3 키 있는 것", "F5 모르는 것 둘"], str(back.fog))
+    check("#1091 옛 형식(키 없는 안개)도 읽는다",
+          MB.parse(_region(fog="- 옛 안개", nodes="| P1 | t | 프리필 | Root | Frontier | — | — | |")).fog == ["옛 안개"])
+    check("#1091 fog_key·fog_text", MB.fog_key("F2 글") == "F2" and MB.fog_text("F2 글") == "글"
+          and MB.fog_key("글") is None and MB.fog_text("글") == "글")
+    two = MB.MapBlock("목적", "", [
+        MB.MapNode("P1", "현재 상태 체크", "프리필", None, "Frontier"),
+        MB.MapNode("P2", "골 리서치", "프리필", MB.GOAL, "Frontier"),
+        MB.MapNode("P3", "골 직전 통합", "작업", "P2", "차단", ["F1"]),
+    ], ["F1 중간에 무엇이 필요한지"], [])
+    text = MB.render(two)
+    back = MB.parse(text)
+    check("#1091 왕복 — 목적지 부모·F 선행", back == two, text)
+    check("#1091 표에 「목적지」 부모와 F1 선행이 보인다", "| 목적지 |" in text and "| F1 |" in text, text)
+    check("#1091 걷힌 안개를 가리키는 선행 거절(쓰기)", _raises(lambda: MB.render(MB.MapBlock(
+        "목적", "", [MB.MapNode("P1", "t", "작업", MB.GOAL, "차단", ["F9"])], ["F1 a"], [])), "F9"))
+    bad = text.replace("- F1 중간에", "- F7 중간에")
+    check("#1091 걷힌 안개를 가리키는 선행 거절(읽기)", _raises(lambda: MB.parse(bad), "F1"))
+    check("#1091 안개 키 중복 거절", _raises(lambda: MB.render(MB.MapBlock(
+        "목적", "", [], ["F1 a", "F1 b"], [])), "겹친다"))
+    check("#1091 부모 칸에는 안개 키 불가", _raises(lambda: MB.render(MB.MapBlock(
+        "목적", "", [MB.MapNode("P1", "t", "작업", "F1", "차단")], ["F1 a"], [])), "부모"))
+    check("#1091 「목적지」는 부모 사슬의 끝 — 그 아래 자식 허용",
+          MB.parse(text).node("P3").parent == "P2")
+    check("#1091 id_key — 노드 먼저, 안개 키 나중", sorted(["F2", "P1", 3], key=MB.id_key) == [3, "P1", "F2"])
+
+
 def main() -> int:
-    for fn in (test_roundtrip, test_examples_parse, test_put, test_tag_rejections, test_section_rejections,
+    for fn in (test_fog_keys_goal_1091, test_roundtrip, test_examples_parse, test_put, test_tag_rejections, test_section_rejections,
                test_table_rejections, test_render_rejections, test_node_marker, test_quoted_marker_1027,
                test_planned_keys_1036):
         fn()

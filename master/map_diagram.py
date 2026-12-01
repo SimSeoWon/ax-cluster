@@ -14,6 +14,7 @@
     </pre>
 
 - 단계 = 선행 깊이. 표 안에 선행이 없으면 1단계, 아니면 1 + max(선행의 단계). 단계 안은 id 순.
+  안개 키(F<n>, `#1091`) 선행은 단계를 정하지 않는다 — 줄 끝 `← F1` 로만 보인다(아직 모르는 중간).
 - 상자 머리 상태는 단계에서 가장 「볼 만한」 상태다: 작업중 > 재검증 > Frontier > 차단 > 대기 > 완료.
 - 단계 사이는 위 상자 가운데에 `|` · `v` 두 줄. 노드별 화살표는 그리지 않는다 — 정확한 간선은
   각 줄 끝 `← #a·#b` 와 Redmine 관계가 보여 준다(합의된 절충).
@@ -28,7 +29,7 @@ from __future__ import annotations
 
 import unicodedata
 
-from master.map_block import MapBlock, MapNode, id_key, label
+from master.map_block import MapBlock, MapNode, id_key, is_fog_key, label
 
 PRE_OPEN = "<pre>"
 PRE_CLOSE = "</pre>"
@@ -55,7 +56,7 @@ def _level_map(nodes: list[MapNode]) -> dict[int, int]:
             raise DiagramError(f"노드 id 가 겹친다: {label(n.id)}")
         by_id[n.id] = n
     for n in sorted(nodes, key=lambda x: id_key(x.id)):
-        missing = sorted((d for d in n.deps if d not in by_id), key=id_key)
+        missing = sorted((d for d in n.deps if d not in by_id and not is_fog_key(d)), key=id_key)
         if missing:
             raise DiagramError(f"{label(n.id)}: 표에 없는 선행 " + ", ".join(label(d) for d in missing))
 
@@ -69,7 +70,7 @@ def _level_map(nodes: list[MapNode]) -> dict[int, int]:
             cyc = on_path[on_path.index(nid):] + [nid]
             raise DiagramError("선행이 순환한다: " + " → ".join(label(x) for x in cyc))
         on_path.append(nid)
-        deps = sorted(by_id[nid].deps, key=id_key)
+        deps = sorted((d for d in by_id[nid].deps if not is_fog_key(d)), key=id_key)   # `#1091` 안개 키는 단계 밖
         lv = 1 + max((visit(d) for d in deps), default=0)
         on_path.pop()
         level[nid] = lv

@@ -176,8 +176,16 @@ def test_planned_keys_1036():
     check("#1036 예정 키 순환 거절", _raises(lambda: MD.levels(MB.MapBlock("d", "", cyc, [], [])), "순환"))
 
 
+def test_fog_deps_1091():
+    """`#1091` — 안개 키 선행은 단계를 정하지 않고 줄 끝에만 보인다."""
+    b = MB.MapBlock("목적", "", [MB.MapNode("P1", "골 리서치", "프리필", MB.GOAL, "Frontier"),
+                                 MB.MapNode("P2", "골 직전", "작업", "P1", "차단", ["F1", "P1"])], ["F1 중간"], [])
+    check("#1091 F 선행은 단계 밖 — P2 는 2단계", MD.levels(b) == [["P1"], ["P2"]], str(MD.levels(b)))
+    check("#1091 줄 끝에 F1 이 보인다", "← P1·F1" in MD.render(b), MD.render(b))
+
+
 def main() -> int:
-    for fn in (test_levels, test_head_state, test_lines, test_width, test_errors,
+    for fn in (test_fog_deps_1091, test_levels, test_head_state, test_lines, test_width, test_errors,
                test_empty_and_determinism, test_map_block_roundtrip,
                test_planned_keys_1036):
         fn()
