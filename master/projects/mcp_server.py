@@ -1399,6 +1399,8 @@ def wayfinder_status_tool(root_id: int) -> str:
     `frontier` 는 메모리에서 다시 계산한 값이고 아무것도 쓰지 않는다. `check.ok` 가 false 면 `differences` 가
     지도와 Redmine 부모·관계·노드 표지의 차이다 — 손으로 맞추지 않고 사용자에게 보고하는 자리다.
     분산 배정이 있으면 `assignments` 에 서버가 확인한 워커와 실행·검수·재작업 상태를 표시한다.
+    `next`(`#1075`) — 지금 지도의 다음 행동 `{kind, say, nodes, fog, options}`. kind 는 reverify·frontier·working·
+    blocked·decide(열린 노드 0 — 다음 노드 제안 또는 Root 마감 미리보기를 사람에게 묻는다). `say` 를 사용자에게 보인다.
     """
     from .. import wayfinder
     try:
@@ -1485,7 +1487,7 @@ def wayfinder_sync_tool(root_id: int) -> str:
     """맵을 다시 계산해 바뀌었을 때만 Root 본문에 쓴다 (`#982`) — 새로 고침·정합 확인용.
 
     노드 마감 반영은 `issue_finish` 가 자동으로 한다(이 도구는 마감 노드를 받지 않는다). 대조에 차이가 있으면
-    아무것도 쓰지 않고 차이 목록으로 거절한다.
+    아무것도 쓰지 않고 차이 목록으로 거절한다. 응답의 `next`(`#1075`)는 status 와 같은 다음 행동이다.
     """
     from .. import wayfinder
     try:
