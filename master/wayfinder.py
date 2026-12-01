@@ -209,6 +209,10 @@ def _pick(items: list[str], target, what: str, *, exact: bool = False) -> str:
         if target in items:
             return target
         s = target.strip()
+        if what == "안개":                        # 🔴 `#1091` — 안개 줄은 「F<n> 글」: 키나 글만으로도 고른다
+            hits = [x for x in items if MB.fog_key(x) == s or MB.fog_text(x) == s]
+            if len(hits) == 1:
+                return hits[0]
         if exact or not s.isdigit():
             raise _Conflict(f"{what} 에 없는 줄 {target!r} (지금 {what}: {_listing(items)})")
         idx = int(s)
@@ -257,13 +261,14 @@ def compute_states(block: MB.MapBlock) -> MB.MapBlock:
     _validate_titles(out)
     by_id = {n.id: n for n in out.nodes}
     for n in out.nodes:
-        missing = [d for d in n.deps if d not in by_id]
+        missing = [d for d in n.deps if d not in by_id and not MB.is_fog_key(d)]
         if missing:
             raise WayfinderError(f"{MB.label(n.id)}: 표에 없는 선행 " + ", ".join(f"#{d}" for d in missing))
     for n in out.nodes:
         if n.state not in RECOMPUTED:
             continue
-        if not all(by_id[d].state == DONE for d in n.deps):
+        # 🔴 `#1091` — 안개 키(F<n>) 선행은 「아직 모르는 중간」이다. 걷히기(그 안개를 졸업시키는 노드로 바뀌기) 전엔 차단.
+        if not all(not MB.is_fog_key(d) and by_id[d].state == DONE for d in n.deps):
             n.state = BLOCKED
         elif n.owner:
             n.state = WAITING
@@ -317,9 +322,12 @@ def next_action(block: MB.MapBlock) -> dict:
         by_id = {n.id: n for n in block.nodes}
         detail = []
         for x in stuck:
-            waits = [d for d in by_id[x["id"]].deps if by_id[d].state != DONE]
-            x["waiting_for"] = [_brief(by_id[d]) for d in waits]
-            why = ("선행 " + ", ".join(f"{MB.label(d)}({by_id[d].state})" for d in waits)) if waits \
+            waits = [d for d in by_id[x["id"]].deps if MB.is_fog_key(d) or by_id[d].state != DONE]
+            fogs = MB.fog_keys(block.fog)
+            x["waiting_for"] = [{"fog": d, "text": MB.fog_text(fogs.get(d, d))} if MB.is_fog_key(d)
+                                else _brief(by_id[d]) for d in waits]
+            why = ("선행 " + ", ".join(f"{d}(안개: {MB.fog_text(fogs.get(d, d))})" if MB.is_fog_key(d)
+                                      else f"{MB.label(d)}({by_id[d].state})" for d in waits)) if waits \
                 else f"담당 {by_id[x['id']].owner or '—'}"
             detail.append(f"{MB.label(x['id'])} {x['title']} ← {why}")
         return {"kind": "blocked", "nodes": stuck + working, "fog": fog, "options": [],
@@ -455,7 +463,7 @@ def _differences(rm, root_id: int, block: MB.MapBlock) -> list[str]:
             if marker.type != n.type:
                 diffs.append(f"{MB.label(n.id)}: 표지 type={marker.type} ≠ 지도 타입 {n.type}")
         got = _blocked_by(_relations_of(rm, n.id), n.id)
-        want = sorted(d for d in n.deps if not MB.is_planned(d))
+        want = sorted(d for d in n.deps if not MB.is_planned(d) and not MB.is_fog_key(d))   # `#1091` 안개 키는 blocks 아님
         missing = [d for d in want if d not in got]
         extra = [d for d in got if d not in want]
         if missing:
@@ -632,7 +640,7 @@ def _validate_specs(nodes, log: _Log) -> list[dict]:
         specs.append({"key": key, "title": title, "type": typ, "parent": parent,
                       "deps": deps, "summary": summary, "basis": basis})
     for s in specs:
-        if s["parent"] != MB.ROOT and s["parent"] not in keys:
+        if s["parent"] not in (MB.ROOT, MB.GOAL) and s["parent"] not in keys:
             _fail(log, f"{s['key']}: 모르는 부모 {s['parent']!r}")
         if s["parent"] == s["key"]:
             _fail(log, f"{s['key']}: 자기 자신을 부모로 둘 수 없다")
@@ -646,7 +654,7 @@ def _validate_specs(nodes, log: _Log) -> list[dict]:
     by_key = {s["key"]: s for s in specs}
     for s in specs:                                   # 부모 순환
         seen, cur = {s["key"]}, s
-        while cur["parent"] != MB.ROOT:
+        while cur["parent"] not in (MB.ROOT, MB.GOAL):
             if cur["parent"] in seen:
                 _fail(log, f"{s['key']}: 부모 사슬이 순환한다 — Root 에 닿지 않는다")
             seen.add(cur["parent"])
@@ -667,7 +675,7 @@ def _validate_specs(nodes, log: _Log) -> list[dict]:
     for s in specs:
         visit(s["key"], [])
     order: list[dict] = []
-    queue = deque(s for s in specs if s["parent"] == MB.ROOT)
+    queue = deque(s for s in specs if s["parent"] in (MB.ROOT, MB.GOAL))
     while queue:
         s = queue.popleft()
         order.append(s)
@@ -677,7 +685,8 @@ def _validate_specs(nodes, log: _Log) -> list[dict]:
 
 def _block_from(destination: str, order: list[dict], ids: dict, fog, oos) -> MB.MapBlock:
     nodes = [MB.MapNode(ids[s["key"]], s["title"], s["type"],
-                        None if s["parent"] == MB.ROOT else ids[s["parent"]], WAITING,
+                        None if s["parent"] == MB.ROOT else MB.GOAL if s["parent"] == MB.GOAL
+                        else ids[s["parent"]], WAITING,
                         [ids[d] for d in s["deps"]], "", s["summary"]) for s in order]
     return MB.MapBlock(destination=destination, diagram="", nodes=nodes,
                        fog=[str(x) for x in (fog or ())],
@@ -708,7 +717,7 @@ def create_map(root_id, destination, nodes, *, fog=(), out_of_scope=(), confirm=
     bare = []
     for s in order:                                   # 🔴 #1079 — 첫 노드엔 선행이 없으니 부모 사슬만 본다
         cur, prefilled = s, False
-        while cur["parent"] != MB.ROOT:
+        while cur["parent"] not in (MB.ROOT, MB.GOAL):
             cur = by_key[cur["parent"]]
             prefilled = prefilled or cur["type"] == PREFILL
         if s["type"] == WORK and not prefilled and s["basis"] is None:
@@ -825,6 +834,8 @@ def _proposal(block: MB.MapBlock, rid: int, title, type_, parent, deps, summary,
         raise WayfinderError(f"모르는 타입 {type_!r} (허용 {', '.join(MB.NODE_TYPES)})")
     if parent in (None, MB.ROOT):
         parent_id = None
+    elif parent == MB.GOAL:                      # 🔴 `#1091` — 골 쪽 나무의 끝(목적지에서 거꾸로 자란다)
+        parent_id = MB.GOAL
     else:
         parent_id = _node_ref(parent, "부모")
         if parent_id == rid:
@@ -832,19 +843,28 @@ def _proposal(block: MB.MapBlock, rid: int, title, type_, parent, deps, summary,
         elif block.node(parent_id) is None:
             raise WayfinderError(f"부모 {MB.label(parent_id)} 가 지도에 없다")
     dep_ids = []
+    fogs = MB.fog_keys(block.fog)
     for d in deps or ():
-        did = _node_ref(d, "선행")
-        if block.node(did) is None:
-            raise WayfinderError(f"선행 {MB.label(did)} 가 지도에 없다")
+        if isinstance(d, str) and MB.is_fog_key(d.strip()):  # 🔴 `#1091` — 아직 모르는 중간을 선행으로
+            did = d.strip()
+            if did not in fogs:
+                raise WayfinderError(f"선행 안개 {did} 가 지도에 없다 (지금 안개: {_listing(block.fog)})")
+            if grad is not None and MB.fog_key(grad) == did:
+                raise WayfinderError(f"{did} 는 이 노드가 졸업시키는 안개다 — 자기 선행으로 걸 수 없다")
+        else:
+            did = _node_ref(d, "선행")
+            if block.node(did) is None:
+                raise WayfinderError(f"선행 {MB.label(did)} 가 지도에 없다")
         if did in dep_ids:
             raise WayfinderError(f"선행이 겹친다 {MB.label(did)}")
         dep_ids.append(did)
     path: list = []                              # 붙는 자리 → Root
     cur = parent_id
-    while cur is not None:
+    while cur is not None and cur != MB.GOAL:
         path.append(cur)
         cur = block.node(cur).parent
-    containers: list[int | None] = [*path, None]      # 각 단계의 형제 묶음(부모) — 마지막은 Root
+    end = cur                                     # None(Root) 또는 GOAL — 이 나무의 끝
+    containers: list = [*path, end]               # 각 단계의 형제 묶음(부모) — 마지막은 Root 또는 목적지
     me = f"{title} {summary}"
     duplicates, reverify = [], set(i for i in path if block.node(i).state == DONE)
     for level, cont in enumerate(containers):
@@ -859,7 +879,7 @@ def _proposal(block: MB.MapBlock, rid: int, title, type_, parent, deps, summary,
     duplicates.sort(key=lambda x: (-x["score"], x["level"], MB.id_key(x["id"])))
     basis = _basis(basis, "제안")
     # 🔴 #1079 — 작업 노드는 부모 사슬·선행에 프리필이 있거나, 기존 자료가 그 질문에 답한다는 근거가 있어야 한다.
-    prefilled = any(block.node(i).type == PREFILL for i in [*path, *dep_ids])
+    prefilled = any(block.node(i).type == PREFILL for i in [*path, *dep_ids] if not MB.is_fog_key(i))
     if type_ == WORK and not prefilled and basis is None:
         raise _RuleRefusal(_basis_missing_why([f"「{title}」"]), missing_basis=[title])
     return {"proposal": {"root": rid, "title": title, "type": type_, "parent": parent_id,
@@ -944,6 +964,12 @@ def register_node(root_id, proposal, *, user_answer, project="", rm=None, logf=N
     if pr["graduates"] is not None:
         block.fog = [x for x in block.fog if x != pr["graduates"]]
         log(f"안개 졸업 「{pr['graduates']}」 → {MB.label(nid)}")
+        gkey = MB.fog_key(pr["graduates"])
+        if gkey:                                   # 🔴 `#1091` — 두 쪽이 만난다: 그 안개를 기다리던 노드가 새 노드에 이어진다
+            for x in block.nodes:
+                if gkey in x.deps:
+                    x.deps = [nid if d == gkey else d for d in x.deps]
+                    log(f"이음 {MB.label(x.id)} 선행 {gkey} → {MB.label(nid)}")
     try:
         new = compute_states(block)
     except WayfinderError as e:
@@ -985,8 +1011,20 @@ def _need_reason(op: str, reason: str) -> str:
 
 
 def _no_dup(items: list[str], text: str, what: str) -> None:
-    if text in items:
+    if text in items or (what == "안개" and any(MB.fog_text(x) == MB.fog_text(text) for x in items)):
         raise _Conflict(f"{what} 에 이미 있는 줄이다: {text!r}")
+
+
+def _unlink_fog(b: MB.MapBlock, line: str) -> list[str]:
+    """`#1091` — 안개가 노드 없이 걷히면(해소·범위 밖) 그 키를 선행으로 걸던 노드에서 키를 뺀다. 뺀 노드 목록."""
+    key = MB.fog_key(line)
+    out = []
+    if key:
+        for x in b.nodes:
+            if key in x.deps:
+                x.deps = [d for d in x.deps if d != key]
+                out.append(f"{MB.label(x.id)} 선행 {key} 해제")
+    return out
 
 
 def _plan_fog_add(b: MB.MapBlock, target, text, reason, exact) -> dict:
@@ -1003,18 +1041,18 @@ def _plan_fog_resolve(b, target, text, reason, exact) -> dict:
     _need_reason(FOG_RESOLVE, reason)
     line = _pick(b.fog, target, "안개", exact=exact)
     b.fog.remove(line)
-    return {"target": line, "text": "", "sections": ("fog",)}
+    return {"target": line, "text": "", "sections": ("fog",), "unlinks": _unlink_fog(b, line)}
 
 
 def _plan_fog_to_out(b, target, text, reason, exact) -> dict:
     _no_text(FOG_TO_OUT, text)
     _need_reason(FOG_TO_OUT, reason)
     line = _pick(b.fog, target, "안개", exact=exact)
-    moved = _check_line(f"{line}{OUT_SEP}{reason}", "범위 밖")
+    moved = _check_line(f"{MB.fog_text(line)}{OUT_SEP}{reason}", "범위 밖")   # `#1091` 범위 밖엔 안개 키를 옮기지 않는다
     _no_dup(b.out_of_scope, moved, "범위 밖")
     b.fog.remove(line)
     b.out_of_scope.append(moved)
-    return {"target": line, "text": moved, "sections": ("fog", "out_of_scope")}
+    return {"target": line, "text": moved, "sections": ("fog", "out_of_scope"), "unlinks": _unlink_fog(b, line)}
 
 
 def _plan_destination(b, target, text, reason, exact) -> dict:
@@ -1128,7 +1166,7 @@ def _plan_edit(block: MB.MapBlock, op, target, text, reason, *, exact: bool = Fa
     keys = got["sections"]
     return {"block": b, "target": got["target"], "text": got["text"], "reason": reason,
             "before": _sections_of(block, keys), "after": _sections_of(b, keys),
-            "extra": got.get("extra", {})}
+            "extra": got.get("extra", {}), "unlinks": got.get("unlinks", [])}
 
 
 def _fmt_sections(sec: dict) -> str:
@@ -1168,6 +1206,9 @@ def propose_edit(root_id, op, *, target=None, text="", reason="", rm=None, logf=
     proposal = {"root": rid, "op": op, "target": plan["target"], "text": plan["text"],
                 "reason": plan["reason"], "before": plan["before"], "after": plan["after"]}
     extra = ""
+    if plan["unlinks"]:                           # `#1091` — 노드 없이 걷히는 안개를 기다리던 선행이 풀린다
+        proposal["unlinks"] = plan["unlinks"]
+        extra = " · " + " · ".join(plan["unlinks"])
     if op == NODE_OUT:
         rels = _relations_of(rm, plan["target"])
         proposal.update(plan["extra"], relations=sorted(r["id"] for r in rels))
@@ -1228,7 +1269,8 @@ def apply_edit(root_id, proposal, *, user_answer, rm=None, logf=None, lock_root=
              f"전: {_fmt_sections(plan['before'])}\n"
              f"후: {_fmt_sections(plan['after'])}\n"
              f"근거: {plan['reason'] or '없음'}\n"
-             f"사용자 답: {user_answer}")
+             + (f"선행 해제: {' · '.join(plan['unlinks'])}\n" if plan["unlinks"] else "")
+             + f"사용자 답: {user_answer}")
     log(f"편집 적용 Root #{rid} {label} — 사용자 답: {user_answer}")
     if op == NODE_OUT:
         return _apply_node_out(rm, rid, body, new, plan, notes, log)
@@ -1337,6 +1379,8 @@ def claim(root_id, node_id, owner="", *, prepare_only=False, project="", rm=None
         if why:
             return _stopped(log, f"노드 생성 {nid}", why, created)
         for d in n.deps:
+            if MB.is_fog_key(d):                    # `#1091` — 안개 키는 Redmine 관계가 아니다
+                continue
             why = _relate(rm, d, new_id, log)
             if why:
                 return _stopped(log, f"관계 #{d}→#{new_id}", why, created)

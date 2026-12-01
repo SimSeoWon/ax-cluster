@@ -145,6 +145,15 @@ class FakeRedmine:
 BASIS = {"material": "리포트 999", "question": "무엇을 만들까"}   # `#1079` — 프리필 없는 작업 노드의 근거
 
 
+def _ft(lines):
+    """`#1091` — 안개 줄은 「F<n> 글」로 쓰인다. 글만 비교할 때."""
+    return [MB.fog_text(x) for x in lines]
+
+
+def _ft1(line):
+    return None if line is None else MB.fog_text(line)
+
+
 def _quiet():
     lines = []
     return lines, lines.append
@@ -259,7 +268,7 @@ def test_create_map_confirm():
     body = rm.issues[ROOT]["description"]
     check("영역 밖 보존", body.startswith("## 요청\n\n원문\n"))
     block = MB.parse(body)
-    check("지도 기록", block is not None and [n.id for n in block.nodes] == ["P1", "P2"] and block.fog == ["저장 형식"])
+    check("지도 기록", block is not None and [n.id for n in block.nodes] == ["P1", "P2"] and _ft(block.fog) == ["저장 형식"])
     check("다이어그램", block.diagram.startswith("<pre>") and "P1 사전조사 HUD" in block.diagram)
     check("등록 노트", "Redmine 일감은 선점 때" in rm.issues[ROOT]["journals"][-1]["notes"])
     check("#1036 등록 직후 대조 통과(예정 노드는 일감 대조 안 함)", WF.check(ROOT, rm=rm, logf=_quiet()[1])["ok"])
@@ -766,19 +775,19 @@ def test_graduate_propose():
     n = len(rm.writes())
     lines, logf = _quiet()
     out = WF.propose_node(ROOT, "저장 포맷 정하기", "프리필", "Root", graduates="저장 형식", rm=rm, logf=logf)
-    check("졸업 제안(글) 쓰기 0건", out["ok"] and out["proposal"]["graduates"] == "저장 형식"
+    check("졸업 제안(글) 쓰기 0건", out["ok"] and _ft1(out["proposal"]["graduates"]) == "저장 형식"
           and len(rm.writes()) == n, str(out.get("proposal")))
     out = WF.propose_node(ROOT, "동기화", "프리필", "Root", graduates=2, rm=rm, logf=logf)
-    check("졸업 제안(번호 int)", out["proposal"]["graduates"] == "네트워크 동기화")
+    check("졸업 제안(번호 int)", _ft1(out["proposal"]["graduates"]) == "네트워크 동기화")
     out = WF.propose_node(ROOT, "번역", "프리필", "Root", graduates="3", rm=rm, logf=logf)
-    check("졸업 제안(번호 글)", out["proposal"]["graduates"] == "로컬라이즈" and len(rm.writes()) == n)
+    check("졸업 제안(번호 글)", _ft1(out["proposal"]["graduates"]) == "로컬라이즈" and len(rm.writes()) == n)
     out = WF.propose_node(ROOT, "x", "프리필", "Root", rm=rm, logf=logf)
     check("졸업 없음 = None", out["proposal"]["graduates"] is None)
     check("모르는 안개 줄 → 지금 목록과 함께", _raises(lambda: WF.propose_node(
         ROOT, "x", "작업", "Root", graduates="없는 줄", rm=rm, logf=logf), "저장 형식"))
     check("범위 밖 번호", _raises(lambda: WF.propose_node(
         ROOT, "x", "작업", "Root", graduates=9, rm=rm, logf=logf), "9번"))
-    check("졸업 제안 로그", any("안개 졸업 저장 형식" in x for x in lines))
+    check("졸업 제안 로그", any("안개 졸업 F1 저장 형식" in x for x in lines))
 
 
 def test_graduate_register():
@@ -786,13 +795,13 @@ def test_graduate_register():
     p = WF.propose_node(ROOT, "저장 포맷 정하기", "프리필", "Root", graduates=1, rm=rm, logf=_quiet()[1])
     n_root = sum(1 for x in rm.writes() if x[0] == "update_issue" and x[1] == ROOT)
     out = WF.register_node(ROOT, p["proposal"], user_answer="졸업시켜", rm=rm, logf=_quiet()[1])
-    check("졸업 등록 ok", out["ok"] and out["graduated"] == "저장 형식", str(out))
+    check("졸업 등록 ok", out["ok"] and _ft1(out["graduated"]) == "저장 형식", str(out))
     root_writes = [x for x in rm.writes() if x[0] == "update_issue" and x[1] == ROOT]
     check("Root 쓰기 한 번", len(root_writes) == n_root + 1)
     blk = _map(rm)
-    check("안개에서 걷힘 + 노드 추가", blk.fog == ["네트워크 동기화", "로컬라이즈"]
+    check("안개에서 걷힘 + 노드 추가", _ft(blk.fog) == ["네트워크 동기화", "로컬라이즈"]
           and blk.node(out["id"]) is not None, str(blk.fog))
-    check("졸업 노트", f"안개 졸업: 저장 형식 → {MB.label(out['id'])}" in _last_note(rm), _last_note(rm))
+    check("졸업 노트", f"안개 졸업: F1 저장 형식 → {MB.label(out['id'])}" in _last_note(rm), _last_note(rm))
     # 제안 뒤 그 줄이 사라졌다 → 쓰기 0건 거절
     rm, c = _fogged()
     p = WF.propose_node(ROOT, "동기화", "프리필", "Root", graduates="네트워크 동기화", rm=rm, logf=_quiet()[1])
@@ -819,23 +828,23 @@ def test_edit_ops():
     rm, _ = _fogged()
     p, out, zero, lines = _edit(rm, "fog_add", text="세이브 마이그레이션", reason="조사 중 발견")
     check("fog_add 제안 쓰기 0건", zero)
-    check("fog_add", out["ok"] and _map(rm).fog[-1] == "세이브 마이그레이션", str(out))
+    check("fog_add", out["ok"] and _ft1(_map(rm).fog[-1]) == "세이브 마이그레이션", str(out))
     note = _last_note(rm)
-    check("fog_add 노트 전·후·근거·답", "안개 추가" in note and "전: 안개 [저장 형식 · 네트워크 동기화 · 로컬라이즈]" in note
+    check("fog_add 노트 전·후·근거·답", "안개 추가" in note and "전: 안개 [F1 저장 형식 · F2 네트워크 동기화 · F3 로컬라이즈]" in note
           and "세이브 마이그레이션]" in note and "근거: 조사 중 발견" in note and "사용자 답: 응" in note, note)
     check("편집 로그(제안·쓰기)", any(x.startswith("편집 제안") for x in lines)
           and any(x.startswith("쓰기 —") for x in lines))
 
     p, out, zero, _ = _edit(rm, "fog_resolve", target=1, reason="JSON 으로 이미 정해짐")
-    check("fog_resolve(번호) 쓰기 0건 · 제안 대상은 글", zero and p["proposal"]["target"] == "저장 형식")
-    check("fog_resolve", out["ok"] and "저장 형식" not in _map(rm).fog)
+    check("fog_resolve(번호) 쓰기 0건 · 제안 대상은 글", zero and _ft1(p["proposal"]["target"]) == "저장 형식")
+    check("fog_resolve", out["ok"] and "저장 형식" not in _ft(_map(rm).fog))
     note = _last_note(rm)
     check("fog_resolve 노트 근거", "안개 해소" in note and "근거: JSON 으로 이미 정해짐" in note
-          and "전: 안개 [저장 형식 ·" in note, note)
+          and "전: 안개 [F1 저장 형식 ·" in note, note)
 
     p, out, zero, _ = _edit(rm, "fog_to_out", target="로컬라이즈", reason="다음 마일스톤")
     blk = _map(rm)
-    check("fog_to_out", zero and out["ok"] and "로컬라이즈" not in blk.fog
+    check("fog_to_out", zero and out["ok"] and "로컬라이즈" not in _ft(blk.fog)
           and blk.out_of_scope[-1] == "로컬라이즈 — 다음 마일스톤", str(blk.out_of_scope))
     note = _last_note(rm)
     check("fog_to_out 노트 두 절", "안개 → 범위 밖" in note and "범위 밖 [" in note and "근거: 다음 마일스톤" in note, note)
@@ -850,10 +859,10 @@ def test_edit_ops():
 
     p, out, zero, _ = _edit(rm, "out_to_fog", target="로컬라이즈 — 다음 마일스톤")
     blk = _map(rm)
-    check("out_to_fog 기본 글 = 꼬리 뗀 것", zero and out["ok"] and blk.fog[-1] == "로컬라이즈"
+    check("out_to_fog 기본 글 = 꼬리 뗀 것", zero and out["ok"] and _ft1(blk.fog[-1]) == "로컬라이즈"
           and "로컬라이즈 — 다음 마일스톤" not in blk.out_of_scope, str(blk.fog))
     p, out, zero, _ = _edit(rm, "out_to_fog", target=1, text="멀티플레이 재검토")
-    check("out_to_fog 글 지정", out["ok"] and _map(rm).fog[-1] == "멀티플레이 재검토" and _map(rm).out_of_scope == [])
+    check("out_to_fog 글 지정", out["ok"] and _ft1(_map(rm).fog[-1]) == "멀티플레이 재검토" and _map(rm).out_of_scope == [])
     check("편집 뒤 대조 통과", WF.check(ROOT, rm=rm, logf=_quiet()[1])["ok"])
 
 
@@ -1839,7 +1848,7 @@ def test_next_action_1075():
     check("#1075 작업중만 남음 → 마감 대기", got["kind"] == "working" and got["nodes"][0]["id"] == ids["ver"], str(got))
     got = nx(pre="완료", hud="완료", inv="완료", ver="완료")
     check("#1075 #1074 재현 — 열린 노드 0 → 제안 또는 Root 마감을 사람에게",
-          got["kind"] == "decide" and got["fog"] == ["저장 형식"] and got["nodes"] == []
+          got["kind"] == "decide" and _ft(got["fog"]) == ["저장 형식"] and got["nodes"] == []
           and got["options"] == ["wayfinder_propose_tool", "wayfinder_close_tool"]
           and "사용자에게 묻는다" in got["say"] and "저장 형식" in got["say"], str(got))
 
@@ -1859,12 +1868,65 @@ def test_next_action_1075():
     out = WF.on_node_closed(c["id"], rm=rm, logf=logf)
     check("#1075 마감 응답 — 기존 키 유지 + next(decide)", {"ok", "changed", "frontier", "next"} <= set(out)
           and out["frontier"] == [] and out["next"]["kind"] == "decide"
-          and out["next"]["fog"] == ["어떤 기능을 시각화할지"], str(out))
+          and _ft(out["next"]["fog"]) == ["어떤 기능을 시각화할지"], str(out))
     check("#1075 다음 행동은 로그에도", any(x.startswith("다음 행동(decide)") for x in lines), str(lines))
 
 
+def test_bidirectional_1091():
+    """🔴 `#1091` — 골과 바닥 양 끝에서 시작해 안개(F<n>)에서 만난다."""
+    rm = _fresh()
+    lg = _quiet()[1]
+    first = [{"key": "goal", "title": "골 리서치", "type": "프리필", "parent": "목적지", "deps": [], "summary": ""},
+             {"key": "floor", "title": "현재 상태 체크", "type": "프리필", "parent": "Root", "deps": [], "summary": ""}]
+    out = WF.create_map(ROOT, "공개 허브가 핵심 기능 다섯을 보여 준다", first, fog=["중간 데이터 형식"],
+                        confirm=True, user_answer="응", rm=rm, logf=lg)
+    blk = _map(rm)
+    check("#1091 양 끝 첫 노드 — 둘 다 Frontier", out["ok"] and sorted(f["id"] for f in out["frontier"]) == ["P1", "P2"]
+          and blk.node("P1").parent == MB.GOAL and blk.node("P2").parent is None, str(out))
+    check("#1091 안개는 키를 받는다", blk.fog == ["F1 중간 데이터 형식"], str(blk.fog))
+    check("#1091 사슬은 여전히 금지", WF.create_map(ROOT + 7, "목적", [
+        {"key": "a", "title": "골", "type": "프리필", "parent": "목적지", "deps": [], "summary": ""},
+        {"key": "b", "title": "골 직전", "type": "작업", "parent": "a", "deps": ["a"], "summary": ""}],
+        rm=_fresh_at(ROOT + 7), logf=lg).get("refused") is True)
+
+    p = WF.propose_node(ROOT, "골 직전 통합", "작업", "P1", deps=["F1"], rm=rm, logf=lg)
+    check("#1091 골 쪽 작업 노드 — 선행에 안개 키 · 부모 사슬 골 프리필이라 근거 불요",
+          p["ok"] and p["proposal"]["deps"] == ["F1"], str(p))
+    reg = WF.register_node(ROOT, p["proposal"], user_answer="응", rm=rm, logf=lg)
+    gid = reg["id"]
+    check("#1091 안개를 기다리는 노드는 차단", _map(rm).node(gid).state == "차단", str(_map(rm).node(gid)))
+    check("#1091 대조 — 안개 키는 blocks 대상 아님", WF.check(ROOT, rm=rm, logf=lg)["ok"])
+    nx = WF.frontier(ROOT, rm=rm)["next"]
+    check("#1091 next 막힘 사유에 안개", any("안개: 중간 데이터 형식" in x for x in [nx["say"]]) or nx["kind"] == "frontier",
+          str(nx))
+    check("#1091 없는 안개 키 거절", _raises(lambda: WF.propose_node(ROOT, "x", "작업", "P1", deps=["F9"], rm=rm, logf=lg),
+                                         "F9"))
+    check("#1091 졸업시키는 안개를 자기 선행으로 거절", _raises(lambda: WF.propose_node(
+        ROOT, "x", "프리필", "Root", deps=["F1"], graduates="F1", rm=rm, logf=lg), "자기 선행"))
+
+    lines, lg2 = _quiet()
+    p = WF.propose_node(ROOT, "데이터 형식 정하기", "프리필", "P2", graduates="F1", rm=rm, logf=lg2)
+    reg2 = WF.register_node(ROOT, p["proposal"], user_answer="응", rm=rm, logf=lg2)
+    blk = _map(rm)
+    check("#1091 만남 — 안개 졸업 시 골 쪽 노드 선행이 새 노드로 바뀐다",
+          blk.node(gid).deps == [reg2["id"]] and blk.fog == [], str(blk.node(gid)))
+    check("#1091 만남 로그", any(x.startswith(f"이음 {MB.label(gid)} 선행 F1") for x in lines), str(lines))
+    check("#1091 만남 뒤에도 대조 통과", WF.check(ROOT, rm=rm, logf=lg)["ok"])
+
+    rm = _fresh()                                   # 안개가 노드 없이 걷히면 기다리던 선행을 푼다
+    WF.create_map(ROOT, "목적", first, fog=["모르는 것"], confirm=True, user_answer="응", rm=rm, logf=lg)
+    p = WF.propose_node(ROOT, "골 직전", "작업", "P1", deps=["F1"], rm=rm, logf=lg)
+    gid = WF.register_node(ROOT, p["proposal"], user_answer="응", rm=rm, logf=lg)["id"]
+    e = WF.propose_edit(ROOT, "fog_resolve", target="F1", reason="이미 정해짐", rm=rm, logf=lg)
+    check("#1091 fog_resolve 미리보기에 선행 해제", any("선행 F1 해제" in x for x in e.get("unlinks", [])) or
+          "unlinks" in str(e), str(e))
+    WF.apply_edit(ROOT, e["proposal"], user_answer="응", rm=rm, logf=lg)
+    check("#1091 해소 뒤 그 노드는 선행 없음 → Frontier", _map(rm).node(gid).deps == []
+          and _map(rm).node(gid).state == "Frontier", str(_map(rm).node(gid)))
+
+
 def main() -> int:
-    for fn in (test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+    for fn in (test_bidirectional_1091, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,
