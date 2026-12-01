@@ -253,7 +253,7 @@ ax-cluster/
 |---|---|---|
 | 작업 큐 | 8101 | `ax-task-queue.service` |
 | 추론 브로커 | 8102 | `ax-broker.service` |
-| 프로젝트 레지스트리 (MCP) + **웹 UI** | 8103 | `ax-projects.service` (`/`·`/ontology`·`/cluster`·`/onboarding`·`/distributed-work`·`/commit-flow`·`/rag-logs`·`/reviews`·`/reports`·`/usage`) |
+| 프로젝트 레지스트리 (MCP) + **웹 UI** | 8103 | `ax-projects.service` (`/`·`/ontology`·`/cluster`·`/onboarding`·`/distributed-work`·`/commit-flow`·`/wayfinder-flow`·`/issue-flow`·`/gate-flow`·`/rag-logs`·`/reviews`·`/reports`·`/usage`) |
 | ↳ 지휘 제어 표면 | 8103 | `/control/*` — **요청자 토큰 전용** (무인증 401 · 워커 403) |
 | 색인기 | — | `ax-indexer.path`(inotify) → `ax-indexer.service` |
 | 리뷰 큐 소비자 | — | `ax-review-queue.timer`(10분) → `ax-review-queue.service` |
@@ -318,6 +318,7 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update              # �
 #      / = Context Server · /ontology = 도메인 뷰어+그래프 · /cluster = 클러스터 상태
 #      /reviews = 리뷰·플랜 · /usage = LLM 사용량(기간별 작업·토큰)
 #      /onboarding = 시스템 설명·온보딩 · /distributed-work = 분산 작업 흐름
+#      /wayfinder-flow = 웨이파인더 · /issue-flow = 일감 생명주기 · /gate-flow = 검증 게이트
 #      기존 /onboarding.html도 분산 작업 흐름을 연다.
 #      좌측 목록의 /reports = 작업 리포트(작업 기록·실증·연구 보고서)
 #      화면마다 같은 좌측 목록으로 이동한다(목록 정본: master/webui/nav.py)
@@ -338,8 +339,9 @@ journalctl -u ax-indexer -n 30 --no-pager                # push → 트윈 성�
 일감 번호(관측 연결)로 조회한다. 기간은 **로그 기록일 기준**이며, 저장 시각에 기록된 시간대의 날짜를 사용한다(현재 서버 기록은 KST, +09:00).
 상세에는 **사용자 원문 → LLM 검색 질의 → 확장·실제 검색어 → 당시 반환 결과**가 연결된다.
 한 요청의 여러 검색을 모아 볼 수 있고, 반환 순위·본문·채널 점수를 당시 스냅샷으로 확인한다(`#837`).
-상세 링크를 열면 같은 요청에 연결된 검색들을 보여 준다. 요청 ID가 없는 기록은 선택한 검색 한 건만
-표시한다. 선택한 검색이 관련 검색 목록의 현재 페이지에 없으면 별도로 표시하며, 목록 건수에는
+「이 검색 상세 링크」를 열면 선택한 검색을 펼쳐 보여 준다. 요청 ID가 있으면 검색어·상태·작업 분류·기간 조건을
+풀고 같은 요청의 관련 검색 첫 페이지를 보여 준다. 프로젝트와 일감 번호 조건은 유지한다. 요청 ID가 없는 기록은
+선택한 검색 한 건만 표시한다. 선택한 검색이 관련 검색 목록의 현재 페이지에 없으면 별도로 표시하며, 목록 건수에는
 추가하지 않는다.
 현재 문서를 다시 검색하거나 읽지는 않는다. 이전 형식 로그는 당시 반환 본문 전체가 미수집이므로,
 보관된 결과 식별자·점수만 표시한다.
@@ -364,6 +366,20 @@ journalctl -u ax-indexer -n 30 --no-pager                # push → 트윈 성�
 마스터 세션에서 탐색형 일감은 [`ax-wayfinder`](master/skills/ax-wayfinder/SKILL.md)로 진행한다.
 Root 지도는 목적지와 선행 조건 없이 바로 집을 수 있는 첫 노드 하나 이상으로 시작한다(`#1028`).
 지도 미리보기를 확인하고 동의한 뒤 등록한다. 이후 드러난 작업도 제안과 사용자 동의를 거쳐 지도에 붙인다.
+검색·조사·구현은 선점한 노드 일감에서 진행한다. `search_context_tool`은 일감 번호가 Root이거나 Root 여부를
+판정할 수 없으면 검색을 거절한다(`#1079`). 작업 노드의 부모 사슬과 선행에 프리필이 없으면 기존 자료와 그 자료가
+답하는 질문을 `basis`에 적는다.
+
+`#1091`의 양방향 탐색은 지도에서 부모가 「목적지」인 골 쪽 프리필과 부모가 `Root`인 바닥 쪽 프리필에서
+시작한다. 골 쪽에서는 목적지를 조사하고, 바닥 쪽에서는 그 기준으로 현재 상태를 판정한다. 두 노드 모두 바로
+착수할 수 있게 두며, 상태 조회의 `next.recommend`는 골 쪽 조사를 먼저 추천하고 그다음 바닥 쪽 판정을 추천한다.
+아직 모르는 중간 단계는 안개 키 `F1`, `F2` 등을 선행으로 걸어 차단 상태로 둔다. 해당 안개를 졸업시키는 노드를
+등록하면 기다리던 노드의 선행이 새 노드로 바뀐다. 안개를 해소하거나 범위 밖으로 옮기면 해당 키의 선행이 풀린다.
+
+바닥 쪽 프리필을 마감하려면 일감 본문에 판정표가 있어야 한다. 각 행에 대상, 맞음·틀림·모름 중 하나, 근거
+`rag:<request_id>` 또는 `온톨로지:<항목>`을 적는다. 마감 응답의 `map.next.candidates`는 「틀림」을 수정 노드
+후보로, 「모름」을 안개 후보로 보여 준다. 후보는 제안과 사용자 동의 뒤에 등록한다. `basis.material`이 완료된
+바닥 쪽 프리필 판정표의 대상이면 「맞음」 판정만 근거로 쓸 수 있다.
 
 지도에 등록한 노드는 예정 키 `P1`, `P2` 등으로 표시한다(`#1036`). Frontier 노드를 선점하면 Root 직속
 Redmine 일감과 선행 `blocks` 관계를 만들고, 지도에서 예정 키와 해당 키를 가리키는 부모·선행 참조를
@@ -372,16 +388,22 @@ Redmine 일감과 선행 `blocks` 관계를 만들고, 지도에서 예정 키�
 분산 발주에서는 `wayfinder_claim_tool`의 `prepare_only=True`로 티켓을 준비하고, 담당 없이 Frontier에
 둔 상태에서 착수 전 인터뷰로 명세·태스크·개발 완료 체크리스트를 확정한다. `wayfinder_dispatch_preview_tool`로
 대상과 예상 워커, 대기 사유를 확인한 뒤 사용자가 실제 발주를 요청하면 `wayfinder_dispatch_tool`에 요청 원문을
-전달한다. Root 마감은 모든 노드가 완료되고 안개가 모두 해소된 뒤 사용자 동의로 진행한다.
+전달한다. 분산 사이클(`#1068`)에서 워커는 `wayfinder/<R>/root`에서 갈라진 `wayfinder/<R>/r<k>/n<N>`에
+커밋·push하고 결과를 제출한다. 요청자는 `wayfinder_review_tool`로 시험 머지와 공식 통합 검사 결과를 확인하고,
+사용자 승인 뒤 통과한 결과를 Root 브랜치에 반영한다. `wayfinder_cycle_tool`로 다음 사이클과 마감 미리보기를
+진행한다. 분산 사이클 마감에서 main 반영도 시험 머지·공식 통합 검사와 사용자 승인을 거친다.
+Root 마감은 모든 노드가 완료되고 안개가 모두 해소된 뒤 사용자 동의로 진행한다.
 
 ## 운영 문서 최신화
 
 등록한 README·CLAUDE·AGENTS·온보딩·인수인계 문서는 `master.doc_sync`의
 **계획 → LLM 수정안 → 검증·승인 적용**으로 갱신한다. 원문·근거·등록 목록을 대조하며
 보호 문서에는 별도 승인이 필요하다. 수정안 생성(`draft`)은 `--project`로 지정한 마운트 프로젝트에
-LLM 사용량을 기록하며, `--out`에는 이미 존재하는 디렉터리 아래의 새 파일 경로를 지정한다. LLM 응답을
-해석하지 못해 응답 원문이 반환된 경우 `<출력 경로>.raw.txt`에 원문 저장을 시도한다. 두 파일 모두
-기존 파일을 덮지 않는다.
+LLM 사용량을 기록하며, `--out`에는 이미 존재하는 디렉터리 아래의 새 파일 경로를 지정한다. 문서별 실패가
+있어도 성공한 수정안은 `--out`에 저장한다. 실패한 문서 ID와 사유를 출력하고 종료 코드 `1`을 반환한다.
+실패한 문서의 LLM 응답 원문이 있으면 `<출력 경로>.<문서 ID>.raw.txt`에 저장을 시도한다(`#1042`).
+문서별 결과로 처리되기 전에 `draft`가 예외로 끝나고 예외에 응답 원문이 있으면 `<출력 경로>.raw.txt`에
+저장을 시도한다. 출력 파일과 응답 원문 파일은 기존 파일을 덮지 않는다.
 `plan`·`draft`는 `--id`를 반복 지정해 문서를 선택하거나, `--since`·`--until`로 영향 문서 탐지의
 커밋 범위를 지정할 수 있다(`--since` 지정 시 `--until` 기본값은 HEAD).
 [등록 목록과 사용법](docs/document-sync.md)을 참고한다.
@@ -409,6 +431,7 @@ LLM 사용량을 기록하며, `--out`에는 이미 존재하는 디렉터리 �
 | `issue_start` · `issue_finish` · `issue_pause` · `issue_cancel` | 일감 브랜치(`issue/<N>`) 시작·잠금(`#883`)·마감 추적·노드 마감 시 Root 맵 자동 갱신(`#879`·`#982`) |
 | `wayfinder_create` · `wayfinder_status` · `wayfinder_sync` · `wayfinder_propose` · `wayfinder_register` · `wayfinder_edit_propose` · `wayfinder_edit_apply` · `wayfinder_claim` · `wayfinder_verified` · `wayfinder_close` | 탐색형 큰 일감의 웨이파인더 맵(`ax-wayfinder`, `#982`·`#1000`) — Root 지도·Frontier·새 노드 제안/등록(안개 졸업·형제 중복·재검증 B)·안개/범위 밖/목적지 편집·Root 마감 사람 게이트 |
 | `wayfinder_dispatch_preview` · `wayfinder_dispatch` | 웨이파인더 분산 사이클의 발주 미리보기와 사용자 승인 발주 |
+| `wayfinder_review` · `wayfinder_cycle` | 분산 노드의 요청자 검수·Root 반영 및 다음 사이클·main 반영 판정 |
 | `rag_label` · `rag_labels` | RAG 검색 유용성 평가 라벨 기록·조회(`#855`·`#980`) |
 
 **규약**: `[대괄호]`는 **클래스에만** 쓴다. 미등록이면 마스터가 후보를 돌려주고, 작업장
