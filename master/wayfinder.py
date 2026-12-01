@@ -328,6 +328,40 @@ def load(root_id, *, rm=None) -> MB.MapBlock:
     return _load(_port(rm), _issue_id(root_id, "Root"))[1]
 
 
+ROOT_NOT_WORK = ("Root #{rid} 는 지도다 — 작업하는 영역이 아니다. 처리할 일이 있으면 노드를 추가하고"
+                 "(wayfinder_propose_tool → 사용자 동의 → wayfinder_register_tool) 선점해"
+                 "(wayfinder_claim_tool) 그 노드 번호로 진행한다")
+
+
+def root_guard(issue_id, *, rm=None, logf=None) -> dict | None:
+    """🔴 `#1079` — 이 일감 번호로 **작업(검색·조사)** 해도 되는가. 되면 None, 아니면 규칙 거절 dict.
+
+    Root(본문에 지도 영역이 있는 일감)는 열림·닫힘과 무관하게 거절한다 — Root 는 지도이고 작업은 선점한
+    노드 일감에서 한다(#962 에서 Root 번호로 조사를 시작한 사고). 지도가 깨졌거나 본문을 못 읽어 Root 인지
+    판정할 수 없어도 거절한다(fail-closed, 사용자 결정) — 가드레일이 장애로 뚫리지 않게 한다.
+    번호가 아니거나 0 이하이면 판정 대상이 아니다(None).
+    """
+    try:
+        iid = _issue_id(issue_id, "일감")
+    except WayfinderError:
+        return None
+    log, rm = _log_of(logf), _port(rm)
+    why = ROOT_NOT_WORK.format(rid=iid)
+    try:
+        got = _get(rm, iid)
+    except WayfinderTransportError as e:
+        return _refuse(log, f"#{iid} 가 Root 인지 판정하지 못했다 — {e}. Root 판정이 안 되면 작업하지 않는다"
+                            "(#1079 fail-closed)", root_check="fetch_failed", issue_id=iid)
+    try:
+        block = MB.parse(got.get("description") or "")
+    except MB.MapError as e:
+        return _refuse(log, f"#{iid} 에 깨진 지도 영역이 있다({e}) — Root 로 본다. {why}",
+                       root_check="broken_map", issue_id=iid)
+    if block is None:
+        return None
+    return _refuse(log, why, root_check="root", issue_id=iid)
+
+
 def _blocked_by(relations, issue_id: int) -> list[int]:
     from master.redmine import blocked_by
     return blocked_by(relations, issue_id)

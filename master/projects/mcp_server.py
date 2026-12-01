@@ -492,6 +492,12 @@ def search_context_tool(query: str, limit: int = 8, *, task_type: str = "",
     목적(예: 「원인 코드 위치」)을 한 줄로 — 같은 요청 안에서도 검색마다 다르다.
     연결된 일감이 있으면 그 시점 제목·「문제·맥락」·작업중 태스크를 로그에 함께 남긴다(`#979`).
     """
+    # 🔴 #1079: a wayfinder Root is a map, never a work area — refuse before searching or logging.
+    if _issue_number(issue_id) > 0:
+        from .. import wayfinder
+        refused = wayfinder.root_guard(_issue_number(issue_id))
+        if refused is not None:
+            return json.dumps(refused, ensure_ascii=False)
     # #837: user_request is the original command, never a paraphrase of query.
     # Native MCP callers supply it explicitly; only input hooks can mark it captured.
     from ..context_search import search_log
@@ -501,6 +507,13 @@ def search_context_tool(query: str, limit: int = 8, *, task_type: str = "",
                                    request_id=request_id, session_id=session_id, work_id=work_id,
                                    llm_query=query, **_search_links(issue_id, purpose)):
         return _search_context(query, limit)
+
+
+def _issue_number(value) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _search_links(issue_id=0, purpose: str = "", *, source: str = "provided") -> dict:

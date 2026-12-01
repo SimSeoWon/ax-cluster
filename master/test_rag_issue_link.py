@@ -2,6 +2,7 @@
 
     .venv/bin/python -B master/test_rag_issue_link.py
 """
+import json
 import sys
 import tempfile
 import unittest
@@ -28,6 +29,11 @@ class IssueLinkTests(unittest.TestCase):
         p = patch("master.issue_snapshot.snapshot", snap)
         p.start()
         self.addCleanup(p.stop)
+        # `#1079` — Root 판정도 실 Redmine 을 두드리지 않는다(대역 — 여기 번호는 Root 가 아니다).
+        self.guarded = []
+        g = patch("master.wayfinder.root_guard", lambda n, **_: self.guarded.append(n))
+        g.start()
+        self.addCleanup(g.stop)
 
     def _lock(self, record):
         return patch.multiple("master.issue_lock", current=lambda root: record)
@@ -82,6 +88,34 @@ class IssueLinkTests(unittest.TestCase):
         self.assertEqual((snap["issue_id"], snap["subject"], snap["tasks"][0]["id"]), (855, "제목855", "T2"),
                          "#979 — 그 시점 일감 요구가 로그에 남는다")
         self.assertNotIn("issue_snapshot", rows["셋째"])
+
+    def test_root_issue_refused_before_search_1079(self):
+        """🔴 `#1079` — Root 번호 검색은 검색·로그 없이 거절. 비-Root·번호 없음은 종전 그대로."""
+        searched = []
+
+        def fake_search(query, limit):
+            searched.append(query)
+            log.log_search(self.paths, query=query, hits=[{"file_id": "a.md", "excerpt": "x"}])
+            return '{"hits": 1}'
+        refusal = {"ok": False, "refused": True, "why": "Root #962 는 지도다", "root_check": "root"}
+        with self._resolve(), self._lock(None), patch.object(M, "_search_context", fake_search), \
+                patch("master.wayfinder.root_guard", lambda n, **_: refusal if n == 962 else None):
+            out = M.search_context_tool("시각화 후보", task_type="user_command", user_request="후보 검색",
+                                        issue_id=962)
+            ok = M.search_context_tool("둘", task_type="user_command", user_request="원문", issue_id=1079)
+            plain = M.search_context_tool("셋", task_type="user_command", user_request="원문")
+        self.assertEqual(json.loads(out)["root_check"], "root")
+        self.assertTrue(json.loads(out)["refused"])
+        self.assertEqual((ok, plain), ('{"hits": 1}', '{"hits": 1}'), "비-Root·번호 없음은 통과")
+        self.assertEqual(searched, ["둘", "셋"], "Root 번호는 검색을 부르지 않는다")
+        self.assertEqual(log.list_entries(self.paths, issue_id=962)["total"], 0, "Root 번호는 로그도 없다")
+        self.assertEqual(log.current_context(), {}, "컨텍스트가 새지 않는다")
+
+    def test_interview_links_skip_root_guard_1079(self):
+        """`#1079` 비범위 — 인터뷰 재료의 `_search_links` 는 가드를 거치지 않는다."""
+        with self._resolve(), self._lock(None):
+            M._search_links(962, "착수 전 인터뷰 재료", source="interview")
+        self.assertEqual(self.guarded, [], "_search_links 는 root_guard 를 부르지 않는다")
 
     def test_snapshot_failure_does_not_block_search(self):
         def fake_search(query, limit):

@@ -1724,8 +1724,35 @@ def test_node_author_end_to_end_1071():
         check("#1071 C5 운영 저장소·트윈에 쓰지 않았다(전부 임시)", str(lock).startswith(str(d)))
 
 
+def test_root_guard_1079():
+    """🔴 `#1079` — Root 는 지도다. 그 번호로 작업(검색)하면 열림·닫힘 무관 거절, 판정 불가도 거절."""
+    rm = _fresh()
+    _made(rm)
+    before = len(rm.writes())
+    lines, logf = _quiet()
+    got = WF.root_guard(ROOT, rm=rm, logf=logf)
+    check("#1079 열린 Root 거절", got and got["refused"] and got["root_check"] == "root", str(got))
+    check("#1079 거절 사유 — 노드 추가 → 선점 → 그 번호로 안내",
+          got and all(k in got["why"] for k in ("작업하는 영역이 아니다", "wayfinder_propose_tool",
+                                                "wayfinder_register_tool", "wayfinder_claim_tool")), got and got["why"])
+    check("#1079 거절은 로그에 남는다", any("거절 — Root" in x for x in lines), str(lines))
+    rm.issues[ROOT]["status"] = "완료"
+    got = WF.root_guard(str(ROOT), rm=rm, logf=logf)
+    check("#1079 닫힌 Root 도 거절(상태 무관)", got and got["root_check"] == "root", str(got))
+    rm.add(77, description="## 문제\n\n그냥 일감\n")
+    check("#1079 지도 없는 일감은 통과(None)", WF.root_guard(77, rm=rm, logf=logf) is None)
+    rm.add(78, description="<!-- ax:map:begin v=1 -->\n깨진 지도\n")
+    got = WF.root_guard(78, rm=rm, logf=logf)
+    check("#1079 깨진 지도는 Root 로 보고 거절", got and got["root_check"] == "broken_map", str(got))
+    got = WF.root_guard(9999, rm=rm, logf=logf)
+    check("#1079 읽기 실패는 거절(fail-closed)", got and got["root_check"] == "fetch_failed", str(got))
+    for bad in (0, -3, "", None, "abc", True):
+        check(f"#1079 번호 아님 {bad!r} → 판정 대상 아님", WF.root_guard(bad, rm=rm, logf=logf) is None)
+    check("#1079 판정은 읽기만 — 쓰기 0", len(rm.writes()) == before, str(rm.writes()[before:]))
+
+
 def main() -> int:
-    for fn in (test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+    for fn in (test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,
