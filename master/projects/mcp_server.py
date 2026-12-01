@@ -1375,7 +1375,8 @@ def wayfinder_create_tool(root_id: int, destination: str, nodes: list[dict], fog
     """Root 일감에 웨이파인더 맵(목적지·노드·안개·비범위)을 만든다 (`#982`).
 
     `nodes` 항목은 `{"key", "title", "type"(프리필·작업·검증), "parent": "Root"|<key>, "deps": [keys], "summary",
-    "basis"}`. 🔴 `#1079` — 부모 사슬에 프리필이 없는 **작업** 노드는 `basis`(`{"material", "question"}` — 기존 자료와
+    "basis"}`. 🔴 `#1091` — `parent` 에 「목적지」(골 쪽 첫 노드 — 골 리서치)도 된다. 양 끝 하나씩으로 시작한다.
+    안개는 쓰기 때 키 F<n> 를 받는다. 🔴 `#1079` — 부모 사슬에 프리필이 없는 **작업** 노드는 `basis`(`{"material", "question"}` — 기존 자료와
     그 자료가 답하는 질문)가 필수다(없으면 `refused`·`missing_basis`). 답하는 자료가 없으면 프리필을 첫 노드로 둔다.
     `#1028` — 맵은 목적지 + **지금 집을 수 있는 첫 노드**(선행 없음, 하나 이상)로 시작한다. 노드 0개나 선행이 걸린
     노드는 거절된다 — 나머지 노드는 앞 노드가 끝난 뒤 `wayfinder_propose_tool` → `wayfinder_register_tool` 로 붙인다.
@@ -1401,6 +1402,7 @@ def wayfinder_status_tool(root_id: int) -> str:
     분산 배정이 있으면 `assignments` 에 서버가 확인한 워커와 실행·검수·재작업 상태를 표시한다.
     `next`(`#1075`) — 지금 지도의 다음 행동 `{kind, say, nodes, fog, options}`. kind 는 reverify·frontier·working·
     blocked·decide(열린 노드 0 — 다음 노드 제안 또는 Root 마감 미리보기를 사람에게 묻는다). `say` 를 사용자에게 보인다.
+    frontier 면 `recommend{id, why}`(`#1091` — 골 리서치 → 바닥 상태 판정 순 추천).
     """
     from .. import wayfinder
     try:
@@ -1508,7 +1510,9 @@ def wayfinder_propose_tool(root_id: int, title: str, type: str, parent: str,  # 
 
     `graduates`(`#1000`) — 이 노드가 졸업시킬 안개 줄(글 그대로 또는 1부터 센 번호). 등록 때 노드와 함께 안개에서 걷힌다.
 
-    `type` 은 프리필·작업·검증, `parent` 는 "Root" 또는 노드 번호·예정 키 P<n>. `deps`도 번호·예정 키를 받는다.
+    `type` 은 프리필·작업·검증, `parent` 는 "Root"·"목적지"(골 쪽, `#1091`) 또는 노드 번호·예정 키 P<n>.
+    `deps` 는 번호·예정 키와 안개 키 F<n>(아직 모르는 중간 — 걷힐 때까지 차단)를 받는다. 그 안개를 `graduates` 로
+    졸업시키는 노드가 등록되면 F<n> 를 기다리던 선행이 새 노드로 바뀐다. `basis` 가 바닥 판정표 대상이면 맞음만 통과.
     응답의 `duplicates` 는 붙는 자리에서 Root 까지
     모든 단계의 형제와 비교한 중복 후보 점수(판정 아님), `reverify` 는 추가로 재검증 대상이 될 완료 노드다.
     제안을 사용자에게 보이고, 동의를 받으면 응답의 `proposal` 로 `wayfinder_register_tool` 을 부른다.
