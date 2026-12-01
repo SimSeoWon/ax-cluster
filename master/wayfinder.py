@@ -528,6 +528,30 @@ def _relate(rm, dep: int, node: int, log: _Log) -> str:
 
 # ── create_map ───────────────────────────────────────────────────────────
 
+WORK, PREFILL = "작업", "프리필"
+
+
+def _basis(raw, what: str) -> dict | None:
+    """🔴 `#1079` — 작업 노드의 근거: `{"material": 근거 자료, "question": 그 자료가 답하는 질문}`. 없으면 None."""
+    if raw in (None, "", {}):
+        return None
+    if not isinstance(raw, dict):
+        raise WayfinderError(f"{what} 근거(basis)는 {{material, question}} dict 다: {raw!r}")
+    material = _check_text(raw.get("material", ""), f"{what} 근거 자료", required=True)
+    question = _check_text(raw.get("question", ""), f"{what} 근거가 답하는 질문", required=True)
+    return {"material": material, "question": question}
+
+
+def _basis_missing_why(names: list[str]) -> str:
+    return (f"프리필 없이 시작하는 작업 노드에 근거가 없다: {', '.join(names)} — 기존 자료가 이 노드의 질문에 이미 "
+            "답한다면 basis={material: 그 자료, question: 그 자료가 답하는 질문}을 적는다. 답하는 자료가 없으면 "
+            "먼저 알아낼 것을 프리필 노드로 두고 작업 노드는 그 뒤에 붙인다(#1079)")
+
+
+def _basis_note(label: str, basis: dict) -> str:
+    return f"근거 {label}: {basis['material']} — 답하는 질문: {basis['question']}"
+
+
 def _validate_specs(nodes, log: _Log) -> list[dict]:
     """노드 명세를 판정하고 **부모 먼저** 순서로 돌려준다."""
     if not isinstance(nodes, (list, tuple)):
@@ -553,8 +577,12 @@ def _validate_specs(nodes, log: _Log) -> list[dict]:
             _fail(log, f"{key}: 모르는 타입 {typ!r} (허용 {', '.join(MB.NODE_TYPES)})")
         parent = str(raw.get("parent", MB.ROOT) or MB.ROOT).strip()
         deps = [str(d).strip() for d in (raw.get("deps") or [])]
+        try:
+            basis = _basis(raw.get("basis"), key)
+        except WayfinderError as e:
+            _fail(log, str(e))
         specs.append({"key": key, "title": title, "type": typ, "parent": parent,
-                      "deps": deps, "summary": summary})
+                      "deps": deps, "summary": summary, "basis": basis})
     for s in specs:
         if s["parent"] != MB.ROOT and s["parent"] not in keys:
             _fail(log, f"{s['key']}: 모르는 부모 {s['parent']!r}")
@@ -628,6 +656,17 @@ def create_map(root_id, destination, nodes, *, fog=(), out_of_scope=(), confirm=
     if chained:
         return _refuse(log, f"선행이 걸린 노드는 처음에 만들지 않는다: {', '.join(chained)} — 처음 노드는 지금 집을 수 "
                             "있어야 하고, 나머지는 앞 노드가 끝난 뒤 제안·등록(propose_node → register_node)으로 붙인다")
+    by_key = {s["key"]: s for s in order}
+    bare = []
+    for s in order:                                   # 🔴 #1079 — 첫 노드엔 선행이 없으니 부모 사슬만 본다
+        cur, prefilled = s, False
+        while cur["parent"] != MB.ROOT:
+            cur = by_key[cur["parent"]]
+            prefilled = prefilled or cur["type"] == PREFILL
+        if s["type"] == WORK and not prefilled and s["basis"] is None:
+            bare.append(s["key"])
+    if bare:
+        return _refuse(log, _basis_missing_why(bare), missing_basis=bare)
     if confirm and not str(user_answer or "").strip():
         return _refuse(log, "confirm=True 인데 사용자 답(user_answer)이 없다 — 등록하지 않는다")
     root = _get(rm, rid)
@@ -644,18 +683,22 @@ def create_map(root_id, destination, nodes, *, fog=(), out_of_scope=(), confirm=
         preview = _map_call(MB.render, preview_block)
     except WayfinderError as e:
         _fail(log, str(e))
+    basis = {tmp[s["key"]]: s["basis"] for s in order if s["basis"] is not None}
+    for k, b in basis.items():
+        log(_basis_note(k, b))
     if not confirm:
         writes = [f"update_issue Root #{rid} — 본문에 지도 영역(예정 노드 {', '.join(tmp.values())}) + 노트"]
         log(f"미리보기 Root #{rid} — 예정 노드 {len(order)}개 · 일감 0(선점 때 생긴다) · 실제 쓰기 0건")
-        return {"ok": True, "confirmed": False, "preview": preview, "temp_ids": tmp,
+        return {"ok": True, "confirmed": False, "preview": preview, "temp_ids": tmp, "basis": basis,
                 "note": "노드는 예정 키(P<n>)로 지도에만 오른다 — Redmine 일감은 선점(claim) 때 생긴다(#1036)",
                 "writes": writes, "log": log.lines}
 
     log(f"등록 시작 Root #{rid} — 사용자 답: {user_answer}")
     created: dict[str, str] = dict(tmp)
     block = preview_block
+    basis_lines = "".join(f"\n{_basis_note(k, b)}" for k, b in basis.items())
     notes = (f"Wayfinder 지도 등록 — 예정 노드 {len(created)}개({', '.join(created.values())}) · "
-             f"Redmine 일감은 선점 때 만든다\n사용자 답: {user_answer}")
+             f"Redmine 일감은 선점 때 만든다{basis_lines}\n사용자 답: {user_answer}")
     try:
         _write_root(rm, rid, body, block, notes, log)
     except WayfinderTransportError as e:
@@ -724,7 +767,7 @@ def on_node_closed(issue_id, *, rm=None, logf=None) -> dict:
 # ── 새 노드 ──────────────────────────────────────────────────────────────
 
 def _proposal(block: MB.MapBlock, rid: int, title, type_, parent, deps, summary,
-              graduates=None, *, exact: bool = False) -> dict:
+              graduates=None, *, exact: bool = False, basis=None) -> dict:
     title = _check_text(title, "제목", required=True)
     grad = None if graduates is None else _pick(block.fog, graduates, "안개", exact=exact)
     summary = _check_text(summary or "", "요약", required=False)
@@ -764,13 +807,18 @@ def _proposal(block: MB.MapBlock, rid: int, title, type_, parent, deps, summary,
             if n.state == DONE:
                 reverify.add(n.id)
     duplicates.sort(key=lambda x: (-x["score"], x["level"], MB.id_key(x["id"])))
+    basis = _basis(basis, "제안")
+    # 🔴 #1079 — 작업 노드는 부모 사슬·선행에 프리필이 있거나, 기존 자료가 그 질문에 답한다는 근거가 있어야 한다.
+    prefilled = any(block.node(i).type == PREFILL for i in [*path, *dep_ids])
+    if type_ == WORK and not prefilled and basis is None:
+        raise _RuleRefusal(_basis_missing_why([f"「{title}」"]), missing_basis=[title])
     return {"proposal": {"root": rid, "title": title, "type": type_, "parent": parent_id,
-                         "deps": dep_ids, "summary": summary, "graduates": grad},
+                         "deps": dep_ids, "summary": summary, "graduates": grad, "basis": basis},
             "duplicates": duplicates, "reverify": sorted(reverify, key=MB.id_key), "path": [*path, rid]}
 
 
 def propose_node(root_id, title, type, parent, *, deps=(), summary="", graduates=None,  # noqa: A002
-                 rm=None, logf=None) -> dict:
+                 basis=None, rm=None, logf=None) -> dict:
     """새 노드 제안. **Redmine 쓰기 0건.**
 
     `graduates` = 이 노드로 **졸업**시킬 안개 한 줄 — 글 그대로 또는 1부터 센 번호(`#1000` T1).
@@ -786,10 +834,14 @@ def propose_node(root_id, title, type, parent, *, deps=(), summary="", graduates
     rid = _issue_id(root_id, "Root")
     block = compute_states(_load(rm, rid)[1])
     try:
-        p = _proposal(block, rid, title, type, parent, deps, summary, graduates)
+        p = _proposal(block, rid, title, type, parent, deps, summary, graduates, basis=basis)
+    except _RuleRefusal as e:
+        return _refuse(log, str(e), **e.extra)
     except WayfinderError as e:
         _fail(log, str(e))
     grad = p["proposal"]["graduates"]
+    if p["proposal"]["basis"] is not None:
+        log(_basis_note("제안", p["proposal"]["basis"]))
     log(f"제안 Root #{rid} 「{p['proposal']['title']}」 — 중복 후보 {len(p['duplicates'])}건 · "
         f"재검증 예정 {p['reverify'] or '없음'} · 안개 졸업 {grad if grad is not None else '없음'} · 쓰기 0건")
     return {"ok": True, **p, "log": log.lines}
@@ -823,9 +875,11 @@ def register_node(root_id, proposal, *, user_answer, project="", rm=None, logf=N
     try:
         p = _proposal(compute_states(block), rid, proposal.get("title"), proposal.get("type"),
                       proposal.get("parent"), proposal.get("deps"), proposal.get("summary", ""),
-                      proposal.get("graduates"), exact=True)
+                      proposal.get("graduates"), exact=True, basis=proposal.get("basis"))
     except _Conflict as e:
         return _refuse(log, f"Root #{rid} 지도가 제안 뒤 바뀌었다 — 등록하지 않는다 ({e})")
+    except _RuleRefusal as e:
+        return _refuse(log, str(e), **e.extra)
     except WayfinderError as e:
         _fail(log, str(e))
     pr = p["proposal"]
@@ -846,7 +900,10 @@ def register_node(root_id, proposal, *, user_answer, project="", rm=None, logf=N
         return _stopped(log, "상태 계산", str(e), [nid])
     rv = "·".join(f"#{i}" for i in p["reverify"]) or "없음"
     grad_note = f"\n안개 졸업: {pr['graduates']} → {MB.label(nid)}" if pr["graduates"] is not None else ""
-    notes = (f"예정 노드 {nid} 「{pr['title']}」 추가(일감은 선점 때) — 재검증 대상 {rv}{grad_note}\n"
+    basis_note = f"\n{_basis_note(nid, pr['basis'])}" if pr["basis"] is not None else ""
+    if basis_note:
+        log(basis_note.strip())
+    notes = (f"예정 노드 {nid} 「{pr['title']}」 추가(일감은 선점 때) — 재검증 대상 {rv}{grad_note}{basis_note}\n"
              f"사용자 답: {user_answer}")
     try:
         _write_root(rm, rid, body, new, notes, log)

@@ -142,6 +142,9 @@ class FakeRedmine:
         return {"ok": True}
 
 
+BASIS = {"material": "리포트 999", "question": "무엇을 만들까"}   # `#1079` — 프리필 없는 작업 노드의 근거
+
+
 def _quiet():
     lines = []
     return lines, lines.append
@@ -1051,7 +1054,7 @@ def test_node_out_changed_between():
     # 제안 뒤 파생 자식이 생김 → 거절 · 쓰기 0건
     rm, c = _out_ready()
     p = WF.propose_edit(ROOT, "node_out", target=c["ver"], reason="x", rm=rm, logf=_quiet()[1])["proposal"]
-    q = WF.propose_node(ROOT, "결합 검증 보조", "작업", c["ver"], rm=rm, logf=_quiet()[1])
+    q = WF.propose_node(ROOT, "결합 검증 보조", "작업", c["ver"], basis=BASIS, rm=rm, logf=_quiet()[1])
     reg = WF.register_node(ROOT, q["proposal"], user_answer="응", rm=rm, logf=_quiet()[1])
     assert reg["ok"], reg
     n = len(rm.writes())
@@ -1353,8 +1356,8 @@ def test_distributed_review_1050():
     from master import wayfinder_dispatch as dispatch
 
     rm = _fresh()
-    specs = [{"key": "a", "title": "작업 A", "type": "작업", "parent": "Root", "deps": [], "summary": "A"},
-             {"key": "b", "title": "작업 B", "type": "작업", "parent": "Root", "deps": [], "summary": "B"},
+    specs = [{"key": "a", "title": "작업 A", "type": "작업", "parent": "Root", "deps": [], "summary": "A", "basis": BASIS},
+             {"key": "b", "title": "작업 B", "type": "작업", "parent": "Root", "deps": [], "summary": "B", "basis": BASIS},
              {"key": "c", "title": "검증 C", "type": "검증", "parent": "Root", "deps": [], "summary": "C"}]
     _build(rm, "목적", specs)
     _, logf = _quiet()
@@ -1751,8 +1754,65 @@ def test_root_guard_1079():
     check("#1079 판정은 읽기만 — 쓰기 0", len(rm.writes()) == before, str(rm.writes()[before:]))
 
 
+def test_work_node_basis_1079():
+    """🔴 `#1079` — 프리필 없이 시작하는 작업 노드는 근거(자료 + 그 자료가 답하는 질문)가 있어야 한다."""
+    work = {"key": "impl", "title": "공개 허브 구현", "type": "작업", "parent": "Root", "deps": [],
+            "summary": "기존 6개 후보로 화면 구현"}
+    rm = _fresh()
+    out = WF.create_map(ROOT, "핵심 기능 비주얼라이저", [work], rm=rm, logf=_quiet()[1])
+    check("#1079 재현 — 근거 없는 작업 첫 노드 거절", out.get("refused") and out.get("missing_basis") == ["impl"],
+          str(out))
+    check("#1079 거절 사유 — 근거 칸 또는 프리필 안내", "basis" in out.get("why", "") and "프리필" in out.get("why", ""))
+    out = WF.create_map(ROOT, "핵심 기능 비주얼라이저", [work], confirm=True, user_answer="응", rm=rm,
+                        logf=_quiet()[1])
+    check("#1079 confirm 도 거절 · 쓰기 0", out.get("refused") and rm.writes() == [], str(rm.writes()))
+    half = {**work, "basis": {"material": "리포트 242", "question": ""}}
+    check("#1079 반쪽 근거(질문 없음)는 형식 오류",
+          _raises(lambda: WF.create_map(ROOT, "목적", [half], rm=rm, logf=_quiet()[1]), "질문"))
+    child = {**work, "parent": "pre"}
+    pre = {"key": "pre", "title": "후보 조사", "type": "프리필", "parent": "Root", "deps": [], "summary": ""}
+    out = WF.create_map(ROOT, "목적", [pre, child], rm=rm, logf=_quiet()[1])
+    check("#1079 부모 사슬에 프리필이 있으면 근거 없이 통과", out["ok"], str(out))
+    based = {**work, "basis": {"material": "리포트 242 후보표", "question": "무엇을 시각화할까"}}
+    lines, logf = _quiet()
+    out = WF.create_map(ROOT, "목적", [based], confirm=True, user_answer="좋아", rm=rm, logf=logf)
+    note = rm.issues[ROOT]["journals"][-1]["notes"] if rm.issues[ROOT]["journals"] else ""
+    check("#1079 근거 적은 작업 노드 통과 · Root 노트에 근거 줄",
+          out["ok"] and "근거 P1: 리포트 242 후보표 — 답하는 질문: 무엇을 시각화할까" in note, note)
+    check("#1079 근거는 로그에도", any(x.startswith("근거 P1") for x in lines), str(lines))
+    check("#1079 검증·프리필 노드는 근거 불요",
+          WF.create_map(ROOT + 1, "목적", [{**work, "type": "검증"}], rm=_fresh_at(ROOT + 1), logf=_quiet()[1])["ok"])
+
+    rm, _ = _made()                                   # pre(프리필)·hud·inv(작업)·ver(검증)
+    blk = _map(rm)
+    ids = {n.title: n.id for n in blk.nodes}
+    out = WF.propose_node(ROOT, "새 작업", "작업", "Root", rm=rm, logf=_quiet()[1])
+    check("#1079 propose — Root 직속 작업 노드 근거 없음 거절", out.get("refused") and out.get("missing_basis"),
+          str(out))
+    out = WF.propose_node(ROOT, "새 작업", "작업", ids["사전조사 HUD"], rm=rm, logf=_quiet()[1])
+    check("#1079 propose — 부모가 프리필이면 통과", out["ok"], str(out))
+    out = WF.propose_node(ROOT, "새 작업", "작업", "Root", deps=[ids["사전조사 HUD"]], rm=rm, logf=_quiet()[1])
+    check("#1079 propose — 선행이 프리필이면 통과", out["ok"], str(out))
+    out = WF.propose_node(ROOT, "새 작업", "작업", "Root", basis=BASIS, rm=rm, logf=_quiet()[1])
+    check("#1079 propose — 근거 있으면 통과 · 제안에 실린다", out["ok"] and out["proposal"]["basis"] == BASIS, str(out))
+    reg = WF.register_node(ROOT, out["proposal"], user_answer="응", rm=rm, logf=_quiet()[1])
+    note = rm.issues[ROOT]["journals"][-1]["notes"]
+    check("#1079 register — Root 노트에 근거 줄", reg["ok"] and "근거 P" in note and "무엇을 만들까" in note, note)
+    stripped = {**out["proposal"], "basis": None}
+    before = len(rm.writes())
+    reg = WF.register_node(ROOT, stripped, user_answer="응", rm=rm, logf=_quiet()[1])
+    check("#1079 register — 근거를 뺀 제안은 거절 · 쓰기 0", reg.get("refused") and len(rm.writes()) == before,
+          str(reg))
+
+
+def _fresh_at(rid):
+    rm = FakeRedmine()
+    rm.add(rid, description="## 요청\n\n원문\n", subject="Root")
+    return rm
+
+
 def main() -> int:
-    for fn in (test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+    for fn in (test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,

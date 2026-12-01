@@ -151,8 +151,8 @@ _wf_orig = {n: getattr(_wf, n) for n in ("frontier", "check", "propose_node", "c
 try:
     _wf.frontier = lambda rid: {"frontier": [{"id": 11}], "states": {"Frontier": 1}}
     _wf.check = lambda rid: {"ok": False, "differences": ["#11 부모 다름"], "log": []}
-    _wf.propose_node = lambda rid, title, type, parent, deps=(), summary="", graduates=None: (  # noqa: A002
-        _wf_seen.update(parent=parent, deps=deps, graduates=graduates) or {"ok": True})
+    _wf.propose_node = lambda rid, title, type, parent, deps=(), summary="", graduates=None, basis=None: (  # noqa: A002
+        _wf_seen.update(parent=parent, deps=deps, graduates=graduates, basis=basis) or {"ok": True})
     _wf.propose_edit = lambda rid, op, target=None, text="", reason="": (
         _wf_seen.update(edit=(op, target, text, reason)) or {"ok": True})
     _wf.apply_edit = lambda rid, proposal, user_answer: (
@@ -172,6 +172,10 @@ try:
     check("  #1000 propose graduates 기본 None", _wf_seen.get("graduates") is None, str(_wf_seen))
     pj.wayfinder_propose_tool(7, "새 노드", "작업", "Root", graduates="2")
     check("  #1000 propose graduates 전달", _wf_seen.get("graduates") == "2", str(_wf_seen))
+    check("  #1079 propose basis 기본 None", _wf_seen.get("basis") is None, str(_wf_seen))
+    pj.wayfinder_propose_tool(7, "새 노드", "작업", "Root", basis={"material": "리포트 242", "question": "무엇을"})
+    check("  #1079 propose basis 전달", _wf_seen.get("basis") == {"material": "리포트 242", "question": "무엇을"},
+          str(_wf_seen))
     pj.wayfinder_edit_propose_tool(7, "fog_resolve", target="1", reason="기획서 확정")
     check("  #1000 edit_propose 인자 전달", _wf_seen.get("edit") == ("fog_resolve", "1", "", "기획서 확정"), str(_wf_seen))
     pj.wayfinder_edit_propose_tool(7, "fog_add", text="사운드")

@@ -1374,7 +1374,9 @@ def wayfinder_create_tool(root_id: int, destination: str, nodes: list[dict], fog
                           user_answer: str = "") -> str:
     """Root 일감에 웨이파인더 맵(목적지·노드·안개·비범위)을 만든다 (`#982`).
 
-    `nodes` 항목은 `{"key", "title", "type"(프리필·작업·검증), "parent": "Root"|<key>, "deps": [keys], "summary"}`.
+    `nodes` 항목은 `{"key", "title", "type"(프리필·작업·검증), "parent": "Root"|<key>, "deps": [keys], "summary",
+    "basis"}`. 🔴 `#1079` — 부모 사슬에 프리필이 없는 **작업** 노드는 `basis`(`{"material", "question"}` — 기존 자료와
+    그 자료가 답하는 질문)가 필수다(없으면 `refused`·`missing_basis`). 답하는 자료가 없으면 프리필을 첫 노드로 둔다.
     `#1028` — 맵은 목적지 + **지금 집을 수 있는 첫 노드**(선행 없음, 하나 이상)로 시작한다. 노드 0개나 선행이 걸린
     노드는 거절된다 — 나머지 노드는 앞 노드가 끝난 뒤 `wayfinder_propose_tool` → `wayfinder_register_tool` 로 붙인다.
     `confirm=False`(기본)는 **미리보기뿐** — Redmine 쓰기 0건. 노드는 예정 키 P1·P2…로 표시한다(`#1036`).
@@ -1494,8 +1496,13 @@ def wayfinder_sync_tool(root_id: int) -> str:
 
 @mcp.tool()
 def wayfinder_propose_tool(root_id: int, title: str, type: str, parent: str,  # noqa: A002
-                           deps: list[int | str] | None = None, summary: str = "", graduates: str = "") -> str:
+                           deps: list[int | str] | None = None, summary: str = "", graduates: str = "",
+                           basis: dict | None = None) -> str:
     """새 노드 제안 (`#982`) — **Redmine 쓰기 0건.**
+
+    🔴 `basis`(`#1079`) — `{"material": 근거 자료, "question": 그 자료가 답하는 질문}`. **작업** 노드의 부모 사슬·
+    선행에 프리필이 없으면 필수다 — 없으면 거절(`refused`, `missing_basis`). 기존 자료가 이 노드의 질문에 답하지
+    않으면 근거를 지어내지 말고 먼저 알아낼 것을 프리필 노드로 제안한다. 근거는 등록 때 Root 노트에 남는다.
 
     `graduates`(`#1000`) — 이 노드가 졸업시킬 안개 줄(글 그대로 또는 1부터 센 번호). 등록 때 노드와 함께 안개에서 걷힌다.
 
@@ -1508,7 +1515,8 @@ def wayfinder_propose_tool(root_id: int, title: str, type: str, parent: str,  # 
     try:
         return json.dumps(wayfinder.propose_node(root_id, title, type, _wf_node_ref(parent),
                                                  deps=deps or (), summary=summary,
-                                                 graduates=graduates or None), ensure_ascii=False)
+                                                 graduates=graduates or None, basis=basis or None),
+                          ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 
