@@ -285,6 +285,54 @@ def _state_counts(block: MB.MapBlock) -> dict:
     return counts
 
 
+def _brief(n: MB.MapNode) -> dict:
+    return {"id": n.id, "title": n.title, "type": n.type, "state": n.state}
+
+
+def next_action(block: MB.MapBlock) -> dict:
+    """🔴 `#1075` — 지금 지도에서 **다음 행동**. 노드 마감 응답·상태 조회가 함께 싣는다(쓰기 0, 순수 계산).
+
+    우선순위: 재검증 → Frontier → 작업중만 남음 → 대기·차단 → 열린 노드 0. `kind` 로 갈래를, `say` 로 사람에게 보일
+    한 줄을, `options` 로 쓸 도구를 준다. 열린 노드가 0 이면 목적지 도달을 코드가 판정할 수 없으므로 「다음 노드
+    제안(4절)」과 「Root 마감 미리보기」를 **사람에게 묻게** 한다 — 노드를 스스로 등록하지 않는다(#1075 비범위).
+    """
+    nodes = sorted(block.nodes, key=lambda x: MB.id_key(x.id))
+    pick = lambda *states: [_brief(n) for n in nodes if n.state in states]  # noqa: E731
+    fog = list(block.fog)
+    reverify, frontier, working = pick(REVERIFY), pick(FRONTIER), pick(WORKING)
+    stuck = pick(WAITING, BLOCKED)
+    labels = lambda xs: ", ".join(f"{MB.label(x['id'])} {x['title']}" for x in xs)  # noqa: E731
+    if reverify:
+        return {"kind": "reverify", "nodes": reverify, "fog": fog, "options": ["wayfinder_verified_tool"],
+                "say": f"재검증할 노드가 있다: {labels(reverify)} — 결과가 아직 맞는지 확인하고 근거와 함께 "
+                       "wayfinder_verified_tool 로 완료한다(그 뒤 다음 행동이 다시 계산된다)"}
+    if frontier:
+        return {"kind": "frontier", "nodes": frontier, "fog": fog, "options": ["wayfinder_claim_tool"],
+                "say": f"바로 착수할 수 있는 노드: {labels(frontier)} — 어느 노드를 집을지 사용자에게 묻고 "
+                       "wayfinder_claim_tool 로 선점한 뒤 그 노드 일감에서 ax-plan 으로 진행한다"}
+    if working and not stuck:
+        return {"kind": "working", "nodes": working, "fog": fog, "options": [],
+                "say": f"작업 중인 노드만 남았다: {labels(working)} — 그 노드가 마감되면 다음 행동이 다시 계산된다"}
+    if stuck:
+        by_id = {n.id: n for n in block.nodes}
+        detail = []
+        for x in stuck:
+            waits = [d for d in by_id[x["id"]].deps if by_id[d].state != DONE]
+            x["waiting_for"] = [_brief(by_id[d]) for d in waits]
+            why = ("선행 " + ", ".join(f"{MB.label(d)}({by_id[d].state})" for d in waits)) if waits \
+                else f"담당 {by_id[x['id']].owner or '—'}"
+            detail.append(f"{MB.label(x['id'])} {x['title']} ← {why}")
+        return {"kind": "blocked", "nodes": stuck + working, "fog": fog, "options": [],
+                "say": "바로 집을 노드가 없다 — 막힌 노드와 풀 조건: " + " · ".join(detail)
+                       + (f" · 작업 중: {labels(working)}" if working else "")}
+    fog_txt = (" · 남은 안개: " + " / ".join(fog)) if fog else " · 안개 없음"
+    return {"kind": "decide", "nodes": [], "fog": fog,
+            "options": ["wayfinder_propose_tool", "wayfinder_close_tool"],
+            "say": "열린 노드가 없다" + fog_txt + " — 목적지에 닿았는지 사용자에게 묻는다: 아직이면 끝난 노드의 "
+                   "결과로 드러난 다음 노드를 wayfinder_propose_tool 로 제안(동의 뒤 등록), 닿았으면 "
+                   "wayfinder_close_tool 미리보기로 Root 마감을 검토한다"}
+
+
 def _tokens(text: str) -> set[str]:
     return set(re.findall(r"\w+", (text or "").lower()))
 
@@ -470,7 +518,7 @@ def frontier(root_id, *, rm=None, lock_root=None) -> dict:
                          **_assignment_times(rec)})
             if n.state not in (DONE, REVERIFY):
                 n.state = WORKING
-    out = {"frontier": _frontier_list(block), "states": _state_counts(block)}
+    out = {"frontier": _frontier_list(block), "states": _state_counts(block), "next": next_action(block)}
     if view:
         out["assignments"] = view
     return out
@@ -736,7 +784,9 @@ def _sync(rid: int, closed_node, note: str, rm, log: _Log) -> dict:
             return _stopped(log, "Root 본문", str(e), [])
     else:
         log(f"Root #{rid} 지도 변화 없음 — 쓰지 않는다")
-    return {"ok": True, "changed": changed, "frontier": _frontier_list(new), "log": log.lines}
+    nxt = next_action(new)
+    log(f"다음 행동({nxt['kind']}) — {nxt['say']}")
+    return {"ok": True, "changed": changed, "frontier": _frontier_list(new), "next": nxt, "log": log.lines}
 
 
 def sync(root_id, *, closed_node=None, note="", rm=None, logf=None) -> dict:

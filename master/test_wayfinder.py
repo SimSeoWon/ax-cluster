@@ -1811,8 +1811,60 @@ def _fresh_at(rid):
     return rm
 
 
+def test_next_action_1075():
+    """🔴 `#1075` — 노드 마감·상태 조회가 지도 상태로 판정한 「다음 행동」을 싣는다(기존 키 유지 · 쓰기 0)."""
+    rm, ids = _made()                                   # pre(프리필) → hud·inv(작업) → ver(검증) · 안개 「저장 형식」
+    def nx(**states):
+        blk = _map(rm)
+        for n in blk.nodes:
+            for key, st in states.items():
+                if n.id == ids[key]:
+                    n.state = st
+        return WF.next_action(WF.compute_states(blk))
+    got = nx()
+    check("#1075 Frontier → 착수 노드·선점 안내", got["kind"] == "frontier"
+          and [x["id"] for x in got["nodes"]] == [ids["pre"]] and "wayfinder_claim_tool" in got["options"], str(got))
+    got = nx(pre="완료")
+    check("#1075 선행이 풀리면 다음 Frontier 둘", got["kind"] == "frontier"
+          and sorted(x["id"] for x in got["nodes"]) == sorted([ids["hud"], ids["inv"]]), str(got))
+    got = nx(pre="재검증")
+    check("#1075 재검증이 먼저 — 근거 요구", got["kind"] == "reverify" and got["nodes"][0]["id"] == ids["pre"]
+          and "wayfinder_verified_tool" in got["options"], str(got))
+    got = nx(pre="작업중")
+    stuck = {x["id"]: x for x in got["nodes"]}
+    check("#1075 막힘 → 막힌 노드와 남은 선행", got["kind"] == "blocked"
+          and [w["id"] for w in stuck[ids["hud"]]["waiting_for"]] == [ids["pre"]]
+          and "작업 중" in got["say"], str(got))
+    got = nx(pre="완료", hud="완료", inv="완료", ver="작업중")
+    check("#1075 작업중만 남음 → 마감 대기", got["kind"] == "working" and got["nodes"][0]["id"] == ids["ver"], str(got))
+    got = nx(pre="완료", hud="완료", inv="완료", ver="완료")
+    check("#1075 #1074 재현 — 열린 노드 0 → 제안 또는 Root 마감을 사람에게",
+          got["kind"] == "decide" and got["fog"] == ["저장 형식"] and got["nodes"] == []
+          and got["options"] == ["wayfinder_propose_tool", "wayfinder_close_tool"]
+          and "사용자에게 묻는다" in got["say"] and "저장 형식" in got["say"], str(got))
+
+    before = len(rm.writes())
+    st = WF.frontier(ROOT, rm=rm)
+    check("#1075 status — 기존 키 유지 + next", {"frontier", "states", "next"} <= set(st)
+          and st["next"]["kind"] == "frontier", str(st))
+    check("#1075 status·판정은 쓰기 0", len(rm.writes()) == before, str(rm.writes()[before:]))
+
+    rm = _fresh()                                       # 마감 경로 — #1074 그대로: 첫 노드 하나 마감, 안개 남음
+    first = [{"key": "hub", "title": "공개 온보딩 허브", "type": "프리필", "parent": "Root", "deps": [], "summary": ""}]
+    WF.create_map(ROOT, "핵심 기능 비주얼라이저", first, fog=["어떤 기능을 시각화할지"], confirm=True,
+                  user_answer="응", rm=rm, logf=_quiet()[1])
+    c = WF.claim(ROOT, "P1", "claude", rm=rm, logf=_quiet()[1])
+    rm.issues[c["id"]]["status"] = "완료"
+    lines, logf = _quiet()
+    out = WF.on_node_closed(c["id"], rm=rm, logf=logf)
+    check("#1075 마감 응답 — 기존 키 유지 + next(decide)", {"ok", "changed", "frontier", "next"} <= set(out)
+          and out["frontier"] == [] and out["next"]["kind"] == "decide"
+          and out["next"]["fog"] == ["어떤 기능을 시각화할지"], str(out))
+    check("#1075 다음 행동은 로그에도", any(x.startswith("다음 행동(decide)") for x in lines), str(lines))
+
+
 def main() -> int:
-    for fn in (test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+    for fn in (test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,
