@@ -62,10 +62,10 @@ if mode == "argonlimit":
         f.write(sys.argv[sys.argv.index("--model") + 1] + "\\n")
     if "argon" in sys.argv[sys.argv.index("--model") + 1]:
         print("RESOURCE_EXHAUSTED: code 429", file=sys.stderr); sys.exit(3)
-    os.environ["FAKE_AGY_LABEL"] = "Gemini 3.8 Flash (High)"
+    os.environ["FAKE_AGY_LABEL"] = "Gemini 4 Neon (High)"
     mode = "ok"
 LABEL = ('I1009 model_config_manager.go:327] Propagating selected model override to backend: label="'
-         + os.environ.get("FAKE_AGY_LABEL", "Gemini 3.8 Flash (Medium)") + '"')
+         + os.environ.get("FAKE_AGY_LABEL", "Gemini 4 Neon (Medium)") + '"')
 GEN = "I1009 http_helpers.go:315] URL: https://x/v1internal:streamGenerateContent?alt=sse"
 RETRY = "I1009 run.go:395] Run: attempt 1 failed (UNAVAILABLE (code 503): No capacity), retrying in 4s"
 logs = {"ok": [LABEL, GEN], "retryok": [LABEL, GEN, RETRY, GEN, GEN],
@@ -125,8 +125,8 @@ def main() -> int:
         check("rc 0", rc == 0, str(rc))
         argv = json.loads(argv_file.read_text())
         check("[중요] -p 가 프롬프트 바로 앞", argv[-2] == "-p" and argv[-1] == G.PROMPT, str(argv))
-        check("[중요] 마스터 정본 모델을 --model 로 싣는다 (#830)", G.master_model() == "gemini-3.8-flash-medium"
-              and "--model" in argv and argv[argv.index("--model") + 1] == "gemini-3.8-flash-medium", str(argv))
+        check("[중요] 마스터 정본 모델을 --model 로 싣는다 (#830)", G.master_model() == "gemini-4-neon-medium"
+              and "--model" in argv and argv[argv.index("--model") + 1] == "gemini-4-neon-medium", str(argv))
         check("  프롬프트는 ASCII", G.PROMPT.isascii())
         check("  --add-dir 는 자료 폴더", argv[argv.index("--add-dir") + 1] == str(brief.resolve()), str(argv))
         check("  --log-file 은 .run/agy.log", "--log-file" in argv
@@ -134,7 +134,7 @@ def main() -> int:
         body = out.read_text(encoding="utf-8") if out.is_file() else ""
         check("보고서 본문", "본문 `src/a.py:1`" in body, body[:200])
         check("  머리말 — 범위 검사(자동)", "인용 3개 — 범위 안 1 · 범위 밖 1 · 파일 없음 1" in body, body[:400])
-        check("  머리말 — 작성·버전·모델(로그 label)", "Gemini (agy 9.9.9 · gemini-3.8-flash-medium)" in body, body[:200])
+        check("  머리말 — 작성·버전·모델(로그 label)", "Gemini (agy 9.9.9 · gemini-4-neon-medium)" in body, body[:200])
         check("  머리말 — 자료 목록", "src/a.py" in body.split("\n")[1], body[:300])
         check("  머리말 — 검증은 미검증으로 시작", "> 검증: 미검증" in body, body[:300])
         check("  머리말 — 토큰", "입력 120 / 출력 45" in body, body[:300])
@@ -148,7 +148,7 @@ def main() -> int:
             check("  비용은 미상(0 아님)", r[0]["cost_known"] is False, str(r[0]))
             check("  [중요] 기록에 요청·실제 모델 (출처 log)",
                   (r[0].get("requested_model"), r[0].get("actual_model"), r[0].get("model_source"), r[0]["model"])
-                  == ("gemini-3.8-flash-medium",) * 2 + ("log", "gemini-3.8-flash-medium"), str(r[0]))
+                  == ("gemini-4-neon-medium",) * 2 + ("log", "gemini-4-neon-medium"), str(r[0]))
         run = out.with_suffix(".run")
         res = json.loads((run / "run.json").read_text(encoding="utf-8")) if (run / "run.json").is_file() else {}
         check("[중요] 인용 통계 — 중복 1회 · 범위 밖 · 파일 없음",
@@ -158,7 +158,7 @@ def main() -> int:
         check("  결과 JSON 에 요약 절만", res.get("summary") == "요약 한 줄", repr(res.get("summary")))
         check("  run.json 에 요청·실제 모델 · model_ok",
               (res.get("requested_model"), res.get("actual_model"), res.get("model_ok"), res.get("requested_from"))
-              == ("gemini-3.8-flash-medium", "gemini-3.8-flash-medium", True, "agy_models.DEFAULT_MODEL"), str(res))
+              == ("gemini-4-neon-medium", "gemini-4-neon-medium", True, "agy_models.DEFAULT_MODEL"), str(res))
         ct = (run / "citations.txt").read_text(encoding="utf-8") if (run / "citations.txt").is_file() else ""
         check("  citations.txt — 원문 줄", "### src/a.py:1\n    1  x = 1" in ct, ct)
         check("  citations.txt — 범위 밖·파일 없음 표시",
@@ -266,7 +266,7 @@ def main() -> int:
               and res["retries"] == 1, str(res))
         check("  머리말 참고 줄 · 경고 줄 없음", "> 참고: agy 재시도 1회 후 완료" in b7 and "[주의] agy" not in b7, b7[:500])
         check("  기록 비고에 재시도 · 모델", "재시도 1회" in r.get("note", "")
-              and r["model"] == "gemini-3.8-flash-medium", str(r))
+              and r["model"] == "gemini-4-neon-medium", str(r))
         os.environ["FAKE_AGY_MODE"] = "retrytail"
         o = research / "2026-10-09-retrytail-0.md"
         rc = G.main(["--project", "AXCluster", "--brief-dir", str(brief), "--out", str(o)])
@@ -293,13 +293,13 @@ def main() -> int:
         res = json.loads((mrun / "run.json").read_text(encoding="utf-8"))
         check("[중요] 종료 1 · 보고서 없음", rc == 1 and not o.exists(), str(rc))
         check("  run.json — ok:false · 모델 불일치 · 요청/실제", res["ok"] is False and not res["model_ok"]
-              and "모델 불일치" in res["why"] and res["requested_model"] == "gemini-3.8-flash-medium"
+              and "모델 불일치" in res["why"] and res["requested_model"] == "gemini-4-neon-medium"
               and res["actual_model"] == "gemini-4-argon" and res["report"] == "", str(res))
         check("  원본 보존 — out.json·agy.log·err.log", all((mrun / n).is_file()
               for n in ("out.json", "agy.log", "err.log")), str(list(mrun.iterdir())))
         check("  [중요] 기록 — rc≠0 · 실제(태운) 모델 · 요청 모델 · 비고", r["rc"] == 1
               and r["model"] == "gemini-4-argon" and r.get("actual_model") == "gemini-4-argon"
-              and r.get("requested_model") == "gemini-3.8-flash-medium" and "모델 불일치" in r.get("note", ""), str(r))
+              and r.get("requested_model") == "gemini-4-neon-medium" and "모델 불일치" in r.get("note", ""), str(r))
         check("  인용 파일·보고서 안 만든다", not (mrun / "citations.txt").exists())
         why_mismatch = res["why"]           # [4d2] 에서 대조
 
@@ -329,13 +329,13 @@ def main() -> int:
                      "--model", "gemini-4-argon-medium", "--allow-argon",
                      "--brief-dir", str(brief), "--out", str(o)])
         res = json.loads((o.with_suffix(".run") / "run.json").read_text(encoding="utf-8"))
-        check("한도 → Flash High 로 재호출 · 보고서", rc == 0 and o.is_file()
-              and calls_file.read_text().split() == ["gemini-4-argon-medium", "gemini-3.8-flash-high"],
+        check("한도 → Neon High 로 재호출 · 보고서", rc == 0 and o.is_file()
+              and calls_file.read_text().split() == ["gemini-4-argon-medium", "gemini-4-neon-high"],
               calls_file.read_text())
         check("결과에 폴백 출처 · 실제 모델", res.get("fallback_from") == "gemini-4-argon-medium"
-              and res.get("actual_model") == "gemini-3.8-flash-high", str(res))
+              and res.get("actual_model") == "gemini-4-neon-high", str(res))
         fallback_argv = json.loads(argv_file.read_text())
-        check("구현 모드가 Flash 폴백에도 유지", res.get("task") == "implementation"
+        check("구현 모드가 Neon 폴백에도 유지", res.get("task") == "implementation"
               and fallback_argv[-1] == G.IMPLEMENTATION_PROMPT
               and "--dangerously-skip-permissions" not in fallback_argv, str(fallback_argv))
         check("첫 시도 기록 보존", any(".argon-" in x.name for x in research.iterdir()),
@@ -346,13 +346,13 @@ def main() -> int:
         rc = G.main(["--project", "AXCluster", "--model", "gemini-4-argon-medium", "--allow-argon",
                      "--brief-dir", str(brief), "--out", str(o)])
         check("쿨다운 중이면 Argon 을 부르지 않는다", rc == 0
-              and calls_file.read_text().split() == ["gemini-3.8-flash-high"], calls_file.read_text())
+              and calls_file.read_text().split() == ["gemini-4-neon-high"], calls_file.read_text())
         calls_file.unlink()
         o = research / "2026-11-08-flash-limit.md"
-        rc = G.main(["--project", "AXCluster", "--model", "gemini-3.8-flash-medium",
+        rc = G.main(["--project", "AXCluster", "--model", "gemini-4-neon-medium",
                      "--brief-dir", str(brief), "--out", str(o)])
         os.environ.pop("AX_AGY_STATE_PATH", None)
-        check("Argon 이 아닌 호출은 폴백 없음", calls_file.read_text().split() == ["gemini-3.8-flash-medium"],
+        check("Argon 이 아닌 호출은 폴백 없음", calls_file.read_text().split() == ["gemini-4-neon-medium"],
               calls_file.read_text())
 
         print("\n[4e] Argon 은 --model + --allow-argon 일 때만")
@@ -391,7 +391,7 @@ def main() -> int:
                                         "--brief-dir", str(brief), "--out", str(research / "z6.md")]),
             ("[#830] Argon 변형 --model 에 --allow-argon 없음", ["--project", "AXCluster", "--model",
                                         "gemini-4-argon-medium", "--brief-dir", str(brief), "--out", str(research / "z7.md")]),
-            ("[#830] 대문자 id", ["--project", "AXCluster", "--model", "Gemini-3.8-flash-medium",
+            ("[#830] 대문자 id", ["--project", "AXCluster", "--model", "Gemini-4-neon-medium",
                                 "--brief-dir", str(brief), "--out", str(research / "z4.md")]),
         ]
         for label, args in bad:
@@ -491,7 +491,7 @@ def main() -> int:
         co = tmp / "checkout"; (co / ".ax").mkdir(parents=True)
         (co / ".ax" / "config.json").write_text(json.dumps({
             "project": "AXCluster", "this_host": {"host": "DESKTOP-FU2GNGL", "role": "requester"},
-            "backends": {"agy_model": "gemini-3.8-flash-medium"},
+            "backends": {"agy_model": "gemini-4-neon-medium"},
             "master": {"host": "127.0.0.1", "services": {"task_queue": 1}}}), encoding="utf-8")
         sent = []
 
@@ -512,7 +512,7 @@ def main() -> int:
         check("rc 0 · 보고서", rc == 0 and o.is_file(), str(rc))
         argv = json.loads(argv_file.read_text())
         check("[중요] --remote 는 backends.agy_model 을 --model 로 (agy_models 안 탐)",
-              argv[argv.index("--model") + 1] == "gemini-3.8-flash-medium", str(argv))
+              argv[argv.index("--model") + 1] == "gemini-4-neon-medium", str(argv))
         check("[중요] POST /api/v1/usage 한 번", [(m, p_) for m, p_, _ in sent] == [("POST", "/api/v1/usage")],
               str(sent))
         if sent:
@@ -522,8 +522,8 @@ def main() -> int:
             check("  토큰은 usage 안쪽 키 그대로 · 비용은 안 보낸다(미상)",
                   b.get("usage") == {"input_tokens": 120, "output_tokens": 45, "cache_read_input_tokens": 7}
                   and "total_cost_usd" not in b, str(b))
-            check("  모델은 로그 label", b.get("model") == "gemini-3.8-flash-medium", str(b))
-            check("  비고에 요청 모델 (큐 모델엔 칸이 없다)", "요청 모델 gemini-3.8-flash-medium" in b.get("note", ""), str(b))
+            check("  모델은 로그 label", b.get("model") == "gemini-4-neon-medium", str(b))
+            check("  비고에 요청 모델 (큐 모델엔 칸이 없다)", "요청 모델 gemini-4-neon-medium" in b.get("note", ""), str(b))
         res = json.loads((o.with_suffix(".run") / "run.json").read_text(encoding="utf-8"))
         check("  결과 JSON 의 usage_log 는 마스터 트윈 경유 · usage_error 없음",
               "POST /api/v1/usage" in res["usage_log"] and "usage_error" not in res, str(res))
@@ -547,10 +547,10 @@ def main() -> int:
         check("[중요] 요청자 모델 불일치 → rc 1 · 보고서 없음 · 한 줄 rc≠0 · 실제 모델 · 비고",
               rc == 1 and not o.exists() and len(sent) == 1 and sent[0][2]["rc"] == 1
               and sent[0][2]["model"] == "gemini-4-argon" and "모델 불일치" in sent[0][2]["note"]
-              and "요청 모델 gemini-3.8-flash-medium · 실제 gemini-4-argon" in sent[0][2]["note"], str(sent))
+              and "요청 모델 gemini-4-neon-medium · 실제 gemini-4-argon" in sent[0][2]["note"], str(sent))
 
         for label, backends in (("agy_model 없음", {}), ("Argon 설정", {"agy_model": "gemini-4-argon"}),
-                                ("별칭 설정", {"agy_model": "flash"}), ("이름 표기", {"agy_model": "Gemini 3.8 Flash"}),
+                                ("별칭 설정", {"agy_model": "flash"}), ("이름 표기", {"agy_model": "Gemini 4 Neon"}),
                                 ("Argon 변형 설정", {"agy_model": "gemini-4-argon-medium"})):
             co2 = tmp / f"checkout-{len(backends)}-{label.replace(' ', '')}"; (co2 / ".ax").mkdir(parents=True)
             (co2 / ".ax" / "config.json").write_text(json.dumps({

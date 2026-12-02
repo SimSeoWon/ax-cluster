@@ -65,7 +65,7 @@ Windows 에서는 codex 샌드박스 안의 agy 가 죽는다 — 실측 `.2`: a
 
 설정의 모델 이름은 별칭이고, 별칭이 조용히 「Gemini 4 Argon」으로 풀려 그 한도를 태웠다. 그래서
 중계는 배달된 `<checkout>/.ax/config.json` 의 `backends.agy_model`(정본 id, 예
-`gemini-3.8-flash-medium`)을 읽어 **`agy --model <id>`** 로 넘긴다. 폴백·쿨다운은 없다.
+`gemini-4-neon-medium`)을 읽어 **`agy --model <id>`** 로 넘긴다. 폴백·쿨다운은 없다.
 값이 없거나 정본 모양(`[a-z0-9][a-z0-9.-]*`)이 아니거나 `gemini-` 로 시작하지 않거나 `argon` 이
 들어 있으면 **agy 를 부르지 않고** 실패 결과(`.err` 사유 · `.done` rc **78**)와 로그 줄을 남긴다.
 
@@ -296,7 +296,7 @@ AGY_PROMPT = ("Read BRIEF.md in the added directory and follow it exactly. "
               "Return the result as your response. Do not create or modify files.")
 AGY_POLL, AGY_LIMIT = 2.0, 300   # #780: 5-minute hard cap per relayed agy call
 _REQ = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
-# 🔴 `#830` — 정본 모델 id 모양. 별칭(`Gemini 3.8 Flash` 등 공백·대문자)은 여기서 걸린다
+# 🔴 `#830` — 정본 모델 id 모양. 별칭(`Gemini 4 Neon` 등 공백·대문자)은 여기서 걸린다
 _AGY_MODEL = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
 AGY_BAD_MODEL_RC = 78                # 설정 결함(EX_CONFIG) — agy 를 부르지 않았다
 AGY_MODEL_REJECT_RC = 79             # 실제 모델 불일치·미상 · 파서 로드 실패 — 출력을 버린다

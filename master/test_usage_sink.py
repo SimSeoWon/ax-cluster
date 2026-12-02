@@ -62,19 +62,19 @@ def _fake_agy(tmp: Path) -> Path:
     exe = d / "agy"
     exe.write_text("""#!/bin/sh
 if [ "$1" = models ]; then
-  printf '%s\\t%s\\n' 'gemini-3.8-flash-medium' 'Gemini 3.8 Flash (Medium)'
+  printf '%s\\t%s\\n' 'gemini-4-neon-medium' 'Gemini 4 Neon (Medium)'
   exit 0
 fi
 while [ "$#" -gt 0 ]; do
   if [ "$1" = --log-file ]; then
     shift
-    printf '%s\\n' 'Propagating selected model override to backend: label="Gemini 3.8 Flash (Medium)"' > "$1"
+    printf '%s\\n' 'Propagating selected model override to backend: label="Gemini 4 Neon (Medium)"' > "$1"
   fi
   shift
 done
 case "$AGY_FAKE" in
   json) printf '%s\\n' '{"conversation_id":"x","status":"SUCCESS","response":"OK\\n","duration_seconds":1.0,"num_turns":1,"usage":{"input_tokens":4869,"output_tokens":26,"thinking_tokens":25,"cache_read_tokens":8136,"total_tokens":4895}}' ;;
-  model) printf '%s\\n' '{"status":"SUCCESS","response":"OK","model":"gemini-3.8-flash-medium","usage":{"input_tokens":1,"output_tokens":1}}' ;;
+  model) printf '%s\\n' '{"status":"SUCCESS","response":"OK","model":"gemini-4-neon-medium","usage":{"input_tokens":1,"output_tokens":1}}' ;;
   empty) printf '%s\\n' '{"status":"ERROR","response":"","usage":{}}' ;;
   plain) printf '%s\\n' '평문 답' ;;
   garbled) printf '{"respo' ;;
@@ -174,8 +174,8 @@ def main() -> int:
                    r6.get("reasoning_tokens")) == (4869, 26, 8136, 25), str(r6))
             check("[중요] 비용은 모름(0 이 아니다)", r6.get("cost_known") is False, str(r6))
             check("봉투 모델이 없어도 요청별 로그의 실제 모델을 기록한다",
-                  r6.get("model") == "gemini-3.8-flash-medium"
-                  and r6.get("requested_model") == "gemini-3.8-flash-medium", str(r6))
+                  r6.get("model") == "gemini-4-neon-medium"
+                  and r6.get("requested_model") == "gemini-4-neon-medium", str(r6))
 
             for mode, want in (("plain", "평문 답\n"), ("garbled", '{"respo')):
                 os.environ["AGY_FAKE"] = mode
@@ -190,7 +190,7 @@ def main() -> int:
             os.environ["AGY_FAKE"] = "model"
             with usage.sink(log, source="review"):
                 l2.call_agy_why("p", timeout=10)
-            check("모델 키가 생기면 실린다", lines(log)[-1].get("model") == "gemini-3.8-flash-medium",
+            check("모델 키가 생기면 실린다", lines(log)[-1].get("model") == "gemini-4-neon-medium",
                   str(lines(log)[-1]))
 
             os.environ["AGY_FAKE"] = "empty"

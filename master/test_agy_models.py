@@ -24,8 +24,8 @@ class ModelPolicyTests(unittest.TestCase):
         self.catalog_calls = []
         self.answers = []
         self.labels = {
-            A.DEFAULT_MODEL: "Gemini 3.8 Flash (Medium)",
-            "gemini-3.8-flash-low": "Gemini 3.8 Flash (Low)",
+            A.DEFAULT_MODEL: "Gemini 4 Neon (Medium)",
+            "gemini-4-neon-low": "Gemini 4 Neon (Low)",
             "gemini-4-argon-low": "Gemini 4 Argon (Low)",
             "claude-opus-5-5-medium": "Claude Opus 5.5 (Medium)",
             "gpt-oss-120b-medium": "GPT OSS 120B (Medium)",
@@ -84,7 +84,7 @@ class ModelPolicyTests(unittest.TestCase):
         self.assertEqual(len(self.catalog_calls), 3)
 
     def test_alias_missing_and_non_gemini_are_blocked_before_generation(self):
-        for model in ("Gemini 3.8 Flash (Medium)", "gemini-3.6-flash-high",
+        for model in ("Gemini 4 Neon (Medium)", "gemini-3.6-flash-high",
                       "claude-opus-5-5-medium", "gpt-oss-120b-medium"):
             with self.subTest(model=model):
                 result = self.run_model(model=model)
@@ -117,7 +117,7 @@ class ModelPolicyTests(unittest.TestCase):
 
     def test_actual_model_mismatch_rejects_output_without_fallback(self):
         self.answers = [{"label": "Gemini 4 Argon (Medium)"}]
-        result = self.run_model(fallback_models=("gemini-3.8-flash-low",))
+        result = self.run_model(fallback_models=("gemini-4-neon-low",))
         self.assertIn("mismatch", result.why)
         self.assertEqual(result.actual_model, "gemini-4-argon-medium")
         self.assertEqual(len(self.calls), 1)
@@ -125,7 +125,7 @@ class ModelPolicyTests(unittest.TestCase):
     def test_mismatch_with_quota_cannot_fallback_or_poison_requested_model(self):
         self.answers = [{"label": "Gemini 4 Argon (Medium)", "rc": 3,
                          "why": "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 150h"}]
-        result = self.run_model(fallback_models=("gemini-3.8-flash-low",))
+        result = self.run_model(fallback_models=("gemini-4-neon-low",))
         self.assertIn("mismatch", result.why)
         self.assertEqual(len(self.calls), 1)
         self.assertNotIn(A.DEFAULT_MODEL, json.loads(self.state.read_text()).get("cooldowns", {}))
@@ -166,7 +166,7 @@ assert "cooldown" in r.why, r
     def test_unknown_actual_model_rejects_output_without_cooldown_or_fallback(self):
         # 사용자 결정(#830): 실제 모델을 증명하지 못하면 출력이 있어도 실패다.
         self.answers = [{"label": None, "log": "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h\n"}]
-        result = self.run_model(fallback_models=("gemini-3.8-flash-low",))
+        result = self.run_model(fallback_models=("gemini-4-neon-low",))
         self.assertIn("실제 모델 미상", result.why)
         self.assertIsNone(result.raw)
         self.assertEqual((result.actual_model, result.model_source), ("", ""))
@@ -196,9 +196,9 @@ assert "cooldown" in r.why, r
     def test_default_no_fallback_and_approved_fallback_preserves_attempts(self):
         self.answers = [{"rc": 3, "why": "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits."}]
         self.assertTrue(self.run_model().why)
-        result = self.run_model(fallback_models=("gemini-3.8-flash-low",))
+        result = self.run_model(fallback_models=("gemini-4-neon-low",))
         self.assertFalse(result.why)
-        self.assertEqual(result.requested_model, "gemini-3.8-flash-low")
+        self.assertEqual(result.requested_model, "gemini-4-neon-low")
         self.assertEqual(len(result.attempts), 2)
         self.assertIn("skipped", result.attempts[0])
         self.assertEqual(len(self.calls), 2)

@@ -110,11 +110,11 @@ _AGY = r'''
 import json, os, sys
 a = sys.argv[1:]
 if a == ["models"]:
-    print("gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)")
+    print("gemini-4-neon-medium\tGemini 4 Neon (Medium)")
     sys.exit(0)
 if "--log-file" in a:
     open(a[a.index("--log-file") + 1], "w").write(
-        'Propagating selected model override to backend: label="Gemini 3.8 Flash (Medium)"\n')
+        'Propagating selected model override to backend: label="Gemini 4 Neon (Medium)"\n')
 open(os.environ["FAKE_CWD"], "a").write(json.dumps(["agy", os.getcwd()]) + "\n") if os.environ.get("FAKE_CWD") else None
 open(os.environ["FAKE_ARGV"], "a").write(json.dumps(["agy"] + sys.argv[1:]) + "\n")
 a = sys.argv[1:]
@@ -522,7 +522,7 @@ def main() -> int:
             check("agy 없음 — argv·cwd 종전 그대로",
                   av[:4] == ["agy", "--dangerously-skip-permissions", "--output-format", "json"]
                   and av[-2:] == ["-p", L2.AGY_BRIEF_PROMPT]
-                  and av[av.index("--model") + 1] == "gemini-3.8-flash-medium"
+                  and av[av.index("--model") + 1] == "gemini-4-neon-medium"
                   and "--log-file" in av
                   and rp_(last_cwd()[1]) == here and not logs, f"{av} {last_cwd()}")
             out, why = L2.call_agy_why("p body", timeout=20, workdir=str(wd))

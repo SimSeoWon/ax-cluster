@@ -221,8 +221,8 @@ class LogAndSummary(unittest.TestCase):
         self.assertEqual((s["calls"], s["files"]), (0, 0))
 
     def test_agy_observed_model_survives_emit_and_wins_over_requested(self):
-        u = U.Usage(lane="agy", input_tokens=9, requested_model="gemini-3.8-flash-medium",
-                    actual_model="gemini-3.8-flash-high", model_source="log")
+        u = U.Usage(lane="agy", input_tokens=9, requested_model="gemini-4-neon-medium",
+                    actual_model="gemini-4-neon-high", model_source="log")
         with U.sink(self.log, source="review"):
             rec = U.emit_cli("agy", u, rc=1, model="stale-request")
         self.assertEqual(rec["model"], u.actual_model)
@@ -232,9 +232,9 @@ class LogAndSummary(unittest.TestCase):
         self.assertEqual(U.summarize(self.log)["input_tokens"], 9)
 
     def test_requested_model_does_not_invent_observed_model(self):
-        meta = U.meta_from_usage(U.Usage(lane="agy", requested_model="gemini-3.8-flash-medium"))
+        meta = U.meta_from_usage(U.Usage(lane="agy", requested_model="gemini-4-neon-medium"))
         rec = U.record(self.log, meta)
-        self.assertEqual(rec["model"], "gemini-3.8-flash-medium")
+        self.assertEqual(rec["model"], "gemini-4-neon-medium")
         self.assertEqual(rec["model_source"], "requested")
         self.assertNotIn("actual_model", rec)
 
@@ -251,13 +251,13 @@ class AgySharedRunner(unittest.TestCase):
         parsed = U.parse_agy_log(alias)
         self.assertEqual(parsed["model"], "gemini-4-argon-medium")
         self.assertEqual(parsed["model_source"], "alias_log")
-        parsed = U.parse_agy_log(alias + '\nPropagating selected model override to backend: label="Gemini 3.8 Flash (Medium)"')
-        self.assertEqual(parsed["model"], "gemini-3.8-flash-medium")
+        parsed = U.parse_agy_log(alias + '\nPropagating selected model override to backend: label="Gemini 4 Neon (Medium)"')
+        self.assertEqual(parsed["model"], "gemini-4-neon-medium")
         self.assertEqual(parsed["model_source"], "log")
 
     def test_failure_retains_usage_and_lane_does_not_double_record(self):
         raw = json.dumps({"response": "partial", "usage": {"input_tokens": 12}, "status": "ERROR"})
-        result = SimpleNamespace(raw=raw, rc=1, why="quota", requested_model="gemini-3.8-flash-medium",
+        result = SimpleNamespace(raw=raw, rc=1, why="quota", requested_model="gemini-4-neon-medium",
                                  actual_model="", model_source="requested", attempts=[])
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "usage.jsonl"
@@ -283,7 +283,7 @@ class AgySharedRunner(unittest.TestCase):
             with self.subTest(why=why):
                 raw = json.dumps({"response": "must not use", "usage": {"input_tokens": 13}})
                 result = SimpleNamespace(raw=raw, rc=0, why=why,
-                                         requested_model="gemini-3.8-flash-medium",
+                                         requested_model="gemini-4-neon-medium",
                                          actual_model="", model_source="requested", attempts=[])
                 with patch("master.layer2_verify.run_agy", return_value=result):
                     call = U.call_agy("prompt")
@@ -293,7 +293,7 @@ class AgySharedRunner(unittest.TestCase):
 
     def test_all_models_cooling_down_preserves_failure_without_usage(self):
         result = SimpleNamespace(raw=None, rc=-1, why="all agy models cooling down",
-                                 requested_model="gemini-3.8-flash-medium", actual_model="",
+                                 requested_model="gemini-4-neon-medium", actual_model="",
                                  model_source="requested", attempts=[{"skipped": "cooldown"}])
         with patch("master.layer2_verify.run_agy", return_value=result):
             call = U.call_agy("prompt")

@@ -149,7 +149,7 @@ invariant 도 지켰지만, `CurrentStep`(실제는 `Step`) · `EMissionTaskExec
 🔴 [중요] **모델은 `backends.agy_model` 정본 id 로 명시한다** (`#830` — 별칭이 조용히 Argon 으로 풀려 한도를 태웠다).
 값이 없거나 비거나 `gemini-` 로 시작하지 않으면 **agy 를 부르지 않고** 그 사실을 보고한다(다른 모델·별칭으로 바꾸지 않는다).
 끝나면 `.agy-work/out/<n>.log` 의 마지막 `label="…"`(없으면 `resolved to "…"`)을 소문자로, 괄호를 빼고
-공백을 `-` 로 바꿔(`Gemini 3.8 Flash (Medium)` → `gemini-3.8-flash-medium`) 요청 모델과 댄다. 다르거나
+공백을 `-` 로 바꿔(`Gemini 4 Neon (Medium)` → `gemini-4-neon-medium`) 요청 모델과 댄다. 다르거나
 찾지 못하면 **그 응답을 쓰지 않고** 보고한다 — 아래 「위임이 실패하면」의 실패다. 파일은 지우지 않는다.
 
 🔴 [중요] **`--add-dir` 는 절대 경로다** — agy 는 상대 경로를 *"must be an absolute path"* 로 거부하고

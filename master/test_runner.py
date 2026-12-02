@@ -907,7 +907,7 @@ def test_session1_cancellation() -> None:
         req.mkdir(parents=True)
         (req / "BRIEF.md").write_text("test")
         # `#830` — 모델이 없으면 agy 를 부르지 않으므로(그러면 아래 검사가 공허하게 통과한다) 값을 둔다
-        (root / ".ax" / "config.json").write_text(json.dumps({"backends": {"agy_model": "gemini-3.8-flash-medium"}}))
+        (root / ".ax" / "config.json").write_text(json.dumps({"backends": {"agy_model": "gemini-4-neon-medium"}}))
         relay = L.AgyRelay(root, failed)
         with patch.object(L.subprocess, "Popen", BrokenPipe):
             relay.serve("failure")
@@ -1335,7 +1335,7 @@ def test_session1_agy_relay() -> None:
         (d / "job.json").write_text(_json.dumps({"task_id": "t2", "files": ["a.py"], "timeout": 60}),
                                     encoding="utf-8")
         (root / ".ax" / "config.json").write_text(
-            _json.dumps({"backends": {"agy_model": "gemini-3.8-flash-medium"}}), encoding="utf-8")
+            _json.dumps({"backends": {"agy_model": "gemini-4-neon-medium"}}), encoding="utf-8")
         bindir = root / "bin"
         bindir.mkdir()
         fake = bindir / "agy"
@@ -1343,7 +1343,7 @@ def test_session1_agy_relay() -> None:
                         # `#830` — 실제 agy 처럼 --log-file 에 모델 label 줄을 남긴다
                         "a=sys.argv[1:]\n"
                         "open(a[a.index('--log-file')+1],'w').write("
-                        "'Propagating selected model override to backend: label=\"Gemini 3.8 Flash (Medium)\"\\n')\n"
+                        "'Propagating selected model override to backend: label=\"Gemini 4 Neon (Medium)\"\\n')\n"
                         "print(json.dumps({'status':'SUCCESS','response':'ok:'+os.path.basename(os.getcwd()),"
                         "'argv':sys.argv[1:]}))\n", encoding="utf-8")
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
@@ -1383,7 +1383,7 @@ def test_session1_agy_relay() -> None:
                       and Path(args[args.index("--add-dir") + 1]).name == "1"
                       and args[-2] == "-p" and args[-1] == L.AGY_PROMPT, str(args))
                 check("[중요] #830 --model 은 설정의 정본 id",
-                      "--model" in args and args[args.index("--model") + 1] == "gemini-3.8-flash-medium",
+                      "--model" in args and args[args.index("--model") + 1] == "gemini-4-neon-medium",
                       str(args))
                 check("  #830 --log-file 은 out/<요청>.log",
                       "--log-file" in args
@@ -1395,8 +1395,8 @@ def test_session1_agy_relay() -> None:
             check("[중요] 이름 규칙 밖 요청은 처리하지 않는다",
                   not (root / ".agy-work" / "out" / "bad name.done").exists())
             for want in ("agy 중계 대기", "agy 중계 시작 — 요청 1", "agy 중계 끝 — 요청 1 · rc=0",
-                         "모델 gemini-3.8-flash-medium", "요청 모델 gemini-3.8-flash-medium",
-                         "실제 gemini-3.8-flash-medium (출처 log)", "판정 일치",
+                         "모델 gemini-4-neon-medium", "요청 모델 gemini-4-neon-medium",
+                         "실제 gemini-4-neon-medium (출처 log)", "판정 일치",
                          "agy 중계 종료 — 처리"):
                 check(f"  launcher.log 에 「{want}」", want in log, log[-600:])
         finally:
@@ -1418,9 +1418,9 @@ def test_session1_agy_model_refusal() -> None:
     cases = (("설정 파일 없음", None, "를 못 읽었다"),
              ("backends 없음", {}, "agy_model 이 없다"),
              ("빈 값", {"backends": {"agy_model": ""}}, "agy_model 이 없다"),
-             ("별칭(공백·대문자)", {"backends": {"agy_model": "Gemini 3.8 Flash"}}, "정본 id 모양이 아니다"),
+             ("별칭(공백·대문자)", {"backends": {"agy_model": "Gemini 4 Neon"}}, "정본 id 모양이 아니다"),
              ("옵션 주입 모양", {"backends": {"agy_model": "--yolo"}}, "정본 id 모양이 아니다"),
-             ("문자열 아님", {"backends": {"agy_model": ["gemini-3.8-flash-medium"]}}, "정본 id 모양이 아니다"),
+             ("문자열 아님", {"backends": {"agy_model": ["gemini-4-neon-medium"]}}, "정본 id 모양이 아니다"),
              ("gemini- 아님", {"backends": {"agy_model": "claude-sonnet-4"}}, "gemini- 로 시작하지 않는다"),
              ("Argon", {"backends": {"agy_model": "gemini-4-argon"}}, "Argon"))
     for label, cfg, why in cases:
@@ -1450,8 +1450,8 @@ def test_session1_agy_model_refusal() -> None:
         root = Path(tmp)
         (root / ".ax").mkdir()
         (root / ".ax" / "config.json").write_text(
-            _json.dumps({"backends": {"agy_model": "gemini-3.8-flash-medium"}}), encoding="utf-8")
-        check("#830 정본 id 는 통과 — agy_model() → (id, 빈 사유)", L.agy_model(root) == ("gemini-3.8-flash-medium", ""),
+            _json.dumps({"backends": {"agy_model": "gemini-4-neon-medium"}}), encoding="utf-8")
+        check("#830 정본 id 는 통과 — agy_model() → (id, 빈 사유)", L.agy_model(root) == ("gemini-4-neon-medium", ""),
               str(L.agy_model(root)))
 
 
@@ -1468,7 +1468,7 @@ def test_session1_agy_model_verdict() -> None:
     from unittest.mock import patch
 
     L = _load_launcher()
-    want = "gemini-3.8-flash-medium"
+    want = "gemini-4-neon-medium"
     fake_src = ("#!/usr/bin/env python3\nimport json,os,sys\n"
                 "a=sys.argv[1:]\nlabel=os.environ.get('AX_FAKE_LABEL','')\n"
                 "if label:\n"
@@ -1508,18 +1508,18 @@ def test_session1_agy_model_verdict() -> None:
         _sh.rmtree(tmp)
         return res
 
-    r = run(label="Gemini 3.8 Flash (Medium)")
+    r = run(label="Gemini 4 Neon (Medium)")
     check("[중요] #830 로그 모델 = 요청 → rc 0 · 판정 일치", r["rc"] == "0" and "판정 일치" in r["launcher"]
           and "출력을 버린다" not in r["err"], str(r))
     r = run(label="Gemini 4 Argon")
     check("🔴 [중요] #830 로그 모델 ≠ 요청 → rc 79", r["rc"] == str(L.AGY_MODEL_REJECT_RC), str(r))
     check("  불일치 — .json·.log 증거 보존 · .err 에 사유",
-          '"BODY"' in r["json"] and r["log_kept"] and "모델 불일치 — 요청 gemini-3.8-flash-medium · 실제 gemini-4-argon"
+          '"BODY"' in r["json"] and r["log_kept"] and "모델 불일치 — 요청 gemini-4-neon-medium · 실제 gemini-4-argon"
           in r["err"], str(r))
     check("  불일치 — 런처 로그에 요청·실제·판정 거절 · 끝 줄은 마스터 정규식 그대로",
           "실제 gemini-4-argon (출처 log)" in r["launcher"] and "판정 거절" in r["launcher"]
           and R._RELAY_DONE.search(r["launcher"]).group(2) == str(L.AGY_MODEL_REJECT_RC), r["launcher"])
-    r = run(env_model="Gemini 3.8 Flash (Medium)")
+    r = run(env_model="Gemini 4 Neon (Medium)")
     check("#830 로그에 모델이 없으면 봉투 모델(정규화)로 판정 → 일치",
           r["rc"] == "0" and "(출처 envelope)" in r["launcher"] and "판정 일치" in r["launcher"], str(r))
     r = run()
@@ -1530,7 +1530,7 @@ def test_session1_agy_model_verdict() -> None:
           r["rc"] == "3" and "모델 불일치" in r["err"], str(r))
     def broken():
         raise FileNotFoundError("work/usage.py 가 배달되지 않았다")
-    r = run(label="Gemini 3.8 Flash (Medium)", load=broken)
+    r = run(label="Gemini 4 Neon (Medium)", load=broken)
     check("🔴 [중요] #830 파서 로드 실패 → agy 를 부르지 않고 rc 79",
           r["calls"] == 0 and r["rc"] == str(L.AGY_MODEL_REJECT_RC)
           and "파서(work/usage.py)를 못 불러왔다" in r["err"]

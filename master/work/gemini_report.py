@@ -38,7 +38,7 @@ agy 봉투 `status` 가 `SUCCESS` 가 아니다(사용자 결정 2026-10-09 (나
 2026-10-18)이 아니거나 `argon` 이 들면
 **agy 를 부르지 않고 거절(종료 2)** 한다 — Argon 은 `--model` 과 `--allow-argon` 을 **함께** 준 때만.
 자동 Argon 은 없다. 🔴 `#920` (사용자 결정 2026-11-08) — **명시한 Argon 호출만** 한도(429·쿨다운)에
-`ARGON_FALLBACK`(Flash High)로 넘어간다. 잔여 한도를 미리 읽는 수단은 없어 **지난 응답**으로 판정한다.
+`ARGON_FALLBACK`(Neon High)로 넘어간다. 잔여 한도를 미리 읽는 수단은 없어 **지난 응답**으로 판정한다.
 그 밖의 모델은 폴백이 없다. 쿨다운 기록은 마스터 경로 전용이다(`--remote` 는 이번 응답만 본다). 실행 뒤 `--log-file` 로그(`usage.parse_agy_log`)로 **실제 모델**을
 읽어 요청과 다르거나 읽지 못하면 **출력을 버린다**(종료 1 · 보고서 없음 · 원본은 `.run/` 에 남는다).
 [주의] `agy_models` 는 `fcntl`(리눅스 전용)을 쓴다 — `--remote`(`.33` Windows) 경로에서는 임포트하지 않는다.
@@ -76,7 +76,7 @@ CITE_SHOW = 12          # 인용 하나당 citations.txt 에 싣는 최대 줄 �
 SUMMARY_CHARS = 600     # 결과 JSON 에 싣는 요약 길이 — 세션이 본문을 안 열고 보고할 만큼만
 # `#920` — 명시한 Argon 호출의 한도 폴백. 패턴은 `agy_models._LIMIT_RE` 와 같다(그 모듈은 fcntl 이라
 #    `--remote` 에서 못 읽는다 — 같음은 `test_gemini_report` 가 지킨다).
-ARGON_FALLBACK = "gemini-3.8-flash-high"
+ARGON_FALLBACK = "gemini-4-neon-high"
 AGY_LIMIT_RE = re.compile(
     r"RESOURCE_EXHAUSTED|\b(?:code|status|http)[\s:=]*429\b|\b429\s+too many requests"
     r"|quota\s+(?:reached|exceeded|exhausted)|rate[\s_-]?limit(?:ed|\s+exceeded|\s+reached)"
@@ -418,7 +418,7 @@ def main(argv=None, *, queue=None) -> int:
     is_argon = "argon" in want.casefold()
 
     def to_flash(reason: str) -> int:
-        """`#920` — 명시한 Argon 호출의 한도 폴백. 같은 입력으로 Flash High 를 한 번 부른다."""
+        """`#920` — 명시한 Argon 호출의 한도 폴백. 같은 입력으로 Neon High 를 한 번 부른다."""
         log(f"[주의] Argon 한도 — {reason} · {ARGON_FALLBACK} 로 넘어간다")
         again = ["--brief-dir", a.brief_dir, "--out", a.out, "--timeout", str(a.timeout),
                  "--model", ARGON_FALLBACK, "--fallback-from", want, "--task", a.task]

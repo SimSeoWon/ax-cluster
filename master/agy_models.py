@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_MODEL = "gemini-3.8-flash-medium"
+DEFAULT_MODEL = "gemini-4-neon-medium"
 CATALOG_TTL = 300
 COOLDOWN_SECONDS = 600
 _PARSER_LOCK = threading.Lock()

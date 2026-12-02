@@ -394,13 +394,13 @@ def test_퇴고도_사용량에_남는다():
     exe = bindir / "agy"
     exe.write_text(f'''#!/bin/sh
 if [ "$1" = models ]; then
-  printf '%s\\t%s\\n' 'gemini-3.8-flash-medium' 'Gemini 3.8 Flash (Medium)'
+  printf '%s\\t%s\\n' 'gemini-4-neon-medium' 'Gemini 4 Neon (Medium)'
   exit 0
 fi
 while [ "$#" -gt 0 ]; do
   if [ "$1" = --log-file ]; then
     shift
-    printf '%s\\n' 'Propagating selected model override to backend: label="Gemini 3.8 Flash (Medium)"' > "$1"
+    printf '%s\\n' 'Propagating selected model override to backend: label="Gemini 4 Neon (Medium)"' > "$1"
   fi
   shift
 done
@@ -823,7 +823,7 @@ def test_쿨다운은_시도를_쓰지_않고_회차를_멈춘다():
 
     def cooled(p):
         calls.append(1)
-        raise RG.ReviewChatError("Antigravity 실패 — gemini-3.8-flash-medium: model cooldown 237s")
+        raise RG.ReviewChatError("Antigravity 실패 — gemini-4-neon-medium: model cooldown 237s")
     out = R.drain(Paths(root), limit=5, logf=logs.append,
                   draft_call=lambda p: "없음", review_call=cooled)
     its = {it["key"]: it for it in Q.items(root)}
