@@ -895,12 +895,12 @@ UActiveThing 은 ULegacyLoader 를 통해 FOldPayload 를 비동기로 관리한
                 if "--log-file" in cmd:
                     Path(cmd[cmd.index("--log-file") + 1]).write_text(
                         'Propagating selected model override to backend: '
-                        'label="Gemini 3.8 Flash (Medium)"\n', encoding="utf-8")
+                        'label="Gemini 4 Neon (Medium)"\n', encoding="utf-8")
                 return agy_env(agy_text), "", 0, agy_env(agy_text)
 
             _l2._run_raw = fake_run_raw
             _am._catalog_run = lambda exe, timeout: \
-                f"{_am.DEFAULT_MODEL}\tGemini 3.8 Flash (Medium)\n"
+                f"{_am.DEFAULT_MODEL}\tGemini 4 Neon (Medium)\n"
             _l2.shutil.which = lambda n, *a, **k: "/usr/bin/agy" if n == "agy" \
                 else real_which(n, *a, **k)
             # 사용량·사슬 검사에는 작업 디렉터리 공급자만 주입한다.
@@ -1082,12 +1082,12 @@ def test_cloud_lanes_run_in_pinned_tree():
         if "--log-file" in cmd:
             Path(cmd[cmd.index("--log-file") + 1]).write_text(
                 'Propagating selected model override to backend: '
-                'label="Gemini 3.8 Flash (Medium)"\n', encoding="utf-8")
+                'label="Gemini 4 Neon (Medium)"\n', encoding="utf-8")
         return "", "", 1, ""
     try:
         _os.environ["AX_AGY_STATE_PATH"] = str(tmp / "agy-state.json")
         _l2._run_raw = fake_run_raw
-        _am._catalog_run = lambda exe, timeout: f"{_am.DEFAULT_MODEL}\tGemini 3.8 Flash (Medium)\n"
+        _am._catalog_run = lambda exe, timeout: f"{_am.DEFAULT_MODEL}\tGemini 4 Neon (Medium)\n"
         _l2.shutil.which = lambda n, *a, **k: "/usr/bin/agy" if n == "agy" else real_which(n, *a, **k)
         synth.synthesize_group(p, "Source/Game/Monster", ["Source/Game/Monster.h"],
                                commit=head, dry_run=True, chain=("agy",))
