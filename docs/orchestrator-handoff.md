@@ -1,11 +1,13 @@
 # 현재 AX 작업 인수인계
 
-> 세션 체크포인트(Claude, 2026-12-03 KST — #1103 마감 뒤 인계).
+> 세션 체크포인트(Claude, 2026-12-03 KST — #1104 마감 뒤 인계).
 > 다음 지휘자는 아래 「지금 할 일」부터. 결과·근거의 정본은 Redmine 노트와 reports/다.
 
 ## 지금 할 일 — 진행 중 일감 없음 · 다음 일감은 사용자 선택
 
-- 🔴 **#1104 신규(버그, 높음 · M9 버그/개선)** — `master/agy_models.py:18` `DEFAULT_MODEL="gemini-3.8-flash-medium"` 이 현재 `agy models` 카탈로그에 없다(gemini-4-* 로 바뀜) → 기본 모델 agy 자동 호출이 전부 `model absent from agy models` 로 실패. usage_log 의 마지막 agy 성공 12-01 00:30. 리뷰 큐 agy 경로도 같은 원인일 가능성(최근 review 20건 중 13건 local gemma — 미확인 가설). 교체 모델은 사용자 결정. 수정 뒤 #1103 실물 범위(`--base f4ef159`)를 재실행해 제미나이 판정을 관측한다.
+- 🔴 **#1104 완료·100(버그)** — agy 카탈로그에서 `gemini-3.8-*` 가 빠져 12-01 23:06 부터 기본 모델 agy 자동 호출이 전부 실패하던 것. 정책(#830) 유지, 값만 **neon 통일**(사용자: 「아르곤 이제 안써 네온으로 통일」) — `DEFAULT_MODEL=gemini-4-neon-medium` · `ARGON_FALLBACK=gemini-4-neon-high`. 커밋 `305388b`·`cd2f729`·`2ff54e6`, 리포트 253. 실호출 `OK`(usage_log agy rc 0) · health_check `--base f4ef159` 재실행 agy success 5 · 공식 통합 235/235. `ax-task-queue`·`ax-projects` 02:18 재기동(의존 변경 판정). 배달은 이 인계서 커밋 직후 — 워커 `backends.agy_model` 이 neon 으로 바뀐다(결과는 #1104 마감 노트).
+- **#1105 신규(M9 개선·확장)** — Argon 사용 경로 걷어내기(`--allow-argon`·#920 한도 폴백·ax-gemini Argon 위임·문서, 테스트 제외 14파일). 착수는 사용자 선택.
+- 발견(가설, 미등록): agy 가 `master/health_check.py:187` `_complexity` 지적 — `ast.walk` 가 중첩 함수·클래스·람다 본문까지 바깥 함수 복잡도에 합산(코드상 지적이 맞다). #1103 지표 결함 후보 — 처리 여부 사용자 결정.
 - **#1103 완료·100**(Root #1097 노드, 신규 기능) — `master/health_check.py`: `python -m master.health_check run <마운트 프로젝트> --base <rev>|--paths …` (`--no-llm`·`--dry-run`·`--run-id`). 구조 지표(LLM 0)는 「의심」만, 드리프트는 agy → codex → claude(`llm_policy.next_lane(allow_local=False)`)가 트윈 `AXCluster/health_rules.yaml`(R1~R8, 사용자 승인) 규칙 id 를 인용한 것만 「확인」. 결과는 `diagnostics.db` 에만. 커밋 `975e82a`·`b7ca478`, 리포트 252, 단위 16 · 공식 통합 235/235. 실물 1회(3파일 55.8s) success · lookup applicable · 색인 해시 불변 — 단 agy 3/3 실패로 판정은 codex(#1104). 재기동 대상 없음. 배달은 이 인계서 커밋 직후, 결과는 #1103 마감 노트.
 - **#1097 → 마일스톤 9 — 개선·확장 이관**(사용자 동의). 지도 상태: 노드 6 완료 · 안개 0 · 다음 행동 `decide`. 목적지 미충족 — 남은 후보: 주말·수동 트리거(주중 변경 영역 절차), 착수 전 lookup·「검사할까」 질문, 세 전략 선택 게이트, 검색과 분리된 표시 연동, UE5 C++ 지표·임계치 확정. 다음 노드는 제안·동의 뒤 등록.
 - 판정 가설(사람 대조 전): codex 가 `paths.py` 의 설정 오류를 기본값으로 접는 자리 R8 「확인」 4건 · `diagnostic_store.lookup:203`(같은 리비전·규칙에서 최신 시도가 실패로 남긴 대상을 이전 시도 결과가 채움 — #1102 「마지막 성공 기준 보존」 의도인지 결함인지 미정).
