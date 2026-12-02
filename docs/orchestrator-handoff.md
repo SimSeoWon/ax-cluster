@@ -5,6 +5,11 @@
 
 ## 지금 할 일 — 진행 중 일감 없음 · 다음 일감은 사용자 선택
 
+- **다음 세션 시작점(2026-12-03 02:20 사용자 종료)** — 잠금 없음 · main=origin/main · 상주 최신 · 워커 배달 neon 반영.
+  사용자에게 물을 선택지 셋: ① `health_check._complexity` 중첩 스코프 합산 결함(아래 발견)을 버그 일감으로 등록·수정
+  ② #1105 Argon 경로 걷어내기 착수 ③ Root #1097 다음 노드 제안(주말·수동 트리거 · 착수 전 조회·질문 · 전략 게이트 · 표시 연동 · UE5 지표).
+  세션 시작은 `ax-handoff` → `get_orchestration_tool`(issue.active null 확인) → `wayfinder_status_tool(1097)`.
+
 - 🔴 **#1104 완료·100(버그)** — agy 카탈로그에서 `gemini-3.8-*` 가 빠져 12-01 23:06 부터 기본 모델 agy 자동 호출이 전부 실패하던 것. 정책(#830) 유지, 값만 **neon 통일**(사용자: 「아르곤 이제 안써 네온으로 통일」) — `DEFAULT_MODEL=gemini-4-neon-medium` · `ARGON_FALLBACK=gemini-4-neon-high`. 커밋 `305388b`·`cd2f729`·`2ff54e6`, 리포트 253. 실호출 `OK`(usage_log agy rc 0) · health_check `--base f4ef159` 재실행 agy success 5 · 공식 통합 235/235. `ax-task-queue`·`ax-projects` 02:18 재기동(의존 변경 판정). 배달은 이 인계서 커밋 직후 — 워커 `backends.agy_model` 이 neon 으로 바뀐다(결과는 #1104 마감 노트).
 - **#1105 신규(M9 개선·확장)** — Argon 사용 경로 걷어내기(`--allow-argon`·#920 한도 폴백·ax-gemini Argon 위임·문서, 테스트 제외 14파일). 착수는 사용자 선택.
 - 발견(가설, 미등록): agy 가 `master/health_check.py:187` `_complexity` 지적 — `ast.walk` 가 중첩 함수·클래스·람다 본문까지 바깥 함수 복잡도에 합산(코드상 지적이 맞다). #1103 지표 결함 후보 — 처리 여부 사용자 결정.
