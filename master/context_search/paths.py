@@ -190,6 +190,11 @@ class ProjectPaths:
     @property
     def dependency_graph_db(self) -> Path: return self.root / DEPENDENCY_GRAPH_DB
 
+    @property
+    def diagnostic_db(self) -> Path:
+        """진단 실행 이력의 정본. 파생 색인과 별도로 보존한다."""
+        return self.root / "diagnostics.db"
+
     def ensure_derived(self) -> None:
         """파생물 디렉토리를 만든다. 원본(`context/`·`ontology/`)은 **만들지 않는다** —
         없다면 이관이 안 된 것이고, 조용히 빈 디렉토리를 만들면 그걸 감춘다."""
