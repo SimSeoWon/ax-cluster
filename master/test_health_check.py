@@ -229,6 +229,48 @@ class JudgeTests(Base):
         self.assertIn("    1| def ok(x):", p)
 
 
+class PreflightTests(Base):
+    def check(self, *texts):
+        return quiet(hc.preflight, self.paths, texts)
+
+    def test_missing_then_checked_then_changed(self):
+        target = "pkg/a.py, pkg/new.py, docs/x.py 및 기존 pkg/gone.py에서"
+        got = self.check(target)
+        self.assertEqual(got["need_check"], ["pkg/a.py", "pkg/gone.py"])
+        self.assertIn("검사할까요?", got["ask"])
+        self.assertTrue(got["command"].endswith("run AX --paths pkg/a.py pkg/gone.py"))
+        self.assertFalse(self.paths.diagnostic_db.exists())
+
+        calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
+        quiet(hc.run, self.paths, only=tuple(got["need_check"]), callers=calls.callers())
+        self.write("docs/note.md", "x")
+        self.commit("문서만")
+        got = self.check(target)
+        self.assertEqual([f["path"] for f in got["files"]], ["pkg/a.py", "pkg/gone.py"])
+        self.assertEqual(got["files"][0]["revision"], self.c0[:12])
+        self.assertIn("확인 2", got["summary"])
+        self.assertNotIn("ask", got)
+
+        self.write("pkg/a.py", SMALL + "# 바뀜\n")
+        self.commit("내용 변경")
+        self.assertEqual(self.check(target)["need_check"], ["pkg/a.py"])
+        (self.twin / hc.RULES_FILE).write_text(RULES.replace("파일로 넘긴다", "파일로만"), encoding="utf-8")
+        self.assertEqual(self.check(target)["need_check"], ["pkg/a.py", "pkg/gone.py"])
+
+    def test_duplicate_finding_says_as_of_check(self):
+        self.write("pkg/a.py", dup_block("one"))
+        self.write("pkg/b.py", dup_block("two"))
+        self.commit("중복")
+        calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
+        quiet(hc.run, self.paths, only=("pkg/a.py", "pkg/b.py"), callers=calls.callers())
+        self.assertIn("검사 당시 기준", self.check("pkg/a.py")["note"])
+
+    def test_nothing_to_ask(self):
+        self.assertIsNone(self.check("reports/", "", "pkg/new.py", "docs/x.py"))
+        (self.twin / hc.RULES_FILE).unlink()
+        self.assertIsNone(self.check("pkg/a.py"))
+
+
 class RunTests(Base):
     def run_main(self, *args, calls=None):
         out, err = io.StringIO(), io.StringIO()

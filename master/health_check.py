@@ -49,6 +49,7 @@ ANALYZER_VERSION = "hc1"
 RULES_FILE = "health_rules.yaml"
 EXTS = (".py",)
 RULE_ID = re.compile(r"^R\d+$")
+PY_PATH = re.compile(r"[\w./-]+\.py\b", re.ASCII)
 
 # 잠정 임계치 — 실측 뒤 별도 노드에서 확정한다. 바꾸면 ANALYZER_VERSION 을 올린다.
 LIMITS = {
@@ -504,6 +505,60 @@ def report(res: Result, *, dry_run: bool = False, llm: bool = True) -> str:
     lines.append(f"상태 {res.status or '기록 없음'} · {res.seconds}s · 호출 "
                  + (", ".join(f"{k} {v}" for k, v in sorted(fam.items())) or "0"))
     return "\n".join(lines)
+
+
+# ── 착수 전 조회 (`#1106`) — LLM 0 · 기록 0 ─────────────────────────────────────────
+
+
+def _blobs(repo: Path, rev: str, targets: list, git=_git) -> dict:
+    """리비전의 파일 → blob. 리비전이 저장소에 없으면 빈 것(그 기록은 오래됨으로 남는다)."""
+    try:
+        rows = git(repo, "ls-tree", "-r", rev, "--", *targets).splitlines()
+    except HealthError as e:
+        log(f"착수 전 조회: {rev[:12]} 를 읽지 못했다 — {e}")
+        return {}
+    return {name: meta.split()[2] for meta, _, name in (r.partition("\t") for r in rows)}
+
+
+def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
+    """플랜 대상 칸(`texts`)의 기존 `.py` 파일에 쓸 수 있는 진단과 검사가 필요한 파일.
+
+    검사 규칙이 없는 프로젝트이거나 검사 경계 안의 기존 파일이 없으면 None — 물을 것이 없다.
+    파일 내용과 규칙 버전이 그대로면 이전 리비전의 진단을 쓴다. 검사는 실행하지 않는다.
+    """
+    if not (paths.root / RULES_FILE).is_file():
+        return None
+    named = sorted({m.removeprefix("./") for t in texts for m in PY_PATH.findall(t or "")})
+    named = [n for n in named if paths.scope.contains(n, exts=EXTS)]
+    if not named:
+        return None
+    head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    now = _blobs(paths.repo, head, named, git)
+    targets = [n for n in named if n in now]
+    if not targets:
+        return None
+    seen: dict = {}
+
+    def same(target: str, rev: str) -> bool:
+        if rev not in seen:
+            seen[rev] = _blobs(paths.repo, rev, targets, git)
+        return seen[rev].get(target) == now[target]
+
+    got = store.lookup(paths, head, load_rules(paths.root / RULES_FILE).version(), targets, same_content=same)
+    need = sorted({*got["stale"], *got["missing"], *got["unverified"]})
+    files = [{"path": p, "revision": r["revision"][:12], "findings": r["findings"]}
+             for p, r in sorted(got["results"].items())]
+    found = [f for x in files for f in x["findings"]]
+    conf = sum(f["verdict"] == CONFIRMED for f in found)
+    out = {"summary": f"대상 {len(targets)}개 중 {len(files)}개 진단 있음 · 확인 {conf} · 의심 {len(found) - conf}",
+           "files": files, "need_check": need}
+    if any(f.get("metric") == "duplicate_block" for f in found):
+        out["note"] = "파일 간 중복 지적은 검사 당시 기준이다 — 상대 파일이 바뀌면 낡을 수 있다"
+    if need:
+        out["ask"] = f"진단이 없거나 내용·규칙이 바뀐 파일 {len(need)}개: {', '.join(need)} — 검사할까요?"
+        out["command"] = f"python -m master.health_check run {paths.name} --paths {' '.join(need)}"
+    log(f"착수 전 조회 {paths.name} @ {head[:12]} · {out['summary']} · 검사 필요 {len(need)}")
+    return out
 
 
 def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
