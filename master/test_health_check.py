@@ -271,6 +271,35 @@ class PreflightTests(Base):
         self.assertIsNone(self.check("pkg/a.py"))
 
 
+class SuspectsTests(Base):
+    def list(self):
+        return quiet(hc.suspects, self.paths)
+
+    def test_list_marks_stale_and_drops_deleted(self):
+        self.assertEqual(self.list()["files"], [])
+        self.assertFalse(self.paths.diagnostic_db.exists())
+        self.write("pkg/a.py", branchy(20))
+        self.write("pkg/b.py", SMALL)
+        self.commit("복잡")
+        calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
+        quiet(hc.run, self.paths, only=("pkg/a.py", "pkg/b.py", "pkg/gone.py"), callers=calls.callers())
+        seen = list(calls.seen)
+        got = self.list()
+        self.assertEqual([(f["path"], f["stale"]) for f in got["files"]],
+                         [("pkg/a.py", False), ("pkg/b.py", False), ("pkg/gone.py", False)])
+        verdicts = [f["verdict"] for f in got["files"][0]["findings"]]
+        self.assertEqual((verdicts[0], set(verdicts[1:])), (hc.CONFIRMED, {hc.SUSPECTED}))
+
+        self.write("pkg/b.py", SMALL + "# 바뀜\n")
+        (self.repo / "pkg/gone.py").unlink()
+        self.commit("변경·삭제")
+        self.assertEqual([(f["path"], f["stale"]) for f in self.list()["files"]],
+                         [("pkg/a.py", False), ("pkg/b.py", True)])
+        (self.twin / hc.RULES_FILE).write_text(RULES.replace("파일로 넘긴다", "파일로만"), encoding="utf-8")
+        self.assertTrue(all(f["stale"] for f in self.list()["files"]))
+        self.assertEqual(calls.seen, seen)
+
+
 class RunTests(Base):
     def run_main(self, *args, calls=None):
         out, err = io.StringIO(), io.StringIO()

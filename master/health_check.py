@@ -562,6 +562,32 @@ def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
     return out
 
 
+def suspects(paths: ProjectPaths, *, git=_git) -> dict:
+    """저장된 진단에서 프로젝트 전체의 확인·의심 목록을 모은다(`#1107`). 검사는 실행하지 않는다.
+
+    검사 뒤 파일 내용이나 규칙이 바뀐 것은 `stale` 이 참이다. 지금 없는 파일의 기록은 싣지 않는다.
+    """
+    rules = load_rules(paths.root / RULES_FILE).version()
+    got = store.latest_checked(paths, rules)
+    head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    now = _blobs(paths.repo, head, sorted(got), git) if got else {}
+    then = {rev: _blobs(paths.repo, rev, sorted(got), git) for rev in {r["revision"] for r in got.values()}}
+    files = []
+    for path in sorted(now):
+        r = got[path]
+        if r["findings"]:
+            files.append({"path": path, "revision": r["revision"][:12],
+                          "stale": r["rule_version"] != rules or then[r["revision"]].get(path) != now[path],
+                          "findings": sorted(r["findings"], key=lambda f: f["verdict"] != CONFIRMED)})
+    found = [f for x in files for f in x["findings"]]
+    conf = sum(f["verdict"] == CONFIRMED for f in found)
+    out = {"summary": f"검사 기록이 있는 파일 {len(now)}개 중 {len(files)}개에 지적 · 확인 {conf} · "
+                      f"의심 {len(found) - conf} · 오래된 기록 {sum(x['stale'] for x in files)}개",
+           "files": files, "note": "검사한 파일만 보인다 — 목록에 없는 파일이 정상이라는 뜻은 아니다"}
+    log(f"의심 목록 {paths.name} @ {head[:12]} · {out['summary']}")
+    return out
+
+
 def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m master.health_check")
     sub = ap.add_subparsers(dest="cmd", required=True)

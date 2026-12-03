@@ -167,6 +167,24 @@ def latest_success(paths: ProjectPaths, rule_version: str) -> dict | None:
         return _result(row) if row is not None else None
 
 
+def latest_checked(paths: ProjectPaths, rule_version: str) -> dict[str, dict]:
+    """대상마다 가장 최근 검사 결과 하나. 지금 규칙 버전의 결과가 있으면 그것을 먼저 고른다(`#1107`)."""
+    conn = _read(paths)
+    if conn is None:
+        return {}
+    out: dict[str, dict] = {}
+    with closing(conn):
+        for row in conn.execute(
+            """SELECT run_id, revision, rule_version, number, payload
+                 FROM runs JOIN attempts ON sequence = run_sequence
+                ORDER BY rule_version = ? DESC, sequence DESC, number DESC""", (rule_version,),
+        ):
+            for target, findings in json.loads(row["payload"])["checked"].items():
+                out.setdefault(target, {"run_id": row["run_id"], "revision": row["revision"],
+                                        "rule_version": row["rule_version"], "findings": findings})
+    return out
+
+
 def lookup(paths: ProjectPaths, revision: str, rule_version: str, targets: list[str], *,
            same_content: Callable[[str, str], bool] | None = None) -> dict:
     """맞는 버전의 검사 결과만 제공하고, 오래된 기록과 미검사를 구분한다.

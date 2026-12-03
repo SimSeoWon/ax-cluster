@@ -45,6 +45,16 @@ class DiagnosticStoreTests(unittest.TestCase):
         result = store.lookup(self.paths, "rev1", "rules1", ["a", "c"])
         self.assertEqual((result["status"], result["missing"]), ("partial", ["c"]))
 
+    def test_latest_checked_prefers_current_rules(self):
+        self.assertEqual(store.latest_checked(self.paths, "rules1"), {})
+        store.record(self.paths, self.success)
+        store.record(self.paths, store.Attempt("second", "rev2", "rules2", 1, "partial",
+                                               checked={"b": [], "c": []}, failed={"a": "boom"}))
+        got = store.latest_checked(self.paths, "rules1")
+        self.assertEqual({t: r["run_id"] for t, r in got.items()}, {"a": "first", "b": "first", "c": "second"})
+        got = store.latest_checked(self.paths, "other")
+        self.assertEqual({t: r["run_id"] for t, r in got.items()}, {"a": "first", "b": "second", "c": "second"})
+
     def test_same_content_reuses_older_revision(self):
         store.record(self.paths, self.success)
         asked = []
