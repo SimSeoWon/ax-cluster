@@ -1238,6 +1238,22 @@ def health_suspects_tool(project: str = "") -> str:
 
 
 @mcp.tool()
+def health_dismiss_tool(finding_id: str, reason: str, user_answer: str, project: str = "") -> str:
+    """건강도 지적 하나를 **오판으로 기록**한다 (`#1108`) — 그 코드가 바뀔 때까지 플랜 제안과 의심 목록에서 빠진다.
+
+    오판인지는 사용자가 정한다. `finding_id` 는 `health_suspects_tool`·`plan_propose_tool` 응답의 지적 `id`, `reason` 은
+    왜 오판인지, `user_answer` 는 사용자 답 원문이다(셋 다 필수). 플랜 제안 중이었으면 기록한 뒤 다시 제안한다.
+    """
+    from .. import health_check
+    from ..context_search.paths import resolve_mounted_only
+    try:
+        return json.dumps({"ok": True, **health_check.dismiss(resolve_mounted_only(project), finding_id, reason,
+                                                              user_answer)}, ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
 def plan_autonomy_tool(issue_id: int, value: float, why: str, tasks: list[dict] | None = None) -> str:
     """자율성 값을 바꾸고 **대기 태스크만** 다시 짠 플랜 제안을 남긴다 (`#963`).
 

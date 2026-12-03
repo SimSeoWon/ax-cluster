@@ -42,6 +42,7 @@ description: AX 마스터에서 Redmine 일감을 **시작·재개·진행 마�
     ax-projects:interview_spec_tool(issue_id, content, user_answer)   인터뷰 끝 — 스펙 영역(ax:spec) 기록 (#960)
     ax-projects:plan_propose_tool(issue_id, tasks, checklist, why, autonomy, strategy)   플랜 제안 노트 — 태스크·완료 체크리스트·자율성·전략 (#963·#1107)
     ax-projects:health_suspects_tool(project)                   코드베이스 의심 목록 — 저장된 진단만 읽는다 (#1107)
+    ax-projects:health_dismiss_tool(finding_id, reason, user_answer)   지적 하나를 오판으로 기록 (#1108)
     ax-projects:plan_set_tool(issue_id, tasks, why, user_answer)   등록 — 최신 제안과 같은 목록 + 사용자 동의 (#963)
     ax-projects:plan_autonomy_tool(issue_id, value, why, tasks)    자율성 변경 → 대기 태스크만 재제안(스킬 ax-autonomy)
     ax-projects:plan_transition_tool(issue_id, task_id, to, note)   상태 전이 — 상태를 바꾸는 유일한 쓰기
@@ -144,6 +145,8 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 
    고른 전략은 체크리스트 `C0` 으로 본문에 남고, 마감 전에 지켰는지 근거와 함께 「충족」으로 옮긴다. 「의심」은 건수만
    알리고, 사용자가 목록을 보자고 하면 `ax-projects:health_suspects_tool` 결과를 `note` 와 함께 보인다.
+   **오판** (`#1108`) — 「확인」은 재검사에서 빠져도 지적한 코드가 남아 있는 동안 나온다(`stale` 이면 파일의 다른 부분이 바뀐 것).
+   사용자가 오판이라고 하면 이유를 확인해 `ax-projects:health_dismiss_tool` 로 남기고 플랜을 다시 제안한다. 대신 정하지 않는다.
 6. **동의 → 등록** — 동의를 받으면 그 목록 그대로 `ax-projects:plan_set_tool(…, user_answer=사용자 동의 원문)`.
    제안과 다른 목록·빈 동의는 거절된다. 체크리스트·자율성은 제안에서 온다. 새 플랜은 스펙 영역이 없으면
    거절된다(`#960`) — 그때는 착수 전 인터뷰부터다. 제안 노트가 없는 옛 플랜의 편집은 지금처럼 된다
