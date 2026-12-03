@@ -1,17 +1,21 @@
 # 현재 AX 작업 인수인계
 
-> 세션 체크포인트(Claude, 2026-12-03 KST — #1104 마감 뒤 인계).
+> 세션 체크포인트(Codex, 2026-12-03 KST — #1105 마감 뒤 인계).
 > 다음 지휘자는 아래 「지금 할 일」부터. 결과·근거의 정본은 Redmine 노트와 reports/다.
 
 ## 지금 할 일 — 진행 중 일감 없음 · 다음 일감은 사용자 선택
 
-- **다음 세션 시작점(2026-12-03 02:20 사용자 종료)** — 잠금 없음 · main=origin/main · 상주 최신 · 워커 배달 neon 반영.
-  사용자에게 물을 선택지 셋: ① `health_check._complexity` 중첩 스코프 합산 결함(아래 발견)을 버그 일감으로 등록·수정
-  ② #1105 Argon 경로 걷어내기 착수 ③ Root #1097 다음 노드 제안(주말·수동 트리거 · 착수 전 조회·질문 · 전략 게이트 · 표시 연동 · UE5 지표).
+- **다음 세션 시작점(2026-12-03)** — 잠금 없음 · 마스터 마지막 담당 기록 `claude` · 워커 전역 모드 `claude`.
+  다음 후보는 `health_check._complexity` 중첩 스코프 합산 결함 등록·수정 또는 Root #1097의 다음 노드 제안이다.
   세션 시작은 `ax-handoff` → `get_orchestration_tool`(issue.active null 확인) → `wayfinder_status_tool(1097)`.
 
 - 🔴 **#1104 완료·100(버그)** — agy 카탈로그에서 `gemini-3.8-*` 가 빠져 12-01 23:06 부터 기본 모델 agy 자동 호출이 전부 실패하던 것. 정책(#830) 유지, 값만 **neon 통일**(사용자: 「아르곤 이제 안써 네온으로 통일」) — `DEFAULT_MODEL=gemini-4-neon-medium` · `ARGON_FALLBACK=gemini-4-neon-high`. 커밋 `305388b`·`cd2f729`·`2ff54e6`, 리포트 253. 실호출 `OK`(usage_log agy rc 0) · health_check `--base f4ef159` 재실행 agy success 5 · 공식 통합 235/235. `ax-task-queue`·`ax-projects` 02:18 재기동(의존 변경 판정). 배달은 이 인계서 커밋 직후 — 워커 `backends.agy_model` 이 neon 으로 바뀐다(결과는 #1104 마감 노트).
-- **#1105 신규(M9 개선·확장)** — Argon 사용 경로 걷어내기(`--allow-argon`·#920 한도 폴백·ax-gemini Argon 위임·문서, 테스트 제외 14파일). 착수는 사용자 선택.
+- **#1105 완료·100(M9 개선·확장)** — 공용 agy 호출, `ax-gemini`, Windows 작업장 런처의 모델 검증을 Neon으로 통일했다.
+  기본은 `gemini-4-neon-medium`이며 `--allow-argon`과 Argon 전용 한도 폴백을 제거했다. Neon으로 작은 구현의 패치 제안을 계속 받는다.
+  커밋 `45866f0`·`2c79a51`·`7ade0c0`·`beaa6f6`·`b65c2f5`, 리포트 254, 공식 통합 235/235, 정적 차단 0, 체크리스트 4/4.
+  마감 추적 회차 1, 잠금 해제. `ax-task-queue` 22:59:41·`ax-projects` 22:59:46 재기동 뒤 신선도 재판정 통과. 배달은 이 커밋 직후이며 결과는 #1105 마감 노트.
+  이번 #1105에서는 실제 agy 생성이나 Windows 실환경 패치 제안 실행을 확인하지 않았다.
+- #1097 미추적 pstack 리포트(Markdown·HTML)는 운영 체크아웃에서 `/home/sim/ax-1097-report.DozwTcVu/`로 보관했고 이전과 이후 SHA-256이 각각 일치했다(사용자 동의).
 - 발견(가설, 미등록): agy 가 `master/health_check.py:187` `_complexity` 지적 — `ast.walk` 가 중첩 함수·클래스·람다 본문까지 바깥 함수 복잡도에 합산(코드상 지적이 맞다). #1103 지표 결함 후보 — 처리 여부 사용자 결정.
 - **#1103 완료·100**(Root #1097 노드, 신규 기능) — `master/health_check.py`: `python -m master.health_check run <마운트 프로젝트> --base <rev>|--paths …` (`--no-llm`·`--dry-run`·`--run-id`). 구조 지표(LLM 0)는 「의심」만, 드리프트는 agy → codex → claude(`llm_policy.next_lane(allow_local=False)`)가 트윈 `AXCluster/health_rules.yaml`(R1~R8, 사용자 승인) 규칙 id 를 인용한 것만 「확인」. 결과는 `diagnostics.db` 에만. 커밋 `975e82a`·`b7ca478`, 리포트 252, 단위 16 · 공식 통합 235/235. 실물 1회(3파일 55.8s) success · lookup applicable · 색인 해시 불변 — 단 agy 3/3 실패로 판정은 codex(#1104). 재기동 대상 없음. 배달은 이 인계서 커밋 직후, 결과는 #1103 마감 노트.
 - **#1097 → 마일스톤 9 — 개선·확장 이관**(사용자 동의). 지도 상태: 노드 6 완료 · 안개 0 · 다음 행동 `decide`. 목적지 미충족 — 남은 후보: 주말·수동 트리거(주중 변경 영역 절차), 착수 전 lookup·「검사할까」 질문, 세 전략 선택 게이트, 검색과 분리된 표시 연동, UE5 C++ 지표·임계치 확정. 다음 노드는 제안·동의 뒤 등록.
@@ -231,7 +235,7 @@
 
 ## 지휘·승인·미확인
 
-- 마스터 마지막 담당 기록 claude(2026-11-28, #1050 인수) · 워커 전역 codex(state, 2026-10-18).
+- 마스터 마지막 담당 기록 claude(2026-11-28, #1050 인수) · 워커 전역 claude(state, 2026-12-01).
   #1039 는 Codex(T1~T3)가 토큰 소진으로 T4 에서 인계했고 Claude 가 이어받아 마감했다(작성 계열 누적 codex·claude).
 - worktree 에는 `.venv` 가 없다 — 검사는 `/home/sim/ax-cluster/.venv/bin/python` 으로 돌린다. 마감 뒤 worktree 가 지워지므로 이어지는 명령은 운영 체크아웃에서 실행한다.
 - 인계서는 한 벌로 덮어쓰며 끝난 일감 표·목록을 쌓지 않는다(#842·#975, 이번 변경의 상한 500줄).
