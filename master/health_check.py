@@ -536,6 +536,11 @@ def _code(finding: dict) -> str:
     return " ".join((finding.get("evidence") or "").split())
 
 
+def _finding_id(path: str, f: dict) -> str:
+    key = (path, f["rule"], _code(f) or str(f["line"]))
+    return hashlib.sha256("\0".join(key).encode()).hexdigest()[:10]
+
+
 def _covers(by: dict, f: dict) -> bool:
     """`by` 가 이미 다룬 코드를 같은 규칙으로(또는 규칙 없이) 다시 지적한 것이 `f` 인가."""
     if f["kind"] != "drift" or f["rule"] not in ("", by["rule"]):
@@ -549,8 +554,10 @@ def _live(paths: ProjectPaths, rules: str, head: str, now: dict, latest: dict, s
 
     「확인」은 재검사 결과에서 빠져도 지적한 코드가 파일에 남아 있는 동안 유지한다. 「의심」은 최신 결과(`latest`)만 쓴다.
     다른 규칙 버전의 결과는 이어받지 않고 그대로 보인다 — 다시 검사할 대상이다.
+    사용자가 오판으로 정한 지적은 그 코드가 바뀔 때까지 뺀다. 남은 모델 지적에는 `dismiss` 가 받는 `id` 가 붙는다.
     """
     history = store.checked_history(paths, rules)
+    dismissed = store.dismissals(paths)
     texts: dict = {}
 
     def present(path: str, f: dict, rev: str) -> bool:
@@ -570,7 +577,10 @@ def _live(paths: ProjectPaths, rules: str, head: str, now: dict, latest: dict, s
                      and present(path, f, r["revision"])]
         last = latest.get(path)
         current = last is not None and last.get("rule_version", rules) == rules
-        out[path] = held + [f for f in (last["findings"] if last else ()) if not current or f["verdict"] != CONFIRMED]
+        found = held + [f for f in (last["findings"] if last else ()) if not current or f["verdict"] != CONFIRMED]
+        wrong = [d for d in dismissed.get(path, ()) if present(path, d, d["revision"])]
+        out[path] = [{**f, "id": _finding_id(path, f)} if f["kind"] == "drift" else f
+                     for f in found if not any(_covers(d, f) for d in wrong)]
     return out
 
 
@@ -642,6 +652,19 @@ def suspects(paths: ProjectPaths, *, git=_git) -> dict:
            "files": files, "note": "검사한 파일만 보인다 — 목록에 없는 파일이 정상이라는 뜻은 아니다"}
     log(f"의심 목록 {paths.name} @ {head[:12]} · {out['summary']}")
     return out
+
+
+def dismiss(paths: ProjectPaths, finding_id: str, reason: str, user_answer: str, *, git=_git) -> dict:
+    """의심 목록·플랜 제안에 보인 모델 지적 하나를 오판으로 남긴다(`#1108`). 오판 여부는 사용자가 정한다."""
+    hit = next(((x["path"], f) for x in suspects(paths, git=git)["files"] for f in x["findings"]
+                if f.get("id") == finding_id), None)
+    if hit is None:
+        raise HealthError(f"지금 목록에 없는 지적이다: {finding_id!r} — 의심 목록의 id 를 싣는다(구조 지표에는 id 가 없다)")
+    path, f = hit
+    head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    store.dismiss(paths, path, f, head, reason, user_answer)
+    log(f"오판 기록 {paths.name} · {path}:{f['line']} {f['rule'] or '규칙 없음'} · {reason.strip()[:120]}")
+    return {"path": path, "line": f["line"], "rule": f["rule"], "detail": f["detail"]}
 
 
 def main(argv=None, *, registry=None, callers: dict | None = None) -> int:

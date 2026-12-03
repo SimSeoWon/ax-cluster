@@ -339,6 +339,36 @@ class CarryTests(Base):
         self.commit("고침")
         self.assertEqual(self.confirmed(), [])
 
+    def dismiss(self, fid, reason="의도한 동작이다", answer="이건 오판이야"):
+        return quiet(hc.dismiss, self.paths, fid, reason, answer)
+
+    def test_dismissed_until_code_changes(self):
+        self.scan(self.OLD)
+        fid = quiet(hc.suspects, self.paths)["files"][0]["findings"][0]["id"]
+        for args in ((fid, " "), (fid, "이유", "")):
+            with self.assertRaises(ValueError):
+                self.dismiss(*args)
+        with self.assertRaises(hc.HealthError):
+            self.dismiss("없는id")
+        self.assertEqual(self.confirmed(), ["R1"])
+
+        self.assertEqual(self.dismiss(fid)["path"], "pkg/a.py")
+        self.assertEqual(self.confirmed(), [])
+        for again in (self.OLD, self.OLD.replace('"R1"', '""')):       # 같은 규칙 · 규칙 없는 재지적
+            self.scan(again)
+            self.assertEqual(quiet(hc.suspects, self.paths)["files"], [])
+        self.scan(self.OLD.replace('"R1"', '"R2"'))                    # 다른 규칙은 새 지적이다
+        self.assertEqual(self.confirmed(), ["R2"])
+
+        self.write("pkg/a.py", "# 다른 부분\n" + SMALL)
+        self.commit("다른 부분")
+        self.scan(self.OLD)
+        self.assertEqual(self.confirmed(), ["R2"])
+        self.write("pkg/a.py", SMALL.replace("x + 1", "x + 2"))
+        self.commit("코드 변경")
+        self.scan(self.OLD.replace("x + 1", "x + 2"))
+        self.assertEqual(self.confirmed(), ["R1"])
+
     def test_rule_change_needs_recheck(self):
         self.scan(self.OLD)
         self.scan(self.NONE)
