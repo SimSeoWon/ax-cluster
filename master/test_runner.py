@@ -1406,7 +1406,7 @@ def test_session1_agy_relay() -> None:
 
 
 def test_session1_agy_model_refusal() -> None:
-    """🔴 `#830` — `backends.agy_model` 이 없거나 정본 id 가 아니거나 Argon 이면 agy 를 **부르지 않는다**.
+    """`#830` · `#1105` — 정본 Neon ID가 설정된 경우에만 agy를 실행한다.
 
     별칭이 조용히 Argon 으로 풀려 한도를 태웠다. 폴백 없음 — 실패 결과(rc 78 · `.err` 사유)와 로그 줄만 남긴다.
     """
@@ -1422,7 +1422,8 @@ def test_session1_agy_model_refusal() -> None:
              ("옵션 주입 모양", {"backends": {"agy_model": "--yolo"}}, "정본 id 모양이 아니다"),
              ("문자열 아님", {"backends": {"agy_model": ["gemini-4-neon-medium"]}}, "정본 id 모양이 아니다"),
              ("gemini- 아님", {"backends": {"agy_model": "claude-sonnet-4"}}, "gemini- 로 시작하지 않는다"),
-             ("Argon", {"backends": {"agy_model": "gemini-4-argon"}}, "Argon"))
+             ("Argon", {"backends": {"agy_model": "gemini-4-argon-medium"}}, "정본 Neon ID"),
+             ("Carbon", {"backends": {"agy_model": "gemini-4-carbon-medium"}}, "정본 Neon ID"))
     for label, cfg, why in cases:
         with tempfile.TemporaryDirectory(prefix="ax-s1-model-") as tmp:
             root = Path(tmp)

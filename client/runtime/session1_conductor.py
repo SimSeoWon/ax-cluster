@@ -359,7 +359,7 @@ def _agy_exe() -> str:
 
 
 def agy_model(root: Path) -> tuple:
-    """배달된 설정의 `backends.agy_model` → `(id, "")` 또는 `("", 거절 사유)`. 예외를 던지지 않는다.
+    """배달된 설정에서 모델 ID를 읽는다. 실행 전에 공용 Neon 정책으로 검사한다.
 
     [중요] 폴백이 없다 — 값이 없거나 모양이 틀리면 agy 를 부르지 않는다(별칭이 아무 모델로나 풀린다).
     """
@@ -371,12 +371,10 @@ def agy_model(root: Path) -> tuple:
     model = backends.get("agy_model") if isinstance(backends, dict) else None
     if not model:
         return "", f"{CONFIG_REL} 에 backends.agy_model 이 없다"
-    if not isinstance(model, str) or not _AGY_MODEL.match(model):
+    if not isinstance(model, str) or not _AGY_MODEL.fullmatch(model):
         return "", f"backends.agy_model 이 정본 id 모양이 아니다: {model!r}"
     if not model.startswith("gemini-"):
         return "", f"backends.agy_model 이 gemini- 로 시작하지 않는다: {model!r}"
-    if "argon" in model:
-        return "", f"backends.agy_model 이 Argon 이다 — 워커에서 쓰지 않는다: {model!r}"
     return model, ""
 
 
@@ -418,7 +416,11 @@ class AgyRelay(threading.Thread):
         if model and (req / "BRIEF.md").is_file():
             try:
                 usage = _load_usage()
+                if not usage.is_neon_model_id(model):
+                    why = f"backends.agy_model 이 정본 Neon ID가 아니다: {model!r}"
+                    model = ""
             except Exception as e:                           # noqa: BLE001
+                usage = None
                 why = f"agy 로그 파서(work/usage.py)를 못 불러왔다 — {type(e).__name__}: {e}"
         if not (req / "BRIEF.md").is_file():
             se = f"{req / 'BRIEF.md'} 가 없다"
