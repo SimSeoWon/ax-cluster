@@ -94,6 +94,76 @@ def test_propose_carries_diagnostics():
     check("대역 호출은 운영 진단을 읽지 않는다", "diagnostics" not in out and len(out["log"]) == 1, str(out))
 
 
+def _diag(*findings):
+    return lambda *_: {"summary": "대상", "files": [{"path": "a.py", "findings": [
+        {"kind": "drift", "rule": r, "verdict": v, "line": 3} for r, v in findings]}]}
+
+
+def test_strategy_required_for_confirmed():
+    """#1107 — 「확인」 진단이 있으면 고른 전략이 있어야 등록되고, 체크리스트에 남는다."""
+    iss = TK.FakeIssue(TK.spec_body())
+    bad = _diag(("R8", "확인"), ("", "의심"))
+
+    def propose(strategy=None, tasks=TASKS, diagnose=bad, checklist=("c",)):
+        return PP.propose(1, tasks, list(checklist), "근거", getter=iss.get, noter=iss.note, diagnose=diagnose,
+                          strategy=strategy)
+
+    def pick(choice, **kw):
+        return {"choice": choice, "why": "이유 | 하나", "how": "반영", **kw}
+
+    for name, fn in (("의심만", _diag(("", "의심"))), ("조회 실패", lambda *_: 1 / 0), ("규칙 없음", lambda *_: None)):
+        one = TK.FakeIssue(TK.spec_body())
+        out = PP.propose(1, TASKS, [], "근거", getter=one.get, noter=one.note, diagnose=fn)
+        check(f"{name}이면 전략 없이 등록", "strategy_ask" not in out.get("diagnostics", {}) and _set(one)["ok"], str(out))
+
+    out = propose()
+    check("확인이면 전략을 묻는다", "a.py:3 R8" in out["diagnostics"]["strategy_ask"]
+          and all(s in out["diagnostics"]["strategy_ask"] for s in PP.STRATEGIES), str(out))
+    check("전략 없는 등록 거절", "전략이 없다" in _err(lambda: _set(iss)))
+    before = len(iss.journals)
+    check("모르는 전략 거절", "모르는 전략" in _err(lambda: propose(pick("전면 재작성"))))
+    check("이유 없는 전략 거절", "why" in _err(lambda: propose({"choice": "국소 개선", "how": "x"})))
+    check("반영 내용 없는 전략 거절", "how" in _err(lambda: propose({"choice": "국소 개선", "why": "x"})))
+    first = PP.FIRST
+    check("선행 개선은 태스크를 적는다", "strategy.tasks" in _err(lambda: propose(pick(first))))
+    check("선행 개선만 있는 플랜 거절", "strategy.tasks" in _err(lambda: propose(pick(first, tasks=["T1", "T2"]))))
+    check("원래 작업이 앞서면 거절", "선행이 맞지" in _err(lambda: propose(pick(first, tasks=["T2"]))))
+    loose = [TASKS[0], {"id": "T2", "goal": "쓰기"}]
+    check("순서가 없으면 거절", "선행이 맞지" in _err(lambda: propose(pick(first, tasks=["T1"]), loose)))
+    chain = TASKS + [{"id": "T3", "goal": "끝", "deps": ["T2"]}]
+    check("거절은 노트를 안 쓴다", len(iss.journals) == before)
+    check("간접 선행도 인정", propose(pick(first, tasks=["T1"]), chain)["ok"])
+
+    for choice in PP.STRATEGIES:
+        one = TK.FakeIssue(TK.spec_body())
+        PP.propose(1, TASKS, ["c"], "근거", getter=one.get, noter=one.note, diagnose=bad,
+                   strategy=pick(choice, tasks=["T1"]))
+        _set(one)
+        c = PB.parse(one.body).checklist
+        check(f"{choice} — 본문 체크리스트에 남는다", [x.id for x in c] == ["C0", "C1"] and choice in c[0].item
+              and "이유 | 하나" in c[0].item, str(c))
+
+
+def test_strategy_carries_over():
+    iss = TK.FakeIssue(TK.spec_body())
+    bad = _diag(("R8", "확인"))
+
+    def propose(diagnose=bad, **kw):
+        return PP.propose(1, TASKS, ["c"], "근거", getter=iss.get, noter=iss.note, diagnose=diagnose, **kw)
+
+    propose(strategy={"choice": "국소 개선", "why": "w", "how": "h"})
+    _set(iss)
+    check("같은 확인이면 다시 묻지 않는다", "strategy_ask" not in propose()["diagnostics"])
+    PP.change_autonomy(1, 0.8, "더 크게", getter=iss.get, noter=iss.note)
+    prop = PP.latest(iss.journals)
+    check("자율성 재플랜도 전략을 지킨다", prop["strategy"]["choice"] == "국소 개선" and prop["confirmed"]
+          and [c["id"] for c in prop["checklist"]] == ["C0", "C1"], str(prop))
+    out = propose(_diag(("R8", "확인"), ("R2", "확인")))
+    check("새 확인이 생기면 다시 묻는다", "R2" in out["diagnostics"]["strategy_ask"])
+    PP.change_autonomy(1, 0.6, "다시", getter=iss.get, noter=iss.note)
+    check("자율성 변경으로 전략 선택을 건너뛰지 못한다", "전략이 없다" in _err(lambda: _set(iss)))
+
+
 def test_set_requires_proposal_and_consent():
     iss = TK.FakeIssue(TK.spec_body())
     check("제안 없음 거절", "플랜 제안이 없다" in _err(lambda: _set(iss)))
@@ -204,6 +274,7 @@ def test_change_autonomy_replans_waiting_only():
 
 def main() -> int:
     for fn in (test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
+               test_strategy_required_for_confirmed, test_strategy_carries_over,
                test_set_requires_proposal_and_consent,
                test_latest_proposal_wins, test_edit_after_flow_needs_new_proposal_and_keeps_states,
                test_legacy_plan_edit_unchanged, test_broken_latest_proposal, test_proposal_missing_keys_is_broken, test_blank_checklist_id_falls_back_970,
