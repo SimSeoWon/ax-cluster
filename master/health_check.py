@@ -520,11 +520,66 @@ def _blobs(repo: Path, rev: str, targets: list, git=_git) -> dict:
     return {name: meta.split()[2] for meta, _, name in (r.partition("\t") for r in rows)}
 
 
+def _same_content(repo: Path, now: dict, git=_git):
+    """`same(대상, 리비전)` — 그 리비전의 파일 내용이 지금(`now`)과 같은가. 리비전마다 한 번만 읽는다."""
+    seen: dict = {}
+
+    def same(target: str, rev: str) -> bool:
+        if rev not in seen:
+            seen[rev] = _blobs(repo, rev, list(now), git)
+        return seen[rev].get(target) == now[target]
+    return same
+
+
+def _code(finding: dict) -> str:
+    """지적이 인용한 코드. 줄바꿈·들여쓰기 차이는 무시한다."""
+    return " ".join((finding.get("evidence") or "").split())
+
+
+def _covers(by: dict, f: dict) -> bool:
+    """`by` 가 이미 다룬 코드를 같은 규칙으로(또는 규칙 없이) 다시 지적한 것이 `f` 인가."""
+    if f["kind"] != "drift" or f["rule"] not in ("", by["rule"]):
+        return False
+    old, new = _code(by), _code(f)
+    return new in old if old and new else old == new and by["line"] == f["line"]
+
+
+def _live(paths: ProjectPaths, rules: str, head: str, now: dict, latest: dict, same, git=_git) -> dict:
+    """대상마다 지금 유효한 지적(`#1108`).
+
+    「확인」은 재검사 결과에서 빠져도 지적한 코드가 파일에 남아 있는 동안 유지한다. 「의심」은 최신 결과(`latest`)만 쓴다.
+    다른 규칙 버전의 결과는 이어받지 않고 그대로 보인다 — 다시 검사할 대상이다.
+    """
+    history = store.checked_history(paths, rules)
+    texts: dict = {}
+
+    def present(path: str, f: dict, rev: str) -> bool:
+        if same(path, rev):
+            return True
+        if path not in texts:
+            texts[path] = " ".join(git(paths.repo, "show", f"{head}:{path}").split())
+        return bool(_code(f)) and _code(f) in texts[path]
+
+    out = {}
+    for path in now:
+        held: list = []
+        for r in history.get(path, ()):
+            newer = tuple(held)
+            held += [{**f, "revision": r["revision"][:12]} for f in r["findings"]
+                     if f["verdict"] == CONFIRMED and not any(_covers(n, f) for n in newer)
+                     and present(path, f, r["revision"])]
+        last = latest.get(path)
+        current = last is not None and last.get("rule_version", rules) == rules
+        out[path] = held + [f for f in (last["findings"] if last else ()) if not current or f["verdict"] != CONFIRMED]
+    return out
+
+
 def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
     """플랜 대상 칸(`texts`)의 기존 `.py` 파일에 쓸 수 있는 진단과 검사가 필요한 파일.
 
     검사 규칙이 없는 프로젝트이거나 검사 경계 안의 기존 파일이 없으면 None — 물을 것이 없다.
-    파일 내용과 규칙 버전이 그대로면 이전 리비전의 진단을 쓴다. 검사는 실행하지 않는다.
+    파일 내용과 규칙 버전이 그대로면 이전 리비전의 진단을 쓴다. 내용이 바뀐 파일은 검사 대상으로 알리되, 문제 코드가
+    남은 「확인」은 `stale` 로 함께 싣는다(`#1108`). 검사는 실행하지 않는다.
     """
     if not (paths.root / RULES_FILE).is_file():
         return None
@@ -537,20 +592,20 @@ def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
     targets = [n for n in named if n in now]
     if not targets:
         return None
-    seen: dict = {}
-
-    def same(target: str, rev: str) -> bool:
-        if rev not in seen:
-            seen[rev] = _blobs(paths.repo, rev, targets, git)
-        return seen[rev].get(target) == now[target]
-
-    got = store.lookup(paths, head, load_rules(paths.root / RULES_FILE).version(), targets, same_content=same)
+    same = _same_content(paths.repo, now, git)
+    rules = load_rules(paths.root / RULES_FILE).version()
+    got = store.lookup(paths, head, rules, targets, same_content=same)
+    live = _live(paths, rules, head, now, got["results"], same, git)
     need = sorted({*got["stale"], *got["missing"], *got["unverified"]})
-    files = [{"path": p, "revision": r["revision"][:12], "findings": r["findings"]}
-             for p, r in sorted(got["results"].items())]
+    files = []
+    for p in targets:
+        if p in got["results"]:
+            files.append({"path": p, "revision": got["results"][p]["revision"][:12], "findings": live[p]})
+        elif live[p]:
+            files.append({"path": p, "revision": live[p][0]["revision"], "stale": True, "findings": live[p]})
     found = [f for x in files for f in x["findings"]]
     conf = sum(f["verdict"] == CONFIRMED for f in found)
-    out = {"summary": f"대상 {len(targets)}개 중 {len(files)}개 진단 있음 · 확인 {conf} · 의심 {len(found) - conf}",
+    out = {"summary": f"대상 {len(targets)}개 중 {len(got['results'])}개 진단 있음 · 확인 {conf} · 의심 {len(found) - conf}",
            "files": files, "need_check": need}
     if any(f.get("metric") == "duplicate_block" for f in found):
         out["note"] = "파일 간 중복 지적은 검사 당시 기준이다 — 상대 파일이 바뀌면 낡을 수 있다"
@@ -571,14 +626,15 @@ def suspects(paths: ProjectPaths, *, git=_git) -> dict:
     got = store.latest_checked(paths, rules)
     head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
     now = _blobs(paths.repo, head, sorted(got), git) if got else {}
-    then = {rev: _blobs(paths.repo, rev, sorted(got), git) for rev in {r["revision"] for r in got.values()}}
+    same = _same_content(paths.repo, now, git)
+    live = _live(paths, rules, head, now, got, same, git)
     files = []
     for path in sorted(now):
         r = got[path]
-        if r["findings"]:
+        if live[path]:
             files.append({"path": path, "revision": r["revision"][:12],
-                          "stale": r["rule_version"] != rules or then[r["revision"]].get(path) != now[path],
-                          "findings": sorted(r["findings"], key=lambda f: f["verdict"] != CONFIRMED)})
+                          "stale": r["rule_version"] != rules or not same(path, r["revision"]),
+                          "findings": sorted(live[path], key=lambda f: f["verdict"] != CONFIRMED)})
     found = [f for x in files for f in x["findings"]]
     conf = sum(f["verdict"] == CONFIRMED for f in found)
     out = {"summary": f"검사 기록이 있는 파일 {len(now)}개 중 {len(files)}개에 지적 · 확인 {conf} · "

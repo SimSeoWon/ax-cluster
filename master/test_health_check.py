@@ -300,6 +300,53 @@ class SuspectsTests(Base):
         self.assertEqual(calls.seen, seen)
 
 
+class CarryTests(Base):
+    """재검사에서 빠진 「확인」의 유지 (`#1108`)."""
+    OLD = '{"findings": [{"rule": "R1", "line": 2, "evidence": "return  x + 1", "reason": "문제"}]}'
+    NONE = '{"findings": []}'
+
+    def scan(self, out):
+        calls = Calls(agy=("ok", out), codex=("ok", out), claude=("ok", out))
+        quiet(hc.run, self.paths, only=("pkg/a.py",), callers=calls.callers())
+
+    def confirmed(self):
+        pre = quiet(hc.preflight, self.paths, ["pkg/a.py"])
+        sus = quiet(hc.suspects, self.paths)
+        a, b = ([f["rule"] for x in got["files"] for f in x["findings"] if f["verdict"] == hc.CONFIRMED]
+                for got in (pre, sus))
+        self.assertEqual(a, b)
+        return a
+
+    def test_kept_until_code_is_fixed(self):
+        self.scan(self.OLD)
+        self.assertEqual(self.confirmed(), ["R1"])
+        self.scan(self.OLD.replace('"R1"', '""'))          # 같은 문제를 규칙 없이 다시 지적
+        self.assertEqual(self.confirmed(), ["R1"])
+        self.scan(self.NONE)
+        self.assertEqual(self.confirmed(), ["R1"])
+        self.scan(self.OLD)                                # 다시 지적해도 한 건
+        self.assertEqual(self.confirmed(), ["R1"])
+
+        self.write("pkg/a.py", "# 다른 부분\n" + SMALL)
+        self.commit("다른 부분")
+        pre = quiet(hc.preflight, self.paths, ["pkg/a.py"])
+        self.assertEqual((pre["need_check"], pre["files"][0]["stale"]), (["pkg/a.py"], True))
+        self.assertEqual(self.confirmed(), ["R1"])
+        self.scan(self.NONE)
+        self.assertEqual(self.confirmed(), ["R1"])
+
+        self.write("pkg/a.py", SMALL.replace("x + 1", "x + 2"))
+        self.commit("고침")
+        self.assertEqual(self.confirmed(), [])
+
+    def test_rule_change_needs_recheck(self):
+        self.scan(self.OLD)
+        self.scan(self.NONE)
+        (self.twin / hc.RULES_FILE).write_text(RULES.replace("파일로 넘긴다", "파일로만"), encoding="utf-8")
+        self.assertEqual(self.confirmed(), [])
+        self.assertEqual(quiet(hc.preflight, self.paths, ["pkg/a.py"])["need_check"], ["pkg/a.py"])
+
+
 class RunTests(Base):
     def run_main(self, *args, calls=None):
         out, err = io.StringIO(), io.StringIO()

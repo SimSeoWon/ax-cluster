@@ -185,6 +185,22 @@ def latest_checked(paths: ProjectPaths, rule_version: str) -> dict[str, dict]:
     return out
 
 
+def checked_history(paths: ProjectPaths, rule_version: str) -> dict[str, list[dict]]:
+    """대상마다 이 규칙 버전의 모든 검사 결과, 최신 먼저(`#1108`) — 재검사에서 빠진 「확인」을 찾는 재료다."""
+    conn = _read(paths)
+    if conn is None:
+        return {}
+    out: dict[str, list[dict]] = {}
+    with closing(conn):
+        for revision, payload in conn.execute(
+            """SELECT revision, payload FROM runs JOIN attempts ON sequence = run_sequence
+                WHERE rule_version = ? ORDER BY sequence DESC, number DESC""", (rule_version,),
+        ):
+            for target, findings in json.loads(payload)["checked"].items():
+                out.setdefault(target, []).append({"revision": revision, "findings": findings})
+    return out
+
+
 def lookup(paths: ProjectPaths, revision: str, rule_version: str, targets: list[str], *,
            same_content: Callable[[str, str], bool] | None = None) -> dict:
     """맞는 버전의 검사 결과만 제공하고, 오래된 기록과 미검사를 구분한다.
