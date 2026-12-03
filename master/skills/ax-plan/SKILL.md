@@ -40,7 +40,8 @@ description: AX 마스터에서 Redmine 일감을 **시작·재개·진행 마�
     ax-projects:interview_ask_tool(issue_id, stage, question, recommended, confidence, alternatives, gaps)   묻기 전 질문 장부 (#1040)
     ax-projects:interview_step_tool(issue_id, step, result, user_answer, category, divergence, divergence_reason)   착수 전 인터뷰 단계 노트 (#960)
     ax-projects:interview_spec_tool(issue_id, content, user_answer)   인터뷰 끝 — 스펙 영역(ax:spec) 기록 (#960)
-    ax-projects:plan_propose_tool(issue_id, tasks, checklist, why, autonomy)   플랜 제안 노트 — 태스크·완료 체크리스트·자율성 (#963)
+    ax-projects:plan_propose_tool(issue_id, tasks, checklist, why, autonomy, strategy)   플랜 제안 노트 — 태스크·완료 체크리스트·자율성·전략 (#963·#1107)
+    ax-projects:health_suspects_tool(project)                   코드베이스 의심 목록 — 저장된 진단만 읽는다 (#1107)
     ax-projects:plan_set_tool(issue_id, tasks, why, user_answer)   등록 — 최신 제안과 같은 목록 + 사용자 동의 (#963)
     ax-projects:plan_autonomy_tool(issue_id, value, why, tasks)    자율성 변경 → 대기 태스크만 재제안(스킬 ax-autonomy)
     ax-projects:plan_transition_tool(issue_id, task_id, to, note)   상태 전이 — 상태를 바꾸는 유일한 쓰기
@@ -134,6 +135,15 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
    응답에 `diagnostics`(`#1106`)가 있으면 대상 파일의 기존 건강도 진단이다. `summary` 와 `files` 의 지적을 표와 함께
    보이고(`note` 가 있으면 같이), `ask` 가 있으면 그대로 묻는다. 동의하면 운영 저장소에서 `command` 를 실행한 뒤 다시
    제안해 결과를 보인다(파일당 상용 LLM 1회 — 동의 없이 돌리지 않는다). 거절하면 그대로 진행하고, `error` 면 사유만 보인다.
+   🔴 **전략**(`#1107`) — `diagnostics.strategy_ask` 가 있으면 「확인」 지적의 위치·이유를 보이고 셋 중 무엇으로 할지
+   묻는다. 답을 `strategy={choice, why, how}` 로 실어 다시 제안한다 — 없으면 등록이 거절된다. 대신 고르지 않는다.
+
+       기존 구조 유지    how = 최소 수정 범위와 회귀 검사
+       국소 개선         how = 고칠 범위 · 유지할 동작 · 따라 쓰지 않을 문제 패턴
+       선행 구조 개선    how = 영향받는 호출자 · 동작 보존 확인, tasks = 구조 개선 태스크 ID(원래 작업은 그 뒤)
+
+   고른 전략은 체크리스트 `C0` 으로 본문에 남고, 마감 전에 지켰는지 근거와 함께 「충족」으로 옮긴다. 「의심」은 건수만
+   알리고, 사용자가 목록을 보자고 하면 `ax-projects:health_suspects_tool` 결과를 `note` 와 함께 보인다.
 6. **동의 → 등록** — 동의를 받으면 그 목록 그대로 `ax-projects:plan_set_tool(…, user_answer=사용자 동의 원문)`.
    제안과 다른 목록·빈 동의는 거절된다. 체크리스트·자율성은 제안에서 온다. 새 플랜은 스펙 영역이 없으면
    거절된다(`#960`) — 그때는 착수 전 인터뷰부터다. 제안 노트가 없는 옛 플랜의 편집은 지금처럼 된다
