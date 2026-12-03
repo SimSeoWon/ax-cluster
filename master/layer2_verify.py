@@ -226,11 +226,10 @@ def agy_cmd(exe: str, brief_dir: str, workdir: str | None = None, *,
 
 
 def call_agy(prompt: str, *, timeout: int = TIMEOUT_SEC, model: str = "",
-             allow_argon: bool = False, fallback_models=()) -> str | None:
+             fallback_models=()) -> str | None:
     """`agy` 호출. [주의] `-p` 는 **반드시 프롬프트 직전**에 둔다 — 앞에 두면 다음 토큰을
     프롬프트 값으로 먹는다(2026-08-08 실측)."""
-    out, why = call_agy_why(prompt, timeout=timeout, model=model,
-                           allow_argon=allow_argon, fallback_models=fallback_models)
+    out, why = call_agy_why(prompt, timeout=timeout, model=model, fallback_models=fallback_models)
     return out
 
 
@@ -315,7 +314,7 @@ class _AgyTracer:
 
 
 def run_agy(prompt: str, *, timeout: int = TIMEOUT_SEC,
-            workdir: str | None = None, model: str = "", allow_argon: bool = False,
+            workdir: str | None = None, model: str = "",
             fallback_models=(), heartbeat=None, heartbeat_note: str = ""):
     """Shared model policy/runner; caller owns usage emission (lanes must not double count).
 
@@ -343,11 +342,10 @@ def run_agy(prompt: str, *, timeout: int = TIMEOUT_SEC,
 
         if heartbeat is None:
             result = agy_models.execute(exe, build, runner, timeout=timeout, model=model,
-                                         allow_argon=allow_argon, fallback_models=fallback_models)
+                                         fallback_models=fallback_models)
         else:
             with _AgyTracer(heartbeat, brief_dir, note=heartbeat_note):
                 result = agy_models.execute(exe, build, runner, timeout=timeout, model=model,
-                                             allow_argon=allow_argon,
                                              fallback_models=fallback_models)
         if result.attempts and not result.actual_model:
             _log(f"[agy] 실제 모델 미상 · 요청={result.requested_model}; canonical catalog만 확인")
@@ -371,7 +369,7 @@ def _conversation_id(brief_dir: str, started: float) -> str:
 
 
 def call_agy_why(prompt: str, *, timeout: int = TIMEOUT_SEC,
-                 workdir: str | None = None, model: str = "", allow_argon: bool = False,
+                 workdir: str | None = None, model: str = "",
                  fallback_models=(), heartbeat=None, heartbeat_note: str = "") -> tuple:
     """`(출력, 사유)`. 사유는 실패했을 때만 채워진다.
 
@@ -388,7 +386,7 @@ def call_agy_why(prompt: str, *, timeout: int = TIMEOUT_SEC,
     """
     hb = {} if heartbeat is None else {"heartbeat": heartbeat, "heartbeat_note": heartbeat_note}
     result = run_agy(prompt, timeout=timeout, workdir=workdir, model=model,
-                     allow_argon=allow_argon, fallback_models=fallback_models, **hb)
+                     fallback_models=fallback_models, **hb)
     ran = [a for a in result.attempts if "rc" in a]
     for attempt in ran:
         _text, u, _why, _model = _unwrap_agy(attempt.get("raw") or "")

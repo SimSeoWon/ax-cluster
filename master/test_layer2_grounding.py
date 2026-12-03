@@ -401,7 +401,7 @@ class AgyHeartbeatTests(unittest.TestCase):
         res = self.AM.AgyResult(raw="x", rc=0)
         with patch.object(L2, "run_agy", return_value=res) as run:
             L2.call_agy_why("p", timeout=5)
-        run.assert_called_once_with("p", timeout=5, workdir=None, model="", allow_argon=False,
+        run.assert_called_once_with("p", timeout=5, workdir=None, model="",
                                     fallback_models=())
 
     def test_on_emits_heartbeats_and_summary(self):

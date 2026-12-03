@@ -27,6 +27,7 @@ class ModelPolicyTests(unittest.TestCase):
             A.DEFAULT_MODEL: "Gemini 4 Neon (Medium)",
             "gemini-4-neon-low": "Gemini 4 Neon (Low)",
             "gemini-4-argon-low": "Gemini 4 Argon (Low)",
+            "gemini-4-carbon-low": "Gemini 4 Carbon (Low)",
             "claude-opus-5-5-medium": "Claude Opus 5.5 (Medium)",
             "gpt-oss-120b-medium": "GPT OSS 120B (Medium)",
         }
@@ -65,11 +66,13 @@ class ModelPolicyTests(unittest.TestCase):
     def test_default_explicit_and_request_local_log(self):
         with patch.dict(os.environ, {"AGY_MODEL": "gemini-4-argon-high"}):
             first = self.run_model()
-            second = self.run_model()
+            second = self.run_model(model="gemini-4-neon-low")
         self.assertEqual((first.requested_model, first.actual_model, first.model_source),
                          (A.DEFAULT_MODEL, A.DEFAULT_MODEL, "log"))
         self.assertFalse(first.why)
         self.assertFalse(second.why)
+        self.assertEqual((second.requested_model, second.actual_model, second.model_source),
+                         ("gemini-4-neon-low", "gemini-4-neon-low", "log"))
         self.assertEqual(len(self.calls), 2)
         self.assertNotEqual(self.calls[0][0][4], self.calls[1][0][4])
         self.assertEqual(len(self.catalog_calls), 1)
@@ -84,31 +87,20 @@ class ModelPolicyTests(unittest.TestCase):
         self.assertEqual(len(self.catalog_calls), 3)
 
     def test_alias_missing_and_non_gemini_are_blocked_before_generation(self):
-        for model in ("Gemini 4 Neon (Medium)", "gemini-3.6-flash-high",
+        for model in ("Gemini 4 Neon (Medium)", "gemini-4-neon-high", "gemini-3.6-flash-high",
                       "claude-opus-5-5-medium", "gpt-oss-120b-medium"):
             with self.subTest(model=model):
                 result = self.run_model(model=model)
                 self.assertTrue(result.why)
         self.assertEqual(self.calls, [])
 
-    def test_argon_requires_both_manual_flags_and_no_fallback(self):
-        for kw in ({"model": "gemini-4-argon-low"}, {"allow_argon": True,
-                   "fallback_models": ("gemini-4-argon-low",)},
-                   {"model": "gemini-4-argon-low", "allow_argon": True,
-                    "fallback_models": (A.DEFAULT_MODEL,)}):
-            self.assertTrue(self.run_model(**kw).why)
+    def test_non_neon_models_are_blocked_before_catalog_or_generation(self):
+        for model in ("gemini-4-argon-low", "gemini-4-carbon-low"):
+            with self.subTest(model=model):
+                self.assertIn("Neon", self.run_model(model=model).why)
+                self.assertIn("Neon", self.run_model(fallback_models=(model,)).why)
+        self.assertEqual(self.catalog_calls, [])
         self.assertEqual(self.calls, [])
-        result = self.run_model(model="gemini-4-argon-low", allow_argon=True)
-        self.assertFalse(result.why)
-        self.assertEqual(result.actual_model, "gemini-4-argon-low")
-
-    def test_cooldown_note_and_read(self):
-        """`#920` — 한도 응답을 남기고 읽는다. 리셋 문구가 없으면 기본 쿨다운."""
-        self.assertEqual(A.cooldown_left("gemini-4-argon-medium", state_path=self.state, clock=lambda: self.now), 0)
-        A.note_limit("gemini-4-argon-medium", "429 quota exceeded", state_path=self.state, clock=lambda: self.now)
-        left = A.cooldown_left("gemini-4-argon-medium", state_path=self.state, clock=lambda: self.now)
-        self.assertGreater(left, 0)
-        self.assertEqual(A.cooldown_left(A.DEFAULT_MODEL, state_path=self.state, clock=lambda: self.now), 0)
 
     def test_catalog_argon_label_blocked_before_generation(self):
         self.labels[A.DEFAULT_MODEL] = "Gemini 4 Argon (Medium)"

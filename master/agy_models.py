@@ -93,18 +93,6 @@ def _state(path: Path):
                 os.unlink(name)
 
 
-def parse_catalog(stdout: str) -> dict:
-    """`agy models`: canonical id TAB display label (no alias resolution API)."""
-    rows = {}
-    for line in stdout.splitlines():
-        bits = line.strip().split("\t", 1)
-        if len(bits) == 2 and re.fullmatch(r"[a-z0-9][a-z0-9.-]*", bits[0]):
-            rows[bits[0]] = bits[1].strip()
-    if not rows:
-        raise ValueError("agy models returned no canonical model rows")
-    return rows
-
-
 def _catalog_run(exe: str, timeout: float) -> str:
     proc = subprocess.run([exe, "models"], capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=timeout,
@@ -140,42 +128,20 @@ def _limited(text: str) -> bool:
     return bool(_LIMIT_RE.search(text))
 
 
-def cooldown_left(model: str, *, state_path=None, clock=time.time) -> float:
-    """모델의 남은 쿨다운 초(`#920`). 지난 429 의 기록일 뿐 잔여 한도를 재는 값이 아니다."""
-    path = Path(state_path) if state_path is not None else default_state_path()
-    with _state(path) as data:
-        until = float(data.setdefault("cooldowns", {}).get(model, 0))
-    return max(0.0, until - clock())
-
-
-def note_limit(model: str, evidence: str, *, state_path=None, clock=time.time) -> float:
-    """한도 응답을 쿨다운으로 남긴다(`#920`) — 다음 호출이 한도에 다시 부딪히지 않게."""
-    path = Path(state_path) if state_path is not None else default_state_path()
-    until = reset_deadline(evidence, clock())
-    with _state(path) as data:
-        data.setdefault("cooldowns", {})[model] = until
-    return until
-
-
-def execute(exe, build_command, runner, *, timeout, model="", allow_argon=False,
+def execute(exe, build_command, runner, *, timeout, model="",
             fallback_models=(), state_path=None, catalog_runner=None,
             clock=time.time) -> AgyResult:
     """Run explicit models; runner returns `(output, why, rc, raw_stdout)`."""
     result = AgyResult()
     path = Path(state_path) if state_path is not None else default_state_path()
     deadline = time.monotonic() + timeout
-    explicit = bool(model)
-    models = tuple(dict.fromkeys((model or DEFAULT_MODEL, *fallback_models)))
     try:
+        models = tuple(dict.fromkeys((model or DEFAULT_MODEL, *fallback_models)))
+        usage = usage_parser()
         # Policy is checked before metadata or generation, including labels and aliases.
         for selected in models:
-            if not isinstance(selected, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", selected):
-                raise ValueError(f"canonical model id required: {selected!r}")
-            if "argon" in selected.casefold():
-                if not (explicit and allow_argon and selected == model and not fallback_models):
-                    raise ValueError("Argon requires an explicit model and allow_argon=True; no automatic fallback")
-            elif not selected.startswith("gemini-"):
-                raise ValueError(f"automatic agy models must be Gemini: {selected}")
+            if not usage.is_neon_model_id(selected):
+                raise ValueError(f"canonical Neon model id required: {selected!r}")
         now = clock()
         with _state(path) as data:
             cached = data.get("catalog", {})
@@ -188,13 +154,14 @@ def execute(exe, build_command, runner, *, timeout, model="", allow_argon=False,
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError("agy deadline before model catalog")
-                catalog = parse_catalog((catalog_runner or _catalog_run)(exe, remaining))
+                catalog = usage.parse_agy_catalog((catalog_runner or _catalog_run)(exe, remaining))
                 data["catalog"] = {"exe": exe, "at": now, "models": catalog}
             for selected in models:
                 if selected not in catalog:
                     raise ValueError(f"model absent from agy models (aliases rejected): {selected}")
-                if "argon" in str(catalog[selected]).casefold() and not (explicit and allow_argon):
-                    raise ValueError(f"automatic model resolves to Argon label: {selected}")
+                label = usage.agy_model_id(str(catalog[selected]))
+                if not usage.is_neon_model_id(label):
+                    raise ValueError(f"model resolves to a non-Neon catalog label: {selected}")
         for selected in models:
             result.requested_model = selected
             with _state(path) as data:
@@ -214,8 +181,6 @@ def execute(exe, build_command, runner, *, timeout, model="", allow_argon=False,
                                            timeout=remaining)
                 elapsed = time.monotonic() - started
                 log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
-            # Import only on master execution; usage.py is also shipped as a parser to requesters.
-            usage = usage_parser()
             trace = usage.parse_agy_log(log)
             parsed = usage.parse_agy_json(raw or out or "")
             actual = trace["model"] or (parsed[3] if parsed else "")

@@ -176,15 +176,14 @@ def parse_claude_json(stdout: str) -> tuple | None:
 
 
 def call_agy(prompt: str, *, timeout: int = TIMEOUT, model: str = "",
-             allow_argon: bool = False, fallback_models=()) -> Call:
+             fallback_models=()) -> Call:
     # 모델 정책·실행은 공용 진입 한 곳에서만 결정한다(`#830`).
     try:
         from .. import layer2_verify as L2
     except ImportError as e:        # `#763` — 요청자 배달본엔 없다(파서만 쓴다). 레인 호출은 마스터 전용
         return Call(error=f"layer2_verify 없음 — 레인 호출은 마스터 전용: {e}")
     # run_agy 는 기록하지 않는다. 레인은 infer 가 반환 계측을 한 번 기록한다.
-    result = L2.run_agy(prompt, timeout=timeout, model=model,
-                        allow_argon=allow_argon, fallback_models=fallback_models)
+    result = L2.run_agy(prompt, timeout=timeout, model=model, fallback_models=fallback_models)
     out = result.raw
     parsed = parse_agy_json(out) if out else None
     if parsed is None:
@@ -268,6 +267,25 @@ _AGY_FAIL = re.compile(r"Run: attempt (\d+) failed \((.*)\)(?!, retrying)")
 _AGY_LABEL = re.compile(r'Propagating selected model override to backend: label="([^"]+)"')
 _AGY_ALIAS = re.compile(r'model alias "[^"]+" resolved to "([^"]+)"')
 _AGY_GENERATE = "streamGenerateContent"
+
+
+def is_neon_model_id(model: object) -> bool:
+    """Check the shape of a canonical Neon ID before catalog validation."""
+    return isinstance(model, str) and bool(
+        re.fullmatch(r"gemini-[0-9]+(?:\.[0-9]+)*-neon-[a-z0-9]+", model)
+    )
+
+
+def parse_agy_catalog(stdout: str) -> dict[str, str]:
+    """Read canonical ID and display label pairs from agy models."""
+    rows = {}
+    for line in stdout.splitlines():
+        bits = line.strip().split("\t", 1)
+        if len(bits) == 2 and re.fullmatch(r"[a-z0-9][a-z0-9.-]*", bits[0]):
+            rows[bits[0]] = bits[1].strip()
+    if not rows:
+        raise ValueError("agy models returned no canonical model rows")
+    return rows
 
 
 def agy_model_id(label: str) -> str:

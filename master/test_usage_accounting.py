@@ -264,7 +264,7 @@ class AgySharedRunner(unittest.TestCase):
             with patch("master.layer2_verify.run_agy", create=True, return_value=result) as run:
                 with U.sink(log, source="dispatch"):
                     call = U.call_agy("prompt", timeout=7)
-                run.assert_called_once_with("prompt", timeout=7, model="", allow_argon=False,
+                run.assert_called_once_with("prompt", timeout=7, model="",
                                             fallback_models=())
             self.assertFalse(log.exists())
         self.assertEqual(call.error, "quota")
