@@ -67,6 +67,33 @@ def test_propose_refusals():
     check("거절은 노트를 안 쓴다", iss.journals == [])
 
 
+def test_propose_carries_diagnostics():
+    iss = TK.FakeIssue(TK.spec_body())
+    asked = []
+
+    def diagnose(project, targets):
+        asked.append((project, targets))
+        return {"summary": "대상 1개 중 0개", "ask": "검사할까요?"}
+
+    def propose(fn):
+        return PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note, project="AX", diagnose=fn)
+
+    out = propose(diagnose)
+    check("진단을 응답에 싣는다", out["diagnostics"]["ask"] == "검사할까요?", str(out))
+    check("프로젝트·대상 칸을 넘긴다", asked == [("AX", ["a.py", ""])], str(asked))
+    check("물을 것이 없으면 키가 없다", "diagnostics" not in propose(lambda *_: None))
+
+    def boom(*_):
+        raise ValueError("깨진 DB")
+
+    before = len(iss.journals)
+    out = propose(boom)
+    check("조회 실패해도 제안은 된다", out["ok"] and len(iss.journals) == before + 1, str(out))
+    check("실패 사유가 보인다", "깨진 DB" in out["diagnostics"]["error"], str(out))
+    out = PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note)
+    check("대역 호출은 운영 진단을 읽지 않는다", "diagnostics" not in out and len(out["log"]) == 1, str(out))
+
+
 def test_set_requires_proposal_and_consent():
     iss = TK.FakeIssue(TK.spec_body())
     check("제안 없음 거절", "플랜 제안이 없다" in _err(lambda: _set(iss)))
@@ -176,7 +203,8 @@ def test_change_autonomy_replans_waiting_only():
 
 
 def main() -> int:
-    for fn in (test_propose_records_note, test_propose_refusals, test_set_requires_proposal_and_consent,
+    for fn in (test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
+               test_set_requires_proposal_and_consent,
                test_latest_proposal_wins, test_edit_after_flow_needs_new_proposal_and_keeps_states,
                test_legacy_plan_edit_unchanged, test_broken_latest_proposal, test_proposal_missing_keys_is_broken, test_blank_checklist_id_falls_back_970,
                test_change_autonomy_replans_waiting_only):

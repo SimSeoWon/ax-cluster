@@ -556,7 +556,8 @@ def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
         out["note"] = "파일 간 중복 지적은 검사 당시 기준이다 — 상대 파일이 바뀌면 낡을 수 있다"
     if need:
         out["ask"] = f"진단이 없거나 내용·규칙이 바뀐 파일 {len(need)}개: {', '.join(need)} — 검사할까요?"
-        out["command"] = f"python -m master.health_check run {paths.name} --paths {' '.join(need)}"
+        out["command"] = (f"AX_PROJECTS_ROOT={paths.root.parent} .venv/bin/python -m master.health_check run "
+                          f"{paths.name} --paths {' '.join(need)}")
     log(f"착수 전 조회 {paths.name} @ {head[:12]} · {out['summary']} · 검사 필요 {len(need)}")
     return out
 

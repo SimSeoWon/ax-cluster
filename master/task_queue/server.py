@@ -1101,7 +1101,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         """플랜 제안 노트(`#963`) — 등록은 동의 뒤 plan/set."""
         from .. import plan_proposal
         return _plan_call("propose", req, lambda p: plan_proposal.propose(
-            req.issue_id, req.tasks, req.checklist, req.why, autonomy=req.autonomy))
+            req.issue_id, req.tasks, req.checklist, req.why, autonomy=req.autonomy, project=p))
 
     @app.post("/api/v1/plan/autonomy")
     def plan_autonomy_ep(req: PlanAutonomyReq):

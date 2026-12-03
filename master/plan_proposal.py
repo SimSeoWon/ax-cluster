@@ -158,8 +158,22 @@ def _read(issue_id, getter) -> dict:
     return got
 
 
-def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None, noter=None) -> dict:
-    """플랜 제안을 노트로 남긴다. `autonomy` 를 비우면 지금 플랜 값(없으면 0.5)."""
+def _default_diagnose(project: str, targets: list[str]) -> dict | None:
+    from master import health_check
+    from master.context_search.paths import resolve_mounted_only
+    return health_check.preflight(resolve_mounted_only(project), targets)
+
+
+def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None, noter=None,
+            project: str = "", diagnose=None) -> dict:
+    """플랜 제안을 노트로 남긴다. `autonomy` 를 비우면 지금 플랜 값(없으면 0.5).
+
+    `#1106` — 태스크 대상 파일의 기존 건강도 진단을 응답 `diagnostics` 에 싣는다(`ask` 가 있으면 사용자에게
+    검사할지 묻는다). 물을 것이 없으면 키가 없다. 조회 실패는 제안을 막지 않고 `diagnostics.error` 로 보인다.
+    `project` 를 비우면 마운트된 프로젝트. 대역 호출(getter·noter 주입)은 `diagnose` 를 줄 때만 조회한다.
+    """
+    if diagnose is None and getter is None and noter is None:
+        diagnose = _default_diagnose
     getter, noter = getter or _default_getter, noter or _default_noter
     if not (why or "").strip():
         raise ProposalError("why 가 비었다 — 무엇을 근거로 이 표를 제안하는지 노트로 남긴다")
@@ -182,9 +196,19 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
     out = str(noter(issue_id, render_note(prop, why)))
     if out.startswith("[주의]"):
         raise PB.PlanError(out)
-    return {"ok": True, "issue_id": issue_id, "tasks": [t["id"] for t in norm],
-            "checklist": [c["id"] for c in cl], "autonomy": value, "next": "동의를 받아 plan_set(user_answer=…)",
-            "log": [f"[plan_proposal] #{issue_id} 제안 — 태스크 {len(norm)} · 체크리스트 {len(cl)} · 자율성 {value:g}"]}
+    res = {"ok": True, "issue_id": issue_id, "tasks": [t["id"] for t in norm],
+           "checklist": [c["id"] for c in cl], "autonomy": value, "next": "동의를 받아 plan_set(user_answer=…)",
+           "log": [f"[plan_proposal] #{issue_id} 제안 — 태스크 {len(norm)} · 체크리스트 {len(cl)} · 자율성 {value:g}"]}
+    if diagnose is not None:
+        try:
+            got = diagnose(project, [t["target"] for t in norm])
+        except Exception as e:                           # noqa: BLE001 — 조회 실패로 제안을 막지 않는다
+            got = {"error": f"건강도 진단을 조회하지 못했다 — {type(e).__name__}: {e}"}
+        if got:
+            res["diagnostics"] = got
+        res["log"].append(f"[plan_proposal] #{issue_id} 건강도 진단 — "
+                          + ((got.get("error") or got["summary"]) if got else "대상 없음"))
+    return res
 
 
 def gate(journals, body: str, tasks, user_answer: str) -> dict | None:

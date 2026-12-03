@@ -1208,6 +1208,7 @@ def plan_propose_tool(issue_id: int, tasks: list[dict], checklist: list, why: st
     `tasks` 는 plan_set 과 같은 항목(id·goal 필수 · target·deps·check·steps). `checklist` 는 항목 문자열 목록
     (또는 {id, item}). `autonomy` 0~1, 비우면 지금 플랜 값(없으면 0.5). 제안을 표로 보이고 사용자 동의를 받은 뒤
     같은 목록으로 `plan_set_tool(…, user_answer=동의)` 를 부른다. 고치면 다시 제안한다 — 최신 제안이 기준이다.
+    응답 `diagnostics`(`#1106`)는 대상 파일의 기존 건강도 진단이다 — 표와 함께 보이고 `ask` 가 있으면 그대로 묻는다.
     """
     from .. import plan_proposal
     try:
