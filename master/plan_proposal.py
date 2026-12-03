@@ -126,7 +126,7 @@ def _proposal(tasks: list[dict], checklist: list[dict], autonomy: float, *, stra
         prop["confirmed"] = list(confirmed)
     if strategy is not None:
         prop["strategy"] = s = normalize_strategy(strategy, tasks)
-        prop["checklist"].insert(0, {"id": STRATEGY_ID, "item": f"전략 「{s['choice']}」을 지켰다 — {s['how']} "
+        prop["checklist"].insert(0, {"id": STRATEGY_ID, "item": f"전략 「{s['choice']}」 준수 — {s['how']} "
                                                                f"(이유: {s['why']})"})
     return prop
 
