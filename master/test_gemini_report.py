@@ -13,9 +13,9 @@
       요청이 없거나 로그가 없으면 경고 3 · 모델은 로그 label 에서 (사용자 결정 2026-10-09 A)
    8. **봉투 status 가 SUCCESS 가 아니면 경고(종료 3)** — 보고서는 쓰되 `ok:false` · 머리말·기록에
       오류 문구 (사용자 결정 2026-10-09 (나))
-  10. **모델은 정본 id(`gemini-` 로 시작) 로 명시 · 실제 모델을 로그로 대조** (`#830`) — `--model <id>` 를 싣는다(마스터는
-      `agy_models.DEFAULT_MODEL`, `--remote` 는 `.ax/config.json` `backends.agy_model`) · 없음·별칭·Argon 은
-      실행 전 거절(종료 2, agy 호출 0) · Argon 은 `--model`+`--allow-argon` 때만 · 실제 모델이 다르거나
+  10. **정본 Neon ID 명시 및 실제 모델 대조** (`#830` · `#1105`) — 기본 모델은 마스터의
+      `agy_models.DEFAULT_MODEL` 또는 요청자 설정 `backends.agy_model`에서 읽는다. 명시 ID는 카탈로그에서
+      확인하고 비 Neon 모델이나 별칭은 생성 전 거절한다(종료 2). 실제 모델이 다르거나
       모르면 출력을 버린다(종료 1 · 보고서 없음 · 원본 `.run/` 보존 · 기록에 요청/실제)
    7. **세션이 본문을 안 읽어도 되게** — 인용 범위를 결정적으로 검사해 `citations.txt` 에 원문 줄을
       모으고, 결과 JSON 에 `summary`(요약 절)·`citations` 통계를 싣는다(`#762` 후속)
@@ -55,15 +55,14 @@ FAKE = """#!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1:] == ["--version"]:
     print("9.9.9"); sys.exit(0)
+if sys.argv[1:] == ["models"]:
+    catalog_high = os.environ.get("FAKE_AGY_CATALOG_HIGH", "Gemini 4 Neon (High)")
+    open(os.environ["FAKE_AGY_ARGV"] + ".models", "a").close()
+    print("gemini-4-neon-medium\\tGemini 4 Neon (Medium)")
+    print("gemini-4-neon-high\\t" + catalog_high)
+    sys.exit(0)
 open(os.environ["FAKE_AGY_ARGV"], "w").write(json.dumps(sys.argv[1:]))
 mode = os.environ.get("FAKE_AGY_MODE", "ok")
-if mode == "argonlimit":
-    with open(os.environ["FAKE_AGY_ARGV"] + ".calls", "a") as f:
-        f.write(sys.argv[sys.argv.index("--model") + 1] + "\\n")
-    if "argon" in sys.argv[sys.argv.index("--model") + 1]:
-        print("RESOURCE_EXHAUSTED: code 429", file=sys.stderr); sys.exit(3)
-    os.environ["FAKE_AGY_LABEL"] = "Gemini 4 Neon (High)"
-    mode = "ok"
 LABEL = ('I1009 model_config_manager.go:327] Propagating selected model override to backend: label="'
          + os.environ.get("FAKE_AGY_LABEL", "Gemini 4 Neon (Medium)") + '"')
 GEN = "I1009 http_helpers.go:315] URL: https://x/v1internal:streamGenerateContent?alt=sse"
@@ -317,92 +316,87 @@ def main() -> int:
               not why_statuserror.startswith("agy 오류:") and not why_mismatch.startswith("agy 오류:"),
               f"{why_statuserror!r} {why_mismatch!r}")
 
-        print("\n[4d-1] #920 명시 Argon 의 한도 폴백")
-        from master import agy_models as A
-        check("한도 패턴이 agy_models 와 같다", G.AGY_LIMIT_RE.pattern == A._LIMIT_RE.pattern)
-        state = tmp / "agy-state.json"
-        os.environ.update({"FAKE_AGY_MODE": "argonlimit", "AX_AGY_STATE_PATH": str(state)})
-        calls_file = Path(os.environ["FAKE_AGY_ARGV"] + ".calls")
-        calls_file.unlink(missing_ok=True)
-        o = research / "2026-11-08-argon-fallback.md"
-        rc = G.main(["--project", "AXCluster", "--task", "implementation",
-                     "--model", "gemini-4-argon-medium", "--allow-argon",
-                     "--brief-dir", str(brief), "--out", str(o)])
-        res = json.loads((o.with_suffix(".run") / "run.json").read_text(encoding="utf-8"))
-        check("한도 → Neon High 로 재호출 · 보고서", rc == 0 and o.is_file()
-              and calls_file.read_text().split() == ["gemini-4-argon-medium", "gemini-4-neon-high"],
-              calls_file.read_text())
-        check("결과에 폴백 출처 · 실제 모델", res.get("fallback_from") == "gemini-4-argon-medium"
-              and res.get("actual_model") == "gemini-4-neon-high", str(res))
-        fallback_argv = json.loads(argv_file.read_text())
-        check("구현 모드가 Neon 폴백에도 유지", res.get("task") == "implementation"
-              and fallback_argv[-1] == G.IMPLEMENTATION_PROMPT
-              and "--dangerously-skip-permissions" not in fallback_argv, str(fallback_argv))
-        check("첫 시도 기록 보존", any(".argon-" in x.name for x in research.iterdir()),
-              str([x.name for x in research.iterdir()]))
-        check("쿨다운 기록", A.cooldown_left("gemini-4-argon-medium", state_path=state) > 0)
-        calls_file.unlink()
-        o = research / "2026-11-08-argon-cooldown.md"
-        rc = G.main(["--project", "AXCluster", "--model", "gemini-4-argon-medium", "--allow-argon",
-                     "--brief-dir", str(brief), "--out", str(o)])
-        check("쿨다운 중이면 Argon 을 부르지 않는다", rc == 0
-              and calls_file.read_text().split() == ["gemini-4-neon-high"], calls_file.read_text())
-        calls_file.unlink()
-        o = research / "2026-11-08-flash-limit.md"
-        rc = G.main(["--project", "AXCluster", "--model", "gemini-4-neon-medium",
-                     "--brief-dir", str(brief), "--out", str(o)])
-        os.environ.pop("AX_AGY_STATE_PATH", None)
-        check("Argon 이 아닌 호출은 폴백 없음", calls_file.read_text().split() == ["gemini-4-neon-medium"],
-              calls_file.read_text())
-
-        print("\n[4e] Argon 은 --model + --allow-argon 일 때만")
-        os.environ.update({"FAKE_AGY_MODE": "ok", "FAKE_AGY_LABEL": "Gemini 4 Argon"})
-        o = research / "2026-10-18-argon-explicit.md"
-        rc = G.main(["--project", "AXCluster", "--model", "gemini-4-argon", "--allow-argon",
-                     "--brief-dir", str(brief), "--out", str(o)])
-        os.environ.pop("FAKE_AGY_LABEL", None)
+        print("\n[4e] #1105 명시 Neon 모델 검증")
+        catalog_calls = argv_file.with_suffix(".json.models")
+        check("기본 모델 호출은 카탈로그를 별도 조회하지 않는다", not catalog_calls.exists())
+        o = research / "2026-12-03-neon-explicit.md"
+        with patch.dict(os.environ, {"FAKE_AGY_MODE": "ok", "FAKE_AGY_LABEL": "Gemini 4 Neon (High)"}):
+            rc = G.main(["--project", "AXCluster", "--task", "implementation",
+                         "--model", "gemini-4-neon-high", "--brief-dir", str(brief), "--out", str(o)])
+        check("명시 Neon → 카탈로그 조회 · rc 0 · 패치 제안", rc == 0 and catalog_calls.exists()
+              and o.is_file() and "```diff" in o.read_text(encoding="utf-8"), str(rc))
         argv = json.loads(argv_file.read_text())
         res = json.loads((o.with_suffix(".run") / "run.json").read_text(encoding="utf-8"))
-        check("명시 Argon → rc 0 · --model gemini-4-argon · -p 는 끝", rc == 0 and o.is_file()
-              and argv[argv.index("--model") + 1] == "gemini-4-argon" and argv[-2] == "-p", str(argv))
-        check("  requested_from=--model", res.get("requested_from") == "--model", str(res))
-        os.environ.update({"FAKE_AGY_MODE": "ok", "FAKE_AGY_LABEL": "Gemini 4 Argon (Medium)"})
-        o = research / "2026-10-18-argon-medium-explicit.md"
-        rc = G.main(["--project", "AXCluster", "--model", "gemini-4-argon-medium", "--allow-argon",
-                     "--brief-dir", str(brief), "--out", str(o)])
-        os.environ.pop("FAKE_AGY_LABEL", None)
-        check("명시 Argon 변형(gemini-4-argon-medium) + --allow-argon → rc 0", rc == 0 and o.is_file(), str(rc))
+        check("명시 Neon → --model 인자 · 구현 프롬프트", argv[argv.index("--model") + 1] == "gemini-4-neon-high"
+              and argv[-2:] == ["-p", G.IMPLEMENTATION_PROMPT]
+              and "--dangerously-skip-permissions" not in argv, str(argv))
+        check("명시 Neon → 모델 대조·출처 기록", (res["requested_model"], res["actual_model"], res["requested_from"])
+              == ("gemini-4-neon-high", "gemini-4-neon-high", "--model")
+              and res["model_ok"] and "fallback_from" not in res, str(res))
+
+        for model, label in (("gemini-4-neon-low", "Gemini 4 Neon (High)"),
+                             ("gemini-4-neon-high", "Gemini 4 Carbon (High)")):
+            argv_file.unlink(missing_ok=True)
+            catalog_calls.unlink(missing_ok=True)
+            o = research / f"2026-12-03-bad-catalog-{model}.md"
+            n0 = len(rows(log))
+            with patch.dict(os.environ, {"FAKE_AGY_CATALOG_HIGH": label}):
+                rc = G.main(["--project", "AXCluster", "--model", model,
+                             "--brief-dir", str(brief), "--out", str(o)])
+            check(f"카탈로그 위반 {model} / {label} → rc 2 · 생성 0",
+                  rc == 2 and catalog_calls.exists() and not argv_file.exists()
+                  and not o.with_suffix(".run").exists() and len(rows(log)) == n0, str(rc))
+
+        o = research / "2026-12-03-neon-limit.md"
+        with patch.dict(os.environ, {"FAKE_AGY_MODE": "fail"}), patch.object(G, "run_agy", wraps=G.run_agy) as run:
+            rc = G.main(["--project", "AXCluster", "--model", "gemini-4-neon-medium",
+                         "--brief-dir", str(brief), "--out", str(o)])
+        check("Neon 한도 실패 → 다시 호출하지 않고 원본과 사용량 기록 보존", rc == 1 and run.call_count == 1
+              and not o.exists() and (o.with_suffix(".run") / "err.log").read_text(encoding="utf-8").strip() == "429 quota"
+              and rows(log)[-1]["rc"] == 3, str(rc))
 
         print("\n[5] 실행 전 거절 — agy 를 부르지 않는다")
         argv_file.unlink(missing_ok=True); n0 = len(rows(log))
+        catalog_calls.unlink(missing_ok=True)
         bad = [
             ("마운트 밖", ["--project", "NS", "--brief-dir", str(brief), "--out", str(research / "x.md")]),
             ("reports/research 밖", ["--project", "AXCluster", "--brief-dir", str(brief),
                                      "--out", str(tmp / "repo" / "reports" / "x.md")]),
             ("BRIEF.md 없음", ["--project", "AXCluster", "--brief-dir", str(tmp / "bin"),
                               "--out", str(research / "y.md")]),
-            ("[#830] Argon --model 에 --allow-argon 없음", ["--project", "AXCluster", "--model", "gemini-4-argon",
+            ("[#1105] Argon 모델 ID", ["--project", "AXCluster", "--model", "gemini-4-argon",
                                                          "--brief-dir", str(brief), "--out", str(research / "z1.md")]),
-            ("[#830] --allow-argon 만 (--model 없음)", ["--project", "AXCluster", "--allow-argon",
+            ("[#1105] 빈 명시 ID", ["--project", "AXCluster", "--model", "",
                                                       "--brief-dir", str(brief), "--out", str(research / "z2.md")]),
             ("[#830] 별칭 모양 --model", ["--project", "AXCluster", "--model", "Gemini Flash",
                                         "--brief-dir", str(brief), "--out", str(research / "z3.md")]),
             ("[#830] 소문자 별칭 flash (gemini- 접두 아님)", ["--project", "AXCluster", "--model", "flash",
                                         "--brief-dir", str(brief), "--out", str(research / "z6.md")]),
-            ("[#830] Argon 변형 --model 에 --allow-argon 없음", ["--project", "AXCluster", "--model",
+            ("[#1105] Argon 변형 ID", ["--project", "AXCluster", "--model",
                                         "gemini-4-argon-medium", "--brief-dir", str(brief), "--out", str(research / "z7.md")]),
+            ("[#1105] Carbon 모델 ID", ["--project", "AXCluster", "--model", "gemini-4-carbon-medium",
+                                        "--brief-dir", str(brief), "--out", str(research / "z8.md")]),
             ("[#830] 대문자 id", ["--project", "AXCluster", "--model", "Gemini-4-neon-medium",
                                 "--brief-dir", str(brief), "--out", str(research / "z4.md")]),
         ]
         for label, args in bad:
             check(f"{label} → rc 2", G.main(args) == 2)
+        for removed in ("--allow-argon", "--fallback-from=gemini-4-argon-medium"):
+            try:
+                G.main(["--project", "AXCluster", "--model", "gemini-4-neon-medium", removed,
+                        "--brief-dir", str(brief), "--out", str(research / "removed-flag.md")])
+            except SystemExit as exc:
+                check(f"[#1105] 삭제된 옵션 {removed} → argparse rc 2", exc.code == 2)
+            else:
+                check(f"[#1105] 삭제된 옵션 {removed} → argparse rc 2", False)
         real_mm = G.master_model
         for label, val in (("[#830] 마스터 정본 모델이 비면", ""), ("[#830] 마스터 정본이 Argon 이면", "gemini-4-argon")):
             G.master_model = lambda v=val: v
             check(f"{label} → rc 2", G.main(["--project", "AXCluster", "--brief-dir", str(brief),
                                              "--out", str(research / "z5.md")]) == 2)
         G.master_model = real_mm
-        check("  agy 호출 0 · 기록 0", not argv_file.exists() and len(rows(log)) == n0, "")
+        check("  agy 호출 0 · 기록 0",
+              not argv_file.exists() and not catalog_calls.exists() and len(rows(log)) == n0, "")
 
         print("\n[5b] 🔴 #832 Windows 세션 0 — agy·모델 해석 전에 거절(종료 2) · 리눅스는 영향 없음")
         import contextlib
@@ -529,6 +523,16 @@ def main() -> int:
               "POST /api/v1/usage" in res["usage_log"] and "usage_error" not in res, str(res))
         check("  머리말 프로젝트는 체크아웃 설정값", "프로젝트 AXCluster" in o.read_text(encoding="utf-8"), "")
         check("[중요] 마스터 로컬 usage_log 는 건드리지 않는다", len(rows(log)) == n_local, str(len(rows(log))))
+
+        sent.clear()
+        catalog_calls.unlink(missing_ok=True)
+        o = research / "2026-12-03-remote-neon-explicit.md"
+        with patch.dict(os.environ, {"FAKE_AGY_LABEL": "Gemini 4 Neon (High)"}):
+            rc = G.main(["--remote", "--checkout", str(co), "--model", "gemini-4-neon-high",
+                         "--brief-dir", str(brief), "--out", str(o)], queue=fake_queue)
+        check("요청자 명시 Neon → 카탈로그 조회·보고서·원격 사용량",
+              rc == 0 and catalog_calls.exists() and o.is_file()
+              and len(sent) == 1 and sent[0][2]["model"] == "gemini-4-neon-high", str(sent))
 
         sent.clear()
         os.environ["FAKE_AGY_MODE"] = "fail"

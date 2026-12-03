@@ -31,15 +31,10 @@ agy 봉투 `status` 가 `SUCCESS` 가 아니다(사용자 결정 2026-10-09 (나
     "<backends.python>" -c "import sys; sys.path.insert(0, '.ax/lib'); from axmaster.work import gemini_report as G; sys.exit(G.main())" \\
         --remote --brief-dir <scratch>/ax-gemini-<주제> --out reports/research/2026-10-17-<주제>.md
 
-🔴 [중요] **모델은 정본 id 로 명시한다** (`#830`, 사용자 승인 2026-10-18). 설정의 별칭이 조용히
-「Gemini 4 Argon」으로 풀려 한도를 태웠다. 그래서 매 실행 `agy --model <id>` 를 싣는다 — 출처는
-`--remote` 면 체크아웃 `.ax/config.json` 의 `backends.agy_model`, 마스터면 `agy_models.DEFAULT_MODEL`,
-`--model` 을 주면 그 값이다. 값이 없거나 정본 모양(`[a-z0-9][a-z0-9.-]*` · `gemini-` 로 시작 — 사용자 결정
-2026-10-18)이 아니거나 `argon` 이 들면
-**agy 를 부르지 않고 거절(종료 2)** 한다 — Argon 은 `--model` 과 `--allow-argon` 을 **함께** 준 때만.
-자동 Argon 은 없다. 🔴 `#920` (사용자 결정 2026-11-08) — **명시한 Argon 호출만** 한도(429·쿨다운)에
-`ARGON_FALLBACK`(Neon High)로 넘어간다. 잔여 한도를 미리 읽는 수단은 없어 **지난 응답**으로 판정한다.
-그 밖의 모델은 폴백이 없다. 쿨다운 기록은 마스터 경로 전용이다(`--remote` 는 이번 응답만 본다). 실행 뒤 `--log-file` 로그(`usage.parse_agy_log`)로 **실제 모델**을
+🔴 [중요] **매 실행 정본 Neon ID를 명시한다** (`#830` · `#1105`). 기본 모델은 요청자 체크아웃
+`.ax/config.json`의 `backends.agy_model` 또는 마스터의 `agy_models.DEFAULT_MODEL`에서 읽는다.
+`--model`을 직접 지정하면 `agy models` 목록에서 ID와 Neon 표시명을 확인한다. 값이 없거나 정본 Neon
+ID로 확인되지 않으면 생성 전에 거절한다(종료 2). 실행 뒤 `--log-file` 로그(`usage.parse_agy_log`)로 **실제 모델**을
 읽어 요청과 다르거나 읽지 못하면 **출력을 버린다**(종료 1 · 보고서 없음 · 원본은 `.run/` 에 남는다).
 [주의] `agy_models` 는 `fcntl`(리눅스 전용)을 쓴다 — `--remote`(`.33` Windows) 경로에서는 임포트하지 않는다.
 """
@@ -74,15 +69,6 @@ SOURCE = "ax-gemini"
 _CITE = re.compile(r"(src/[^\s`:()\[\],]+):(\d+)(?:-(\d+))?")
 CITE_SHOW = 12          # 인용 하나당 citations.txt 에 싣는 최대 줄 수 (긴 범위는 앞부분만)
 SUMMARY_CHARS = 600     # 결과 JSON 에 싣는 요약 길이 — 세션이 본문을 안 열고 보고할 만큼만
-# `#920` — 명시한 Argon 호출의 한도 폴백. 패턴은 `agy_models._LIMIT_RE` 와 같다(그 모듈은 fcntl 이라
-#    `--remote` 에서 못 읽는다 — 같음은 `test_gemini_report` 가 지킨다).
-ARGON_FALLBACK = "gemini-4-neon-high"
-AGY_LIMIT_RE = re.compile(
-    r"RESOURCE_EXHAUSTED|\b(?:code|status|http)[\s:=]*429\b|\b429\s+too many requests"
-    r"|quota\s+(?:reached|exceeded|exhausted)|rate[\s_-]?limit(?:ed|\s+exceeded|\s+reached)"
-    r"|too many requests", re.I)
-# agy 정본 모델 id 모양 (`agy models` 의 첫 칸 · `agy_models.parse_catalog` 와 같은 식) — `#830`
-_MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]*")
 
 
 def log(msg: str) -> None:
@@ -103,18 +89,30 @@ def agy_version(exe: str) -> str:
         return "미상"
 
 
-def model_refusal(model: str, *, explicit: bool = False, allow_argon: bool = False) -> str:
-    """요청 모델이 쓸 수 있으면 `""`, 아니면 거절 사유 (`#830`). [중요] **폴백하지 않는다** —
-    빈 값·별칭·Argon 은 agy 를 부르기 **전에** 막는다. Argon 은 `--model` 로 직접 고르고
-    `--allow-argon` 을 함께 준 때만(사용자 정책: 사용자가 명시적으로 요청할 때만)."""
+def model_refusal(model: str) -> str:
+    """생성 전 Neon 모델 선택을 확인한다."""
     if not model:
         return "agy 모델이 설정되지 않았다(backends.agy_model 없음) — agy 를 부르지 않는다"
-    if not _MODEL_ID.fullmatch(model) or not model.startswith("gemini-"):
-        return (f"agy 모델 {model!r} 이 정본 id 모양이 아니다(gemini- 로 시작하는 id 만 · 별칭 금지)"
-                " — agy 를 부르지 않는다")
-    if "argon" in model.casefold() and not (explicit and allow_argon):
-        return (f"agy 모델 {model} 은 Argon 이다 — --model 과 --allow-argon 을 함께 줄 때만 쓴다"
-                " (자동 경로 금지)")
+    if not U.is_neon_model_id(model):
+        return f"agy 모델 {model!r} 은 정본 Neon ID가 아니다 — agy 를 부르지 않는다"
+    return ""
+
+
+def explicit_model_refusal(exe: str, model: str, *, timeout: int) -> str:
+    """명시 ID가 현재 agy 카탈로그의 Neon 항목인지 확인한다."""
+    try:
+        result = subprocess.run([exe, "models"], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=timeout,
+                                stdin=subprocess.DEVNULL)
+        if result.returncode:
+            return f"agy models rc={result.returncode}: {(result.stderr or result.stdout).strip()}"
+        catalog = U.parse_agy_catalog(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        return f"agy 모델 목록 확인 실패: {e}"
+    if model not in catalog:
+        return f"agy models 목록에 정본 ID가 없다: {model}"
+    if not U.is_neon_model_id(U.agy_model_id(catalog[model])):
+        return f"agy models 목록의 표시명이 Neon 모델과 일치하지 않는다: {model}"
     return ""
 
 
@@ -350,11 +348,8 @@ def main(argv=None, *, queue=None) -> int:
                     help="요청자(.33) — 사용량을 큐로 보내 마스터 트윈에 남긴다 (#763)")
     ap.add_argument("--checkout", default="",
                     help="--remote 의 체크아웃 루트 (.ax/config.json 이 있는 곳, 기본 cwd)")
-    ap.add_argument("--model", default="",
-                    help="agy 정본 모델 id 를 직접 고른다 (기본: --remote 는 backends.agy_model, 마스터는 정본)")
-    ap.add_argument("--allow-argon", action="store_true",
-                    help="--model 로 Argon 을 고를 때만 — 사용자가 명시적으로 요청한 경우 (#830)")
-    ap.add_argument("--fallback-from", default="", help=argparse.SUPPRESS)   # `#920` 폴백 재호출 표시
+    ap.add_argument("--model",
+                    help="agy 카탈로그의 정본 Neon ID (기본: --remote 는 backends.agy_model, 마스터는 정본)")
     a = ap.parse_args(argv)
     # 🔴 `#832` — agy·모델 해석·요청자 설정보다 **먼저**. 실행 전 거절(종료 2)이라 사용량 행은 남기지 않는다
     #    (다른 종료 2 거절과 같은 계약 — agy 를 부르지 않았다).
@@ -362,10 +357,6 @@ def main(argv=None, *, queue=None) -> int:
     if s0:
         log(f"거절 — {s0}")
         return 2
-    if a.allow_argon and not a.model:
-        log("거절 — --allow-argon 은 --model 과 함께만 쓴다")
-        return 2
-
     if a.remote:
         try:
             record, usage_where, project, worker = remote_recorder(
@@ -378,7 +369,7 @@ def main(argv=None, *, queue=None) -> int:
             return 2
         a.project = project or a.project
         log(f"요청자 모드 — 기록은 {usage_where} · worker={worker or '(미상)'}")
-        if a.model:
+        if a.model is not None:
             want, want_from = a.model, "--model"
         else:
             try:
@@ -401,7 +392,7 @@ def main(argv=None, *, queue=None) -> int:
 
         def record(meta: dict, **kw) -> dict:
             return U.record(paths.usage_log, meta, **kw)
-        if a.model:
+        if a.model is not None:
             want, want_from = a.model, "--model"
         else:
             try:
@@ -410,31 +401,11 @@ def main(argv=None, *, queue=None) -> int:
                 log(f"거절 — 마스터 정본 agy 모델을 읽지 못했다: {type(e).__name__}: {e}")
                 return 2
             want_from = "agy_models.DEFAULT_MODEL"
-    bad_model = model_refusal(want, explicit=bool(a.model), allow_argon=a.allow_argon)
+    bad_model = model_refusal(want)
     if bad_model:
         log(f"거절 — {bad_model} (출처 {want_from})")
         return 2
     log(f"요청 모델 {want} (출처 {want_from})")
-    is_argon = "argon" in want.casefold()
-
-    def to_flash(reason: str) -> int:
-        """`#920` — 명시한 Argon 호출의 한도 폴백. 같은 입력으로 Neon High 를 한 번 부른다."""
-        log(f"[주의] Argon 한도 — {reason} · {ARGON_FALLBACK} 로 넘어간다")
-        again = ["--brief-dir", a.brief_dir, "--out", a.out, "--timeout", str(a.timeout),
-                 "--model", ARGON_FALLBACK, "--fallback-from", want, "--task", a.task]
-        again += ["--project", a.project] if a.project else []
-        again += ["--remote"] if a.remote else []
-        again += ["--checkout", a.checkout] if a.checkout else []
-        return main(again, queue=queue)
-    if is_argon and not a.remote:
-        from master import agy_models                            # 마스터 전용 — fcntl
-        try:
-            left = agy_models.cooldown_left(want)
-        except Exception as e:                                   # noqa: BLE001 — 기록을 못 읽어도 호출은 된다
-            log(f"[주의] Argon 쿨다운 기록을 읽지 못했다 — {type(e).__name__}: {e}")
-            left = 0.0
-        if left > 0:
-            return to_flash(f"쿨다운 {left:.0f}초 남음")
     brief_dir = Path(a.brief_dir).resolve()
     out = Path(a.out).resolve()
     if not (brief_dir / BRIEF).is_file():
@@ -447,9 +418,6 @@ def main(argv=None, *, queue=None) -> int:
         log(f"거절 — 이미 있다(덮어쓰지 않는다): {out}")
         return 2
     exe = shutil.which("agy")
-    mats = materials(brief_dir)
-    run_dir = out.with_suffix(".run")
-
     if not exe:
         log("실패 — agy 가 없다")
         rec = record({"cost_unknown": True, "requested_model": want}, lane="agy", rc=127,
@@ -458,6 +426,13 @@ def main(argv=None, *, queue=None) -> int:
             log(f"[주의] 사용량 기록 실패 — {rec['error']}")
         return 1
 
+    if a.model is not None:
+        bad_model = explicit_model_refusal(exe, want, timeout=min(a.timeout, 30))
+        if bad_model:
+            log(f"거절 — {bad_model} (출처 {want_from})")
+            return 2
+    mats = materials(brief_dir)
+    run_dir = out.with_suffix(".run")
     version = agy_version(exe)
     run_dir.mkdir(parents=True, exist_ok=True)
     agy_log = run_dir / "agy.log"
@@ -513,23 +488,8 @@ def main(argv=None, *, queue=None) -> int:
                  seconds=secs, source=SOURCE, model=actual or want, note=meta.get("note", ""))
     if rec.get("error"):
         log(f"[주의] 사용량 기록 실패 — {rec['error']}")
-    if is_argon and (why or bad_status) and not recovered:
-        evidence = "\n".join((why, err_text, stderr, stdout if not parsed else "",
-                              agy_log.read_text(encoding="utf-8", errors="replace") if agy_log.is_file() else ""))
-        if AGY_LIMIT_RE.search(evidence):
-            kept = run_dir.with_name(f"{run_dir.name}.argon-{int(time.time())}")
-            run_dir.rename(kept)                                 # 첫 시도의 근거는 지우지 않는다
-            log(f"Argon 시도 기록 보존 → {kept}")
-            if not a.remote:
-                from master import agy_models                    # 마스터 전용 — fcntl
-                try:
-                    agy_models.note_limit(want, evidence)
-                except Exception as e:                           # noqa: BLE001
-                    log(f"[주의] Argon 쿨다운 기록 실패 — {type(e).__name__}: {e}")
-            return to_flash(f"이번 호출이 한도에 걸렸다({why or status})"[:200])
     summary = {"ok": not why and not warn, "why": why or warn, "rc": rc, "seconds": round(secs, 1),
                "task": a.task,
-               "fallback_from": a.fallback_from,
                "status": status, "error": err_text, "model": model,
                "requested_model": want, "requested_from": want_from,
                "actual_model": actual, "actual_from": actual_from, "model_ok": not model_why,
