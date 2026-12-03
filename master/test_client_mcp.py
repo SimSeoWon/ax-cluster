@@ -362,6 +362,9 @@ def _issue_repo(n: int):
     return root, tip
 
 
+STRATEGY = {"choice": "국소 개선", "why": "이유", "how": "고칠 범위"}
+
+
 def test_issue_tools_queue_delegation():
     """`#884` T6 — 일감·플랜 일곱 도구는 큐 대행이며 서버 판정을 그대로 보존한다."""
     required = {
@@ -411,6 +414,10 @@ def test_issue_tools_queue_delegation():
                               "why": "제안", "autonomy": 0.5}, "/api/v1/plan/propose",
              {"issue_id": 7, "tasks": [{"id": "T1", "goal": "한다"}], "checklist": ["확인"], "why": "제안",
               "autonomy": 0.5}),
+            ("plan_propose", {"issue_id": 7, "tasks": [{"id": "T1", "goal": "한다"}], "why": "제안",
+                              "strategy": STRATEGY}, "/api/v1/plan/propose",
+             {"issue_id": 7, "tasks": [{"id": "T1", "goal": "한다"}], "checklist": [], "why": "제안",
+              "strategy": STRATEGY}),
             ("plan_autonomy", {"issue_id": 7, "value": 0.8, "why": "크게"}, "/api/v1/plan/autonomy",
              {"issue_id": 7, "value": 0.8, "why": "크게"}),
             ("plan_set", {"issue_id": 7, "tasks": [{"id": "T1", "goal": "한다"}], "why": "결정", "user_answer": "동의"},
@@ -479,6 +486,7 @@ def test_issue_tools_queue_delegation():
         ("interview_step", {"issue_id": 7, "step": "classify", "result": "r", "user_answer": "  "}),
         ("interview_spec", {"issue_id": 7, "content": "", "user_answer": "a"}),
         ("plan_propose", {"issue_id": 7, "tasks": [], "checklist": [], "why": "x"}),
+        ("plan_propose", {"issue_id": 7, "tasks": [{"id": "T1", "goal": "g"}], "why": "x", "strategy": "국소 개선"}),
         ("plan_propose", {"issue_id": 7, "tasks": [{"id": "T1", "goal": "g"}], "checklist": [], "why": " "}),
         ("plan_autonomy", {"issue_id": 7, "why": "x"}),
         ("plan_autonomy", {"issue_id": 7, "value": 0.5, "why": " "}),

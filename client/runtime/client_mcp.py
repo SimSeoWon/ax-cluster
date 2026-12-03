@@ -960,6 +960,10 @@ def tool_plan_propose(api, args: dict) -> dict:
     payload = {"issue_id": _issue_id(args.get("issue_id")), "tasks": tasks, "checklist": checklist, "why": why}
     if args.get("autonomy") is not None:
         payload["autonomy"] = args["autonomy"]
+    if args.get("strategy") is not None:
+        if not isinstance(args["strategy"], dict):
+            raise ClientError("strategy 는 객체다 — choice·why·how")
+        payload["strategy"] = args["strategy"]
     return api("POST", "/api/v1/plan/propose", payload)
 
 
@@ -1857,13 +1861,20 @@ TOOLS.extend([
     {"name": "plan_propose",
      "description": "플랜 확정의 첫 칸 — 태스크 목록·개발 완료 체크리스트·자율성 값(0~1, 비우면 지금 값 또는 0.5)을 "
                     "일감에 제안 노트로 남긴다. 본문은 바뀌지 않는다. 사용자가 동의하면 같은 목록과 user_answer 로 "
-                    "plan_set 을 부른다. 고치면 다시 제안하고 최신 제안이 기준이다.",
+                    "plan_set 을 부른다. 고치면 다시 제안하고 최신 제안이 기준이다. 응답에 diagnostics.strategy_ask "
+                    "가 있으면 사용자에게 묻고 고른 전략을 strategy 로 실어 다시 제안한다.",
      "inputSchema": {"type": "object", "required": ["issue_id", "tasks", "checklist", "why"], "properties": {
          "issue_id": {"type": "integer"},
          "tasks": {"type": "array", "items": {"type": "object", "required": ["id", "goal"]}},
          "checklist": {"type": "array", "description": "개발 완료 체크리스트 항목 — 문자열 또는 {id, item}"},
          "why": {"type": "string"},
-         "autonomy": {"type": "number", "minimum": 0, "maximum": 1}}}},
+         "autonomy": {"type": "number", "minimum": 0, "maximum": 1},
+         "strategy": {"type": "object", "required": ["choice", "why", "how"], "properties": {
+             "choice": {"type": "string", "enum": ["기존 구조 유지", "국소 개선", "선행 구조 개선"]},
+             "why": {"type": "string", "description": "고른 이유"},
+             "how": {"type": "string", "description": "플랜에 반영할 내용"},
+             "tasks": {"type": "array", "items": {"type": "string"},
+                       "description": "선행 구조 개선일 때 구조 개선 태스크 id"}}}}}},
     {"name": "plan_autonomy",
      "description": "자율성 값(0~1)을 바꾸고 대기 태스크만 다시 짠 플랜 제안을 남긴다. 시작된 태스크·근거·개발 완료 "
                     "체크리스트는 그대로다. 본문은 동의 뒤 plan_set 이 바꾼다. tasks 를 비우면 지금 대기 태스크를 그대로 "

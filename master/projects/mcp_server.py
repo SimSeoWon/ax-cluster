@@ -1202,18 +1202,37 @@ def plan_start_tool(issue_id: int, project: str = "") -> str:
 
 @mcp.tool()
 def plan_propose_tool(issue_id: int, tasks: list[dict], checklist: list, why: str,
-                      autonomy: float | None = None) -> str:
+                      autonomy: float | None = None, strategy: dict | None = None) -> str:
     """플랜 확정의 첫 칸 — 태스크 목록 + 개발 완료 체크리스트 + 자율성 값을 **제안 노트**로 남긴다 (`#963`).
 
     `tasks` 는 plan_set 과 같은 항목(id·goal 필수 · target·deps·check·steps). `checklist` 는 항목 문자열 목록
     (또는 {id, item}). `autonomy` 0~1, 비우면 지금 플랜 값(없으면 0.5). 제안을 표로 보이고 사용자 동의를 받은 뒤
     같은 목록으로 `plan_set_tool(…, user_answer=동의)` 를 부른다. 고치면 다시 제안한다 — 최신 제안이 기준이다.
     응답 `diagnostics`(`#1106`)는 대상 파일의 기존 건강도 진단이다 — 표와 함께 보이고 `ask` 가 있으면 그대로 묻는다.
+    `#1107` — 응답에 `diagnostics.strategy_ask` 가 있으면 지적과 함께 보이고 사용자가 고른 전략을 `strategy` 로 실어
+    다시 제안한다(없으면 등록이 거절된다): `{choice, why, how}`. `choice` 는 기존 구조 유지 · 국소 개선 · 선행 구조 개선,
+    선행 구조 개선은 `tasks`(구조 개선 태스크 ID 목록)도 싣는다.
     """
     from .. import plan_proposal
     try:
-        return json.dumps(plan_proposal.propose(issue_id, tasks, checklist, why, autonomy=autonomy),
-                          ensure_ascii=False)
+        return json.dumps(plan_proposal.propose(issue_id, tasks, checklist, why, autonomy=autonomy,
+                                                strategy=strategy), ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
+def health_suspects_tool(project: str = "") -> str:
+    """코드베이스에서 망가진 것으로 **의심되는 부분의 목록** — 저장된 건강도 진단을 모아 보인다(읽기 전용, `#1107`).
+
+    사용자가 「의심 목록 보여줘」·「코드 건강도 어때」라고 할 때 부른다. 새 검사(LLM 호출)는 하지 않는다.
+    `files` 마다 위치·이유·판정(확인·의심)이 있고, `stale` 은 검사 뒤 파일이나 규칙이 바뀐 기록이다.
+    `note` 를 함께 전한다. `project` 를 비우면 마운트된 프로젝트.
+    """
+    from .. import health_check
+    from ..context_search.paths import resolve_mounted_only
+    try:
+        return json.dumps({"ok": True, **health_check.suspects(resolve_mounted_only(project))}, ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 

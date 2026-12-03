@@ -90,10 +90,10 @@ check("#829 마스터 담당 MCP 타입은 claude/codex만",
 #   2종(`get_orchestration_tool`·`record_master_conductor_tool`)을 더하고 이 값을 안 고쳐
 #   **회귀가 이틀 내내 빨간 채로 있었다.** 상시 빨간 회귀는 진짜 실패를 묻는다.
 # [DOC] #734: `get_code` 가 골조에서 걷혀 도구는 38종이었다. #826 T5 가 플랜 도구 3종을, #879 T5 가 일감 흐름 2종을, #883 T5 가 보류·취소 2종을 더했다.
-check("도구 46종 등록 (get_manifest 철거 2026-09-02 · 지휘자 모드 2종 09-08 · "
+check("도구 69종 등록 (get_manifest 철거 2026-09-02 · 지휘자 모드 2종 09-08 · "
       "지휘 상태 2종 09-08 · **프로필 2종 09-20 `#650`** · "
-      "get_code 철거 2026-10-11 #734 · 플랜 3종 2026-10-31 #826 · 일감 흐름 2종 2026-11-03 #879 · 보류·취소 2종 2026-11-04 #883 · 범위 플랜 1종 2026-11-12 #639 · 인터뷰 2종 2026-11-15 #960 · 플랜 제안·자율성 2종 2026-11-15 #963 · RAG 평가 라벨 2종 2026-11-16 #855 · 웨이파인더 8종 2026-11-18 #982 · 맵 편집 2종 2026-11-19 #1000 · 분산 발주 1종 #1039 · 질문 장부·실패 장부 2종 #1040 · 분산 검수 1종 #1050 · 사이클 판정 1종 #1068)",
-      len(_pj) == 68, f"실제 {len(_pj)}종: {_pj}")
+      "get_code 철거 2026-10-11 #734 · 플랜 3종 2026-10-31 #826 · 일감 흐름 2종 2026-11-03 #879 · 보류·취소 2종 2026-11-04 #883 · 범위 플랜 1종 2026-11-12 #639 · 인터뷰 2종 2026-11-15 #960 · 플랜 제안·자율성 2종 2026-11-15 #963 · RAG 평가 라벨 2종 2026-11-16 #855 · 웨이파인더 8종 2026-11-18 #982 · 맵 편집 2종 2026-11-19 #1000 · 분산 발주 1종 #1039 · 질문 장부·실패 장부 2종 #1040 · 분산 검수 1종 #1050 · 사이클 판정 1종 #1068 · 의심 목록 1종 #1107)",
+      len(_pj) == 69, f"실제 {len(_pj)}종: {_pj}")
 for _t in ("plan_start_tool", "plan_set_tool", "plan_transition_tool",
            "issue_start_tool", "issue_finish_tool", "issue_pause_tool", "issue_cancel_tool",
            "interview_step_tool", "interview_spec_tool", "interview_ask_tool", "plan_propose_tool", "plan_autonomy_tool"):
@@ -105,7 +105,40 @@ for _t in ("wayfinder_create_tool", "wayfinder_status_tool", "wayfinder_sync_too
     check(f"  웨이파인더 (#982): {_t}", _t in _pj, str(_pj))
 check("  #1039 분산 발주 미리보기", "wayfinder_dispatch_preview_tool" in _pj)
 check("  #1039 분산 발주", "wayfinder_dispatch_tool" in _pj)
+check("  #1107 의심 목록", "health_suspects_tool" in _pj)
 check("  #1068 분산 사이클 판정", "wayfinder_cycle_tool" in _pj)
+# `#1107` — 전략이 작업장 도구 → 실제 8101 앱 → plan_proposal.propose, 그리고 마스터 MCP → propose 로 간다.
+_strategy = {"choice": "국소 개선", "why": "이유", "how": "고칠 범위"}
+
+
+def _strategy_paths() -> None:
+    from unittest.mock import patch
+    from client.runtime import client_mcp as cm
+    from master import plan_proposal as pp
+    from master.test_tagging import _live_queue
+    enum = next(t for t in cm.TOOLS if t["name"] == "plan_propose")["inputSchema"]["properties"]["strategy"][
+        "properties"]["choice"]["enum"]
+    check("  #1107 작업장 도구의 전략 이름 = 마스터의 전략 이름", enum == list(pp.STRATEGIES), str(enum))
+    seen: list = []
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d) / "projects"
+        (root / "AXCluster").mkdir(parents=True)
+        (root / "projects.yaml").write_text("version: 1\nactive: AXCluster\nprojects:\n- AXCluster\n",
+                                            encoding="utf-8")
+        with patch.dict(os.environ, {"AX_PROJECTS_ROOT": str(root)}), \
+                patch.object(pp, "propose", lambda *a, **kw: seen.append(kw["strategy"]) or {"ok": True}):
+            client, _m, token, _w = _live_queue(Path(d))
+
+            def api(method, path, payload=None):
+                return client.request(method, path, json={**payload, "project": "AXCluster"},
+                                      headers={"Authorization": f"Bearer {token}"}).json()
+            args = {"issue_id": 7, "tasks": [{"id": "T1", "goal": "g"}], "why": "x", "strategy": _strategy}
+            cm.dispatch_tool("plan_propose", args, api=api, root=Path(d))
+            pj.plan_propose_tool(7, args["tasks"], [], "x", strategy=_strategy)
+    check("  #1107 두 경로 모두 전략이 제안까지 간다", seen == [_strategy, _strategy], str(seen))
+
+
+_strategy_paths()
 for _t in ("rag_label_tool", "rag_labels_tool"):
     check(f"  RAG 평가 라벨 (#855): {_t}", _t in _pj, str(_pj))
 # [중요] **워커 지휘자 모드 창구 둘** (`#385`, 2026-09-08) — 모드를 고르는 표면은 **서버의
