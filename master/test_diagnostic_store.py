@@ -45,6 +45,22 @@ class DiagnosticStoreTests(unittest.TestCase):
         result = store.lookup(self.paths, "rev1", "rules1", ["a", "c"])
         self.assertEqual((result["status"], result["missing"]), ("partial", ["c"]))
 
+    def test_same_content_reuses_older_revision(self):
+        store.record(self.paths, self.success)
+        asked = []
+
+        def same(target, rev):
+            asked.append((target, rev))
+            return target == "b"
+
+        result = store.lookup(self.paths, "rev2", "rules1", ["a", "b", "c"], same_content=same)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual((list(result["results"]), result["stale"], result["missing"]), (["b"], ["a"], ["c"]))
+        self.assertEqual(result["results"]["b"]["revision"], "rev1")
+        self.assertEqual(sorted(asked), [("a", "rev1"), ("b", "rev1")])
+        result = store.lookup(self.paths, "rev1", "rules2", ["b"], same_content=lambda *_: True)
+        self.assertEqual((result["status"], result["stale"]), ("stale", ["b"]))
+
     def test_partial_and_failed_attempts_preserve_success(self):
         store.record(self.paths, self.success)
         partial = store.Attempt("second", "rev2", "rules1", 1, "partial",

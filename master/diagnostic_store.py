@@ -1,6 +1,7 @@
 """프로젝트 트윈의 검사 실행 이력과 작업 범위별 적용 가능성."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 import json
@@ -166,8 +167,13 @@ def latest_success(paths: ProjectPaths, rule_version: str) -> dict | None:
         return _result(row) if row is not None else None
 
 
-def lookup(paths: ProjectPaths, revision: str, rule_version: str, targets: list[str]) -> dict:
-    """정확히 맞는 버전의 검사 결과만 제공하고, 오래된 기록과 미검사를 구분한다."""
+def lookup(paths: ProjectPaths, revision: str, rule_version: str, targets: list[str], *,
+           same_content: Callable[[str, str], bool] | None = None) -> dict:
+    """맞는 버전의 검사 결과만 제공하고, 오래된 기록과 미검사를 구분한다.
+
+    `same_content(target, 기록 리비전)` 이 참이면 리비전이 달라도 그 파일의 결과를 쓴다(`#1106`) — 커밋은 매일
+    쌓이지만 파일은 대부분 그대로다. 비우면 리비전이 정확히 같은 결과만 쓴다. 규칙 버전은 늘 같아야 한다.
+    """
     requested = sorted(set(targets))
     if not revision or not rule_version or not requested or "" in requested:
         raise ValueError("리비전, 규칙 버전, 검사 대상이 필요하다")
@@ -190,7 +196,9 @@ def lookup(paths: ProjectPaths, revision: str, rule_version: str, targets: list[
             for target, run_id, stored_rev, stored_rules, number, payload in rows:
                 if target in found:
                     continue
-                if (stored_rev, stored_rules) != (revision, rule_version):
+                if stored_rules != rule_version or (
+                        stored_rev != revision
+                        and not (same_content is not None and same_content(target, stored_rev))):
                     older.add(target)
                     continue
                 key = (run_id, number)
@@ -198,7 +206,8 @@ def lookup(paths: ProjectPaths, revision: str, rule_version: str, targets: list[
                     payloads[key] = json.loads(payload)
                 checked = payloads[key]["checked"]
                 if target in checked:
-                    found[target] = {"run_id": run_id, "attempt": number, "findings": checked[target]}
+                    found[target] = {"run_id": run_id, "attempt": number, "revision": stored_rev,
+                                     "findings": checked[target]}
                 else:
                     unverified.add(target)
     missing = set(requested) - found.keys()
