@@ -146,8 +146,8 @@ invariant 도 지켰지만, `CurrentStep`(실제는 `Step`) · `EMissionTaskExec
     M="<.ax/config.json 의 backends.agy_model 값>"
     timeout 300 agy --dangerously-skip-permissions --output-format json --model "$M" --log-file .agy-work/out/1.log --add-dir "$D" -p "Read BRIEF.md in the added directory and follow it exactly. Return the result as your response. Do not create or modify files." > .agy-work/out/1.json
 
-🔴 [중요] **모델은 `backends.agy_model` 정본 id 로 명시한다** (`#830` — 별칭이 조용히 Argon 으로 풀려 한도를 태웠다).
-값이 없거나 비거나 `gemini-` 로 시작하지 않으면 **agy 를 부르지 않고** 그 사실을 보고한다(다른 모델·별칭으로 바꾸지 않는다).
+🔴 [중요] **`backends.agy_model`에 배달된 정본 Neon ID를 명시한다** (`#830`·`#1105`).
+값이 없거나 `gemini-<버전>-neon-<등급>` 형식의 정본 ID가 아니면 **agy를 호출하기 전에** 사유를 보고한다.
 끝나면 `.agy-work/out/<n>.log` 의 마지막 `label="…"`(없으면 `resolved to "…"`)을 소문자로, 괄호를 빼고
 공백을 `-` 로 바꿔(`Gemini 4 Neon (Medium)` → `gemini-4-neon-medium`) 요청 모델과 댄다. 다르거나
 찾지 못하면 **그 응답을 쓰지 않고** 보고한다 — 아래 「위임이 실패하면」의 실패다. 파일은 지우지 않는다.

@@ -42,7 +42,7 @@ does not start a game-source task; it serves one.**
     AX-ENTRY-MARK: home
 
 [중요] **Only Claude and Codex orchestrate AX master work** (user 2026-11-11, #829).
-Gemini 4 Argon/Antigravity may perform scoped subagent work assigned and verified by the
+Antigravity uses canonical Neon models for scoped subagent work assigned and verified by the
 conductor. It must not independently change global settings/shared instructions or operate MCP,
 start/finish issues, or deploy. Before planning, use
 [`ax-handoff`](../master/skills/ax-handoff/SKILL.md) to read the handoff and shared rules,
