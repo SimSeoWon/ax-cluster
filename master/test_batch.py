@@ -16,10 +16,12 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -479,8 +481,70 @@ def test_recipe_synthesis_batch_is_wired():
               res == {"ok": True, "entries": 3, "created": 1, "remaining": 0}, str(res))
 
 
+def test_health_batch_scope_and_resume():
+    from master import diagnostic_store, health_check
+    from master.batch import health
+    from master.context_search.paths import ProjectPaths, SourceScope
+
+    def git(paths, *args, env=None):
+        return subprocess.run(["git", "-C", str(paths.repo), *args], env=env,
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(paths, entries, date):
+        for name, body in entries.items():
+            (paths.repo / "pkg" / name).write_text(body, encoding="utf-8")
+        git(paths, "add", "pkg")
+        env = {**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+        git(paths, "-c", "user.name=AX Test", "-c", "user.email=ax@test", "commit", "-qm", date, env=env)
+        return git(paths, "rev-parse", "HEAD")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "active"
+        other = Path(tmp) / "other"
+        paths = ProjectPaths("active", root, scope=SourceScope(roots=("pkg",)))
+        (paths.repo / "pkg").mkdir(parents=True)
+        (root / health_check.RULES_FILE).write_text(
+            "rules:\n- {id: R1, title: Boundary, description: Check boundary, source: test}\n",
+            encoding="utf-8")
+        git(paths, "init", "-q", "-b", "main")
+        base = commit(paths, {"a.py": "a = 1\n"}, "2026-11-20T12:00:00+09:00")
+        early = datetime(2026, 11, 22, tzinfo=timezone.utc)
+        initial = health.select_window(paths, health.Progress(), early)
+        check("주말 건강도: 한 주 내에 생긴 저장소는 최초 커밋 파일도 포함",
+              initial.scope.base == "" and initial.scope.targets == ["pkg/a.py"])
+        revision = commit(paths, {"a.py": "a = 2\n", "b.py": "b = 2\n"}, "2026-11-30T12:00:00+09:00")
+        now = datetime(2026, 12, 5, 2, tzinfo=timezone(timedelta(hours=9)))
+        first = health.select_window(paths, health.read_progress(paths), now)
+        check("주말 건강도: 첫 범위는 최근 한 주의 변경", first.scope.base == base
+              and first.scope.revision == revision and first.scope.targets == ["pkg/a.py", "pkg/b.py"])
+        with health.locked(paths):
+            health.save_progress(paths, health.Progress(window=first))
+            newer = commit(paths, {"c.py": "c = 3\n"}, "2026-12-05T03:00:00+09:00")
+            saved = health.read_progress(paths)
+            check("주말 건강도: 후속 HEAD와 무관하게 미완료 커밋 범위 재개",
+                  health.select_window(paths, saved, now + timedelta(days=7)) == first)
+            check("주말 건강도: 다른 프로젝트에 실행 상태나 DB를 쓰지 않는다",
+                  health.read_progress(ProjectPaths("other", other)) == health.Progress() and not other.exists())
+            diagnostic_store.record(paths, diagnostic_store.Attempt(
+                first.run_id, revision, first.rule_version, 1, "partial",
+                checked={"pkg/a.py": []}, failed={"pkg/b.py": "quota"}, base_revision=base))
+            check("주말 건강도: DB에 완료된 파일 제외, 실패 파일 재시도",
+                  health.remaining(paths, first) == ["pkg/b.py"] and not health.save_completion(paths, first))
+            check("주말 건강도: 부분 완료로 기준 전진하지 않음", health.read_progress(paths) == saved)
+            diagnostic_store.record(paths, diagnostic_store.Attempt(
+                first.run_id, revision, first.rule_version, 2, "success",
+                checked={"pkg/b.py": []}, base_revision=base))
+            check("주말 건강도: 전체 완료 뒤에만 기준 리비전 저장", health.save_completion(paths, first))
+            pending = health.select_window(paths, health.read_progress(paths), now + timedelta(days=7))
+            check("주말 건강도: 마지막 완료 리비전 이후만 검사", pending.scope.base == revision
+                  and pending.scope.revision == newer and pending.scope.targets == ["pkg/c.py"])
+            empty = health.select_window(paths, health.Progress(completed_revision=newer), now + timedelta(days=7))
+            check("주말 건강도: 변경이 없으면 검사 대상 0건", empty.scope.targets == [])
+
+
 def main() -> int:
-    for fn in (test_recipe_synthesis_batch_is_wired,
+    for fn in (test_health_batch_scope_and_resume,
+               test_recipe_synthesis_batch_is_wired,
                test_cloud_revalidation_counts_tasks_and_runs_both_halves,
                test_weekly_plan_gate_is_origin_shape,
                test_weekly_plan_batch_is_wired_without_redmine,
