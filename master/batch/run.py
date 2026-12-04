@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import gates
+from . import gates, health
 
 PAUSED_EXIT = 4          # [중요] 색인기와 같은 규약
 
@@ -56,6 +56,7 @@ class BatchDef:
     execute: object                      # (paths) -> dict {ok, reason, ...}
     # 게이트가 `Schedule` 다섯 조건과 모양이 다른 배치만 준다 (`gates.should_run` 과 같은 시그니처)
     gate: object = None
+    allow_force: bool = True
 
 
 @dataclass
@@ -77,6 +78,12 @@ class Outcome:
         if not self.ran:
             return f"  · {self.key}: {self.verdict}"
         r = self.result or {}
+        if self.key == gates.WEEKLY_HEALTH.key:
+            base = r["base"][:12] or "최초 커밋부터"
+            return (f"  ▶ {self.key}: {base}..{r['revision'][:12]} · 대상 {r['entries']}건 · "
+                    f"검사 완료 {r['checked']} · 이번 실패 {len(r['failed'])} · "
+                    f"남은 {len(r['remaining'])} · 상용 시도 {r['calls']} · "
+                    f"{'범위 완료' if r['complete'] else '이어서 검사'}")
         extra = ""
         if r.get("entries") is not None:
             extra = f" · 엔트리 {r['entries']}건"
@@ -236,6 +243,12 @@ BATCHES = [
              label="로컬 산출물 클라우드 재검증 — 문서 재합성 · 조각 정산·후보 "
                    "(표시된 대상만, 각 회당 최대 2호출 · 정산 LLM 0)",
              count_input=_revalidation_count, execute=_revalidation_run),
+    BatchDef(schedule=gates.WEEKLY_HEALTH,
+             label="주말 코드베이스 건강도 검사",
+             count_input=health.count_input,
+             execute=health.execute_local,
+             gate=gates.should_run_weekly_health,
+             allow_force=False),
 ]
 
 
@@ -288,9 +301,11 @@ def run(paths, cfg: dict, *, now: datetime | None = None, force: bool = False) -
         v = _verdict(b, cfg, paths, n, now)
         o.verdict = v.reason
         # [중요] `force` 도 **활성 플래그는 못 넘는다** — 운영자가 끈 것을 도구가 되살리지 않는다.
-        may_force = force and gates.enabled(cfg, b.schedule.key)
+        may_force = force and b.allow_force and gates.enabled(cfg, b.schedule.key)
         if not (v.run or may_force):
-            if force and not may_force:
+            if force and not b.allow_force:
+                o.verdict = f"force 무시됨 — {v.reason} (예약 검사 조건 유지)"
+            elif force:
                 o.verdict = f"force 무시됨 — {v.reason} (활성 플래그는 force 로 넘지 않는다)"
             out.append(o)
             continue
@@ -312,12 +327,17 @@ def run(paths, cfg: dict, *, now: datetime | None = None, force: bool = False) -
 
         o.ran = True
         if o.result.get("complete") is False:
+            if b.schedule.key == gates.WEEKLY_HEALTH.key:
+                # 범위를 완주할 때만 마커를 남겨 미완료 파일을 이어서 검사한다.
+                out.append(o)
+                continue
             if b.schedule.key == gates.DISMISSAL_CANDIDATES.key:
                 # #964: 이 배치는 산출물의 주차·완료 상태로 다음 회차 재개를 판단한다.
                 o.verdict = f"{o.verdict} · 미완료 — 남은 항목은 다음 회차에 이어간다"
             else:
                 o.verdict = f"{o.verdict} · 예산으로 끊김 — 남은 항목은 다음 주말에 이어간다"
-        m = gates.write_marker(paths.root, b.schedule.key, now=now)
+        stamp = gates.health_time(now) if b.schedule.key == gates.WEEKLY_HEALTH.key else now
+        m = gates.write_marker(paths.root, b.schedule.key, now=stamp)
         if not m.get("ok"):
             # 마커를 못 쓰면 **다음 회차에 또 돈다** — 그건 알아야 할 사실이다.
             o.error = m.get("reason", "마커 기록 실패")
@@ -346,7 +366,7 @@ def main(argv: list | None = None) -> int:
         print("  run     실제로 돈다 (ax-batch.timer 가 부르는 것)")
         print("  status  게이트·마커 현황")
         print("  --force 시각·요일·간격·입력최소치를 무시 — [중요] 활성 플래그와")
-        print("          일시 중지 게이트는 넘지 않는다")
+        print("          일시 중지와 주말 건강도 검사 게이트는 넘지 않는다")
         return 0
 
     force = "--force" in args
@@ -367,6 +387,13 @@ def main(argv: list | None = None) -> int:
             last = gates.read_marker(paths.root, s.key)
             print(f"  {s.key}: {s.schedule} {s.day} {s.hour}시 · 최소 {s.min_entries}건 · "
                   f"마지막 {last.isoformat(timespec='minutes') if last else '없음'}")
+            if s.key == gates.WEEKLY_HEALTH.key:
+                progress = health.read_progress(paths)
+                print(f"    완료 리비전: {progress.completed_revision[:12] or '없음'}")
+                if progress.window is not None:
+                    window = progress.window
+                    print(f"    진행 범위: {window.scope.base[:12] or '최초 커밋부터'}.."
+                          f"{window.scope.revision[:12]} · 남은 {len(health.remaining(paths, window))}건")
         return 0
 
     outcomes = plan(paths, cfg) if cmd == "plan" else run(paths, cfg, force=force)

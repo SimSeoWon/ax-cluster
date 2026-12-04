@@ -482,7 +482,9 @@ def test_recipe_synthesis_batch_is_wired():
 
 
 def test_health_batch_scope_and_resume():
-    from master import diagnostic_store, health_check
+    from unittest.mock import patch
+
+    from master import diagnostic_store, health_check, layer2_verify
     from master.batch import health
     from master.context_search.paths import ProjectPaths, SourceScope
 
@@ -541,9 +543,71 @@ def test_health_batch_scope_and_resume():
             empty = health.select_window(paths, health.Progress(completed_revision=newer), now + timedelta(days=7))
             check("주말 건강도: 변경이 없으면 검사 대상 0건", empty.scope.targets == [])
 
+        latest = commit(paths, {f"extra{i}.py": f"a = {i}\n" for i in range(3)},
+                        "2026-12-06T12:00:00+09:00")
+        callers = {"agy": lambda prompt: (None, "실패"), "codex": lambda prompt: ('{"findings": []}', "")}
+        partial = health.execute(paths, callers=callers, now=now + timedelta(days=7))
+        check("주말 건강도: 3파일·6시도 상한, 잔여 파일과 기존 완료 리비전 보존",
+              partial["checked"] == 3 and partial["calls"] == 6 and len(partial["remaining"]) == 1
+              and health.read_progress(paths).completed_revision == revision, str(partial))
+        done = health.execute(paths, callers=callers, now=now + timedelta(days=7))
+        check("주말 건강도: 재개하면 잔여 파일 하나만 검사하고 전체 범위를 완료",
+              done["complete"] and done["calls"] == 2 and done["checked"] == 4
+              and health.read_progress(paths).completed_revision == latest, str(done))
+
+        commit(paths, {f"new{i}.py": f"value = {i}\n" for i in range(4)}, "2026-12-07T12:00:00+09:00")
+        configured = next(b for b in R.BATCHES if b.schedule.key == gates.WEEKLY_HEALTH.key)
+        calls = []
+
+        def codex(prompt, *, workdir, timeout):
+            calls.append((workdir, timeout))
+            check("주말 건강도: Codex에 실제 프로젝트 경로 대신 격리 디렉터리를 전달",
+                  Path(workdir).is_dir() and not Path(workdir).is_relative_to(paths.root)
+                  and 0 < timeout <= health.SECONDS_PER_CALL and "value =" in prompt)
+            return '{"findings": []}', "", ""
+
+        index = root / "bm25.db"
+        index.write_bytes(b"index fingerprint")
+        status = git(paths, "status", "--porcelain")
+        with patch.object(R, "BATCHES", [configured]), patch.object(layer2_verify, "call_codex_why", codex):
+            scheduled = now + timedelta(days=7)
+            preflight = R.plan(paths, {}, now=scheduled)[0]
+            check("주말 건강도: plan이 기록이나 상용 호출 없이 예약 조건을 보여준다",
+                  preflight.result == {"would_run": True, "input": 4} and not calls
+                  and health.read_progress(paths).window is None, str(preflight.result))
+            forced = R.run(paths, {}, now=scheduled - timedelta(minutes=1), force=True)[0]
+            check("주말 건강도: force로 예약 시각을 우회할 수 없다", not forced.ran and not calls)
+            first_run = R.run(paths, {}, now=scheduled)[0]
+            check("주말 건강도: 미완료 마커 없음·실행 결과 표시",
+                  first_run.ran and "남은 1" in first_run.line() and "상용 시도 3" in first_run.line()
+                  and gates.read_marker(root, gates.WEEKLY_HEALTH.key) is None, first_run.line())
+            second_run = R.run(paths, {}, now=scheduled + timedelta(hours=1))[0]
+            check("주말 건강도: 다음 실행에서 한 파일만 처리하고 마커 기록",
+                  second_run.ran and second_run.result["complete"] and len(calls) == 4
+                  and gates.read_marker(root, gates.WEEKLY_HEALTH.key) is not None, second_run.line())
+        check("주말 건강도: 프로젝트 작업 트리와 검색 색인 불변",
+              git(paths, "status", "--porcelain") == status and index.read_bytes() == b"index fingerprint")
+
+
+def test_health_batch_schedule():
+    schedule = gates.WEEKLY_HEALTH
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = _paths(tmp)
+        before = datetime(2026, 12, 4, 16, 59, tzinfo=timezone.utc)
+        after = before + timedelta(minutes=1)
+        check("주말 건강도: 토요일 02시 KST 이전에는 차단", not gates.should_run_weekly_health(
+            schedule, {}, paths.root, input_count=1, now=before).run)
+        check("주말 건강도: 토요일 02시 KST부터 실행", gates.should_run_weekly_health(
+            schedule, {}, paths.root, input_count=1, now=after).run)
+        check("주말 건강도: 일요일에는 실행하지 않음", not gates.should_run_weekly_health(
+            schedule, {}, paths.root, input_count=1, now=after + timedelta(days=1)).run)
+        gates.write_marker(paths.root, schedule.key, now=gates.health_time(after))
+        check("주말 건강도: 마커가 있으면 같은 주 재기동 차단", not gates.should_run_weekly_health(
+            schedule, {}, paths.root, input_count=1, now=after + timedelta(hours=1)).run)
+
 
 def main() -> int:
-    for fn in (test_health_batch_scope_and_resume,
+    for fn in (test_health_batch_scope_and_resume, test_health_batch_schedule,
                test_recipe_synthesis_batch_is_wired,
                test_cloud_revalidation_counts_tasks_and_runs_both_halves,
                test_weekly_plan_gate_is_origin_shape,

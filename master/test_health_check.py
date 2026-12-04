@@ -426,6 +426,24 @@ class RunTests(Base):
         self.assertEqual(res.status, "failed")
         self.assertNotIn("claude", calls.seen)
 
+    def test_bounded_scope_counts_fallback_and_checkpoints(self):
+        scope = hc.resolve_scope(self.paths, only=("pkg",))
+        rules = hc.load_rules(self.twin / hc.RULES_FILE)
+        calls = Calls(agy=("fail", "boom"), codex=("ok", OK), claude=("ok", OK))
+        result = quiet(hc.run_scope, self.paths, scope, rules, run_id="weekly",
+                       callers=calls.callers(), budget=hc.CallBudget(2, float("inf")))
+        self.assertEqual(calls.seen, ["agy", "codex"])
+        self.assertEqual(list(result.checked), ["pkg/a.py"])
+        self.assertEqual(result.deferred, {"pkg/gone.py": hc.CALL_LIMIT})
+        self.assertEqual(result.failed, {})
+        self.assertEqual(list(store.history(self.paths, "weekly")[0]["checked"]), ["pkg/a.py"])
+
+        timed_out = quiet(hc.run_scope, self.paths, scope, rules, run_id="late",
+                          callers=calls.callers(), budget=hc.CallBudget(6, 0))
+        self.assertEqual(calls.seen, ["agy", "codex"])
+        self.assertEqual(set(timed_out.deferred.values()), {hc.TIME_LIMIT})
+        self.assertEqual(store.history(self.paths, "late"), [])
+
     def test_dry_run_and_mount(self):
         calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
         rc, out, _ = self.run_main("AX", "--paths", "pkg", "--dry-run", calls=calls)

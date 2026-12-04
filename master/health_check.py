@@ -364,17 +364,39 @@ def default_callers() -> dict:
     return {"agy": L2.call_agy_why, "codex": codex, "claude": L2.call_claude_why}
 
 
-def judge(path: str, text: str, rules: RuleSet, callers: dict) -> tuple:
+CALL_LIMIT = "상용 LLM 시도 한도에 도달"
+TIME_LIMIT = "건강도 검사 시간 예산 소진"
+
+
+@dataclass
+class CallBudget:
+    remaining: int
+    deadline: float
+
+    def blocked(self) -> str:
+        if self.remaining <= 0:
+            return CALL_LIMIT
+        if time.monotonic() >= self.deadline:
+            return TIME_LIMIT
+        return ""
+
+
+def judge(path: str, text: str, rules: RuleSet, callers: dict, *, budget: CallBudget | None = None) -> tuple:
     """`(판정 목록, 실패 사유, 시도 목록)`. 판정 목록이 None 이면 그 파일은 실패다."""
     from .work import llm_policy
     attempts = []
+    excluded = set(llm_policy.CLOUD_LANES) - callers.keys() if budget is not None else ()
     prompt = build_prompt(path, text, rules)
     nlines = len(text.splitlines())
     while True:
-        lane = llm_policy.next_lane(attempts, allow_local=False)
+        lane = llm_policy.next_lane(attempts, allow_local=False, excluded=excluded)
         if lane is None:
             tried = ", ".join(f"{a['lane']}={a['kind']}" for a in attempts) or "없음"
             return None, f"판정 계열 소진 ({tried})", attempts
+        if budget is not None:
+            if reason := budget.blocked():
+                return None, reason, attempts
+            budget.remaining -= 1
         t0 = time.monotonic()
         try:
             out, why = callers[lane](prompt)
@@ -408,6 +430,7 @@ class Result:
     scope: Scope
     checked: dict = field(default_factory=dict)
     failed: dict = field(default_factory=dict)
+    deferred: dict = field(default_factory=dict)
     calls: list = field(default_factory=list)
     status: str = ""
     recorded: bool | None = None
@@ -427,6 +450,14 @@ def run(paths: ProjectPaths, *, rev: str = "", base: str = "", only=(), llm: boo
         git=_git, record=True) -> Result:
     rules = load_rules(paths.root / RULES_FILE)
     scope = resolve_scope(paths, rev=rev, base=base, only=only, git=git)
+    return run_scope(paths, scope, rules, llm=llm, dry_run=dry_run, callers=callers,
+                     run_id=run_id, git=git, record=record)
+
+
+def run_scope(paths: ProjectPaths, scope: Scope, rules: RuleSet, *, llm: bool = True,
+              dry_run: bool = False, callers: dict | None = None, run_id: str = "",
+              git=_git, record: bool = True, budget: CallBudget | None = None) -> Result:
+    """예산이 있는 배치는 파일마다 기록하여 서비스 중단 뒤에 이어갈 수 있다."""
     version = rules.version(llm=llm)
     rid = run_id or f"hc-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     res = Result(rid, scope.revision, version, scope)
@@ -435,12 +466,29 @@ def run(paths: ProjectPaths, *, rev: str = "", base: str = "", only=(), llm: boo
     if dry_run:
         return res
     t0 = time.monotonic()
+    number = len(store.history(paths, rid)) if record and budget is not None else 0
+
+    def save(checked, failed, excluded):
+        nonlocal number
+        number += 1
+        state = status_of(checked, failed)
+        attempt = store.Attempt(rid, scope.revision, version, number, state, checked=checked,
+                                failed=failed, excluded=excluded, base_revision=scope.base)
+        res.recorded = store.record(paths, attempt)
+        log(f"기록 {paths.diagnostic_db} · 시도 {number} · {state} · "
+            f"{'새로 기록' if res.recorded else '이미 같은 기록이 있다'}")
+
+    def fail(path, reason):
+        res.failed[path] = reason
+        if record and budget is not None:
+            save({}, {path: reason}, {})
+
     texts = {}
     for path in scope.targets:
         try:
             texts[path] = git(paths.repo, "show", f"{scope.revision}:{path}")
         except HealthError as e:
-            res.failed[path] = f"읽기 실패: {e}"
+            fail(path, f"읽기 실패: {e}")
     dups = duplicates(texts)
     callers = callers if callers is not None else (default_callers() if llm else {})
     from .work import usage
@@ -450,29 +498,29 @@ def run(paths: ProjectPaths, *, rev: str = "", base: str = "", only=(), llm: boo
             try:
                 found = metrics(text) + dups.get(path, [])
             except SyntaxError as e:
-                res.failed[path] = f"파싱 실패: {e.msg} (줄 {e.lineno})"
+                fail(path, f"파싱 실패: {e.msg} (줄 {e.lineno})")
                 continue
             if llm:
-                drift, why, attempts = judge(path, text, rules, callers)
+                drift, why, attempts = judge(path, text, rules, callers, budget=budget)
                 res.calls.extend({"path": path, **a} for a in attempts)
                 if drift is None:
-                    res.failed[path] = why
+                    if budget is not None and why in (CALL_LIMIT, TIME_LIMIT):
+                        res.deferred[path] = why
+                    else:
+                        fail(path, why)
                     continue
                 found += drift
             res.checked[path] = sorted(found, key=lambda f: (f.get("line") or 0, f["kind"]))
+            if record and budget is not None:
+                save({path: res.checked[path]}, {}, {})
     res.seconds = round(time.monotonic() - t0, 1)
     if not res.checked and not res.failed:
         log("검사 대상이 없다 — 기록하지 않는다")
         return res
     res.status = status_of(res.checked, res.failed)
-    if record:
-        number = len(store.history(paths, rid)) + 1
-        attempt = store.Attempt(rid, scope.revision, version, number, res.status,
-                                checked=res.checked, failed=res.failed,
-                                excluded=scope.excluded, base_revision=scope.base)
-        res.recorded = store.record(paths, attempt)
-        log(f"기록 {paths.diagnostic_db} · 시도 {number} · {res.status} · "
-            f"{'새로 기록' if res.recorded else '이미 같은 기록이 있다'}")
+    if record and budget is None:
+        number = len(store.history(paths, rid))
+        save(res.checked, res.failed, scope.excluded)
     return res
 
 

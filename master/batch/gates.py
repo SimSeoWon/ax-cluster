@@ -41,12 +41,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # 원전 상수 — `_should_run_rag_analysis` / `_should_run_recipe_synthesis` 의 값 그대로
 MIN_DAILY_GAP_HOURS = 12
 MIN_WEEKLY_GAP_DAYS = 6
+KST = timezone(timedelta(hours=9))
 
 
 @dataclass(frozen=True)
@@ -191,6 +192,23 @@ WEEKLY_PLAN = Schedule(key="weekly_plan", hour=0, schedule="weekly", day="saturd
 
 DISMISSAL_CANDIDATES = Schedule(key="dismissal_candidates", hour=0, schedule="weekly",
                                 day="saturday", min_entries=1)
+
+WEEKLY_HEALTH = Schedule(key="weekly_health", hour=2, schedule="weekly",
+                         day="saturday", min_entries=1)
+
+
+def health_time(now: datetime | None = None) -> datetime:
+    """기존 마커와 같은 naive 형식으로 한국 표준시를 쓴다."""
+    if now is None:
+        now = datetime.now(KST)
+    if now.tzinfo is not None:
+        now = now.astimezone(KST)
+    return now.replace(tzinfo=None)
+
+
+def should_run_weekly_health(sched: Schedule, cfg: dict, root: Path, *, input_count: int,
+                             now: datetime | None = None) -> Verdict:
+    return should_run(sched, cfg, root, input_count=input_count, now=health_time(now))
 
 
 def should_run_dismissal_candidates(sched, cfg, root, *, input_count, now=None):
