@@ -302,6 +302,43 @@ class CandidatesTest(unittest.TestCase):
             self.assertTrue(B.run(self.paths, {}, now=now)[0].ran)
             self.assertEqual(len(runs), 3)
 
+    def test_deadline_stops_before_next_item_and_resumes_1110(self):
+        from master.context_synth.review_gen import REVIEW_TIMEOUT
+        now = datetime(2026, 10, 17, 10)
+        clock = [0.0]
+
+        def slow_chat(prompt):
+            clock[0] += 40
+            return self.chat(prompt)
+
+        with patch.object(D.time, "monotonic", lambda: clock[0]):
+            # 첫 항목을 시작할 시간은 있고, 40초 뒤 둘째 항목의 호출 시간은 없다.
+            first = D.collect(self.paths, chat=slow_chat, now=now, deadline=REVIEW_TIMEOUT + 10)
+        self.assertEqual((first["ok"], first["complete"], first["judged"]), (True, False, 1))
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(D.week_state(self.root, now), "resume")
+        second = D.collect(self.paths, chat=self.chat, now=now)
+        self.assertEqual((second["complete"], second["judged"]), (True, 1))
+        self.assertEqual(len(self.calls), 2, "저장된 첫 항목은 다시 판정하지 않는다")
+        self.assertEqual(D.week_state(self.root, now), "done")
+
+    def test_deadline_removes_pinned_worktree_1110(self):
+        from master.context_synth.review_gen import REVIEW_TIMEOUT
+        clock = [0.0]
+        trees = []
+
+        def judge(prompt, workdir=None, **_):
+            trees.append(workdir)
+            clock[0] += 40
+            return self.chat(prompt)
+
+        with patch.object(D.time, "monotonic", lambda: clock[0]), \
+                patch("master.context_synth.review_gen.commercial_chat", judge):
+            got = D.collect(self.paths, now=datetime(2026, 10, 17, 10), deadline=REVIEW_TIMEOUT + 10)
+        self.assertFalse(got["complete"])
+        self.assertEqual(len(trees), 1)
+        self.assertFalse(trees[0].exists())
+
     def test_public_list_only_displays_summary(self):
         from master.webui import fixes_page
         from master.test_fixes_surface import FakeRegistry

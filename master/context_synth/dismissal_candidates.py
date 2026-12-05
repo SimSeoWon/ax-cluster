@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -209,8 +210,13 @@ def _validate(raw, item, lines):
     return {"verdict": got["verdict"], "reason": reason.strip(), "evidence": evidence}
 
 
-def collect(paths, *, chat=None, now=None) -> dict:
-    """고정 main의 미결 항목을 수집한다. 같은 대상 blob·입력의 판정은 재사용한다."""
+def collect(paths, *, chat=None, now=None, deadline: float | None = None) -> dict:
+    """고정 main의 미결 항목을 수집한다. 같은 대상 blob·입력의 판정은 재사용한다.
+
+    `deadline`(`time.monotonic()` 기준, `#1110`) 전에 모델 호출 한 번을 끝낼 수 없으면 새 항목을 시작하지 않고
+    미완료로 끝낸다. 호출 시간을 줄이지 않는 이유: 잘린 호출은 실패로 남아 그 모델이 다른 작업에서도 쿨다운된다.
+    """
+    from .review_gen import REVIEW_TIMEOUT
     stamp = (now or datetime.now()).isoformat(timespec="seconds")
     with _locked(paths.root), ExitStack() as stack:
         tree = []          # 실 체인일 때 한 번만 만들어 모든 항목이 같이 쓴다(`#825`)
@@ -238,6 +244,7 @@ def collect(paths, *, chat=None, now=None) -> dict:
             data["complete"] = False
         _save(paths.root, data)
         errors = []
+        judged = 0
         blobs = {}
         for item in _inputs(paths.root):
             key = item["id"]
@@ -248,6 +255,9 @@ def collect(paths, *, chat=None, now=None) -> dict:
                     and (not previous.get("error")
                          or str(previous.get("at", ""))[:10] == stamp[:10])):
                 continue
+            if deadline is not None and time.monotonic() + REVIEW_TIMEOUT > deadline:
+                return {"ok": True, "complete": False, "unjudged": errors, "week": week, "judged": judged}
+            judged += 1
             base = {"id": key, "main_sha": sha, "file": item["file"], "source_blob": blob,
                     "input_hash": item["input_hash"], "at": stamp}
             try:
@@ -270,7 +280,7 @@ def collect(paths, *, chat=None, now=None) -> dict:
         # `#970` D3 — 끝난 시각을 적는다(종전: 시작 시각 stamp 를 그대로 썼다)
         data.update(complete=True, completed_at=(now or datetime.now()).isoformat(timespec="seconds"))
         _save(paths.root, data)
-    return {"ok": True, "complete": True, "unjudged": errors, "week": week}
+    return {"ok": True, "complete": True, "unjudged": errors, "week": week, "judged": judged}
 
 
 def dismiss_candidates(root, items, *, by: str = "", logf=None) -> dict:
