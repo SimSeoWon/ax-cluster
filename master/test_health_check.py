@@ -438,6 +438,59 @@ class SearchWarningTests(Base):
         self.assertIn("OSError", got["health_warnings_error"])
         self.assertNotIn(str(self.base), got["health_warnings_error"])
 
+    def entrances(self, failing=False):
+        """두 입구(마스터 MCP · 8103 웹) 응답 — 검색기는 대역, 진단은 임시 트윈의 실제 기록."""
+        from master.context_search import search as search_mod
+        from master.context_search import paths as paths_mod
+        from master.context_search.search import Hit
+        from master.projects import mcp_server
+        from master.webui import routes
+        import master.context_search as cs
+
+        hits = [Hit("pkg/c.md", "bm25", 0.03, bm25_score=2.0, excerpt="c"),
+                Hit("pkg/a.md", "vector+bm25", 0.02, similarity=0.4, excerpt="a")]
+
+        class Searcher:
+            last_log_result = {"ok": True, "search_id": 1, "request_id": "r"}
+
+            def __init__(self, *a):
+                pass
+
+            def search(self, q, limit=10):
+                return list(hits)
+
+        def boom(*a):
+            raise OSError("읽기 실패")
+        marks = boom if failing else store.marks
+        with patch.object(paths_mod, "resolve", lambda *a, **k: self.paths), \
+                patch.object(search_mod, "open_search", lambda *a: Searcher()), \
+                patch.object(cs, "ContextSearch", Searcher), \
+                patch.object(routes, "_search_row", lambda p, h: {"file": h.file_id, "score": h.rrf_score}), \
+                patch.object(hc.store, "marks", marks):
+            mcp = json.loads(quiet(mcp_server._search_context, "질의", 5))
+            web = quiet(routes._api_search, self.paths, "질의", 5)
+            with patch.object(hc, "search_warnings", lambda *a, **k: {}):
+                base = (json.loads(quiet(mcp_server._search_context, "질의", 5)), quiet(routes._api_search, self.paths, "질의", 5))
+        return mcp, web, base
+
+    def test_both_entrances_carry_accepted_only_and_keep_hits(self):
+        mcp, web, (mcp0, web0) = self.entrances()
+        for got in (mcp, web):
+            self.assertEqual([(w["file"], w["label"]) for w in got["health_warnings"]],
+                             [("pkg/a.md", self.labels["pkg/a.py"])])
+            self.assertNotIn("health_warnings_error", got)
+        self.assertEqual(mcp["hits"], mcp0["hits"])
+        self.assertEqual(web["results"], web0["results"])
+        self.assertEqual([h["file_id"] for h in mcp["hits"]], ["pkg/c.md", "pkg/a.md"])
+
+    def test_both_entrances_fail_open(self):
+        mcp, web, (mcp0, web0) = self.entrances(failing=True)
+        self.assertTrue(mcp["ok"])
+        self.assertEqual((mcp["hits"], web["results"]), (mcp0["hits"], web0["results"]))
+        for got in (mcp, web):
+            self.assertEqual(got["health_warnings"], [])
+            self.assertIn("OSError", got["health_warnings_error"])
+
     def test_cpp_context_paths_map_to_class_target(self):
         stem = "Source/G/Public/Foo"
         self.assertEqual(hc.target_of(stem + ".h"), "Source/G/Foo")
