@@ -2,6 +2,8 @@
 
     python -m master.health_check run AXCluster --base <rev> [--rev <rev>] [--dry-run]
     python -m master.health_check run AXCluster --paths master/foo.py master/work
+    python -m master.health_check find AXCluster "작업 큐"      # 주제로 검사할 대상 찾기 (LLM 0)
+    python -m master.health_check run AXCluster --all           # 수치가 기준을 넘은 것 전체
 
 목적은 엉망이 된 코드가 다른 에이전트의 컨텍스트를 오염시키는 것을 막는 것이다(사용자 2026-12-05). 결함 찾기는 리뷰의 일이다.
 
@@ -46,6 +48,7 @@ LIMITS = {
     "function_logs": 10,
     "comment_ratio": 0.5,
 }
+SEARCH_LIMIT = 30       # 주제 하나로 찾는 문서 수
 DUP_WINDOW = 8          # 중복으로 볼 연속 정규화 줄 수
 DUP_MIN_CHARS = 120     # 창 전체 글자 수가 이보다 적으면 중복으로 세지 않는다(import 묶음·괄호 줄)
 
@@ -517,7 +520,6 @@ class Result:
     deferred: dict = field(default_factory=dict)
     calls: list = field(default_factory=list)
     status: str = ""
-    recorded: bool | None = None
     seconds: float = 0.0
 
 
@@ -530,9 +532,9 @@ def status_of(checked: dict, failed: dict) -> str:
 
 
 def run(paths: ProjectPaths, *, rev: str = "", base: str = "", only=(), dry_run: bool = False,
-        callers: dict | None = None, run_id: str = "", git=_git, record=True) -> Result:
+        callers: dict | None = None, run_id: str = "", git=_git) -> Result:
     scope = resolve_scope(paths, rev=rev, base=base, only=only, git=git)
-    return run_scope(paths, scope, dry_run=dry_run, callers=callers, run_id=run_id, git=git, record=record)
+    return run_scope(paths, scope, dry_run=dry_run, callers=callers, run_id=run_id, git=git)
 
 
 def signals(paths: ProjectPaths, revision: str, *, git=_git) -> dict:
@@ -557,9 +559,15 @@ def severity(found: list) -> float:
     return sum(m["value"] / LIMITS.get(m["metric"], DUP_WINDOW) for m in found)
 
 
+def worst_first(paths: ProjectPaths, revision: str, *, git=_git) -> list:
+    """수치가 기준을 넘은 대상을 심한 순서로."""
+    order = {t: severity(found) for t, found in signals(paths, revision, git=git).items() if found}
+    return sorted(order, key=lambda t: -order[t])
+
+
 def run_scope(paths: ProjectPaths, scope: Scope, *, dry_run: bool = False, callers: dict | None = None,
-              run_id: str = "", git=_git, record: bool = True, budget: CallBudget | None = None) -> Result:
-    """예산이 있는 배치는 파일마다 기록하여 서비스 중단 뒤에 이어갈 수 있다."""
+              run_id: str = "", git=_git, budget: CallBudget | None = None) -> Result:
+    """대상마다 기록하므로 중단돼도 끝난 것은 남는다."""
     version = RULE_VERSION
     rid = run_id or f"hc-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     res = Result(rid, scope.revision, version, scope)
@@ -568,22 +576,15 @@ def run_scope(paths: ProjectPaths, scope: Scope, *, dry_run: bool = False, calle
     if dry_run:
         return res
     t0 = time.monotonic()
-    number = len(store.history(paths, rid)) if record and budget is not None else 0
+    number = len(store.history(paths, rid))
 
-    def save(checked, failed, excluded):
+    def save(checked, failed):
         nonlocal number
         number += 1
-        state = status_of(checked, failed)
-        attempt = store.Attempt(rid, scope.revision, version, number, state, checked=checked,
-                                failed=failed, excluded=excluded, base_revision=scope.base)
-        res.recorded = store.record(paths, attempt)
-        log(f"기록 {paths.diagnostic_db} · 시도 {number} · {state} · "
-            f"{'새로 기록' if res.recorded else '이미 같은 기록이 있다'}")
-
-    def fail(path, reason):
-        res.failed[path] = reason
-        if record and budget is not None:
-            save({}, {path: reason}, {})
+        res.checked.update(checked)
+        res.failed.update(failed)
+        store.record(paths, store.Attempt(rid, scope.revision, version, number, status_of(checked, failed),
+                                          checked=checked, failed=failed, base_revision=scope.base))
 
     measured = signals(paths, scope.revision, git=git) if scope.targets else {}
     tree = _tree(paths, scope.revision, git)
@@ -593,7 +594,7 @@ def run_scope(paths: ProjectPaths, scope: Scope, *, dry_run: bool = False, calle
         for i, path in enumerate(scope.targets, 1):
             log(f"[{i}/{len(scope.targets)}] {path}")
             if path not in measured:
-                fail(path, "파싱 실패")
+                save({}, {path: "파싱 실패"})
                 continue
             files = _texts(paths.repo, scope.revision, list(tree[path]))
             siblings = {} if path.endswith(".py") else siblings_of(paths, class_names(files))
@@ -603,19 +604,15 @@ def run_scope(paths: ProjectPaths, scope: Scope, *, dry_run: bool = False, calle
                 if budget is not None and why in (CALL_LIMIT, TIME_LIMIT):
                     res.deferred[path] = why
                 else:
-                    fail(path, why)
+                    save({}, {path: why})
                 continue
-            res.checked[path] = found
-            if record and budget is not None:
-                save({path: found}, {}, {})
+            save({path: found}, {})
     res.seconds = round(time.monotonic() - t0, 1)
     if not res.checked and not res.failed:
         log("검사 대상이 없다 — 기록하지 않는다")
         return res
     res.status = status_of(res.checked, res.failed)
-    if record and budget is None:
-        number = len(store.history(paths, rid))
-        save(res.checked, res.failed, scope.excluded)
+    log(f"기록 {paths.diagnostic_db} · {res.status} · 검사 {len(res.checked)} · 실패 {len(res.failed)}")
     return res
 
 
@@ -629,7 +626,7 @@ def report(res: Result, *, dry_run: bool = False) -> str:
                      f"(파일당 1회, 실패 시 다음 계열로 최대 3회)")
         lines += [f"  - {p}" for p in s.targets]
         return "\n".join(lines)
-    for path, found in sorted(res.checked.items()):
+    for path, found in sorted(res.checked.items(), key=lambda c: -max(f["score"] for f in c[1])):
         for f in found:
             lines.append(f"[{f['score']:g}]{f['verdict'] and ' ' + f['verdict']} {path}:{f['line']} "
                          f"{f['unit'] or '파일 전체'} · {f['family']} — {f['detail']}")
@@ -732,6 +729,56 @@ def dismiss(paths: ProjectPaths, finding_id: str, reason: str, user_answer: str,
     return {"path": path, "unit": f["unit"], "line": f["line"], "detail": f["detail"]}
 
 
+# ── 즉시 검사의 대상 (`#1113`) — LLM 0 ─────────────────────────────────────────────
+
+
+def related(paths: ProjectPaths, topic: str, tree) -> dict:
+    """주제와 관련된 검사 대상 → 찾은 경로. 검색이 3분의 1 이상 찾은 온톨로지 도메인은 나머지 클래스도 넣는다."""
+    from .context_search import search, search_log
+    from .context_search.infer import membership
+    from .ontology.collect import members_of
+    with search_log.search_context(caller="health_check", task_type="health_check", llm_query=topic):
+        hits = search.ContextSearch(paths).search(topic, limit=SEARCH_LIMIT)
+    out = {}
+    for hit in hits:
+        stem = hit.file_id.removesuffix(".md")
+        out.update({t: "검색" for t in (stem + ".py", target_of(stem + ".h")) if t in tree})
+    found = set(out)
+    for domain in sorted(set(membership(paths).values())):
+        files = {target_of(f) for f in members_of(paths, domain).values() if f} & tree.keys()
+        if files and 3 * len(files & found) >= len(files):
+            for t in sorted(files):
+                out.setdefault(t, f"온톨로지 {domain}")
+    return out
+
+
+def find(paths: ProjectPaths, topic: str = "", *, git=_git) -> tuple:
+    """`(리비전, 검사할 대상 → 파일들, 대상 → 찾은 경로, 이미 검사해 바뀌지 않은 대상)`. 주제가 없으면 수치가 기준을 넘은 것 전체."""
+    head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    tree = _tree(paths, head, git)
+    why = related(paths, topic, tree) if topic else dict.fromkeys(worst_first(paths, head, git=git), "수치")
+    _, _, got = _suspected(paths, list(why), git)
+    fresh = {t: got[t] for t in why if t in got and not got[t]["stale"]}
+    return head, {t: list(tree[t]) for t in why if t not in fresh}, why, fresh
+
+
+def report_find(paths: ProjectPaths, topic: str, need: dict, why: dict, fresh: dict) -> str:
+    lines = [f"{topic or '수치가 기준을 넘은 것 전체'} — 대상 {len(why)}개 · 검사할 것 {len(need)}개(예상 상용 호출 {len(need)}회)"
+             f" · 검사 뒤 바뀌지 않은 것 {len(fresh)}개"]
+    shown = list(need) if topic else list(need)[:20]
+    lines += [f"{i:3d}. {t} — {why[t]}" for i, t in enumerate(shown, 1)]
+    if len(shown) < len(need):
+        lines.append(f"     외 {len(need) - len(shown)}개")
+    for t, x in fresh.items():
+        if x["findings"]:
+            lines.append(f"이미 검사: {t} 의심 [{max(f['score'] for f in x['findings']):g}]")
+    if need:
+        args = "--paths " + " ".join(files[0] for files in need.values()) if topic else "--all"
+        lines.append(f"검사 명령: AX_PROJECTS_ROOT={paths.root.parent} .venv/bin/python -m master.health_check run "
+                     f"{paths.name} {args}")
+    return "\n".join(lines)
+
+
 def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m master.health_check")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -740,13 +787,26 @@ def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
     r.add_argument("--rev", default="", help="대상 리비전(기본 트윈 소스 클론의 HEAD)")
     r.add_argument("--base", default="", help="이 리비전 이후 바뀐 파일만")
     r.add_argument("--paths", nargs="+", default=(), help="지정 파일·디렉터리(기준 없는 회차)")
+    r.add_argument("--all", action="store_true", help="수치가 기준을 넘은 것 전체 — 이미 검사해 바뀌지 않은 것은 뺀다")
     r.add_argument("--run-id", default="", help="같은 실행의 재시도로 기록한다")
     r.add_argument("--dry-run", action="store_true", help="대상 수·예상 호출 수만 — 기록·LLM 0")
+    f = sub.add_parser("find", help="검사할 대상과 예상 호출 수를 보인다 (LLM 0)")
+    f.add_argument("project", help="마운트된 프로젝트 이름")
+    f.add_argument("topic", nargs="?", default="", help="주제. 비우면 수치가 기준을 넘은 것 전체")
     a = ap.parse_args(argv)
     try:
         paths = resolve_mounted_only(a.project, registry=registry)
-        res = run(paths, rev=a.rev, base=a.base, only=tuple(a.paths), dry_run=a.dry_run,
-                  run_id=a.run_id, callers=callers)
+        if a.cmd == "find":
+            _, need, why, fresh = find(paths, a.topic)
+            print(report_find(paths, a.topic, need, why, fresh))
+            return 0
+        if a.all:
+            head, need, _, _ = find(paths)
+            res = run_scope(paths, Scope(head, "", list(need), {}, [], "수치가 기준을 넘은 것 전체"),
+                            dry_run=a.dry_run, run_id=a.run_id, callers=callers)
+        else:
+            res = run(paths, rev=a.rev, base=a.base, only=tuple(a.paths), dry_run=a.dry_run,
+                      run_id=a.run_id, callers=callers)
     except Exception as e:
         print(f"[health] 거절: {e}", file=sys.stderr)
         return 2

@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -365,6 +366,59 @@ class SuspectsTests(Base):
         self.assertEqual(len(self.list()["files"]), 1)
 
 
+class FindTests(Base):
+    """`#1113` — 검사할 대상을 먼저 보이고, 검사 뒤 바뀌지 않은 것은 다시 검사하지 않는다."""
+
+    def main(self, *args, callers=None):
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            rc = hc.main(list(args), registry=self.registry, callers=callers)
+        self.assertEqual(rc, 0, out.getvalue())
+        return out.getvalue()
+
+    def test_topic_uses_search_and_well_covered_domains(self):
+        for name in ("b", "c", "d", "e", "f"):
+            self.write(f"pkg/{name}.py", SMALL)
+        self.commit("파일")
+        domains = {"Mission": ["a", "b", "c"], "Ui": ["a", "d", "e", "f"]}
+        hits = [SimpleNamespace(file_id=f) for f in ("pkg/a.md", "pkg/없음.md", "Content/x.md")]
+        with patch("master.context_search.search.ContextSearch") as search, \
+                patch("master.context_search.infer.membership", return_value={"A": "Mission", "B": "Ui"}), \
+                patch("master.ontology.collect.members_of",
+                      side_effect=lambda _, d: {n: f"pkg/{n}.py" for n in domains[d]}):
+            search.return_value.search.return_value = hits
+            out = self.main("find", "AX", "미션 시스템")
+            self.assertIn("검사할 것 3개", out)
+            self.assertIn("1. pkg/a.py — 검색", out)
+            self.assertIn("2. pkg/b.py — 온톨로지 Mission", out)
+            self.assertTrue(out.strip().endswith("run AX --paths pkg/a.py pkg/b.py pkg/c.py"), out)
+            calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
+            self.main("run", "AX", "--paths", "pkg/a.py", "pkg/b.py", "pkg/c.py", callers=calls.callers())
+            again = self.main("find", "AX", "미션 시스템")
+            self.assertIn("검사할 것 0개", again)
+            self.assertIn("이미 검사: pkg/a.py 의심 [0.7]", again)
+            self.assertNotIn("검사 명령", again)
+
+    def test_all_resumes_after_interruption(self):
+        for name in ("b", "c"):
+            self.write(f"pkg/{name}.py", branchy(50 if name == "b" else 90))
+        self.commit("복잡")
+        seen = []
+
+        def stop_at_second(prompt):
+            seen.append(prompt)
+            if len(seen) == 2:
+                raise KeyboardInterrupt
+            return OK, ""
+        self.assertIn("1. pkg/c.py", self.main("find", "AX"))
+        with self.assertRaises(KeyboardInterrupt):
+            self.main("run", "AX", "--all", callers={"agy": stop_at_second})
+        self.assertIn("1. pkg/b.py", self.main("find", "AX"))
+        self.main("run", "AX", "--all", callers={"agy": stop_at_second})
+        self.assertEqual(len(seen), 3)
+        self.assertIn("검사할 것 0개", self.main("find", "AX"))
+
+
 class RunTests(Base):
     def run_main(self, *args, calls=None):
         out, err = io.StringIO(), io.StringIO()
@@ -389,18 +443,14 @@ class RunTests(Base):
         after = {n: hashlib.sha256((self.twin / n).read_bytes()).hexdigest() for n in before}
         self.assertEqual(before, after)
 
-    def test_partial_and_resend(self):
+    def test_partial(self):
         self.write("pkg/a.py", SMALL + "# x\n")
         self.write("pkg/bad.py", "def broken(:\n")
-        c1 = self.commit("c1")
+        self.commit("c1")
         calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
         res = quiet(hc.run, self.paths, base=self.c0, run_id="r1", callers=calls.callers())
         self.assertEqual(res.status, "partial")
         self.assertIn("pkg/bad.py", res.failed)
-        self.assertTrue(res.recorded)
-        again = store.Attempt("r1", c1, res.rule_version, 1, "partial", checked=res.checked,
-                              failed=res.failed, excluded=res.scope.excluded, base_revision=self.c0)
-        self.assertFalse(store.record(self.paths, again))
         self.assertEqual(list(store.latest_checked(self.paths, hc.RULE_VERSION)), ["pkg/a.py"])
 
     def test_all_failed(self):

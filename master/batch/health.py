@@ -88,8 +88,7 @@ def select_window(paths: ProjectPaths, progress: Progress, *, git=health_check._
         scope = health_check.resolve_scope(paths, rev=head, base=base, git=git)
     else:
         scope = health_check.resolve_scope(paths, rev=head, only=(".",), git=git)
-        order = {p: health_check.severity(found) for p, found in health_check.signals(paths, head, git=git).items()}
-        scope.targets = sorted((p for p in scope.targets if order.get(p)), key=lambda p: -order[p])
+        scope.targets = health_check.worst_first(paths, head, git=git)
     return Window(f"weekly-health-{uuid4().hex}", scope)
 
 
