@@ -1,7 +1,6 @@
-"""프로젝트 트윈의 검사 실행 이력과 작업 범위별 적용 가능성."""
+"""프로젝트 트윈의 검사 실행 이력과 대상별 최근 결과."""
 from __future__ import annotations
 
-from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 import json
@@ -182,36 +181,18 @@ def latest_success(paths: ProjectPaths, rule_version: str) -> dict | None:
 
 
 def latest_checked(paths: ProjectPaths, rule_version: str) -> dict[str, dict]:
-    """대상마다 가장 최근 검사 결과 하나. 지금 규칙 버전의 결과가 있으면 그것을 먼저 고른다(`#1107`)."""
+    """대상마다 이 규칙 버전의 가장 최근 검사 결과 하나(`#1107`). 대상이 있으면 검사했다는 뜻이다."""
     conn = _read(paths)
     if conn is None:
         return {}
     out: dict[str, dict] = {}
     with closing(conn):
         for row in conn.execute(
-            """SELECT run_id, revision, rule_version, number, payload
-                 FROM runs JOIN attempts ON sequence = run_sequence
-                ORDER BY rule_version = ? DESC, sequence DESC, number DESC""", (rule_version,),
-        ):
-            for target, findings in json.loads(row["payload"])["checked"].items():
-                out.setdefault(target, {"run_id": row["run_id"], "revision": row["revision"],
-                                        "rule_version": row["rule_version"], "findings": findings})
-    return out
-
-
-def checked_history(paths: ProjectPaths, rule_version: str) -> dict[str, list[dict]]:
-    """대상마다 이 규칙 버전의 모든 검사 결과, 최신 먼저(`#1108`) — 재검사에서 빠진 「확인」을 찾는 재료다."""
-    conn = _read(paths)
-    if conn is None:
-        return {}
-    out: dict[str, list[dict]] = {}
-    with closing(conn):
-        for revision, payload in conn.execute(
-            """SELECT revision, payload FROM runs JOIN attempts ON sequence = run_sequence
+            """SELECT run_id, revision, payload FROM runs JOIN attempts ON sequence = run_sequence
                 WHERE rule_version = ? ORDER BY sequence DESC, number DESC""", (rule_version,),
         ):
-            for target, findings in json.loads(payload)["checked"].items():
-                out.setdefault(target, []).append({"revision": revision, "findings": findings})
+            for target, findings in json.loads(row["payload"])["checked"].items():
+                out.setdefault(target, {"run_id": row["run_id"], "revision": row["revision"], "findings": findings})
     return out
 
 
@@ -241,60 +222,3 @@ def dismissals(paths: ProjectPaths) -> dict[str, list[dict]]:
             for row in conn.execute("SELECT * FROM dismissals ORDER BY id"):
                 out.setdefault(row["target"], []).append(dict(row))
     return out
-
-
-def lookup(paths: ProjectPaths, revision: str, rule_version: str, targets: list[str], *,
-           same_content: Callable[[str, str], bool] | None = None) -> dict:
-    """맞는 버전의 검사 결과만 제공하고, 오래된 기록과 미검사를 구분한다.
-
-    `same_content(target, 기록 리비전)` 이 참이면 리비전이 달라도 그 파일의 결과를 쓴다(`#1106`) — 커밋은 매일
-    쌓이지만 파일은 대부분 그대로다. 비우면 리비전이 정확히 같은 결과만 쓴다. 규칙 버전은 늘 같아야 한다.
-    """
-    requested = sorted(set(targets))
-    if not revision or not rule_version or not requested or "" in requested:
-        raise ValueError("리비전, 규칙 버전, 검사 대상이 필요하다")
-    found = {}
-    unverified = set()
-    older = set()
-    conn = _read(paths)
-    if conn is not None:
-        with closing(conn):
-            rows = conn.execute(
-                """SELECT target, run_id, revision, rule_version, attempts.number, payload
-                     FROM json_each(?) AS wanted JOIN targets ON target = wanted.value
-                     JOIN runs ON sequence = targets.run_sequence
-                     JOIN attempts ON attempts.run_sequence = targets.run_sequence
-                                  AND attempts.number = targets.number
-                    ORDER BY sequence DESC, attempts.number DESC""",
-                (json.dumps(requested),),
-            )
-            payloads = {}
-            for target, run_id, stored_rev, stored_rules, number, payload in rows:
-                if target in found:
-                    continue
-                if stored_rules != rule_version or (
-                        stored_rev != revision
-                        and not (same_content is not None and same_content(target, stored_rev))):
-                    older.add(target)
-                    continue
-                key = (run_id, number)
-                if key not in payloads:
-                    payloads[key] = json.loads(payload)
-                checked = payloads[key]["checked"]
-                if target in checked:
-                    found[target] = {"run_id": run_id, "attempt": number, "revision": stored_rev,
-                                     "findings": checked[target]}
-                else:
-                    unverified.add(target)
-    missing = set(requested) - found.keys()
-    if not missing:
-        status = "applicable"
-    elif found or unverified:
-        status = "partial"
-    elif older:
-        status = "stale"
-    else:
-        status = "missing"
-    return {"status": status, "results": found, "unverified": sorted(missing & unverified),
-            "stale": sorted((missing & older) - unverified),
-            "missing": sorted(missing - unverified - older)}

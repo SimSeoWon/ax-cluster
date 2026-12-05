@@ -418,6 +418,11 @@ def signals(paths: ProjectPaths, revision: str, *, git=_git) -> dict:
     return out
 
 
+def severity(found: list) -> float:
+    """파일 하나의 수치가 기준을 얼마나 넘었나 — 주말 검사의 순서에만 쓴다."""
+    return sum(m["value"] / LIMITS.get(m["metric"], DUP_WINDOW) for m in found)
+
+
 def run_scope(paths: ProjectPaths, scope: Scope, *, dry_run: bool = False, callers: dict | None = None,
               run_id: str = "", git=_git, record: bool = True, budget: CallBudget | None = None) -> Result:
     """예산이 있는 배치는 파일마다 기록하여 서비스 중단 뒤에 이어갈 수 있다."""
@@ -534,7 +539,7 @@ def _suspected(paths: ProjectPaths, targets: list | None = None, git=_git) -> tu
     검사 뒤 파일이 바뀌었으면 `stale` 이다 — 조금 고쳤다고 나아진 것은 아니므로 의심은 계속 보인다.
     사용자가 오판으로 정한 것은 그 파일이 바뀔 때까지 뺀다.
     """
-    got = {p: r for p, r in store.latest_checked(paths, RULE_VERSION).items() if r["rule_version"] == RULE_VERSION}
+    got = store.latest_checked(paths, RULE_VERSION)
     wanted = sorted(got) if targets is None else targets
     head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
     now = _blobs(paths.repo, head, wanted, git) if wanted else {}

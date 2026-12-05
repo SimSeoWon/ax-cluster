@@ -318,8 +318,7 @@ class RunTests(Base):
         self.assertEqual(rc, 0, out + err)
         self.assertIn("[0.7] 의심 pkg/a.py:1 파일 전체", out)
         self.assertIn("[health] 실행", err)
-        got = store.lookup(self.paths, c1, hc.RULE_VERSION, ["pkg/a.py"])
-        self.assertEqual(got["status"], "applicable")
+        self.assertEqual(store.latest_checked(self.paths, hc.RULE_VERSION)["pkg/a.py"]["revision"], c1)
         after = {n: hashlib.sha256((self.twin / n).read_bytes()).hexdigest() for n in before}
         self.assertEqual(before, after)
 
@@ -335,8 +334,7 @@ class RunTests(Base):
         again = store.Attempt("r1", c1, res.rule_version, 1, "partial", checked=res.checked,
                               failed=res.failed, excluded=res.scope.excluded, base_revision=self.c0)
         self.assertFalse(store.record(self.paths, again))
-        self.assertEqual(store.lookup(self.paths, c1, hc.RULE_VERSION,
-                                      ["pkg/a.py", "pkg/bad.py"])["status"], "partial")
+        self.assertEqual(list(store.latest_checked(self.paths, hc.RULE_VERSION)), ["pkg/a.py"])
 
     def test_all_failed(self):
         calls = Calls(agy=("fail", "boom"), codex=("fail", "boom"), claude=("ok", OK))

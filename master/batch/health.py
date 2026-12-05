@@ -1,10 +1,13 @@
-"""주말 건강도 검사의 커밋 범위와 프로젝트별 재개 상태."""
+"""주말 건강도 검사의 커밋 범위와 프로젝트별 재개 상태.
+
+처음에는 크기·중복 같은 수치가 기준을 넘은 파일을 심한 순서로, 그 뒤에는 바뀐 파일만 검사한다(`#1111`).
+판단 기준(`health_check.RULE_VERSION`)이 바뀌면 처음부터 다시 시작한다.
+"""
 from __future__ import annotations
 
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timedelta
 import fcntl
 import json
 import os
@@ -14,7 +17,6 @@ from uuid import uuid4
 
 from .. import diagnostic_store, health_check
 from ..context_search.paths import ProjectPaths
-from .gates import KST
 
 STATE_FILE = "health_batch.json"
 FILES_PER_RUN = 3
@@ -26,7 +28,6 @@ SECONDS_PER_CALL = 90
 @dataclass
 class Window:
     run_id: str
-    rule_version: str
     scope: health_check.Scope
 
 
@@ -44,10 +45,12 @@ def read_progress(paths: ProjectPaths) -> Progress:
         return Progress()
     if data.get("version") != 1:
         raise ValueError(f"지원하지 않는 건강도 배치 상태 형식: {path}")
+    if data.get("rule_version") != health_check.RULE_VERSION:
+        return Progress()
     item = data["window"]
     window = None
     if item is not None:
-        window = Window(item["run_id"], item["rule_version"], health_check.Scope(**item["scope"]))
+        window = Window(item["run_id"], health_check.Scope(**item["scope"]))
     return Progress(data["completed_revision"], window)
 
 
@@ -63,7 +66,7 @@ def save_progress(paths: ProjectPaths, progress: Progress) -> None:
     fd, tmp = tempfile.mkstemp(prefix=".health_batch-", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump({"version": 1, **asdict(progress)}, out, ensure_ascii=False)
+            json.dump({"version": 1, "rule_version": health_check.RULE_VERSION, **asdict(progress)}, out, ensure_ascii=False)
             out.flush()
             os.fsync(out.fileno())
         os.replace(tmp, path)
@@ -72,8 +75,7 @@ def save_progress(paths: ProjectPaths, progress: Progress) -> None:
             os.unlink(tmp)
 
 
-def select_window(paths: ProjectPaths, progress: Progress, now: datetime, *,
-                  git=health_check._git) -> Window:
+def select_window(paths: ProjectPaths, progress: Progress, *, git=health_check._git) -> Window:
     if progress.window is not None:
         return progress.window
 
@@ -83,16 +85,12 @@ def select_window(paths: ProjectPaths, progress: Progress, now: datetime, *,
     if base:
         if git(repo, "merge-base", base, head).strip() != base:
             raise health_check.HealthError("마지막 완료 리비전이 현재 HEAD의 조상이 아니다")
+        scope = health_check.resolve_scope(paths, rev=head, base=base, git=git)
     else:
-        if now.tzinfo is None:
-            now = now.replace(tzinfo=KST)
-        since = int((now - timedelta(days=7)).timestamp())
-        base = git(repo, "rev-list", "--first-parent", "-1", f"--before=@{since}", head).strip()
-
-    # 저장소 전체 이력이 최근 한 주에 생겼다면 최초 커밋의 파일도 변경분이다.
-    scope = health_check.resolve_scope(paths, rev=head, base=base,
-                                       only=() if base else (".",), git=git)
-    return Window(f"weekly-health-{uuid4().hex}", health_check.RULE_VERSION, scope)
+        scope = health_check.resolve_scope(paths, rev=head, only=(".",), git=git)
+        order = {p: health_check.severity(found) for p, found in health_check.signals(paths, head, git=git).items()}
+        scope.targets = sorted((p for p in scope.targets if order.get(p)), key=lambda p: -order[p])
+    return Window(f"weekly-health-{uuid4().hex}", scope)
 
 
 def remaining(paths: ProjectPaths, window: Window) -> list[str]:
@@ -102,8 +100,7 @@ def remaining(paths: ProjectPaths, window: Window) -> list[str]:
         checked.update(attempt["checked"])
         failures.update(attempt["failed"].keys())
     # 새 파일부터 검사해 반복 실패 파일이 뒤의 대상을 가로막지 않게 한다.
-    return sorted((p for p in window.scope.targets if p not in checked),
-                  key=lambda p: (failures[p], p))
+    return sorted((p for p in window.scope.targets if p not in checked), key=lambda p: failures[p])
 
 
 def save_completion(paths: ProjectPaths, window: Window) -> bool:
@@ -118,7 +115,7 @@ def count_input(paths: ProjectPaths) -> int:
     if progress.window is not None:
         # 파일 기록 직후 중단됐으면 완료 리비전 기록을 마저 수행한다.
         return max(1, len(remaining(paths, progress.window)))
-    return len(select_window(paths, progress, datetime.now(KST)).scope.targets)
+    return len(select_window(paths, progress).scope.targets)
 
 
 def execute_local(paths: ProjectPaths) -> dict:
@@ -132,19 +129,17 @@ def execute_local(paths: ProjectPaths) -> dict:
             return body, why
 
         # workdir가 지정되면 기존 호출기가 -s read-only를 쓰고 원격 폴백을 막는다.
-        return execute(paths, callers={"codex": codex}, now=datetime.now(KST), deadline=deadline)
+        return execute(paths, callers={"codex": codex}, deadline=deadline)
 
 
-def execute(paths: ProjectPaths, *, callers: dict, now: datetime, file_limit: int = FILES_PER_RUN,
+def execute(paths: ProjectPaths, *, callers: dict, file_limit: int = FILES_PER_RUN,
             call_limit: int = CALLS_PER_RUN, deadline: float | None = None) -> dict:
     """선택된 프로젝트를 검사하고 커밋 범위별 성공 및 미완료 대상을 보고한다."""
     if file_limit < 1 or call_limit < 1:
         raise ValueError("건강도 배치의 파일·호출 상한은 양수여야 한다")
     with locked(paths):
         progress = read_progress(paths)
-        window = select_window(paths, progress, now)
-        if health_check.RULE_VERSION != window.rule_version:
-            raise health_check.HealthError("미완료 범위의 진단 규칙이 바뀌었다")
+        window = select_window(paths, progress)
         if progress.window is None:
             save_progress(paths, replace(progress, window=window))
 
