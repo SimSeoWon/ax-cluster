@@ -1,8 +1,8 @@
 # 현재 AX 작업 인수인계
 
-> 세션 체크포인트(Claude, 2026-12-05 22:08 KST). 지난 일감의 결과와 근거는 Redmine 마감 노트와 reports/에 있다.
+> 세션 체크포인트(Claude, 2026-12-05 22:16 KST). 지난 일감의 결과와 근거는 Redmine 마감 노트와 reports/에 있다.
 
-## 방금 끝난 것 — #1117 웨이파인더 일곱 노드
+## 방금 끝난 것 — #1117 웨이파인더 여덟 노드
 
 - #1129(P1 골 쪽): 리포트 268 `a51f92a` — 세 길의 성공 기준.
 - #1130(P2 바닥 판정표): 리포트 269 `3be1983` — 틀림 7 · 맞음 2 · 모름 1(⑨a `AXCluster/health_rules.yaml` 미사용 잔존 — 실재함, 앞선 「없음」은 오판).
@@ -11,8 +11,9 @@
 - #1133(작업, ③ 수정·⑧ 정정): `749996c`·리포트 272 — 확정 H 사실 기록을 lane 프롬프트(한글 블록)·지휘자 지시문(ASCII, Windows 는 `job.json` `health_marks` → 런처 같은 글자)·노드 티켓 GET `health_warnings` 에 싣는다. 확정 없으면 글자 불변·실패는 `[dispatch]` 로그. ⑧ 은 노드 티켓이 본문 C0 로 이미 전달 · `register_work` 엔 전략 없음 → 판정 정정(#1130 노트). ax-task-queue·ax-projects 재기동 깨끗.
 - #1134(작업, ⑦ 수정): `1ccfae4`·리포트 273 — 오판 쓰기를 `marks` 하나로. `health_check.dismiss` 는 `set_state(dismissed)` 경유(응답에 H 번호 `id`), `dismissals` 표·쓰기·읽기 제거(운영 기록 0건 실측). MCP 도구 이름·인자 유지. ax-task-queue·ax-projects 재기동 깨끗.
 - #1135(작업, ⑥ 수정): `c4c1a42`·리포트 274 — `llm_policy` 에 `unavailable`(호출부가 제공하지 않는 계열, 열림 조건에서 빼고 셈) · `judge` 는 배치 경로에서 호출기 밖 계열을 unavailable 로 · 주말 배치 호출기 codex + claude(격리 workdir, Read·Grep·Glob). codex quota 뒤에만 claude. 배치는 여전히 꺼져 있다.
-- 남은 후보(사용자 결정): ⑤ `siblings_of` · ⑨a 안개 · F1 · F2. 맵 `next` 는 decide(열린 노드 0).
-- 이 인수인계서 커밋 직후 배달하며 결과는 #1135 마감 노트에 남긴다.
+- #1136(작업, ⑤ 수정): `3f78b16`·리포트 275 — `siblings_of` 형제 = 부모 목록 완전 일치 ∪ 첫 부모 같음(`ENGINE_BASES` 4종 제외). 인터페이스만 공유는 형제 아님. `RULE_VERSION` 유지. ModularStage 실측 형제 0 클래스 168→111.
+- 남은 후보(사용자 결정): ⑨a 안개 · F1 · F2 · Root 마감 미리보기. 맵 `next` 는 decide(열린 노드 0).
+- 이 인수인계서 커밋 직후 배달하며 결과는 #1136 마감 노트에 남긴다.
 
 ## 착수 전 확인
 
