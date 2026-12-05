@@ -91,9 +91,9 @@ class Verdict:
 
 
 def enabled(cfg: dict, key: str) -> bool:
-    """`batch.<key>` 가 꺼져 있나. [중요] **기본은 켜짐**(원전과 같다 — `config.get(k, True)`)."""
+    """`batch.<key>` 가 켜져 있나. 기본은 켜짐이고, 주말 건강도 검사만 켠 프로젝트에서 돈다(`#1112`)."""
     b = ((cfg or {}).get("batch") or {})
-    return bool(b.get(key, True))
+    return bool(b.get(key, key != WEEKLY_HEALTH.key))
 
 
 def marker_path(root: Path, key: str) -> Path:

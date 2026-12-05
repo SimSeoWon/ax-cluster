@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import diagnostic_store as store
 from master import health_check as hc
 from master.context_search.paths import resolve
+from master.graph import class_graph
 
 CONFIG = """track:
   local_clone: repo
@@ -170,7 +171,7 @@ OK = answer(unit(0.7))
 
 class JudgeTests(Base):
     def judge(self, calls):
-        return quiet(hc.judge, "pkg/a.py", SMALL, [], calls.callers())
+        return quiet(hc.judge, "pkg/a.py", {"pkg/a.py": SMALL}, [], calls.callers())
 
     def test_agy_first_and_never_confirms(self):
         calls = Calls(agy=("ok", "```json\n" + OK + "\n```"), codex=("ok", OK), claude=("ok", OK))
@@ -180,8 +181,8 @@ class JudgeTests(Base):
                          [("", 0.7, hc.SUSPECTED, "agy")])
 
     def test_suspect_boundary_and_classes(self):
-        text = "class Big:\n    pass\n"
-        found = hc.parse_units(answer(unit(0.59), unit(0.6, "Big")), text, "codex")
+        classes = hc.class_names({"a.py": "class Big:\n    pass\n"})
+        found = hc.parse_units(answer(unit(0.59), unit(0.6, "Big")), classes, "codex")
         self.assertEqual([(f["unit"], f["verdict"]) for f in found], [("", ""), ("Big", hc.SUSPECTED)])
 
     def test_bad_answers_are_rejected(self):
@@ -189,7 +190,7 @@ class JudgeTests(Base):
                     answer(unit(-0.1)), answer(unit(True)), answer(unit("0.5")), answer(unit(0.5, reason=" ")),
                     '{"units": [1]}', '{"findings": []}', "no json"):
             with self.assertRaises(ValueError, msg=bad):
-                hc.parse_units(bad, SMALL, "agy")
+                hc.parse_units(bad, set(), "agy")
 
     def test_quota_falls_forward_to_claude(self):
         calls = Calls(agy=("fail", QUOTA), codex=("fail", QUOTA), claude=("ok", OK))
@@ -213,9 +214,75 @@ class JudgeTests(Base):
         self.assertEqual(calls.seen, ["agy", "codex"])
 
     def test_prompt_has_evidence_and_numbered_file(self):
-        p = hc.build_prompt("pkg/a.py", SMALL, [{"line": 3, "detail": "함수 f 200줄"}])
+        p = hc.build_prompt("pkg/a.py", {"pkg/a.py": SMALL}, [{"line": 3, "detail": "함수 f 200줄"}])
         self.assertIn("- line 3: 함수 f 200줄", p)
         self.assertIn("    1| def ok(x):", p)
+
+
+HEADER = """#pragma once
+UCLASS()
+class GAME_API UAccountManager : public UManagerBase
+{
+    GENERATED_BODY()
+public:
+    virtual void Init() override;
+    int32 GetGold() const;
+};
+"""
+BODY = """#include "AccountManager.h"
+// 계정 정보를 읽는다
+void UAccountManager::Init()
+{
+""" + '    UE_LOG(LogTemp, Log, TEXT("x"));\n' * 11 + "}\n"
+WALLET = HEADER.replace("UAccountManager", "UWalletManager").replace("virtual void Init() override;", "void SetGold(int32 V);")
+
+
+class CppTests(Base):
+    """`#1112` — 헤더와 구현이 한 대상이고, 같은 부모를 둔 클래스를 함께 보여 준다."""
+
+    def setUp(self):
+        super().setUp()
+        (self.twin / "config.yaml").write_text("track:\n  local_clone: repo\n", encoding="utf-8")
+        self.paths = resolve("AX", registry=self.registry)
+        self.write("Source/G/Public/AccountManager.h", HEADER)
+        body = self.repo / "Source/G/Private/AccountManager.cpp"
+        body.parent.mkdir(parents=True)
+        body.write_bytes(BODY.encode("cp949"))
+        self.write("Source/G/WalletManager.h", WALLET)
+        self.commit("C++")
+
+    def scan(self, *only):
+        prompts = []
+
+        def agy(prompt):
+            prompts.append(prompt)
+            return answer(unit(0.7), unit(0.8, "UAccountManager")), ""
+        result = quiet(hc.run, self.paths, only=only, callers={"agy": agy})
+        return result, prompts
+
+    def test_pair_is_one_target_with_evidence_and_siblings(self):
+        class_graph.build_full(self.paths)
+        result, (prompt,) = self.scan("Source/G/Public", "Source/G/Private")
+        self.assertEqual(list(result.checked), ["Source/G/AccountManager"])
+        self.assertEqual([f["unit"] for f in result.checked["Source/G/AccountManager"]], ["", "UAccountManager"])
+        self.assertLess(prompt.index("FILE: Source/G/Public/AccountManager.h"), prompt.index("FILE: Source/G/Private/"))
+        self.assertIn("계정 정보를 읽는다", prompt)
+        self.assertIn("- line 3: AccountManager.cpp 함수 UAccountManager::Init 로그·출력 11번", prompt)
+        self.assertIn("- UWalletManager: GetGold, SetGold", prompt)
+
+    def test_either_file_makes_the_record_stale(self):
+        self.scan("Source/G/Public/AccountManager.h")
+        target = ["Source/G/Private/AccountManager.cpp 의 Init"]
+        self.assertEqual(quiet(hc.preflight, self.paths, target)["need_check"], [])
+        self.write("Source/G/Public/AccountManager.h", HEADER + "// 바뀜\n")
+        self.commit("헤더만")
+        got = quiet(hc.preflight, self.paths, target)
+        self.assertEqual((got["need_check"], got["files"][0]["stale"]), (["Source/G/Private/AccountManager.cpp"], True))
+
+    def test_metrics(self):
+        branches = "".join(f"  if (x == {i} && y) {{ return; }}\n" for i in range(25))
+        found = hc.cpp_metrics("void F(int x, bool y)\n{\n" + branches + "}\n")
+        self.assertEqual([(f["metric"], f["value"]) for f in found], [("function_complexity", 51)])
 
 
 class PreflightTests(Base):

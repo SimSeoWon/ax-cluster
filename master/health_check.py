@@ -8,7 +8,8 @@
 - 상용 LLM 이 파일과 클래스마다 망가진 정도를 0~1 로 예측한다. `SUSPECT_AT` 이상이면 「의심」이다. 확정은 사람만 한다.
 - 크기·복잡도·중복·로그 같은 수치(`signals`)는 LLM 0 으로 재서 판단 근거로 함께 준다. 수치만으로 의심하지 않는다.
 - LLM 순서는 agy → codex → claude(`llm_policy.next_lane(allow_local=False)`). 로컬 모델은 쓰지 않는다.
-- 대상은 `config.yaml` `source:` 경계 안의 `.py` 이고 테스트는 뺀다. 내용은 대상 리비전의 커밋에서 읽는다.
+- 대상은 `config.yaml` `source:` 경계 안의 파이썬과 C++(`#1112`)이고 테스트는 뺀다. 내용은 대상 리비전의 커밋에서 읽는다.
+  C++ 는 헤더와 구현이 한 대상이며 이름은 확장자를 뺀 경로다. 같은 부모를 둔 클래스의 함수 목록을 함께 주어 맡은 일이 겹치는지 본다.
 - 판단 기준이 바뀌면 `RULE_VERSION` 이 바뀌고 예전 기록은 쓰지 않는다.
 - 일부 실패를 전체 완료로 기록하지 않는다. 합성 Markdown·색인 입력은 건드리지 않는다(`#1101`).
 """
@@ -26,13 +27,14 @@ import time
 import tokenize
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from . import diagnostic_store as store
+from . import diagnostic_store as store, source_text
 from .context_search.paths import ProjectPaths, resolve_mounted_only
+from .graph import db as graph_db, parse as cpp
 
-EXTS = (".py",)
-PY_PATH = re.compile(r"[\w./-]+\.py\b", re.ASCII)
+EXTS = (".py", *sorted(cpp.PARSE_EXTS))
+SOURCE_PATH = re.compile(r"[\w./-]+\.(?:" + "|".join(e[1:] for e in EXTS) + r")\b", re.ASCII)
 
 # 이 값을 넘으면 판단 근거로 모델에 알린다.
 LIMITS = {
@@ -47,7 +49,8 @@ LIMITS = {
 DUP_WINDOW = 8          # 중복으로 볼 연속 정규화 줄 수
 DUP_MIN_CHARS = 120     # 창 전체 글자 수가 이보다 적으면 중복으로 세지 않는다(import 묶음·괄호 줄)
 
-LOG_CALLS = {"print", "log", "logf", "_log", "debug", "info", "warning", "error", "exception"}
+LOG_CALLS = {"print", "log", "logf", "_log", "debug", "info", "warning", "error", "exception",
+             "UE_LOG", "UE_LOGFMT", "AddOnScreenDebugMessage"}
 
 SUSPECTED = "의심"
 SUSPECT_AT = 0.6
@@ -69,7 +72,12 @@ complexity, short comments that explain why.
 
 Scale: 0.0-0.2 safe to imitate | 0.3-0.4 some friction | 0.5-0.6 likely to mislead | 0.7-0.8 clearly degraded |
 0.9-1.0 collapsed, must not be used as an example."""
-RULE_VERSION = "hc2:" + hashlib.sha256(f"{SUSPECT_AT}\n{CRITERIA}".encode()).hexdigest()[:16]
+SIBLINGS = """\
+SIBLING CLASSES (other classes with the same parent, and the functions they declare). Having many siblings, or
+overriding the same lifecycle functions, is the normal pattern and must not raise the score. Raise it only when a
+sibling manages the same data or responsibility, so it is unclear which one to use; name that sibling in the reason."""
+RULE_VERSION = "hc2:" + hashlib.sha256(f"{SUSPECT_AT}\n{CRITERIA}\n{SIBLINGS}".encode()).hexdigest()[:16]
+
 
 def log(msg: str) -> None:
     print(f"[health] {msg}", file=sys.stderr, flush=True)
@@ -89,21 +97,58 @@ def _git(repo: Path, *args: str) -> str:
     return p.stdout
 
 
+def _texts(repo: Path, rev: str, names: list) -> dict:
+    """리비전의 파일들 → 본문. 게임 소스에는 CP949 파일이 섞여 있어 바이트로 읽고 푼다."""
+    p = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], capture_output=True,
+                       input="".join(f"{rev}:{n}\n" for n in names).encode())
+    if p.returncode != 0:
+        raise HealthError(f"git cat-file 실패: {p.stderr.decode(errors='replace').strip()}")
+    out, pos = {}, 0
+    for name in names:
+        end = p.stdout.index(b"\n", pos)
+        head = p.stdout[pos:end].split()
+        if head[-1] == b"missing":
+            raise HealthError(f"{rev[:12]} 에 없는 파일이다: {name}")
+        start = end + 1
+        pos = start + int(head[-1]) + 1
+        out[name] = source_text.decode(p.stdout[start:pos - 1]).text
+    return out
+
+
 @dataclass
 class Scope:
     revision: str
     base: str
     targets: list
     excluded: dict          # 범위에 걸렸지만 검사 경계 밖인 파일 → 사유
-    deleted: list           # base..rev 사이에 지워진 .py (기록 대상 아님 — 보고만)
+    deleted: list           # base..rev 사이에 지워진 파일 (기록 대상 아님 — 보고만)
     label: str
 
 
 def in_scope(paths: ProjectPaths, name: str) -> bool:
-    """검사할 파일인가 — `source:` 경계 안의 `.py` 이고 테스트가 아니다."""
+    """검사할 파일인가 — `source:` 경계 안의 파이썬·C++ 이고 테스트가 아니다."""
     *dirs, base = name.split("/")
     return (name.endswith(EXTS) and not base.startswith("test_") and "tests" not in dirs
             and paths.scope.contains(name, exts=EXTS))
+
+
+def target_of(name: str) -> str:
+    """파일 → 검사 대상. C++ 는 헤더와 구현을 묶는다(`Public/`·`Private/` 로 갈라 둔 것도)."""
+    if name.endswith(".py"):
+        return name
+    path = PurePosixPath(name).with_suffix("")
+    return str(PurePosixPath(*(d for d in path.parts[:-1] if d not in ("Public", "Private")), path.name))
+
+
+def _tree(paths: ProjectPaths, rev: str, git=_git) -> dict:
+    """리비전의 검사 대상 → `{파일: blob}`. 헤더가 먼저 온다."""
+    out: dict = {}
+    for row in git(paths.repo, "ls-tree", "-r", rev).splitlines():
+        meta, _, name = row.partition("\t")
+        if in_scope(paths, name):
+            out.setdefault(target_of(name), {})[name] = meta.split()[2]
+    return {t: dict(sorted(files.items(), key=lambda f: (not f[0].endswith((".h", ".hpp")), f[0])))
+            for t, files in out.items()}
 
 
 def resolve_scope(paths: ProjectPaths, *, rev: str = "", base: str = "", only=(),
@@ -131,13 +176,13 @@ def resolve_scope(paths: ProjectPaths, *, rev: str = "", base: str = "", only=()
         if not candidates:
             raise HealthError(f"지정한 경로가 리비전 {revision[:12]} 에 없다: {' '.join(only)}")
         label = f"지정 경로 {' '.join(only)} @ {revision[:12]} (기준 없음 — 그 밖은 미검사)"
-    targets, excluded = [], {}
+    targets, excluded = set(), {}
     for name in sorted(set(candidates)):
         if in_scope(paths, name):
-            targets.append(name)
+            targets.add(target_of(name))
         elif name.endswith(EXTS):
             excluded[name] = "검사 경계(source:) 밖이거나 테스트"
-    return Scope(revision, base_sha, targets, excluded, sorted(deleted), label)
+    return Scope(revision, base_sha, sorted(targets), excluded, sorted(deleted), label)
 
 
 # ── 구조 지표 (LLM 0) ──────────────────────────────────────────────────────────────
@@ -219,11 +264,66 @@ def metrics(text: str) -> list:
     return out
 
 
+_CPP_BRANCHES = {"if_statement", "for_statement", "for_range_loop", "while_statement", "do_statement",
+                 "case_statement", "conditional_expression", "catch_clause", "&&", "||"}
+
+
+def cpp_metrics(text: str) -> list:
+    """`metrics` 의 C++ 판. UE 매크로는 줄 번호가 밀리지 않게 공백으로 지운다."""
+    cpp.require()
+    for macro in (cpp._UE_API_RE, cpp._UE_ATTR_RE, cpp._GENERATED_RE):
+        text = macro.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), text)
+    src = text.encode()
+    out, comments = [], set()
+
+    def span(node):
+        return node.end_point[0] - node.start_point[0] + 1
+
+    def visit(node, function):
+        if node.type == "comment":
+            comments.update(range(node.start_point[0], node.end_point[0] + 1))
+        elif node.type == "function_definition" and function is None:
+            function = {"line": node.start_point[0] + 1, "cc": 1, "logs": 0}
+            for child in node.children:
+                visit(child, function)
+            declarator = cpp._find_function_declarator(node) or node
+            name = src[declarator.start_byte:declarator.end_byte].decode().partition("(")[0].strip()
+            for metric, value, unit in (("function_lines", span(node), "줄"), ("function_complexity", function["cc"], ""),
+                                        ("function_logs", function["logs"], "번")):
+                if value > LIMITS[metric]:
+                    label = {"function_complexity": "분기 복잡도 ", "function_logs": "로그·출력 "}.get(metric, "")
+                    out.append(_metric(metric, value, function["line"], f"함수 {name} {label}{value}{unit}"))
+            return
+        elif node.type in ("class_specifier", "struct_specifier") and node.child_by_field_name("body"):
+            name = node.child_by_field_name("name")
+            name = src[name.start_byte:name.end_byte].decode() if name else "(이름 없음)"
+            methods = len(cpp._extract_methods_from_body(node.child_by_field_name("body"), src))
+            if span(node) > LIMITS["class_lines"]:
+                out.append(_metric("class_lines", span(node), node.start_point[0] + 1, f"클래스 {name} {span(node)}줄"))
+            if methods > LIMITS["class_methods"]:
+                out.append(_metric("class_methods", methods, node.start_point[0] + 1, f"클래스 {name} 메서드 {methods}개"))
+        elif function is not None:
+            function["cc"] += node.type in _CPP_BRANCHES
+            if node.type == "call_expression":
+                callee = node.child_by_field_name("function")
+                function["logs"] += re.split(r"\W+", src[callee.start_byte:callee.end_byte].decode())[-1] in LOG_CALLS
+        for child in node.children:
+            visit(child, function)
+
+    visit(cpp.Parser(cpp._CPP_LANG).parse(src).root_node, None)
+    total = sum(bool(line.strip()) for line in text.splitlines())
+    if total > LIMITS["file_lines"]:
+        out.append(_metric("file_lines", total, 1, f"비어 있지 않은 줄 {total}"))
+    if total and len(comments) / total > LIMITS["comment_ratio"]:
+        out.append(_metric("comment_ratio", round(len(comments) / total, 3), 1, f"주석 줄 비율 {len(comments) / total:.3f}"))
+    return out
+
+
 def _windows(text: str):
     norm = []
     for no, line in enumerate(text.splitlines(), 1):
         s = line.strip()
-        if s and not s.startswith("#"):
+        if s and not s.startswith(("#", "//")):
             norm.append((no, " ".join(s.split())))
     for i in range(len(norm) - DUP_WINDOW + 1):
         chunk = norm[i:i + DUP_WINDOW]
@@ -260,19 +360,50 @@ def duplicates(texts: dict) -> dict:
 # ── 판정 (상용 LLM) ─────────────────────────────────────────────────────────
 
 
-def build_prompt(path: str, text: str, signals: list) -> str:
-    numbered = "\n".join(f"{i:5d}| {l}" for i, l in enumerate(text.splitlines(), 1))
+def build_prompt(path: str, files: dict, signals: list, siblings: dict | None = None) -> str:
+    body = "\n".join(f"FILE: {name}\n" + "\n".join(f"{i:5d}| {l}" for i, l in enumerate(text.splitlines(), 1)) + "\n"
+                     for name, text in files.items())
     measured = "\n".join(f"- line {m['line']}: {m['detail']}" for m in signals) or "- none"
+    others = "\n".join(f"- {name}: {', '.join(methods)}" for name, methods in (siblings or {}).items())
     return (
         f"{CRITERIA}\n\n"
         "OUTPUT: a single JSON object and nothing else, no markdown fences:\n"
-        '{"units": [{"name": "<class name, or empty for the whole file>", "score": <0.0-1.0>, "line": <int>,\n'
+        '{"units": [{"name": "<class name, or empty for the whole target>", "score": <0.0-1.0>, "line": <int>,\n'
         '            "reason": "<one or two Korean sentences naming the code that causes the score>"}]}\n'
-        "- Exactly one unit with an empty name for the whole file.\n"
-        f"- Add a unit for a top-level class only when the class itself scores {SUSPECT_AT} or more.\n\n"
+        "- Exactly one unit with an empty name for the whole target (all files below).\n"
+        f"- Add a unit for a top-level class only when the class itself scores {SUSPECT_AT} or more.\n"
+        "- line is a line of the first file.\n\n"
         f"MEASURED (evidence, not a verdict):\n{measured}\n\n"
-        f"FILE: {path}\n{numbered}\n"
+        + (f"{SIBLINGS}\n{others}\n\n" if others else "")
+        + f"TARGET: {path}\n{body}"
     )
+
+
+def class_names(files: dict) -> set:
+    return {name for path, text in files.items() for name in (
+        (n.name for n in ast.parse(text).body if isinstance(n, ast.ClassDef)) if path.endswith(".py")
+        else (c["name"] for c in cpp.parse_source(text)))}
+
+
+def siblings_of(paths: ProjectPaths, names: set) -> dict:
+    """같은 부모를 둔 C++ 클래스 → 선언한 함수. 클래스 지도(`graph`)가 없으면 빈 것이다."""
+    if not names or not graph_db.exists(paths):
+        return {}
+    conn = graph_db.connect(paths)
+    try:
+        rows = conn.execute(
+            """SELECT DISTINCT c.name, m.method_name FROM classes mine
+                 JOIN classes c ON c.parents_json = mine.parents_json AND c.name != mine.name
+                 LEFT JOIN methods m ON m.class_name = c.name
+                WHERE mine.name IN (SELECT value FROM json_each(?)) AND mine.parents_json != '[]'
+                ORDER BY c.name, m.method_name""", (json.dumps(sorted(names)),)).fetchall()
+    finally:
+        conn.close()
+    out: dict = {}
+    for name, method in rows:
+        if name not in names:
+            out.setdefault(name, []).extend([method] if method else [])
+    return out
 
 
 def _strip_fence(text: str) -> str:
@@ -281,7 +412,7 @@ def _strip_fence(text: str) -> str:
     return m.group(1) if m else t
 
 
-def parse_units(out: str, text: str, family: str) -> list:
+def parse_units(out: str, classes: set, family: str) -> list:
     """LLM 응답 → 파일·클래스별 예측. 형식이 틀리면 ValueError(그 응답은 버리고 다음 계열로)."""
     body = _strip_fence(out or "")
     start, end = body.find("{"), body.rfind("}")
@@ -291,7 +422,6 @@ def parse_units(out: str, text: str, family: str) -> list:
     if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
         raise ValueError("units 목록이 없다")
     names = [str(i.get("name")) for i in items]
-    classes = {n.name for n in ast.parse(text).body if isinstance(n, ast.ClassDef)}
     if names.count("") != 1 or len(set(names)) != len(names) or set(names) - classes - {""}:
         raise ValueError(f"대상 이름이 맞지 않는다: {names}")
     found = []
@@ -335,12 +465,13 @@ class CallBudget:
         return ""
 
 
-def judge(path: str, text: str, signals: list, callers: dict, *, budget: CallBudget | None = None) -> tuple:
+def judge(path: str, files: dict, signals: list, callers: dict, *, siblings: dict | None = None,
+          budget: CallBudget | None = None) -> tuple:
     """`(예측 목록, 실패 사유, 시도 목록)`. 예측 목록이 None 이면 그 파일은 실패다."""
     from .work import llm_policy
     attempts = []
     excluded = set(llm_policy.CLOUD_LANES) - callers.keys() if budget is not None else ()
-    prompt = build_prompt(path, text, signals)
+    prompt, classes = build_prompt(path, files, signals, siblings), class_names(files)
     while True:
         lane = llm_policy.next_lane(attempts, allow_local=False, excluded=excluded)
         if lane is None:
@@ -362,7 +493,7 @@ def judge(path: str, text: str, signals: list, callers: dict, *, budget: CallBud
             log(f"{path} — {lane} 실패({kind}, {sec}s): {(why or '빈 응답')[:160]}")
             continue
         try:
-            found = parse_units(out, text, lane)
+            found = parse_units(out, classes, lane)
         except (ValueError, json.JSONDecodeError) as e:
             attempts.append({"lane": lane, "kind": "format", "why": str(e)[:300]})
             log(f"{path} — {lane} 형식 위반({sec}s): {e}")
@@ -405,16 +536,19 @@ def run(paths: ProjectPaths, *, rev: str = "", base: str = "", only=(), dry_run:
 
 
 def signals(paths: ProjectPaths, revision: str, *, git=_git) -> dict:
-    """리비전의 검사 대상 파일 → 기준을 넘은 수치(LLM 0). 중복은 저장소 전체에서 찾는다. 파싱할 수 없는 파일은 뺀다."""
-    names = git(paths.repo, "ls-tree", "-r", "--name-only", revision).splitlines()
-    texts = {n: git(paths.repo, "show", f"{revision}:{n}") for n in names if in_scope(paths, n)}
+    """리비전의 검사 대상 → 기준을 넘은 수치(LLM 0). 중복은 저장소 전체에서 찾는다. 파싱할 수 없는 파일은 뺀다."""
+    tree = _tree(paths, revision, git)
+    texts = _texts(paths.repo, revision, [n for files in tree.values() for n in files])
     dups = duplicates(texts)
     out = {}
-    for name, text in texts.items():
+    for target, files in tree.items():
         try:
-            out[name] = metrics(text) + dups.get(name, [])
+            found = {n: (metrics if n.endswith(".py") else cpp_metrics)(texts[n]) + dups.get(n, []) for n in files}
         except SyntaxError as e:
-            log(f"{name} — 수치를 재지 못했다: {e.msg} (줄 {e.lineno})")
+            log(f"{target} — 수치를 재지 못했다: {e.msg} (줄 {e.lineno})")
+            continue
+        out[target] = [{**m, "detail": f"{PurePosixPath(n).name} {m['detail']}"} if len(files) > 1 else m
+                       for n, ms in found.items() for m in ms]
     return out
 
 
@@ -452,6 +586,7 @@ def run_scope(paths: ProjectPaths, scope: Scope, *, dry_run: bool = False, calle
             save({}, {path: reason}, {})
 
     measured = signals(paths, scope.revision, git=git) if scope.targets else {}
+    tree = _tree(paths, scope.revision, git)
     callers = callers if callers is not None else default_callers()
     from .work import usage
     with usage.sink(paths.usage_log, source="health_check", task_id=rid):
@@ -460,8 +595,9 @@ def run_scope(paths: ProjectPaths, scope: Scope, *, dry_run: bool = False, calle
             if path not in measured:
                 fail(path, "파싱 실패")
                 continue
-            text = git(paths.repo, "show", f"{scope.revision}:{path}")
-            found, why, attempts = judge(path, text, measured[path], callers, budget=budget)
+            files = _texts(paths.repo, scope.revision, list(tree[path]))
+            siblings = {} if path.endswith(".py") else siblings_of(paths, class_names(files))
+            found, why, attempts = judge(path, files, measured[path], callers, siblings=siblings, budget=budget)
             res.calls.extend({"path": path, **a} for a in attempts)
             if found is None:
                 if budget is not None and why in (CALL_LIMIT, TIME_LIMIT):
@@ -512,23 +648,17 @@ def report(res: Result, *, dry_run: bool = False) -> str:
 # ── 저장된 예측 조회 (`#1106`·`#1107`) — LLM 0 · 검사 기록 0 ──────────────────────────
 
 
-def _blobs(repo: Path, rev: str, targets: list, git=_git) -> dict:
-    """리비전의 파일 → blob. 리비전이 저장소에 없으면 빈 것(그 기록은 오래됨으로 남는다)."""
-    try:
-        rows = git(repo, "ls-tree", "-r", rev, "--", *targets).splitlines()
-    except HealthError as e:
-        log(f"저장된 예측 조회: {rev[:12]} 를 읽지 못했다 — {e}")
-        return {}
-    return {name: meta.split()[2] for meta, _, name in (r.partition("\t") for r in rows)}
-
-
-def _same_content(repo: Path, now: dict, git=_git):
+def _same_content(paths: ProjectPaths, now: dict, git=_git):
     """`same(대상, 리비전)` — 그 리비전의 파일 내용이 지금(`now`)과 같은가. 리비전마다 한 번만 읽는다."""
     seen: dict = {}
 
     def same(target: str, rev: str) -> bool:
         if rev not in seen:
-            seen[rev] = _blobs(repo, rev, list(now), git)
+            try:
+                seen[rev] = _tree(paths, rev, git)
+            except HealthError as e:            # 저장소에 없는 리비전의 기록은 오래된 것으로 남는다
+                log(f"저장된 예측 조회: {rev[:12]} 를 읽지 못했다 — {e}")
+                seen[rev] = {}
         return seen[rev].get(target) == now[target]
     return same
 
@@ -540,10 +670,10 @@ def _suspected(paths: ProjectPaths, targets: list | None = None, git=_git) -> tu
     사용자가 오판으로 정한 것은 그 파일이 바뀔 때까지 뺀다.
     """
     got = store.latest_checked(paths, RULE_VERSION)
-    wanted = sorted(got) if targets is None else targets
     head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
-    now = _blobs(paths.repo, head, wanted, git) if wanted else {}
-    same = _same_content(paths.repo, now, git)
+    now = _tree(paths, head, git)
+    now = {t: now[t] for t in (got if targets is None else targets) if t in now}
+    same = _same_content(paths, now, git)
     wrong = {(p, d["rule"]) for p, ds in store.dismissals(paths).items() for d in ds
              if p in now and same(p, d["revision"])}
     out = {}
@@ -558,14 +688,14 @@ def _suspected(paths: ProjectPaths, targets: list | None = None, git=_git) -> tu
 
 def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
     """플랜 대상 칸(`texts`)에 적힌 기존 파일의 의심 기록과 검사가 필요한 파일. 대상이 없으면 None — 검사는 하지 않는다."""
-    named = sorted({m.removeprefix("./") for t in texts for m in PY_PATH.findall(t or "")})
+    named = sorted({m.removeprefix("./") for t in texts for m in SOURCE_PATH.findall(t or "")})
     named = [n for n in named if in_scope(paths, n)]
     if not named:
         return None
-    head, targets, got = _suspected(paths, named, git)
+    head, targets, got = _suspected(paths, sorted({target_of(n) for n in named}), git)
     if not targets:
         return None
-    need = [p for p in targets if p not in got or got[p]["stale"]]
+    need = [n for n in named if (t := target_of(n)) in targets and (t not in got or got[t]["stale"])]
     files = [x for x in got.values() if x["findings"]]
     out = {"summary": f"대상 {len(targets)}개 중 {len(got)}개 검사 기록 있음 · 의심 {sum(len(x['findings']) for x in files)}",
            "files": files, "need_check": need}
@@ -608,7 +738,7 @@ def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
     r = sub.add_parser("run", help="범위를 검사해 diagnostics.db 에 기록한다")
     r.add_argument("project", help="마운트된 프로젝트 이름")
     r.add_argument("--rev", default="", help="대상 리비전(기본 트윈 소스 클론의 HEAD)")
-    r.add_argument("--base", default="", help="이 리비전 이후 바뀐 .py 만")
+    r.add_argument("--base", default="", help="이 리비전 이후 바뀐 파일만")
     r.add_argument("--paths", nargs="+", default=(), help="지정 파일·디렉터리(기준 없는 회차)")
     r.add_argument("--run-id", default="", help="같은 실행의 재시도로 기록한다")
     r.add_argument("--dry-run", action="store_true", help="대상 수·예상 호출 수만 — 기록·LLM 0")

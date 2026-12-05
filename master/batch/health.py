@@ -115,7 +115,8 @@ def count_input(paths: ProjectPaths) -> int:
     if progress.window is not None:
         # 파일 기록 직후 중단됐으면 완료 리비전 기록을 마저 수행한다.
         return max(1, len(remaining(paths, progress.window)))
-    return len(select_window(paths, progress).scope.targets)
+    # 첫 회차는 저장소 전체를 읽어야 대상을 안다. 검사가 꺼져 있어도 매시간 세므로 여기서는 읽지 않는다.
+    return len(select_window(paths, progress).scope.targets) if progress.completed_revision else 1
 
 
 def execute_local(paths: ProjectPaths) -> dict:

@@ -573,17 +573,17 @@ def test_health_batch_scope_and_resume():
         status = git(paths, "status", "--porcelain")
         with patch.object(R, "BATCHES", [configured]), patch.object(layer2_verify, "call_codex_why", codex):
             scheduled = now + timedelta(days=7)
-            preflight = R.plan(paths, {}, now=scheduled)[0]
+            preflight = R.plan(paths, {"batch": {"weekly_health": True}}, now=scheduled)[0]
             check("주말 건강도: plan이 기록이나 상용 호출 없이 예약 조건을 보여준다",
                   preflight.result == {"would_run": True, "input": 4} and not calls
                   and health.read_progress(paths).window is None, str(preflight.result))
-            forced = R.run(paths, {}, now=scheduled - timedelta(minutes=1), force=True)[0]
+            forced = R.run(paths, {"batch": {"weekly_health": True}}, now=scheduled - timedelta(minutes=1), force=True)[0]
             check("주말 건강도: force로 예약 시각을 우회할 수 없다", not forced.ran and not calls)
-            first_run = R.run(paths, {}, now=scheduled)[0]
+            first_run = R.run(paths, {"batch": {"weekly_health": True}}, now=scheduled)[0]
             check("주말 건강도: 미완료 마커 없음·실행 결과 표시",
                   first_run.ran and "남은 1" in first_run.line() and "상용 시도 3" in first_run.line()
                   and gates.read_marker(root, gates.WEEKLY_HEALTH.key) is None, first_run.line())
-            second_run = R.run(paths, {}, now=scheduled + timedelta(hours=1))[0]
+            second_run = R.run(paths, {"batch": {"weekly_health": True}}, now=scheduled + timedelta(hours=1))[0]
             check("주말 건강도: 다음 실행에서 한 파일만 처리하고 마커 기록",
                   second_run.ran and second_run.result["complete"] and len(calls) == 4
                   and gates.read_marker(root, gates.WEEKLY_HEALTH.key) is not None, second_run.line())
@@ -592,22 +592,23 @@ def test_health_batch_scope_and_resume():
 
 
 def test_health_batch_schedule():
+    on = {"batch": {"weekly_health": True}}
     schedule = gates.WEEKLY_HEALTH
     with tempfile.TemporaryDirectory() as tmp:
         paths = _paths(tmp)
         before = datetime(2026, 12, 4, 16, 59, tzinfo=timezone.utc)
         after = before + timedelta(minutes=1)
         check("주말 건강도: 토요일 02시 KST 이전에는 차단", not gates.should_run_weekly_health(
-            schedule, {}, paths.root, input_count=1, now=before).run)
+            schedule, on, paths.root, input_count=1, now=before).run)
         check("주말 건강도: 토요일 02시 KST부터 실행", gates.should_run_weekly_health(
+            schedule, on, paths.root, input_count=1, now=after).run)
+        check("주말 건강도: 설정으로 켜지 않으면 돌지 않음", not gates.should_run_weekly_health(
             schedule, {}, paths.root, input_count=1, now=after).run)
-        check("주말 건강도: 설정으로 끄면 돌지 않음", not gates.should_run_weekly_health(
-            schedule, {"batch": {"weekly_health": False}}, paths.root, input_count=1, now=after).run)
         check("주말 건강도: 일요일에는 실행하지 않음", not gates.should_run_weekly_health(
-            schedule, {}, paths.root, input_count=1, now=after + timedelta(days=1)).run)
+            schedule, on, paths.root, input_count=1, now=after + timedelta(days=1)).run)
         gates.write_marker(paths.root, schedule.key, now=gates.health_time(after))
         check("주말 건강도: 마커가 있으면 같은 주 재기동 차단", not gates.should_run_weekly_health(
-            schedule, {}, paths.root, input_count=1, now=after + timedelta(hours=1)).run)
+            schedule, on, paths.root, input_count=1, now=after + timedelta(hours=1)).run)
 
 
 def test_candidates_run_last_within_unit_timeout():
