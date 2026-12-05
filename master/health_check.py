@@ -50,7 +50,7 @@ DUP_MIN_CHARS = 120     # 창 전체 글자 수가 이보다 적으면 중복으
 LOG_CALLS = {"print", "log", "logf", "_log", "debug", "info", "warning", "error", "exception"}
 
 SUSPECTED = "의심"
-SUSPECT_AT = 0.5
+SUSPECT_AT = 0.6
 CRITERIA = """\
 Score how strongly this code would mislead or burden ANOTHER coding agent that later reads it, imitates it as the
 project's convention, or edits it. Judge context pollution, not correctness: bugs, security and missing error handling
@@ -69,7 +69,7 @@ complexity, short comments that explain why.
 
 Scale: 0.0-0.2 safe to imitate | 0.3-0.4 some friction | 0.5-0.6 likely to mislead | 0.7-0.8 clearly degraded |
 0.9-1.0 collapsed, must not be used as an example."""
-RULE_VERSION = "hc2:" + hashlib.sha256(CRITERIA.encode()).hexdigest()[:16]
+RULE_VERSION = "hc2:" + hashlib.sha256(f"{SUSPECT_AT}\n{CRITERIA}".encode()).hexdigest()[:16]
 
 def log(msg: str) -> None:
     print(f"[health] {msg}", file=sys.stderr, flush=True)
@@ -269,7 +269,7 @@ def build_prompt(path: str, text: str, signals: list) -> str:
         '{"units": [{"name": "<class name, or empty for the whole file>", "score": <0.0-1.0>, "line": <int>,\n'
         '            "reason": "<one or two Korean sentences naming the code that causes the score>"}]}\n'
         "- Exactly one unit with an empty name for the whole file.\n"
-        "- Add a unit for a top-level class only when the class itself scores 0.5 or more.\n\n"
+        f"- Add a unit for a top-level class only when the class itself scores {SUSPECT_AT} or more.\n\n"
         f"MEASURED (evidence, not a verdict):\n{measured}\n\n"
         f"FILE: {path}\n{numbered}\n"
     )

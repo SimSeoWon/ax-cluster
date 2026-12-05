@@ -1226,7 +1226,7 @@ def health_suspects_tool(project: str = "") -> str:
     """코드베이스에서 망가진 것으로 **의심되는 부분의 목록** — 저장된 건강도 진단을 모아 보인다(읽기 전용, `#1107`).
 
     사용자가 「의심 목록 보여줘」·「코드 건강도 어때」라고 할 때 부른다. 새 검사(LLM 호출)는 하지 않는다.
-    `files` 마다 위치·이유·판정(확인·의심)이 있고, `stale` 은 검사 뒤 파일이나 규칙이 바뀐 기록이다.
+    `files` 는 망가진 정도(0~1 예측)가 큰 순서이고, `stale` 은 검사 뒤 파일이 바뀐 기록이다. 확정은 사람만 한다.
     `note` 를 함께 전한다. `project` 를 비우면 마운트된 프로젝트.
     """
     from .. import health_check
@@ -1239,9 +1239,9 @@ def health_suspects_tool(project: str = "") -> str:
 
 @mcp.tool()
 def health_dismiss_tool(finding_id: str, reason: str, user_answer: str, project: str = "") -> str:
-    """건강도 지적 하나를 **오판으로 기록**한다 (`#1108`) — 그 코드가 바뀔 때까지 플랜 제안과 의심 목록에서 빠진다.
+    """건강도 의심 하나를 **오판으로 기록**한다 (`#1108`) — 그 파일이 바뀔 때까지 플랜 제안과 의심 목록에서 빠진다.
 
-    오판인지는 사용자가 정한다. `finding_id` 는 `health_suspects_tool`·`plan_propose_tool` 응답의 지적 `id`, `reason` 은
+    오판인지는 사용자가 정한다. `finding_id` 는 `health_suspects_tool`·`plan_propose_tool` 응답의 의심 `id`, `reason` 은
     왜 오판인지, `user_answer` 는 사용자 답 원문이다(셋 다 필수). 플랜 제안 중이었으면 기록한 뒤 다시 제안한다.
     """
     from .. import health_check

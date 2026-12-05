@@ -124,7 +124,7 @@ class PlanProposeReq(_IssueReq):
     checklist: list = []
     why: str
     autonomy: float | None = None
-    strategy: dict | None = None     # #1107 — 「확인」 진단이 있을 때 사용자가 고른 전략
+    strategy: dict | None = None     # #1107 — 코드베이스 의심 기록이 있을 때 사용자가 고른 전략
 
 
 class PlanAutonomyReq(_IssueReq):

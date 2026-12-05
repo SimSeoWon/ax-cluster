@@ -181,7 +181,7 @@ class JudgeTests(Base):
 
     def test_suspect_boundary_and_classes(self):
         text = "class Big:\n    pass\n"
-        found = hc.parse_units(answer(unit(0.49), unit(0.5, "Big")), text, "codex")
+        found = hc.parse_units(answer(unit(0.59), unit(0.6, "Big")), text, "codex")
         self.assertEqual([(f["unit"], f["verdict"]) for f in found], [("", ""), ("Big", hc.SUSPECTED)])
 
     def test_bad_answers_are_rejected(self):
@@ -266,7 +266,7 @@ class SuspectsTests(Base):
         self.assertFalse(self.paths.diagnostic_db.exists())
         self.write("pkg/b.py", SMALL)
         self.commit("b")
-        for path, score in (("pkg/a.py", 0.6), ("pkg/b.py", 0.9), ("pkg/gone.py", 0.2)):
+        for path, score in (("pkg/a.py", 0.7), ("pkg/b.py", 0.9), ("pkg/gone.py", 0.2)):
             self.scan(path, unit(score))
         self.assertEqual([(f["path"], f["stale"]) for f in self.list()["files"]], [("pkg/b.py", False), ("pkg/a.py", False)])
         self.write("pkg/a.py", SMALL + "# 바뀜\n")

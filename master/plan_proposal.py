@@ -27,7 +27,7 @@ MARK_RE = re.compile(r"^\[ax:plan-proposal v=(\d+)\]")
 JSON_RE = re.compile(r"```json\s*\n(.*?)\n```", re.S)
 
 
-# `#1107` — 「확인」 진단이 있는 파일을 고칠 때 사용자가 고르는 전략과, `how` 에 적을 것(#1098 보고서).
+# `#1107`·`#1111` — 코드베이스가 망가진 것으로 의심되는 파일을 고칠 때 사용자가 고르는 전략과, `how` 에 적을 것(#1098 보고서).
 FIRST = "선행 구조 개선"
 STRATEGIES = {
     "기존 구조 유지": "최소 수정 범위와 회귀 검사",
@@ -115,15 +115,15 @@ def normalize_strategy(raw, tasks: list[dict]) -> dict:
     return {**out, "tasks": sorted(first)}
 
 
-def _proposal(tasks: list[dict], checklist: list[dict], autonomy: float, *, strategy=None, confirmed=(),
+def _proposal(tasks: list[dict], checklist: list[dict], autonomy: float, *, strategy=None, suspected=(),
               prev: dict | None = None) -> dict:
-    """제안 객체. 새 「확인」 진단이 없으면 직전 제안의 전략을 이어받고, 전략은 체크리스트 항목으로도 싣는다."""
+    """제안 객체. 새 의심이 없으면 직전 제안의 전략을 이어받고, 전략은 체크리스트 항목으로도 싣는다."""
     prev = prev or {}
-    if strategy is None and set(confirmed) <= set(prev.get("confirmed") or []):
+    if strategy is None and set(suspected) <= set(prev.get("suspected") or []):
         strategy = prev.get("strategy")
     prop = {"tasks": tasks, "checklist": [c for c in checklist if c["id"] != STRATEGY_ID], "autonomy": autonomy}
-    if confirmed:
-        prop["confirmed"] = list(confirmed)
+    if suspected:
+        prop["suspected"] = list(suspected)
     if strategy is not None:
         prop["strategy"] = s = normalize_strategy(strategy, tasks)
         prop["checklist"].insert(0, {"id": STRATEGY_ID, "item": f"전략 「{s['choice']}」 준수 — {s['how']} "
@@ -222,7 +222,7 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
 
     `#1106` — 태스크 대상 파일의 기존 건강도 진단을 응답 `diagnostics` 에 싣는다(`ask` 가 있으면 사용자에게
     검사할지 묻는다). 물을 것이 없으면 키가 없다. 조회 실패는 제안을 막지 않고 `diagnostics.error` 로 보인다.
-    `#1107` — 대상에 「확인」 진단이 있으면 사용자가 고른 `strategy`(choice·why·how, 선행 개선은 tasks)가 있어야
+    `#1107`·`#1111` — 대상에 코드베이스 의심 기록이 있으면 사용자가 고른 `strategy`(choice·why·how, 선행 개선은 tasks)가 있어야
     등록된다. 없으면 제안은 남고 `diagnostics.strategy_ask` 로 묻는다.
     `project` 를 비우면 마운트된 프로젝트. 대역 호출(getter·noter 주입)은 `diagnose` 를 줄 때만 조회한다.
     """
@@ -245,20 +245,19 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
             raise ProposalError("스펙 영역이 없다 — 착수 전 인터뷰를 마친 뒤 플랜을 제안한다 (#960)")
     value = PB.autonomy_value(autonomy) if autonomy is not None else (current.autonomy if current else
                                                                       PB.DEFAULT_AUTONOMY)
-    diag, confirmed = None, []
+    diag, suspected = None, {}
     if diagnose is not None:
         try:
             diag = diagnose(project, [t["target"] for t in norm])
-            confirmed = [f"{x['path']}:{f.get('line') or '?'} {f.get('rule') or f['kind']}"
-                         for x in (diag or {}).get("files", []) for f in x["findings"] if f["verdict"] == "확인"]
+            suspected = {f"{x['path']} {f['unit']}".strip(): f["say"]
+                         for x in (diag or {}).get("files", []) for f in x["findings"]}
         except Exception as e:                           # noqa: BLE001 — 조회 실패로 제안을 막지 않는다
             diag = {"error": f"건강도 진단을 조회하지 못했다 — {type(e).__name__}: {e}"}
-    prop = _proposal(norm, cl, value, strategy=strategy, confirmed=confirmed, prev=latest(got.get("journals")))
+    prop = _proposal(norm, cl, value, strategy=strategy, suspected=suspected, prev=latest(got.get("journals")))
     cl = prop["checklist"]
     _draft(body, norm, cl, value)                     # 형식·선행 규칙을 지금 판정한다
-    if confirmed and "strategy" not in prop:
-        diag["strategy_ask"] = (f"「확인」 진단 {len(confirmed)}건({', '.join(confirmed)}) — 어느 전략으로 진행할까요? "
-                                + " / ".join(STRATEGIES))
+    if suspected and "strategy" not in prop:
+        diag["strategy_ask"] = " · ".join(suspected.values()) + " — 어떻게 진행할까요? " + " / ".join(STRATEGIES)
     out = str(noter(issue_id, render_note(prop, why)))
     if out.startswith("[주의]"):
         raise PB.PlanError(out)
@@ -270,8 +269,8 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
             res["diagnostics"] = diag
         res["log"].append(f"[plan_proposal] #{issue_id} 건강도 진단 — "
                           + ((diag.get("error") or diag["summary"]) if diag else "대상 없음"))
-    if confirmed or "strategy" in prop:
-        res["log"].append(f"[plan_proposal] #{issue_id} 전략 — 확인 {len(confirmed)}건 · "
+    if suspected or "strategy" in prop:
+        res["log"].append(f"[plan_proposal] #{issue_id} 전략 — 의심 {len(suspected)}건 · "
                           + (prop["strategy"]["choice"] if "strategy" in prop else "미선택(등록 거절 대상)"))
     return res
 
@@ -290,8 +289,8 @@ def gate(journals, body: str, tasks, user_answer: str) -> dict | None:
     prop = props[-1]
     if prop.get("broken"):
         raise ProposalError("최신 플랜 제안 노트의 JSON 이 깨졌다 — 다시 제안한다")
-    if prop.get("confirmed") and not prop.get("strategy"):
-        raise ProposalError(f"「확인」 진단이 있는데 전략이 없다({', '.join(prop['confirmed'])}) — 사용자에게 "
+    if prop.get("suspected") and not prop.get("strategy"):
+        raise ProposalError(f"코드베이스 의심 기록이 있는데 전략이 없다({', '.join(prop['suspected'])}) — 사용자에게 "
                             f"{' · '.join(STRATEGIES)} 중 무엇으로 할지 묻고 strategy 를 실어 다시 제안한다 (#1107)")
     if not (user_answer or "").strip():
         raise ProposalError("사용자 답이 비었다 — 최신 제안에 대한 사용자 동의를 user_answer 로 싣는다")
@@ -345,7 +344,7 @@ def change_autonomy(issue_id, value, why: str, *, tasks=None, getter=None, noter
         raise ProposalError("태스크가 하나도 없다 — 대기 태스크 목록을 준다")
     cl = [{"id": c.id, "item": c.item} for c in plan.checklist]
     prev = latest(got.get("journals")) or {}
-    prop = _proposal(full, cl, new_value, confirmed=prev.get("confirmed") or [], prev=prev)
+    prop = _proposal(full, cl, new_value, suspected=prev.get("suspected") or [], prev=prev)
     cl = prop["checklist"]
     _draft(body, full, cl, new_value)                 # 선행·ID 규칙 판정(시작된 태스크 상태 보존 포함)
     old_value = plan.autonomy
