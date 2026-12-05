@@ -32,7 +32,7 @@ from . import routes
 #    매번 하나를 빠뜨려 401/404 가 났다. **목록을 하나로 모으면 그 부류가 사라진다** —
 #    `viewer.Router` 와 `projects/__main__` 이 이 상수를 import 해서 쓴다.
 PREFIXES = ("/ontology", "/ontology-static", "/api/v1", "/cluster", "/onboarding",
-            "/distributed-work", "/commit-flow", "/wayfinder-flow", "/issue-flow", "/gate-flow", "/reviews", "/reports", "/usage", "/rag-logs")
+            "/distributed-work", "/commit-flow", "/wayfinder-flow", "/issue-flow", "/gate-flow", "/reviews", "/health-check", "/reports", "/usage", "/rag-logs")
 # 정확히 이 경로만(접두어가 아니라 완전 일치) 이 앱이 가져간다
 EXACT = ("/", "", "/cluster.html")
 
@@ -379,6 +379,11 @@ class WebUI:
             from . import fixes_page
             qs = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
             st, body = fixes_page.page_detail(unquote(m.group(1)), (qs.get("project") or [""])[0])
+            return await _send(send, st, body, HTML)
+        if path in ("/health-check", "/health-check/"):
+            from . import health_page
+            qs = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
+            st, body = health_page.page((qs.get("project") or [""])[0])
             return await _send(send, st, body, HTML)
         # [중요] 클러스터 상태 — `/view` 를 없애고 여기로 모았다 (사용자 지시)
         if path in ("/cluster", "/cluster/", "/cluster.html"):

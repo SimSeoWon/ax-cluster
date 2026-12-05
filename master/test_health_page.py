@@ -1,0 +1,68 @@
+"""코드 건강도 화면 검사 — 임시 트윈·실제 git·실제 SQLite (`#1115`)."""
+import asyncio
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from master import diagnostic_store as store
+from master import health_check as hc
+from master.test_health_check import SMALL, Base, quiet
+from master.webui import app, health_page
+
+
+def finding(score, detail="이유", unit=""):
+    return {"unit": unit, "score": score, "verdict": "의심" if score >= 0.6 else "", "line": 1,
+            "detail": detail, "family": "agy"}
+
+
+class HealthPageTests(Base):
+    def render(self, project=""):
+        return quiet(health_page.render, project, registry=self.registry)
+
+    def test_worst_first_with_all_reasons_and_stale(self):
+        self.write("pkg/b.py", SMALL)
+        rev = self.commit("b")
+        store.record(self.paths, store.Attempt("r", rev, hc.RULE_VERSION, 1, "success", checked={
+            "pkg/a.py": [finding(0.7, "<b>섞였다</b>"), finding(0.65, "함수가 크다", "Big")],
+            "pkg/b.py": [finding(0.9)], "pkg/gone.py": [finding(0.2)]}))
+        self.write("pkg/a.py", SMALL + "# 바뀜\n")
+        self.commit("변경")
+        status, text = self.render()
+        self.assertEqual(status, 200)
+        self.assertLess(text.index(">b.py"), text.index(">a.py"))
+        self.assertEqual(text.count('<details class="hc">'), 2)
+        self.assertEqual(text.count("검사 뒤 바뀜</span>"), 1)
+        self.assertIn("&lt;b&gt;섞였다", text)
+        self.assertIn("함수가 크다", text)
+        self.assertIn('class="item on" href="/health-check"', text)
+
+    def test_unchecked_project_is_not_shown_as_healthy(self):
+        status, text = self.render("Other")
+        self.assertEqual(status, 200)
+        self.assertIn("아직 검사하지 않았다", text)
+        self.assertIn('class="on" href="/health-check?project=Other"', text)
+        self.assertFalse(self.paths.diagnostic_db.exists())
+
+    def test_failure_hides_internal_path(self):
+        with patch.object(store, "latest_checked", side_effect=OSError("/home/secret")):
+            status, text = self.render()
+        self.assertEqual(status, 500)
+        self.assertNotIn("secret", text)
+
+    def test_route(self):
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        with patch.object(health_page, "page", side_effect=lambda project: (200, project.encode())):
+            asyncio.run(app.WebUI(lambda: self.paths)({"type": "http", "method": "GET", "path": "/health-check",
+                                                       "query_string": b"project=Other"}, None, send))
+        self.assertEqual((sent[0]["status"], sent[1]["body"]), (200, b"Other"))
+        self.assertIn("/health-check", app.PREFIXES)
+
+
+if __name__ == "__main__":
+    unittest.main()

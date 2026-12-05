@@ -38,13 +38,14 @@ class UsageNavTests(unittest.TestCase):
             ("/gate-flow", "검증 게이트", "무엇이 무엇을 막는가"),
             ("/cluster", "클러스터 상태", "기계 · 서비스 · 지휘 상태"),
             ("/reviews", "리뷰 · 플랜", "번호가 붙은 수정 항목"),
+            ("/health-check", "코드 건강도", "망가진 것으로 의심되는 클래스"),
             ("/reports", "작업 리포트", "작업 기록 · 실증 · 연구 보고서"),
             ("/rag-logs", "RAG 검색 로그", "사용자 원문 · 검색 질의 · 반환 결과"),
             ("/ontology", "온톨로지 뷰어", "도메인 · 클래스 · 액션"),
             ("/", "컨텍스트 검색", "문서를 찾는다"),
         ]
         self.assertEqual([item for item in ITEMS if item[0] != "/usage"], existing)
-        self.assertEqual(len(ITEMS), 13)
+        self.assertEqual(len(ITEMS), 14)
         rendered = nav_html()
         positions = []
         for path, name, desc in existing:
