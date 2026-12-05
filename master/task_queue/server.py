@@ -785,7 +785,9 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     @app.get("/api/v1/wayfinder/issue/{issue_id}")
     def node_ticket_get_ep(request: Request, issue_id: int):
         with node_ticket(request, issue_id) as (_, _, issue):
-            return issue
+            # `#1133` — 플랜 대상 파일의 확정 H(사실 기록). 조회 실패는 응답을 막지 않는다
+            from .. import health_check
+            return {**issue, **health_check.ticket_warnings(issue.get("description") or "")}
 
     @app.post("/api/v1/wayfinder/issue/{issue_id}/note")
     def node_ticket_note_ep(request: Request, issue_id: int, req: NodeTicketNoteReq):

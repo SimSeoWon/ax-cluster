@@ -174,6 +174,20 @@ SELF_REPO_NOTE = (
     "A search that finds no matches is not a failure."
 )
 
+# 🔴 `#1133` — 파견 대상에 사람이 확정한 H(오염 코드)가 있을 때만 지시문 끝에 붙이는 사실 문장.
+#    [주의] 명령형이 아니라 사실로 쓴다(리포트 60) · 명령줄이라 ASCII 다(파일·H 번호만, 이유는 lane·티켓 응답에).
+#    [중요] 마스터 `runner.HEALTH_NOTE`·`health_note` 과 **같은 글자**여야 한다.
+HEALTH_NOTE = "The AX master records human-confirmed damaged code patterns in: {marks}."
+
+
+def health_note(marks) -> str:
+    """`[{file, label}]` → 사실 문장. 비거나 ASCII 아닌 항목만이면 빈 글 — 지시문이 종전 그대로다."""
+    shown = [f"{m['file']} ({m['label']})" for m in (marks or ())
+             if isinstance(m, dict) and all(isinstance(m.get(k), str) and m[k].isascii() and m[k]
+                                            for k in ("file", "label"))]
+    return HEALTH_NOTE.format(marks=", ".join(shown)) if shown else ""
+
+
 NODE_TICKET_INSTRUCTION = (
     "Read Wayfinder ticket {issue_id} using ax-client wayfinder_get_node_ticket. "
     "Use its approved specification, tasks, and verification checklist as the work instructions. "
@@ -188,14 +202,15 @@ NODE_TICKET_INSTRUCTION = (
     "Keep the ticket open for review. Keep the ticket grant out of notes and output."
 )
 
-def instruction(files, self_repo: bool = False) -> str:
-    """지휘자 지시문 — 마스터 `runner.worker_command` 와 같은 조립(지시문 + 자기 저장소 문장)."""
+def instruction(files, self_repo: bool = False, health_marks=()) -> str:
+    """지휘자 지시문 — 마스터 `runner.worker_command` 와 같은 조립(지시문 + 자기 저장소 문장 + 확정 H 문장)."""
+    note = health_note(health_marks)
     return (INSTRUCTION.format(files=", ".join(str(f) for f in files) or "(none given)")
-            + (" " + SELF_REPO_NOTE if self_repo else ""))
+            + (" " + SELF_REPO_NOTE if self_repo else "") + (" " + note if note else ""))
 
 
 def build_argv(root: Path, files, approvals=(), self_repo: bool = False,
-               mode: str = DEFAULT_MODE, node_issue_id: int | None = None) -> list:
+               mode: str = DEFAULT_MODE, node_issue_id: int | None = None, health_marks=()) -> list:
     """지휘자 인자. 🔴 **여기가 플래그의 주인이다** — 마스터가 주지 않는다.
 
     codex: `agent_command` 의 codex 절과 같은 값을 쓴다: 쓰기는 작업공간으로 묶고 네트워크만 연다
@@ -206,7 +221,7 @@ def build_argv(root: Path, files, approvals=(), self_repo: bool = False,
     목록 밖 모드는 `ValueError` — 호출부(`run_job`)가 먼저 거르므로 여기 오면 계약 위반이다.
     """
     # `#1067` — 노드 지시문도 `self_repo` 면 같은 사실 문장을 붙인다(#1039 노드 경로가 빠뜨렸다).
-    text = (instruction(files, self_repo) if node_issue_id is None else
+    text = (instruction(files, self_repo, health_marks) if node_issue_id is None else
             NODE_TICKET_INSTRUCTION.format(issue_id=node_issue_id)
             + (" " + SELF_REPO_NOTE if self_repo else ""))
     if mode == "claude":
@@ -622,8 +637,11 @@ def run_job(root: Path, d: Path) -> int:
     assignment = re.fullmatch(r"node-[0-9]+-([0-9a-f]{32})", str(job.get("task_id", ""))) if node_ticket else None
     if mode == "codex" and assignment:
         approvals.append(f'mcp_servers.ax-client.env.AX_NODE_TICKET_TRACE_ID="{assignment[1]}"')
+    marks = job.get("health_marks") if isinstance(job.get("health_marks"), list) else []
     argv = build_argv(root, files, approvals, self_repo=job.get("self_repo") is True,
-                      mode=mode, **ticket_args)
+                      mode=mode, **({"health_marks": marks} if marks else {}), **ticket_args)
+    if marks and not node_ticket:
+        _log(d, f"확정 H {len(marks)}건 사실 문장을 지시문에 붙였다 (#1133)")
     _log(d, f"argv 준비 — 모드 {mode} · 실행 파일 {argv[0]}")
     # 🔴 [중요] **자식까지 죽여야 한다** (실측 2026-09-12). 세션 1 은 데스크톱이 있어서
     #    크래시가 **모달 대화상자**로 뜨고, 그러면 프로세스가 무한 대기한다 — 세션 0 에서는

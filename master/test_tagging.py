@@ -671,6 +671,13 @@ def test_wayfinder_node_ticket_live() -> None:
             r = client_mcp.dispatch_tool("wayfinder_get_node_ticket", {"issue_id": iid}, api=api)
             check("#1037 배정 노드 티켓의 스펙·플랜 읽기, 비공개 노트 제외",
                   r.get("description") == description and r.get("journals") == [], str(r))
+            check("#1133 플랜 대상이 없으면 health_warnings 빈 목록", r.get("health_warnings") == [], str(r)[:200])
+            from master import health_check as _HC
+            warn = [{"file": "a.py", "label": "H3", "reason": "섞는다"}]
+            with patch.object(_HC, "ticket_warnings", return_value={"health_warnings": warn}):
+                r2 = c.get(base, headers=H).json()
+            check("#1133 노드 티켓 응답에 확정 H 가 실린다", r2.get("health_warnings") == warn
+                  and r2.get("description") == description, str(r2)[:200])
             out = client_mcp.dispatch_tool("wayfinder_append_node_note", {"issue_id": iid, "notes": "검증 성공"}, api=api)
             check("#1037 배정 권한으로 노트 추가", out == {"ok": True, "issue_id": iid, "worker": "worker-2"}, str(out))
             r = c.get(base, headers=H).json()

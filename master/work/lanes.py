@@ -148,13 +148,18 @@ class LaneRun:
         return base
 
 
-def build_prompt(skeleton: dict) -> str:
-    """`{경로: 골조 본문}` → 프롬프트. [중요] 골조 주석이 지시서다(매니페스트 없음)."""
+def build_prompt(skeleton: dict, note: str = "") -> str:
+    """`{경로: 골조 본문}` → 프롬프트. [중요] 골조 주석이 지시서다(매니페스트 없음).
+
+    `note` (`#1133`) — 대상 파일의 확정 H 사실 블록(`health_check.lane_note`). 비면 글자가 종전 그대로다.
+    """
     if not skeleton:
         raise LaneError("골조가 비었다 — 무엇을 채울지 모른다")
     parts = [instruction_for(skeleton), "Files to implement: " + ", ".join(sorted(skeleton)), ""]
     for rel in sorted(skeleton):
         parts += [f"=== FILE: {rel} ===", skeleton[rel], ""]
+    if note:
+        parts += [note, ""]
     return "\n".join(parts)
 
 
@@ -185,7 +190,7 @@ def parse_blocks(out: str, want) -> tuple:
 
 
 def run_one(skeleton: dict, lane: str, *, broker: str = "", num_ctx: int = 16384,
-            timeout: int = 900, generator=None) -> LaneRun:
+            timeout: int = 900, generator=None, note: str = "") -> LaneRun:
     """레인 하나로 본문을 받는다. **파일을 쓰지 않는다** — 텍스트만 돌려준다.
 
     `generator` 는 테스트 주입 자리다(`(prompt, lane) -> str`). 기본은 `synth.generate` —
@@ -195,7 +200,7 @@ def run_one(skeleton: dict, lane: str, *, broker: str = "", num_ctx: int = 16384
 
     r = LaneRun(lane=lane)
     try:
-        prompt = build_prompt(skeleton)
+        prompt = build_prompt(skeleton, note)
     except LaneError as e:
         r.reason = str(e)
         r.failure_kind = "format"
@@ -261,7 +266,7 @@ def write_back(facts, files: dict, *, writer=None) -> list:
 
 def run_chain(facts, skeleton: dict, *, lanes=DEFAULT_LANES, broker: str = "",
               num_ctx: int = 16384, timeout: int = 900, generator=None, writer=None,
-              logf=None, excluded=()) -> tuple:
+              logf=None, excluded=(), note: str = "") -> tuple:
     """레인을 **순서대로** 시도해 첫 성공분을 워커에 써 넣는다. `(성공한 LaneRun|None, 시도들)`.
 
     일반·형식 실패 뒤에는 정책이 허용하는 다른 클라우드만 시도한다.
@@ -286,7 +291,7 @@ def run_chain(facts, skeleton: dict, *, lanes=DEFAULT_LANES, broker: str = "",
         if not explicit_cloud and not eligible(lane, attempts, excluded=excluded):
             continue
         r = run_one(skeleton, lane, broker=broker, num_ctx=num_ctx, timeout=timeout,
-                    generator=generator)
+                    generator=generator, note=note)
         tried.append(r)
         if not r.ok:
             attempts.append({"lane": lane, "kind": r.failure_kind or "error",

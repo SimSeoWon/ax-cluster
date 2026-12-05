@@ -512,6 +512,30 @@ class SearchWarningTests(Base):
             self.assertEqual(got["health_warnings"], [])
             self.assertIn("OSError", got["health_warnings_error"])
 
+    def test_dispatch_note_and_marks_1133(self):
+        got = quiet(hc.dispatch_warnings, self.paths, ["pkg/a.py", "pkg/b.py", "pkg/c.py"])["health_warnings"]
+        self.assertEqual([(w["file"], w["label"]) for w in got], [("pkg/a.py", self.labels["pkg/a.py"])])
+        note = hc.lane_note(got)
+        self.assertTrue(note.startswith(hc.LANE_NOTE_HEAD))
+        self.assertIn(f"- {self.labels['pkg/a.py']} pkg/a.py: a 는 여러 일을 섞는다", note)
+        self.assertEqual(hc.health_marks(got + got), [{"file": "pkg/a.py", "label": self.labels["pkg/a.py"]}])
+        self.assertEqual(hc.health_marks([{"file": "pkg/한글.py", "label": "H9"}]), [])
+        self.assertEqual((hc.lane_note([]), hc.health_marks([])), ("", []))
+
+    def test_ticket_warnings_from_plan_targets_1133(self):
+        body = ("<!-- ax:plan:begin v=1 -->\n| ID | 상태 | 목표 | 대상 | 선행 | 검증 | 근거 |\n|---|---|---|---|---|---|---|\n"
+                "| T1 | 대기 | x | pkg/a.py · pkg/b.py | — | y | |\n| T2 | 대기 | z | reports/<번호>-x.md | T1 | y | |\n"
+                "<!-- ax:plan:end -->")
+        self.assertEqual(hc.plan_target_files(body), ["pkg/a.py", "pkg/b.py"])
+        got = quiet(hc.ticket_warnings, body, resolve=lambda: self.paths)
+        self.assertEqual([w["file"] for w in got["health_warnings"]], ["pkg/a.py"])
+        self.assertEqual(hc.ticket_warnings("플랜 없음"), {"health_warnings": []})
+        def boom():
+            raise RuntimeError("x")
+        bad = quiet(hc.ticket_warnings, body, resolve=boom)
+        self.assertEqual(bad["health_warnings"], [])
+        self.assertIn("RuntimeError", bad["health_warnings_error"])
+
     def test_cpp_context_paths_map_to_class_target(self):
         stem = "Source/G/Public/Foo"
         self.assertEqual(hc.target_of(stem + ".h"), "Source/G/Foo")

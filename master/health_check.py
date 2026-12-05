@@ -772,6 +772,65 @@ def search_warnings(paths: ProjectPaths, files, *, git=_git) -> dict:
         return {"health_warnings": [], "health_warnings_error": f"{type(e).__name__}: 저장된 진단을 읽지 못했다"}
 
 
+# ── 파견 지시문의 확정 H (`#1133`) — 자동 경로라 사실형으로만 쓴다(명령형은 주입 거부 실측, 리포트 60) ──
+# [중요] 지휘자 지시문 문장은 명령줄로 나가므로 ASCII 다. 세션 1 런처(`session1_conductor.HEALTH_NOTE`)·
+#    `runner.HEALTH_NOTE` 와 같은 틀이다 — 여기서는 데이터(`health_marks`)만 만든다.
+LANE_NOTE_HEAD = "참고(AX 마스터 건강도 기록): 아래 대상에는 사람이 확정한 코드베이스 손상 기록이 있다 — 확정 오염 코드로 기록된 패턴이다."
+
+
+def dispatch_warnings(paths: ProjectPaths, files) -> dict:
+    """파견 대상 소스 파일의 확정 H — 검색 경고와 같은 판정(`search_warnings`)을 소스 경로에 쓴다."""
+    return search_warnings(paths, files)
+
+
+def lane_note(warnings) -> str:
+    """lane 프롬프트 끝에 붙이는 한글 사실 블록. 확정이 없으면 빈 글 — 프롬프트 글자가 그대로다."""
+    if not warnings:
+        return ""
+    rows = [f"- {w['label']} {w['file']}: {w['reason']}".rstrip(": ") for w in warnings]
+    return "\n".join([LANE_NOTE_HEAD, *rows])
+
+
+def health_marks(warnings) -> list[dict]:
+    """지휘자 지시문용 데이터 — `[{file, label}]`. 명령줄 ASCII 계약에 안 맞는 경로는 뺀다."""
+    out, seen = [], set()
+    for w in warnings or ():
+        key = (w["file"], w["label"])
+        if key in seen or not all(s.isascii() for s in key):
+            continue
+        seen.add(key)
+        out.append({"file": w["file"], "label": w["label"]})
+    return out
+
+
+_PATH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:py|h|hpp|cpp|cc|cs|ts|js)\b")
+
+
+def plan_target_files(body: str) -> list[str]:
+    """일감 본문 플랜의 대상 칸에서 소스 경로를 뽑는다(`#1133`). 플랜이 없거나 못 읽으면 빈 목록."""
+    from . import plan_block as _PB
+    try:
+        plan = _PB.parse(body or "")
+    except Exception:                                        # noqa: BLE001
+        return []
+    found = {m.group(0) for t in (plan.tasks if plan else ()) for m in _PATH_RE.finditer(t.target or "")}
+    return sorted(f for f in found if "<" not in f)
+
+
+def ticket_warnings(body: str, *, resolve=None) -> dict:
+    """노드 티켓 응답에 실을 확정 H — 플랜 대상 칸 파일 기준. 실패는 `health_warnings_error`(응답은 계속)."""
+    files = plan_target_files(body)
+    if not files:
+        return {"health_warnings": []}
+    try:
+        if resolve is None:
+            from .context_search.paths import resolve_mounted_only as resolve
+        return search_warnings(resolve(), files)
+    except Exception as e:                                   # noqa: BLE001
+        print(f"[dispatch] [주의] 노드 티켓 건강도 경고 생략 — {type(e).__name__}", flush=True)
+        return {"health_warnings": [], "health_warnings_error": f"{type(e).__name__}: 저장된 진단을 읽지 못했다"}
+
+
 PLAN_NOTE = {"accepted": SEARCH_WARNING_NOTE, "open": "모델의 예측 — 확정 아님, 확정은 사람만"}   # `#1132` 플랜 진단 표지
 
 

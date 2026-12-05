@@ -965,6 +965,23 @@ def _notify_revalidation(work_id: str, task_id: str, metadata: dict,
         _log(f"[revalidation] {task_id} 이슈 기록 실패 — {type(e).__name__}: {e}")
 
 
+def _health_note(paths, skel: dict, tid: str, log) -> str:
+    """`#1133` — lane 프롬프트에 붙일 확정 H 사실 블록. 조회 실패는 파견을 막지 않는다(경고 생략 + 로그)."""
+    try:
+        from .. import health_check as _HC
+        got = _HC.dispatch_warnings(paths, sorted(skel))
+        if got.get("health_warnings_error"):
+            log(f"[dispatch] {tid} 건강도 경고 생략 — {got['health_warnings_error']}")
+        warn = got.get("health_warnings") or []
+        if warn:
+            log(f"[dispatch] {tid} 확정 H {len(warn)}건을 lane 프롬프트에 싣는다 — "
+                + ", ".join(w["label"] for w in warn))
+        return _HC.lane_note(warn)
+    except Exception as e:                                   # noqa: BLE001
+        log(f"[dispatch] {tid} 건강도 경고 생략 — {type(e).__name__}")
+        return ""
+
+
 def _skeleton_at(paths, commit: str, files) -> dict:
     """`{경로: 골조 본문}` — **base 커밋에서** 읽는다. 못 읽으면 빈 dict.
 
@@ -1096,7 +1113,8 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
             if excluded:
                 _log(f"[lane] {tid} 앞 재시도에서 진 클라우드 {', '.join(excluded)} — "
                      f"다른 클라우드로만 다시 쓴다 (#840 ②)")
-            got, tried = _LN.run_chain(f, skel, timeout=timeout, logf=_log, excluded=excluded)
+            got, tried = _LN.run_chain(f, skel, timeout=timeout, logf=_log, excluded=excluded,
+                                       note=_health_note(paths, skel, tid, _log))
             generation["attempts"] = [dict(lane=t.lane, kind=t.failure_kind or
                                            ("success" if t.ok else "error")) for t in tried]
             if got is None and not tried and excluded:

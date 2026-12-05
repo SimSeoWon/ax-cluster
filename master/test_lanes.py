@@ -218,8 +218,21 @@ def test_python_pieces_get_the_python_instruction():
         check("🔴 섞인 조각은 거절한다", "섞였다" in str(e), str(e))
 
 
+def test_health_note_is_appended_only_when_given_1133() -> None:
+    """#1133 — 확정 H 사실 블록은 끝에 붙고, 비면 프롬프트 글자가 종전 그대로다."""
+    base = LN.build_prompt(SKEL)
+    check("note 없음 = 종전 글자", LN.build_prompt(SKEL, "") == base)
+    p = LN.build_prompt(SKEL, "참고: H3 a.py")
+    check("note 가 끝에 붙는다", p.startswith(base) and p.rstrip().endswith("참고: H3 a.py"), p[-80:])
+    seen = []
+    LN.run_chain(FakeFacts(), SKEL, generator=lambda pr, lane: seen.append(pr) or both(),
+                 writer=lambda *a, **k: None, note="참고: H3 a.py")
+    check("run_chain 이 note 를 레인 프롬프트까지 넘긴다", seen and "참고: H3 a.py" in seen[0])
+
+
 def main() -> int:
     for fn in (test_default_order_is_quota_aware_cloud_first,
+               test_health_note_is_appended_only_when_given_1133,
                test_quota_only_fallback_and_local_provenance,
                test_excluded_clouds_are_not_called_840_2,
                test_prompt_names_every_file,

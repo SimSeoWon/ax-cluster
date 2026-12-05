@@ -705,6 +705,40 @@ def agent_report(stdout: str, *, rc: int = 0) -> list:
     return lines
 
 
+# 🔴 `#1133` — 파견 대상에 사람이 확정한 H(오염 코드)가 있을 때만 지시문 끝에 붙이는 사실 문장.
+#    [주의] 명령형이 아니라 사실로 쓴다(리포트 60) · 명령줄이라 ASCII 다(파일·H 번호만, 이유는 lane·티켓 응답에).
+#    [중요] 세션 1 런처 `session1_conductor.HEALTH_NOTE`·`health_note` 과 **같은 글자**여야 한다.
+HEALTH_NOTE = "The AX master records human-confirmed damaged code patterns in: {marks}."
+
+
+def health_note(marks) -> str:
+    """`[{file, label}]` → 사실 문장. 비거나 ASCII 아닌 항목만이면 빈 글 — 지시문이 종전 그대로다."""
+    shown = [f"{m['file']} ({m['label']})" for m in (marks or ())
+             if isinstance(m, dict) and all(isinstance(m.get(k), str) and m[k].isascii() and m[k]
+                                            for k in ("file", "label"))]
+    return HEALTH_NOTE.format(marks=", ".join(shown)) if shown else ""
+
+
+def dispatch_marks(files) -> list:
+    """마운트된 프로젝트에서 `files` 의 확정 H → `[{file, label}]`. 실패는 빈 목록 + [dispatch] 한 줄(파견 계속)."""
+    if not files:
+        return []
+    try:
+        from ..context_search import paths as _P
+        from .. import health_check as _HC
+        got = _HC.dispatch_warnings(_P.resolve_mounted_only(), [str(f) for f in files])
+        if got.get("health_warnings_error"):
+            print(f"[dispatch] [주의] 건강도 경고 생략 — {got['health_warnings_error']}", flush=True)
+        marks = _HC.health_marks(got.get("health_warnings"))
+        if marks:
+            print(f"[dispatch] 확정 H {len(marks)}건을 지휘자 지시문에 싣는다 — "
+                  + ", ".join(m["label"] for m in marks), flush=True)
+        return marks
+    except Exception as e:                                   # noqa: BLE001
+        print(f"[dispatch] [주의] 건강도 경고 생략 — {type(e).__name__}", flush=True)
+        return []
+
+
 def worker_command(facts, task_id: str, files=(), *, mode: str = "claude") -> str:
     """워커에서 실제로 도는 한 줄. [중요] **경로는 레지스트리에서 온 값**(`facts.path`)이다.
 
@@ -716,6 +750,9 @@ def worker_command(facts, task_id: str, files=(), *, mode: str = "claude") -> st
     instr = INSTRUCTION.format(files=shown)
     if self_repo_mounted():
         instr += " " + SELF_REPO_NOTE
+    note = health_note(dispatch_marks(files))
+    if note:
+        instr += " " + note
     return agent_command(facts, facts.path, instr, mode=mode)
 
 
@@ -1139,6 +1176,10 @@ def run_worker_session1(facts, task_id: str, *, files=(), timeout: int = DEFAULT
            "approvals": _approval_overrides(), "timeout": timeout, "expires_at": t0 + timeout}
     if node_issue_id is not None:
         job["node_issue_id"] = node_issue_id
+    else:
+        marks = dispatch_marks(files)
+        if marks:                                    # `#1133` — 데이터만. 문장은 런처가 같은 글자로 만든다
+            job["health_marks"] = marks
     try:
         if node_issue_id is not None:
             _b._remote_write(facts, f"{rel}/node-ticket.grant", node_ticket_grant + "\n", base="checkout")

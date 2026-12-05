@@ -2082,8 +2082,46 @@ def test_wayfinder_ticket_transport_dry_run() -> None:
               and f"stage=launcher assignment={'a' * 32} grant=present" in (job / launcher.LOG).read_text(encoding="utf-8"))
 
 
+def test_health_note_1133() -> None:
+    """#1133 — 확정 H 사실 문장: 마스터·런처 같은 글자 · 없으면 지시문 불변 · job 은 데이터만."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from master.client import bundle as B
+    L = _load_launcher()
+    marks = [{"file": "pkg/a.py", "label": "H3"}]
+    check("#1133 문장 틀 같은 글자 · ASCII · 명령형 없음", L.HEALTH_NOTE == R.HEALTH_NOTE
+          and R.HEALTH_NOTE.isascii() and not any(w in R.HEALTH_NOTE.lower() for w in ("do not", "must", "avoid")))
+    check("#1133 조립 같은 글자", L.health_note(marks) == R.health_note(marks)
+          == "The AX master records human-confirmed damaged code patterns in: pkg/a.py (H3).")
+    check("#1133 비거나 비ASCII 면 빈 글", R.health_note([]) == L.health_note([{"file": "가.py", "label": "H1"}]) == "")
+    with patch.object(R, "self_repo_mounted", lambda active=None: False):
+        with patch.object(R, "dispatch_marks", lambda files: []):
+            off = R.worker_command(_facts(), "t", ["pkg/a.py"], mode="codex")
+        with patch.object(R, "dispatch_marks", lambda files: marks):
+            on = R.worker_command(_facts(), "t", ["pkg/a.py"], mode="codex")
+    check("#1133 Linux: 확정 없으면 종전 글자", "damaged code" not in off and R.INSTRUCTION.split("{")[0][:40] in off)
+    check("#1133 Linux: 확정 있으면 문장", R.health_note(marks) in on, on[-200:])
+    g = L.build_argv(Path("."), ["pkg/a.py"], health_marks=marks)[-1]
+    check("#1133 Windows 일반: 런처가 같은 문장", g == L.instruction(["pkg/a.py"], False, marks) and g.endswith(R.health_note(marks)))
+    check("#1133 Windows 일반: 없으면 종전", L.build_argv(Path("."), ["pkg/a.py"])[-1] == L.instruction(["pkg/a.py"]))
+    n = L.build_argv(Path("."), [], node_issue_id=7, health_marks=marks)[-1]
+    check("#1133 노드 지시문엔 안 붙는다(티켓 응답으로 간다)", "damaged code" not in n)
+    jobs = []
+    facts = SimpleNamespace(host="192.168.0.2", user="janus", windows=True, path="C:\\trunk\\NS", os="windows")
+
+    def write(f, rel, content, **kw):
+        if rel.endswith("job.json"):
+            jobs.append(json.loads(content))
+    for got in (marks, []):
+        with patch.object(R, "dispatch_marks", lambda files, got=got: got), patch.object(B, "_remote_write", write), \
+                patch.object(B, "_ssh", lambda *a, **k: (0, "DONE")), patch.object(B, "_remote_read", lambda *a: "RESULT: DONE\n"):
+            R.run_worker_session1(facts, "t1", files=["pkg/a.py"], popup=lambda *a: [], cancelled=lambda: False, timeout=5)
+    check("#1133 job.json 에 데이터만(health_marks)", jobs and jobs[0].get("health_marks") == marks, str(jobs[:1])[:200])
+    check("#1133 확정 없으면 job 에 키 없음(옛 job 과 같은 모양)", len(jobs) > 1 and "health_marks" not in jobs[1])
+
+
 def main() -> int:
-    for fn in (test_master_windows_direct_refused, test_parse, test_pick, test_command, test_codex_windows_sandbox,
+    for fn in (test_health_note_1133,test_master_windows_direct_refused, test_parse, test_pick, test_command, test_codex_windows_sandbox,
                test_codex_linux_agy_writable_root,
                test_agent_report, test_codex_error_report, test_beater, test_run_task,
                test_queue_calls, test_run_once_happy, test_run_once_returns_the_task,

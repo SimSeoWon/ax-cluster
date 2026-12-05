@@ -1708,8 +1708,27 @@ def test_fact_failure_moves_to_next_cloud_840_2() -> None:
     check("②-4 층2 검증 불가는 표지 없음", "[lane-fail:" not in r[0]["feedback"], r[0]["feedback"][:200])
 
 
+def test_health_note_fail_open_1133() -> None:
+    """#1133 — 확정 H 는 lane 블록으로, 조회 실패·예외는 빈 글 + [dispatch] 로그(파견은 계속)."""
+    from master import health_check as HC
+    w = [{"file": "a.py", "label": "H3", "reason": "섞는다"}]
+    for case, ret, want in (("확정", {"health_warnings": w}, HC.lane_note(w)),
+                            ("실패", {"health_warnings": [], "health_warnings_error": "OSError: x"}, ""),
+                            ("예외", RuntimeError("boom"), "")):
+        logs = []
+        kw = {"side_effect": ret} if isinstance(ret, Exception) else {"return_value": ret}
+        with patch.object(HC, "dispatch_warnings", **kw):
+            got = I._health_note(object(), {"a.py": "x"}, "t1", logs.append)
+        check(f"#1133 {case} → 노트", got == want, got[:80])
+        if case != "확정":
+            check(f"#1133 {case} → [dispatch] 생략 로그", any("[dispatch] t1 건강도 경고 생략" in m for m in logs), str(logs))
+        else:
+            check("#1133 확정 → 실은 H 로그", any("H3" in m for m in logs), str(logs))
+
+
 def main() -> int:
     for fn in (
+               test_health_note_fail_open_1133,
                test_lane_policy_metadata_and_bypasses,
                test_fact_failure_moves_to_next_cloud_840_2,
                test_codex_jsonl_quota_reaches_submit_fail,
