@@ -687,8 +687,6 @@ def _suspected(paths: ProjectPaths, targets: list | None = None, git=_git, *, in
     now = _tree(paths, head, git)
     now = {t: now[t] for t in (got if targets is None else targets) if t in now}
     same = _same_content(paths, now, git)
-    wrong = {(p, d["rule"]) for p, ds in store.dismissals(paths).items() for d in ds
-             if p in now and same(p, d["revision"])}
     if not now.keys() & got.keys():
         return head, sorted(now), {}
     numbers, decided, reviews = store.numbers(paths), store.marks(paths), store.reviews(paths)
@@ -713,8 +711,6 @@ def _suspected(paths: ProjectPaths, targets: list | None = None, git=_git, *, in
                     source_revision = finding.get("source_revision", mark["revision"])
             if not finding:
                 continue
-            if state == "open" and (path, unit) in wrong:
-                state = "dismissed"
             if state == "dismissed" and not include_hidden:
                 continue
             label = f"H{number}"
@@ -947,16 +943,18 @@ def record_review(paths: ProjectPaths, serial: str, *, revision: str, verdict: s
 
 
 def dismiss(paths: ProjectPaths, finding_id: str, reason: str, user_answer: str, *, git=_git) -> dict:
-    """기존 지적 ID로 오판을 기록한다(`#1108`). H 번호 처리는 set_state가 맡는다."""
+    """기존 지적 ID로 오판을 기록한다(`#1108`). 쓰기는 `set_state` 하나다(`#1134`) — 오판 표를 따로 두지 않는다."""
+    if not reason.strip() or not user_answer.strip():
+        raise ValueError("오판 처리에는 이유(reason)와 사용자 답(user_answer)이 필요하다")
     hit = next(((x["path"], f) for x in suspects(paths, git=git)["files"] for f in x["findings"]
                 if f["id"] == finding_id and f["status"] == "open"), None)
     if hit is None:
         raise HealthError(f"지금 목록에 없는 의심이다: {finding_id!r} — 의심 목록의 id 를 싣는다")
     path, f = hit
-    head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
-    store.dismiss(paths, path, {"rule": f["unit"], "line": f["line"], "evidence": f["detail"]}, head, reason, user_answer)
-    log(f"오판 기록 {paths.name} · {path} {f['unit'] or '파일 전체'} · {reason.strip()[:120]}")
-    return {"path": path, "unit": f["unit"], "line": f["line"], "detail": f["detail"]}
+    got = set_state(paths, f["label"], "dismissed", note=reason, by=user_answer, git=git)
+    if not got.get("ok"):
+        raise HealthError(got.get("reason") or f"{f['label']} 오판 기록 실패")
+    return {"id": f["label"], "path": path, "unit": f["unit"], "line": f["line"], "detail": f["detail"]}
 
 
 def get(paths: ProjectPaths, serial, *, git=_git) -> dict:

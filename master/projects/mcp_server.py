@@ -1249,6 +1249,8 @@ def health_suspects_tool(project: str = "") -> str:
 def health_dismiss_tool(finding_id: str, reason: str, user_answer: str, project: str = "") -> str:
     """건강도 의심 하나를 **오판으로 기록**한다 (`#1108`) — 그 파일이 바뀔 때까지 플랜 제안과 의심 목록에서 빠진다.
 
+    기록은 `health_set_state_tool` 의 오판(dismissed)과 같은 자리(H 번호 상태)에 남는다(`#1134`). 응답 `id` 가 H 번호다.
+
     오판인지는 사용자가 정한다. `finding_id` 는 `health_suspects_tool`·`plan_propose_tool` 응답의 의심 `id`, `reason` 은
     왜 오판인지, `user_answer` 는 사용자 답 원문이다(셋 다 필수). 플랜 제안 중이었으면 기록한 뒤 다시 제안한다.
     """

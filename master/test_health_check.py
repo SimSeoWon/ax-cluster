@@ -379,8 +379,25 @@ class SuspectsTests(Base):
                 quiet(hc.dismiss, self.paths, *args)
         with self.assertRaises(hc.HealthError):
             quiet(hc.dismiss, self.paths, "없는id", "이유", "오판이야")
-        self.assertEqual(quiet(hc.dismiss, self.paths, fid, "의도한 구조다", "오판이야")["path"], "pkg/a.py")
+        got = quiet(hc.dismiss, self.paths, fid, "의도한 구조다", "오판이야")
+        self.assertEqual(got["path"], "pkg/a.py")
+        # #1134 — 오판은 marks 한 곳에만 남고, set_state 로 기록한 오판과 같은 상태로 보인다
+        mark = store.marks(self.paths)[("pkg/a.py", got["unit"])]
+        self.assertEqual(mark["state"], "dismissed")
+        self.assertTrue(got["id"].startswith("H"))
+        self.assertEqual(quiet(hc.get, self.paths, got["id"])["state"], hc.STATE_LABEL["dismissed"])
+        conn = store._read(self.paths)
+        try:
+            self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'dismissals'").fetchone())
+        finally:
+            conn.close()
         self.scan("pkg/a.py", unit(0.8))
+        self.assertEqual(self.list()["files"], [])
+        # 두 입구를 번갈아 — 마지막 결정 하나
+        quiet(hc.set_state, self.paths, got["id"], "open", by="사용자")
+        self.assertEqual(len(self.list()["files"]), 1)
+        fid2 = self.list()["files"][0]["findings"][0]["id"]
+        quiet(hc.dismiss, self.paths, fid2, "다시 오판", "오판이야")
         self.assertEqual(self.list()["files"], [])
         self.write("pkg/a.py", SMALL + "# 바뀜\n")
         self.commit("변경")

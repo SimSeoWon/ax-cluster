@@ -38,21 +38,6 @@ CREATE TABLE IF NOT EXISTS targets (
 CREATE INDEX IF NOT EXISTS target_lookup ON targets(target, run_sequence, number);
 """
 
-# 검사 기록과 따로 둔다(`#1108`). 이미 있는 버전 1 DB 에 첫 오판 기록 때 더한다 — 검사 기록은 바꾸지 않는다.
-_DISMISSALS = """
-CREATE TABLE IF NOT EXISTS dismissals (
-    id INTEGER PRIMARY KEY,
-    target TEXT NOT NULL,
-    rule TEXT NOT NULL,
-    line INTEGER NOT NULL,
-    evidence TEXT NOT NULL,
-    revision TEXT NOT NULL,
-    reason TEXT NOT NULL,
-    user_answer TEXT NOT NULL,
-    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)"""
-
-
 @dataclass(frozen=True)
 class Attempt:
     """검사 결과 한 번. checked의 빈 판정 목록은 검사 완료·문제 미발견이다."""
@@ -205,33 +190,6 @@ def latest_checked(paths: ProjectPaths, rule_version: str) -> dict[str, dict]:
         ):
             for target, findings in json.loads(row["payload"])["checked"].items():
                 out.setdefault(target, {"run_id": row["run_id"], "revision": row["revision"], "findings": findings})
-    return out
-
-
-def dismiss(paths: ProjectPaths, target: str, finding: dict, revision: str, reason: str, user_answer: str) -> None:
-    """사용자가 오판으로 정한 지적을 남긴다(`#1108`)."""
-    if not reason.strip() or not user_answer.strip():
-        raise ValueError("오판 처리에는 이유(reason)와 사용자 답(user_answer)이 필요하다")
-    with _write_connection(paths) as conn:
-        with conn:
-            conn.execute(_DISMISSALS)
-            conn.execute(
-                "INSERT INTO dismissals(target, rule, line, evidence, revision, reason, user_answer) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (target, finding["rule"], finding["line"], finding["evidence"], revision,
-                 reason.strip(), user_answer.strip()))
-
-
-def dismissals(paths: ProjectPaths) -> dict[str, list[dict]]:
-    """대상마다 오판으로 정한 지적."""
-    conn = _read(paths)
-    if conn is None:
-        return {}
-    out: dict[str, list[dict]] = {}
-    with closing(conn):
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'dismissals'").fetchone():
-            for row in conn.execute("SELECT * FROM dismissals ORDER BY id"):
-                out.setdefault(row["target"], []).append(dict(row))
     return out
 
 
