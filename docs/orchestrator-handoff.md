@@ -1,14 +1,16 @@
 # 현재 AX 작업 인수인계
 
-> 세션 체크포인트(Claude, 2026-12-05 20:57 KST). 지난 일감의 결과와 근거는 Redmine 마감 노트와 reports/에 있다.
+> 세션 체크포인트(Claude, 2026-12-05 21:48 KST). 지난 일감의 결과와 근거는 Redmine 마감 노트와 reports/에 있다.
 
-## 방금 끝난 것 — #1117 웨이파인더 네 노드
+## 방금 끝난 것 — #1117 웨이파인더 다섯 노드
 
 - #1129(P1 골 쪽): 리포트 268 `a51f92a` — 세 길의 성공 기준.
 - #1130(P2 바닥 판정표): 리포트 269 `3be1983` — 틀림 7 · 맞음 2 · 모름 1(⑨a `AXCluster/health_rules.yaml` 미사용 잔존 — 실재함, 앞선 「없음」은 오판).
 - #1131(작업, ① 수정): `0d9e36a`·`9061311`·리포트 270 `ba2e003` — `health_check.search_warnings` + 검색 두 입구(`mcp_server._search_context`·8103 `routes._api_search`) 응답에 `health_warnings`(확정만, 실패는 `health_warnings_error`). 전략 국소 개선(H4 `mcp_server.py` 의심 — 재검사 안 함). ax-projects·ax-task-queue 재기동 깨끗. 마스터 MCP 검색은 다음 세션부터 새 코드.
 - #1132(작업, ② 수정): `13963a0`·`4b46215`·리포트 271 — 플랜 제안 진단 지적에 `note`(확정: 모방 금지 · 의심: 「모델의 예측 — 확정 아님」), `strategy_ask` 항목 「say — note」. 공유 say·전략 비교 키 불변.
-- 이 인수인계서 커밋 직후 배달하며 결과는 #1132 마감 노트에 남긴다.
+- #1133(작업, ③ 수정·⑧ 정정): `749996c`·리포트 272 — 확정 H 사실 기록을 lane 프롬프트(한글 블록)·지휘자 지시문(ASCII, Windows 는 `job.json` `health_marks` → 런처 같은 글자)·노드 티켓 GET `health_warnings` 에 싣는다. 확정 없으면 글자 불변·실패는 `[dispatch]` 로그. ⑧ 은 노드 티켓이 본문 C0 로 이미 전달 · `register_work` 엔 전략 없음 → 판정 정정(#1130 노트). ax-task-queue·ax-projects 재기동 깨끗.
+- 남은 후보(사용자 결정): ⑤ `siblings_of` · ⑥ 주말 배치 claude 폴백 · ⑦ 오판 두 경로 · ⑨a 안개 · F1 · F2. 맵 `next` 는 decide(열린 노드 0).
+- 이 인수인계서 커밋 직후 배달하며 결과는 #1133 마감 노트에 남긴다.
 
 ## 착수 전 확인
 
