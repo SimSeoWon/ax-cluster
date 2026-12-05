@@ -245,19 +245,22 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
             raise ProposalError("스펙 영역이 없다 — 착수 전 인터뷰를 마친 뒤 플랜을 제안한다 (#960)")
     value = PB.autonomy_value(autonomy) if autonomy is not None else (current.autonomy if current else
                                                                       PB.DEFAULT_AUTONOMY)
-    diag, suspected = None, {}
+    diag, suspected, asks = None, {}, []
     if diagnose is not None:
         try:
             diag = diagnose(project, [t["target"] for t in norm])
             suspected = {f"{x['path']} {f['unit']}".strip(): f["say"]
                          for x in (diag or {}).get("files", []) for f in x["findings"]}
+            # `#1132` — 묻는 글에만 표지(확정: 모방 금지 · 의심: 예측)를 잇는다. 전략 비교 키(suspected)는 say 그대로.
+            asks = [" — ".join(filter(None, (f["say"], f.get("note"))))
+                    for x in (diag or {}).get("files", []) for f in x["findings"]]
         except Exception as e:                           # noqa: BLE001 — 조회 실패로 제안을 막지 않는다
             diag = {"error": f"건강도 진단을 조회하지 못했다 — {type(e).__name__}: {e}"}
     prop = _proposal(norm, cl, value, strategy=strategy, suspected=suspected, prev=latest(got.get("journals")))
     cl = prop["checklist"]
     _draft(body, norm, cl, value)                     # 형식·선행 규칙을 지금 판정한다
     if suspected and "strategy" not in prop:
-        diag["strategy_ask"] = " · ".join(suspected.values()) + " — 어떻게 진행할까요? " + " / ".join(STRATEGIES)
+        diag["strategy_ask"] = " · ".join(asks) + " — 어떻게 진행할까요? " + " / ".join(STRATEGIES)
     out = str(noter(issue_id, render_note(prop, why)))
     if out.startswith("[주의]"):
         raise PB.PlanError(out)

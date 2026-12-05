@@ -144,6 +144,23 @@ def test_strategy_required_for_suspects():
               and "이유 | 하나" in c[0].item, str(c))
 
 
+def test_strategy_ask_carries_notes_1132():
+    """#1132 — 묻는 글은 「say — note」, 전략 비교 키는 say 그대로(같은 의심이면 다시 묻지 않는다)."""
+    iss = TK.FakeIssue(TK.spec_body())
+    diag = lambda *_: {"summary": "대상", "files": [{"path": "a.py", "findings": [
+        {"unit": "", "say": "H1 a.py 의 코드베이스가 망가졌다 [0.8]", "note": "확정 오염 코드 — 패턴을 따라 쓰지 말 것"},
+        {"unit": "Big", "say": "Big 의 코드베이스가 망가진 것으로 의심 [0.7]", "note": "모델의 예측 — 확정 아님, 확정은 사람만"}]}]}
+    out = PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note, diagnose=diag)
+    ask = out["diagnostics"]["strategy_ask"]
+    check("확정 항목에 모방 금지", "망가졌다 [0.8] — 확정 오염 코드 — 패턴을 따라 쓰지 말 것" in ask, ask)
+    check("의심 항목에 예측 표지", "의심 [0.7] — 모델의 예측 — 확정 아님, 확정은 사람만" in ask, ask)
+    pick = {"choice": "국소 개선", "why": "이유", "how": "반영"}
+    PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note, diagnose=diag, strategy=pick)
+    again = PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note, diagnose=diag)
+    check("같은 의심이면 다시 묻지 않는다(note 무관)", "strategy_ask" not in again["diagnostics"], str(again))
+    check("전략 있으면 등록", _set(iss)["ok"])
+
+
 def test_strategy_carries_over():
     iss = TK.FakeIssue(TK.spec_body())
     bad = _diag("")
@@ -274,7 +291,7 @@ def test_change_autonomy_replans_waiting_only():
 
 def main() -> int:
     for fn in (test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
-               test_strategy_required_for_suspects, test_strategy_carries_over,
+               test_strategy_required_for_suspects, test_strategy_ask_carries_notes_1132, test_strategy_carries_over,
                test_set_requires_proposal_and_consent,
                test_latest_proposal_wins, test_edit_after_flow_needs_new_proposal_and_keeps_states,
                test_legacy_plan_edit_unchanged, test_broken_latest_proposal, test_proposal_missing_keys_is_broken, test_blank_checklist_id_falls_back_970,
