@@ -1522,9 +1522,13 @@ def test_distributed_review_1050():
         closed = dispatch.cycle_decide(ROOT, "close", lock_root=tmp, branches=fake, check=lambda t: {"ok": True},
                                        confirm=True, user_answer="마감해", why="전부 통과", rm=rm,
                                        register=reg, link=lambda root, n, **kw: order.append(("link", n)) or {"ok": True})
-        check("#1071 close 순서 — push → 이 사이클 노드 추적 등록(authors=[family]) → link",
-              order[-3:] == [("promote", True), ("register", b, ("codex",), "AXCluster", "f" * 40), ("link", b)]
-              and closed["tracked"]["ok"] and closed["tracked"]["nodes"][0]["registered"], str(order))
+        check("#1092 close 순서 — push → r1 등록·연결 → r2 등록·연결",
+              order == [("promote", False), ("promote", True),
+                        ("register", a, ("codex",), "AXCluster", "2" * 40), ("link", a),
+                        ("register", b, ("codex",), "AXCluster", "f" * 40), ("link", b)]
+              and closed["tracked"]["ok"]
+              and [(row["cycle"], row["issue_id"]) for row in closed["tracked"]["nodes"] if row["registered"]]
+              == [(1, a), (2, b)], str(order))
         check("#1068 마감: main push 뒤 사이클 closed · 운영 체크아웃은 대역이면 건드리지 않음",
               closed["ok"] and closed["state"] == "closed" and closed["promote"]["pushed"] and closed["ops"] == ""
               and issue_lock.wayfinder_cycle(tmp, ROOT)["state"] == "closed", str(closed))
@@ -1534,8 +1538,9 @@ def test_distributed_review_1050():
         notes = rm.issues[ROOT]["journals"][before_notes:]
         check("#1070 정리 결과가 Root 노트에 남는다(실패 사유 포함)",
               any("[#1070]" in j["notes"] and "원격 삭제 실패" in j["notes"] for j in notes), str(notes[-1:]))
-        check("#1071 추적 등록 결과도 Root 노트에", any("[#1071]" in j["notes"] and f"#{b}: 작성 계열 codex" in j["notes"]
-                                                  for j in notes), str(notes[-1:]))
+        check("#1092 두 사이클의 추적 결과도 Root 노트에",
+              any("[#1071]" in j["notes"] and f"#{a}: r1 · 작성 계열 codex" in j["notes"]
+                  and f"#{b}: r2 · 작성 계열 codex" in j["notes"] for j in notes), str(notes[-1:]))
 
         check("#1068 마감된 사이클에는 발주 거절",
               "마감" in dispatch.candidates(ROOT, [b], rm=rm, lock_root=tmp)["why"])
@@ -1655,6 +1660,46 @@ def test_cycle_track_guard_1071():
               out["state"] == "closed" and not tracked["ok"] and [r["registered"] for r in tracked["nodes"]] == [False, True]
               and "#8881" in tracked["errors"][0], str(tracked))
         check("#1071 추적 노트 — 실패 사유", "[주의] #8881" in dispatch.track_note(tracked), dispatch.track_note(tracked))
+
+
+def test_close_tracks_previous_cycles_1092():
+    """최종 close가 사이클별로 노드 범위를 등록하고 미리 등재된 리뷰를 바로 잇는다."""
+    from tempfile import TemporaryDirectory
+    from master import issue_lock
+    from master import wayfinder_dispatch as dispatch
+    from master.context_synth import issue_track, review_queue
+
+    first = 1063
+    first_hash, second_hash = "b" * 40, "d" * 40
+    for second, round_num in ((1064, 1), (first, 2)):
+        with TemporaryDirectory() as tmp:
+            rm = _fresh()
+            issue_lock.note_cycle_node(tmp, ROOT, cycle=1, issue_id=first, family="codex",
+                                       base="a" * 40, end=first_hash, hashes=[first_hash])
+            next_ = dispatch.cycle_decide(ROOT, "next", confirm=True, why="검사", user_answer="다음", lock_root=tmp)
+            check("#1092 r1 → r2", next_.get("ok") and next_.get("cycle") == 2, str(next_))
+            issue_lock.note_cycle_node(tmp, ROOT, cycle=2, issue_id=second, family="claude",
+                                       base="c" * 40, end=second_hash, hashes=[second_hash])
+            for sha in (first_hash, second_hash):
+                review_queue.enqueue(tmp, key=sha)
+
+            result = dispatch.cycle_decide(ROOT, "close", confirm=True, why="검사", user_answer="마감",
+                                           lock_root=tmp, branches=_MergeBranches(), check=lambda t: {"ok": True},
+                                           rm=rm, register=issue_track.register)
+            tracked = result["tracked"]
+            expected = [(1, first, "codex"), (2, second, "claude")]
+            rows = [(r["cycle"], r["issue_id"], r["family"]) for r in tracked["nodes"] if r["registered"]]
+            check("#1092 마감 응답은 앞 사이클부터 둘 다 등록", result["state"] == "closed" and tracked["ok"]
+                  and rows == expected, str(result))
+            rounds = [issue_track.round_of_hash_any(tmp, sha) for sha in (first_hash, second_hash)]
+            observed = [(r["issue_id"], r["round"], r["authors"], r["hashes"][0]["state"])
+                        for r in rounds if r is not None]
+            check("#1092 각 해시의 작성 계열·라운드를 보존하고 해당 리뷰를 연결",
+                  observed == [(first, 1, ["codex"], "queued"), (second, round_num, ["claude"], "queued")],
+                  str(rounds))
+            note = rm.issues[ROOT]["journals"][-1]["notes"]
+            check("#1092 Root 노트가 두 사이클을 구분", f"#{first}: r1 · 작성 계열 codex" in note
+                  and f"#{second}: r2 · 작성 계열 claude" in note, note)
 
 
 def test_node_author_end_to_end_1071():
@@ -2015,7 +2060,8 @@ def test_recommend_candidates_1091():
 
 
 def main() -> int:
-    for fn in (test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+    for fn in (test_close_tracks_previous_cycles_1092,
+               test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,

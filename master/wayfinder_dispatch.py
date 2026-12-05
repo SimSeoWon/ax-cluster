@@ -477,11 +477,12 @@ REVIEW_PROJECT = "AXCluster"        # issue_flow.REVIEW_PROJECT 와 같다 — �
 
 
 def track_cycle_nodes(root_id: int, cycle: int, *, lock_root, review_root=None, register=None, link=None,
-                      logf=None) -> dict:
+                      logf=None, include_previous: bool = False) -> dict:
     """`#1071` 사이클 close 의 main push 뒤 — 노드마다 마감 추적 라운드(authors=[family])를 등록하고 잇는다.
 
-    issue_finish ④⑤ 와 같은 순서다(`issue_track.register` → `issue_link.link_round`). 등록이 되면 리뷰 쪽은
-    기존 경로가 작성 계열·노드 일감 컨텍스트·해시별 진행 노트·종합(범위) 리뷰를 그대로 한다.
+    최종 마감(`#1092`)은 그 사이클까지의 노드를 모두 처리한다. 연결은 해당 노드의 최신 라운드를 읽으므로
+    각각의 등록 직후 연결한다(`issue_track.register` → `issue_link.link_round`).
+    기존 리뷰 경로가 작성 계열·노드 일감 컨텍스트·해시별 진행 노트·종합(범위) 리뷰를 그대로 한다.
     실패는 모아서 돌려준다 — 마감은 이미 끝났으므로 되돌리지 않는다.
     """
     from .context_synth import issue_link, issue_track
@@ -490,14 +491,18 @@ def track_cycle_nodes(root_id: int, cycle: int, *, lock_root, review_root=None, 
     register = register or (lambda root, n, **kw: issue_track.register(root, n, **kw))
     link = link or (lambda root, n, **kw: issue_link.link_round(root, n, **kw))
     rows, errors = [], []
-    for node in issue_lock.cycle_nodes(lock_root, root_id, cycle):
+    if include_previous:
+        records = issue_lock.cycle_nodes_through(lock_root, root_id, cycle)
+    else:
+        records = [(cycle, node) for node in issue_lock.cycle_nodes(lock_root, root_id, cycle)]
+    for node_cycle, node in records:
         n = node["issue_id"]
         try:
             got = register(review_root, n, project=REVIEW_PROJECT, base=node["base"], end=node["end"],
                            hashes=node["hashes"], by="wayfinder-cycle", authors=[node["family"]])
         except Exception as error:                                    # noqa: BLE001 — 한 노드가 나머지를 막지 않는다
             got = {"ok": False, "why": f"{type(error).__name__}: {error}"}
-        row = {"issue_id": n, "family": node["family"], "hashes": len(node["hashes"]),
+        row = {"issue_id": n, "cycle": node_cycle, "family": node["family"], "hashes": len(node["hashes"]),
                "registered": bool(got.get("ok")), "already": bool(got.get("already")), "why": got.get("why", "")}
         if got.get("ok"):
             try:
@@ -506,11 +511,12 @@ def track_cycle_nodes(root_id: int, cycle: int, *, lock_root, review_root=None, 
             except Exception as error:                                # noqa: BLE001 — 다음 동기화 회차가 잇는다
                 row["linked"] = f"[주의] {type(error).__name__}: {error}"
         else:
-            errors.append(f"#{n}: 추적 등록 실패 — {row['why']}")
-        log(f"[wayfinder-track] Root #{root_id} r{cycle} 노드 #{n} 작성 계열 {node['family']} · 해시 {row['hashes']} · "
+            errors.append(f"#{n}: r{node_cycle} 추적 등록 실패 — {row['why']}")
+        log(f"[wayfinder-track] Root #{root_id} r{node_cycle} 노드 #{n} 작성 계열 {node['family']} · 해시 {row['hashes']} · "
             f"{'등록' if row['registered'] else '등록 실패'}{' (이미)' if row['already'] else ''}")
         rows.append(row)
-    log(f"[wayfinder-track] Root #{root_id} r{cycle} 노드 {len(rows)}건 마감 추적 — 실패 {len(errors)}")
+    scope = f"r{cycle}까지" if include_previous else f"r{cycle}"
+    log(f"[wayfinder-track] Root #{root_id} {scope} 노드 {len(rows)}건 마감 추적 — 실패 {len(errors)}")
     return {"ok": not errors, "nodes": rows, "errors": errors}
 
 
@@ -617,7 +623,7 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
         #    (#1068·#1070 대역 사고 부류 — 검사가 운영 트윈의 마감 추적에 쓰지 않게).
         if real or register is not None:
             out["tracked"] = track_cycle_nodes(root_id, status["cycle"], lock_root=lock_root, review_root=review_root,
-                                               register=register, link=link, logf=_tlog)
+                                               register=register, link=link, logf=_tlog, include_previous=True)
         else:
             out["tracked"] = {"ok": True, "skipped": "대역 branches — 마감 추적 등록 생략", "nodes": [], "errors": []}
         try:
@@ -770,7 +776,7 @@ def track_note(tracked: dict) -> str:
     if tracked.get("skipped"):
         return f"[#1071] 노드 마감 추적 — {tracked['skipped']}"
     lines = [f"[#1071] 노드 마감 추적 등록 — 노드 {len(tracked.get('nodes') or [])}건 · 실패 {len(tracked.get('errors') or [])}"]
-    lines += [f"- #{r['issue_id']}: 작성 계열 {r['family']} · 해시 {r['hashes']} · "
+    lines += [f"- #{r['issue_id']}: r{r['cycle']} · 작성 계열 {r['family']} · 해시 {r['hashes']} · "
               f"{'등록' if r['registered'] else '실패'}{' (이미)' if r.get('already') else ''}"
               for r in tracked.get("nodes") or ()]
     lines += [f"- [주의] {e}" for e in tracked.get("errors") or ()]

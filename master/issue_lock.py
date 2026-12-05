@@ -429,12 +429,32 @@ def note_cycle_node(root, root_id: int, *, cycle: int, issue_id: int, family: st
             "log": [_emit(logf, issue_id, "cycle_node", f"Root #{root_id} r{cycle} 기록 — {family} · {end[:12]}")]}
 
 
-def cycle_nodes(root, root_id: int, cycle: int) -> list:
-    """`#1071` — 그 사이클에 검수 통과로 기록된 노드들(읽기 전용 · 파일을 만들지 않는다)."""
+def _cycle_node_groups(root, root_id: int) -> dict:
     data = _load(root)
     rec = (data.get("wayfinder_cycles") or {}).get(str(root_id)) or {}
-    nodes = ((rec.get("nodes") or {}).get(str(cycle)) or {}) if isinstance(rec, dict) else {}
+    return (rec.get("nodes") or {}) if isinstance(rec, dict) else {}
+
+
+def _sorted_cycle_nodes(nodes: dict) -> list[dict]:
     return [dict(v) for _, v in sorted(nodes.items(), key=lambda kv: int(kv[0])) if isinstance(v, dict)]
+
+
+def cycle_nodes(root, root_id: int, cycle: int) -> list:
+    """`#1071` — 그 사이클에 검수 통과로 기록된 노드들(읽기 전용 · 파일을 만들지 않는다)."""
+    groups = _cycle_node_groups(root, root_id)
+    return _sorted_cycle_nodes(groups.get(str(cycle)) or {})
+
+
+def cycle_nodes_through(root, root_id: int, final_cycle: int) -> list[tuple[int, dict]]:
+    """`#1092` — 최종 사이클까지의 (사이클, 검수 통과 노드)를 번호 순으로 읽는다(쓰기 0)."""
+    groups = _cycle_node_groups(root, root_id)
+    result = []
+    for key, nodes in sorted(groups.items(), key=lambda kv: int(kv[0])):
+        cycle = int(key)
+        if cycle > final_cycle:
+            break
+        result.extend((cycle, node) for node in _sorted_cycle_nodes(nodes or {}))
+    return result
 
 
 def advance_node_assignment(root, issue_id: int, *, assignment_id: str, to: str, by: str, why: str,

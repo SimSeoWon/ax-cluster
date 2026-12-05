@@ -349,12 +349,28 @@ def t_cycle_nodes_1071(tmp):
           and IL.node_assignments(tmp) == {})
 
 
+def t_cycle_nodes_through_1092(tmp):
+    check("#1092 장부가 없으면 빈 목록 · 파일 생성 0", IL.cycle_nodes_through(tmp, 1008, 10) == []
+          and not list(tmp.iterdir()))
+    IL.set_wayfinder_cycle(tmp, 1008, cycle=1, state="open", by="m", why="시작")
+    check("#1092 노드가 없는 옛 사이클 장부는 빈 목록", IL.cycle_nodes_through(tmp, 1008, 10) == [])
+    for root, cycle, issue in ((1008, 10, 1063), (1008, 1, 1064), (1008, 1, 1063), (1008, 11, 1065),
+                               (741, 1, 1066)):
+        IL.note_cycle_node(tmp, root, cycle=cycle, issue_id=issue, family="codex", base="b" * 40,
+                           end="e" * 40, hashes=["e" * 40])
+    records = IL.cycle_nodes_through(tmp, 1008, 10)
+    check("#1092 희소 사이클·노드 번호순, 상한·Root 격리, 같은 노드 재통과",
+          [(cycle, node["issue_id"]) for cycle, node in records] == [(1, 1063), (1, 1064), (10, 1063)], str(records))
+    check("#1092 단일 사이클 조회는 지정한 사이클만", IL.cycle_nodes(tmp, 1008, 10) == [records[-1][1]],
+          str(records))
+
+
 def main() -> int:
     for fn in (t_acquire_free, t_same_issue_already, t_busy_names_holder, t_pause_cycle,
                t_pause_refusals, t_release, t_corrupt_not_overwritten,
                t_concurrent_processes, t_concurrent_threads, t_history_cap, t_note_author,
                t_node_assignments, t_node_assignment_races, t_node_write_guard,
-               t_node_start_submit, t_wayfinder_cycle, t_cycle_nodes_1071):
+               t_node_start_submit, t_wayfinder_cycle, t_cycle_nodes_1071, t_cycle_nodes_through_1092):
         run(fn)
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_lock: {PASS}/{total} 통과")
