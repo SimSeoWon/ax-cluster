@@ -484,111 +484,87 @@ def test_recipe_synthesis_batch_is_wired():
               res == {"ok": True, "entries": 3, "created": 1, "remaining": 0}, str(res))
 
 
-def test_health_batch_scope_and_resume():
+def test_health_batch_weekly_ledger_1137():
+    """#1137 — 마감 범위 수집 → 기준선 전 파일만 검사·제거 → 남은 것은 다음 토요일 · 기준선 뒤는 다음 주."""
     from unittest.mock import patch
 
-    from master import diagnostic_store, health_check, layer2_verify
+    from master import health_check, layer2_verify
     from master.batch import health
     from master.context_search.paths import ProjectPaths, SourceScope
 
-    def git(paths, *args, env=None):
-        return subprocess.run(["git", "-C", str(paths.repo), *args], env=env,
-                              check=True, capture_output=True, text=True).stdout.strip()
+    KST = timezone(timedelta(hours=9))
 
-    def commit(paths, entries, date):
+    def git(paths, *args):
+        return subprocess.run(["git", "-C", str(paths.repo), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(paths, entries):
         for name, body in entries.items():
             (paths.repo / "pkg" / name).write_text(body, encoding="utf-8")
         git(paths, "add", "pkg")
-        env = {**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
-        git(paths, "-c", "user.name=AX Test", "-c", "user.email=ax@test", "commit", "-qm", date, env=env)
+        git(paths, "-c", "user.name=AX Test", "-c", "user.email=ax@test", "commit", "-qm", "c")
         return git(paths, "rev-parse", "HEAD")
 
+    clean = '{"units": [{"name": "", "score": 0.1, "line": 1, "reason": "단순하다"}]}'
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "active"
-        other = Path(tmp) / "other"
         paths = ProjectPaths("active", root, scope=SourceScope(roots=("pkg",)))
         (paths.repo / "pkg").mkdir(parents=True)
         git(paths, "init", "-q", "-b", "main")
-        noisy = "def f():\n" + "    print(1)\n" * 11
-        commit(paths, {"a.py": noisy, "b.py": noisy + "    print(2)\n" * 9, "calm.py": "a = 1\n"},
-               "2026-11-30T12:00:00+09:00")
-        revision = git(paths, "rev-parse", "HEAD")
-        now = datetime(2026, 12, 5, 2, tzinfo=timezone(timedelta(hours=9)))
-        first = health.select_window(paths, health.read_progress(paths))
-        check("주말 건강도: 첫 범위는 수치가 기준을 넘은 파일을 심한 순서로", first.scope.base == ""
-              and first.scope.revision == revision and first.scope.targets == ["pkg/b.py", "pkg/a.py"],
-              str(first.scope.targets))
-        with health.locked(paths):
-            health.save_progress(paths, health.Progress(window=first))
-            newer = commit(paths, {"c.py": "c = 3\n"}, "2026-12-05T03:00:00+09:00")
-            saved = health.read_progress(paths)
-            check("주말 건강도: 후속 HEAD와 무관하게 미완료 커밋 범위 재개",
-                  health.select_window(paths, saved) == first)
-            check("주말 건강도: 다른 프로젝트에 실행 상태나 DB를 쓰지 않는다",
-                  health.read_progress(ProjectPaths("other", other)) == health.Progress() and not other.exists())
-            diagnostic_store.record(paths, diagnostic_store.Attempt(
-                first.run_id, revision, health_check.RULE_VERSION, 1, "partial",
-                checked={"pkg/a.py": []}, failed={"pkg/b.py": "quota"}))
-            check("주말 건강도: DB에 완료된 파일 제외, 실패 파일 재시도",
-                  health.remaining(paths, first) == ["pkg/b.py"] and not health.save_completion(paths, first))
-            check("주말 건강도: 부분 완료로 기준 전진하지 않음", health.read_progress(paths) == saved)
-            diagnostic_store.record(paths, diagnostic_store.Attempt(
-                first.run_id, revision, health_check.RULE_VERSION, 2, "success",
-                checked={"pkg/b.py": []}))
-            check("주말 건강도: 전체 완료 뒤에만 기준 리비전 저장", health.save_completion(paths, first))
-            pending = health.select_window(paths, health.read_progress(paths))
-            check("주말 건강도: 마지막 완료 리비전 이후만 검사", pending.scope.base == revision
-                  and pending.scope.revision == newer and pending.scope.targets == ["pkg/c.py"])
-            empty = health.select_window(paths, health.Progress(completed_revision=newer))
-            check("주말 건강도: 변경이 없으면 검사 대상 0건", empty.scope.targets == [])
-            with patch.object(health_check, "RULE_VERSION", "새 기준"):
-                check("주말 건강도: 기준이 바뀌면 처음부터 다시 시작", health.read_progress(paths) == health.Progress())
+        c0 = commit(paths, {"keep.py": "k = 0\n"})
+        c1 = commit(paths, {f"f{i}.py": f"v = {i}\n" for i in range(4)} | {"test_x.py": "t = 1\n"})
+        tue = datetime(2026, 12, 1, 15, tzinfo=KST)
+        sat = datetime(2026, 12, 5, 2, 30, tzinfo=KST)
 
-        latest = commit(paths, {f"extra{i}.py": f"a = {i}\n" for i in range(3)},
-                        "2026-12-06T12:00:00+09:00")
-        clean = '{"units": [{"name": "", "score": 0.1, "line": 1, "reason": "단순하다"}]}'
-        callers = {"agy": lambda prompt: (None, "실패"), "codex": lambda prompt: (clean, "")}
-        partial = health.execute(paths, callers=callers)
-        check("주말 건강도: 3파일·6시도 상한, 잔여 파일과 기존 완료 리비전 보존",
-              partial["checked"] == 3 and partial["calls"] == 6 and len(partial["remaining"]) == 1
-              and health.read_progress(paths).completed_revision == revision, str(partial))
-        done = health.execute(paths, callers=callers)
-        check("주말 건강도: 재개하면 잔여 파일 하나만 검사하고 전체 범위를 완료",
-              done["complete"] and done["calls"] == 2 and done["checked"] == 4
-              and health.read_progress(paths).completed_revision == latest, str(done))
+        check("주간: 빈 목록이면 검사할 파일 0", health.count_input(paths, now=tue) == 0)
+        health.add_range(root, issue=7, base=c0, end=c1, now=tue)
+        health.add_range(root, issue=7, base=c0, end=c1, now=tue)
+        check("주간: 같은 일감·범위는 한 번만 적힌다", len(health.read_ledger(root)["ranges"]) == 1)
+        n_tue = health.count_input(paths, now=tue + timedelta(hours=1))
+        check("주간: 평일 세기가 범위를 검사 대상 파일로 푼다(테스트 제외)",
+              n_tue == 4
+              and sorted(health.read_ledger(root)["files"]) == [f"pkg/f{i}.py" for i in range(4)]
+              and health.read_ledger(root)["ranges"] == [], str((n_tue, health.read_ledger(root))))
+        c2 = commit(paths, {"f0.py": "v = 10\n"})
+        health.add_range(root, issue=8, base=c1, end=c2, now=tue + timedelta(days=1))
+        health.count_input(paths, now=tue + timedelta(days=1))
+        f0 = health.read_ledger(root)["files"]["pkg/f0.py"]
+        check("주간: 같은 파일은 한 항목, 시각·일감은 최신", f0["issue"] == 8 and len(health.read_ledger(root)["files"]) == 4)
 
-        commit(paths, {f"new{i}.py": f"value = {i}\n" for i in range(4)}, "2026-12-07T12:00:00+09:00")
-        configured = next(b for b in R.BATCHES if b.schedule.key == gates.WEEKLY_HEALTH.key)
-        calls = []
-
-        def codex(prompt, *, workdir, timeout):
-            calls.append((workdir, timeout))
-            check("주말 건강도: Codex에 실제 프로젝트 경로 대신 격리 디렉터리를 전달",
-                  Path(workdir).is_dir() and not Path(workdir).is_relative_to(paths.root)
-                  and 0 < timeout <= health.SECONDS_PER_CALL and "value =" in prompt)
-            return clean, "", ""
-
-        index = root / "bm25.db"
-        index.write_bytes(b"index fingerprint")
-        status = git(paths, "status", "--porcelain")
-        with patch.object(R, "BATCHES", [configured]), patch.object(layer2_verify, "call_codex_why", codex):
-            scheduled = now + timedelta(days=7)
-            preflight = R.plan(paths, {"batch": {"weekly_health": True}}, now=scheduled)[0]
-            check("주말 건강도: plan이 기록이나 상용 호출 없이 예약 조건을 보여준다",
-                  preflight.result == {"would_run": True, "input": 4} and not calls
-                  and health.read_progress(paths).window is None, str(preflight.result))
-            forced = R.run(paths, {"batch": {"weekly_health": True}}, now=scheduled - timedelta(minutes=1), force=True)[0]
-            check("주말 건강도: force로 예약 시각을 우회할 수 없다", not forced.ran and not calls)
-            first_run = R.run(paths, {"batch": {"weekly_health": True}}, now=scheduled)[0]
-            check("주말 건강도: 미완료 마커 없음·실행 결과 표시",
-                  first_run.ran and "남은 1" in first_run.line() and "상용 시도 3" in first_run.line()
-                  and gates.read_marker(root, gates.WEEKLY_HEALTH.key) is None, first_run.line())
-            second_run = R.run(paths, {"batch": {"weekly_health": True}}, now=scheduled + timedelta(hours=1))[0]
-            check("주말 건강도: 다음 실행에서 한 파일만 처리하고 마커 기록",
-                  second_run.ran and second_run.result["complete"] and len(calls) == 4
-                  and gates.read_marker(root, gates.WEEKLY_HEALTH.key) is not None, second_run.line())
-        check("주말 건강도: 프로젝트 작업 트리와 검색 색인 불변",
-              git(paths, "status", "--porcelain") == status and index.read_bytes() == b"index fingerprint")
+        callers = {"codex": lambda prompt: (clean, "")}
+        with patch.object(health, "_now", lambda now=None: gates.health_time(now or sat)):
+            # 기준선 뒤에 들어온 것은 다음 주 몫
+            first = health.execute(paths, callers=callers, file_limit=3, call_limit=3)
+            data = health.read_ledger(root)
+            check("주간: 첫 회차가 기준선을 적고 상한만큼 검사한 뒤 목록에서 지운다",
+                  data["baseline"] == "2026-12-05T02:30:00" and first["checked"] == 3
+                  and len(first["remaining"]) == 1 and not first["complete"] and data["last_checked"] == "", str(first))
+            later = commit(paths, {"late.py": "x = 1\n"})
+            health.add_range(root, issue=9, base=c2, end=later, now=sat + timedelta(minutes=10))
+            second = health.execute(paths, callers=callers, file_limit=3, call_limit=3)
+            data = health.read_ledger(root)
+            check("주간: 기준선 뒤 들어온 것은 남기고 그 주 몫을 끝내면 마지막 점검일을 적는다",
+                  second["complete"] and second["checked"] == 1 and list(data["files"]) == ["pkg/late.py"]
+                  and data["last_checked"] == "2026-12-05", str((second, data["files"])))
+            check("주간: 그 주를 끝냈으면 다시 돌지 않는다",
+                  health.week_done(root) and not gates.should_run_weekly_health(
+                      gates.WEEKLY_HEALTH, {"batch": {"weekly_health": True}}, root, input_count=1,
+                      now=sat + timedelta(hours=1)).run)
+        nxt = sat + timedelta(days=7)
+        with patch.object(health, "_now", lambda now=None: gates.health_time(now or nxt)):
+            fresh = health.execute(paths, callers={"codex": lambda p: (None, "429 quota exhausted")},
+                                   file_limit=3, call_limit=1)
+            check("주간: 다음 주 기준선 전이 된 것을 검사 — 실패하면 목록에 남는다",
+                  fresh["entries"] == 1 and fresh["checked"] == 0 and fresh["remaining"] == ["pkg/late.py"]
+                  and "pkg/late.py" in health.read_ledger(root)["files"], str(fresh))
+            # 이미 같은 내용으로 검사된 파일은 다시 검사하지 않고 지운다
+            health.add_range(root, issue=10, base=c0, end=c1, now=nxt - timedelta(days=1))
+            health.count_input(paths, now=nxt)
+            seen = []
+            again = health.execute(paths, callers={"codex": lambda p: (seen.append(p), (clean, ""))[1]},
+                                   file_limit=5, call_limit=5)
+            check("주간: 이미 같은 내용으로 검사된 파일은 호출 없이 지운다(f1~f3) · 바뀐 것만 검사",
+                  again["complete"] and len(seen) == 1 and health.read_ledger(root)["files"] == {}, str((again, len(seen), health.read_ledger(root))))
 
 
 def test_health_batch_schedule():
@@ -606,8 +582,10 @@ def test_health_batch_schedule():
             schedule, {}, paths.root, input_count=1, now=after).run)
         check("주말 건강도: 일요일에는 실행하지 않음", not gates.should_run_weekly_health(
             schedule, on, paths.root, input_count=1, now=after + timedelta(days=1)).run)
+        check("주말 건강도: 목록이 비면 돌지 않음", not gates.should_run_weekly_health(
+            schedule, on, paths.root, input_count=0, now=after).run)
         gates.write_marker(paths.root, schedule.key, now=gates.health_time(after))
-        check("주말 건강도: 마커가 있으면 같은 주 재기동 차단", not gates.should_run_weekly_health(
+        check("주말 건강도: 마커가 있어도 그 주 목록을 못 끝냈으면 매시간 이어 간다", gates.should_run_weekly_health(
             schedule, on, paths.root, input_count=1, now=after + timedelta(hours=1)).run)
 
 
@@ -657,7 +635,7 @@ def test_health_batch_claude_fallback_is_read_only_1135():
 
 
 def main() -> int:
-    for fn in (test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout, test_health_batch_scope_and_resume, test_health_batch_schedule,
+    for fn in (test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout, test_health_batch_weekly_ledger_1137, test_health_batch_schedule,
                test_recipe_synthesis_batch_is_wired,
                test_cloud_revalidation_counts_tasks_and_runs_both_halves,
                test_weekly_plan_gate_is_origin_shape,

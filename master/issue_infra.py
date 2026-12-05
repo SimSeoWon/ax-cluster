@@ -409,6 +409,12 @@ def finish_lock_check(lroot, n: int, *, log: Log) -> tuple[dict | None, bool]:
         return refuse(log, "lock", f"잠금 상태를 못 읽었다 — {type(e).__name__}: {e}"), False
 
 
+def default_health_hook(root, issue_id, *, base: str, end: str) -> dict:
+    """`#1137` — 마감 범위를 트윈 루트 `health_week.json` 에 적는다(git 은 주말 배치가 푼다)."""
+    from master.batch import health
+    return health.add_range(root, issue=issue_id, base=base, end=end)
+
+
 def default_register(root, issue_id, **kw) -> dict:
     from master.context_synth import issue_track as it
     return it.register(root, issue_id, **kw)
@@ -421,7 +427,7 @@ def default_link(root, issue_id, **kw) -> dict:
 
 def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bool, base: str, end: str,
                   commits: list, branch: str, deleted: str, register, link, noter, log: Log,
-                  done: list, problems: list, by: str, map_hook=None) -> dict:
+                  done: list, problems: list, by: str, map_hook=None, health_hook=None) -> dict:
     """종료의 기록 쪽 — 마감 추적 등록 → 리뷰 연결 → 잠금 해제(등록 성공 시만) → 「리뷰 요청」 노트 + 닫기.
 
     `#982` T5 — `map_hook(issue_id, logf=)` 를 주면 **닫기가 성공한 뒤에만** 부른다(웨이파인더 노드면 그
@@ -473,6 +479,13 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
         problems.append(f"마감 추적 등록: {why}")
         log("register", f"실패 — {why}")
         track_text = TRACK_FAIL.format(why=why)
+
+    if registered and health_hook is not None:          # `#1137` — 주말 건강도 주간 목록에 범위를 쌓는다
+        try:
+            hk = health_hook(root, n, base=base, end=end)
+            log("health", f"주간 목록에 범위 수집 · 풀지 않은 범위 {hk.get('ranges', '?')}")
+        except Exception as e:                          # noqa: BLE001 — 마감을 막지 않는다
+            log("health", f"[주의] 주간 목록 수집 실패 — {type(e).__name__}: {e} · 마감은 계속")
 
     if registered:                                      # 색인기가 이미 넣은 해시를 줍는다
         try:
@@ -819,7 +832,7 @@ def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=Non
                         base=b, end=e, commits=commits, branch=branch, deleted=REMOTE_DELETED,
                         register=register or default_register, link=link or default_link,
                         noter=noter or default_noter, log=log, done=done, problems=problems,
-                        by="issue_infra.finish")
+                        by="issue_infra.finish", health_hook=default_health_hook if register is None else None)
     return {"ok": not problems, "issue_id": n, "project": project, "branch": branch, "base": b, "end": e,
             "commits": commits, "done": done, **got, "why": " · ".join(problems), "log": log.lines}
 

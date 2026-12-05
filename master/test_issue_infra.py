@@ -514,6 +514,40 @@ def t_finish_map_hook(tmp):
     check("#982 훅 없음 → map None(종전과 동일)", got["map"] is None and got["closed"] is True)
 
 
+def t_finish_health_hook_1137(tmp):
+    """`#1137` — 주간 목록 수집 훅은 등록 성공 때만 불리고, 실패해도 마감을 막지 않는다. 실제 훅은 트윈 루트에 범위를 쌓는다."""
+    from master.batch import health
+
+    def ok_link(root, n, logf=None):
+        return {"ok": True, "linked": [], "untouched": []}
+
+    def record(reg, hook):
+        log = INF.Log("finish", 7, tag="test")
+        done, problems = [], []
+        got = INF.finish_record(7, project=P, track_root_fn=lambda: tmp, lroot=INF.NO_LOCK, lock_held=False,
+                                base=R1, end=R3, commits=[f"{R2} 첫", f"{R3} 둘"], branch="issue/7",
+                                deleted="", register=reg, link=ok_link, noter=Issue(SPEC + PLAN).note, log=log,
+                                done=done, problems=problems, by="test", health_hook=hook)
+        return got, problems, log.lines
+
+    ok = lambda root, n, **kw: {"ok": True, "round": 1}
+    got, problems, lines = record(ok, INF.default_health_hook)
+    data = health.read_ledger(tmp)
+    check("#1137 등록 성공 → 주간 목록에 범위 1건(일감·base·end)",
+          [(r["issue"], r["base"], r["end"]) for r in data["ranges"]] == [(7, R1, R3)] and got["closed"] is True,
+          str(data))
+    calls = []
+    record(lambda root, n, **kw: {"ok": False, "reason": "x", "why": "대역"},
+           lambda *a, **k: calls.append(a))
+    check("#1137 등록 실패 → 수집 안 함", calls == [])
+
+    def boom(*a, **k):
+        raise OSError("디스크")
+    got, problems, lines = record(ok, boom)
+    check("#1137 수집 예외 → 마감 그대로 · problems 0 · [주의] 로그",
+          got["closed"] is True and not problems and any("주간 목록 수집 실패" in x for x in lines), str(lines[-3:]))
+
+
 def t_imperative_free():
     """자동 경로 노트에 세션을 향한 명령형을 싣지 않는다(CLAUDE.md) — 「…하라·하세요·해라」."""
     texts = [INF.START_NOTE, INF.RESUME_NOTE, INF.PAUSE_NOTE, INF.CANCEL_NOTE, INF.FINISH_NOTE, INF.TRACK_OK,
@@ -524,7 +558,7 @@ def t_imperative_free():
 
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_verify, t_requester, t_cancel,
-               t_finish_map_hook):
+               t_finish_map_hook, t_finish_health_hook_1137):
         run(fn)
     t_span_source()
     t_shared_with_local()

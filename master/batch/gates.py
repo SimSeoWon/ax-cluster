@@ -208,7 +208,23 @@ def health_time(now: datetime | None = None) -> datetime:
 
 def should_run_weekly_health(sched: Schedule, cfg: dict, root: Path, *, input_count: int,
                              now: datetime | None = None) -> Verdict:
-    return should_run(sched, cfg, root, input_count=input_count, now=health_time(now))
+    """`#1137` — 지정 요일·시각 이후, 주간 목록에 기준선 전 파일이 있고, 그 주 점검을 아직 끝내지 않았을 때.
+
+    「이번 주에 끝냈나」는 `_last_` 마커의 6일 간격이 아니라 목록 머리의 `last_checked` 가 말한다 —
+    못 끝낸 회차는 같은 날 매시간 이어 가고, 남은 것은 다음 주 기준선 전 항목으로 남는다.
+    """
+    now = health_time(now)
+    s = sched.from_config(cfg)
+    if not enabled(cfg, s.key):
+        return Verdict(False, f"config 에서 꺼져 있다 (batch.{s.key}=false)", s.key)
+    if now.strftime("%A").lower() != s.day or now.hour < s.hour:
+        return Verdict(False, f"주말 점검 시간 아님 — {s.day} {s.hour}시부터", s.key)
+    from . import health
+    if health.week_done(root, now):
+        return Verdict(False, "이번 주 점검을 끝냈다", s.key)
+    if input_count < s.min_entries:
+        return Verdict(False, "주간 목록에 검사할 파일이 없다", s.key)
+    return Verdict(True, f"주간 목록 {input_count}개", s.key)
 
 
 def should_run_dismissal_candidates(sched, cfg, root, *, input_count, now=None):

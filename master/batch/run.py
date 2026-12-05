@@ -399,12 +399,9 @@ def main(argv: list | None = None) -> int:
             print(f"  {s.key}: {s.schedule} {s.day} {s.hour}시 · 최소 {s.min_entries}건 · "
                   f"마지막 {last.isoformat(timespec='minutes') if last else '없음'}")
             if s.key == gates.WEEKLY_HEALTH.key:
-                progress = health.read_progress(paths)
-                print(f"    완료 리비전: {progress.completed_revision[:12] or '없음'}")
-                if progress.window is not None:
-                    window = progress.window
-                    print(f"    진행 범위: {window.scope.base[:12] or '최초 커밋부터'}.."
-                          f"{window.scope.revision[:12]} · 남은 {len(health.remaining(paths, window))}건")
+                week = health.read_ledger(paths.root)
+                print(f"    주간 목록: 파일 {len(week['files'])} · 풀지 않은 범위 {len(week['ranges'])} · "
+                      f"기준선 {week['baseline'] or '없음'} · 마지막 점검 {week['last_checked'] or '없음'}")
         return 0
 
     outcomes = plan(paths, cfg) if cmd == "plan" else run(paths, cfg, force=force)

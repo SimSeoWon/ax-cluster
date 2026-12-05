@@ -673,6 +673,19 @@ def _same_content(paths: ProjectPaths, now: dict, git=_git):
     return same
 
 
+def checked_unchanged(paths: ProjectPaths, targets, git=_git) -> set:
+    """이 규칙 버전으로 검사한 뒤 내용이 그대로인 대상(`#1137` — 주간 목록에서 다시 검사하지 않는다)."""
+    got = store.latest_checked(paths, RULE_VERSION)
+    want = [t for t in targets if t in got]
+    if not want:
+        return set()
+    head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    now = _tree(paths, head, git)
+    now = {t: now[t] for t in want if t in now}
+    same = _same_content(paths, now, git)
+    return {t for t in now if same(t, got[t]["revision"])}
+
+
 STATE_LABEL = {"accepted": "확정", "dismissed": "오판", "applied": "수정 완료", "open": "의심"}
 REVIEW_VERDICTS = {"supported": "의심 근거 있음", "unsupported": "의심 근거 없음", "uncertain": "판단 보류"}
 REVIEW_SEVERITIES = {"high": "높음", "mid": "중간", "low": "낮음"}
