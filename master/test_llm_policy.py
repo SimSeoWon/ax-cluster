@@ -80,5 +80,23 @@ class PolicyTests(unittest.TestCase):
                          [{"lane": "codex", "kind": "facts"}])
         self.assertEqual(P.format_lane_failures([]), "")
 
+class UnavailableTests(unittest.TestCase):
+    """#1135 — 호출부가 제공하지 않는 계열은 「진 것」이 아니라 「없는 것」이다."""
+
+    def test_unavailable_agy_opens_claude_after_codex_quota(self):
+        self.assertEqual(P.next_lane([], unavailable=["agy"]), "codex")
+        self.assertEqual(P.next_lane([{"lane": "codex", "kind": "quota"}], unavailable=["agy"]), "claude")
+        self.assertIsNone(P.next_lane([{"lane": "codex", "kind": "error"}], unavailable=["agy"]))
+        self.assertIsNone(P.next_lane([{"lane": "codex", "kind": "format"}], unavailable=["agy"]))
+        self.assertFalse(P.eligible("agy", [], unavailable=["agy"]))
+
+    def test_default_is_unchanged(self):
+        # excluded 는 여전히 quota 조건을 채우지 않는다 — 대조
+        self.assertFalse(P.eligible("claude", [{"lane": "codex", "kind": "quota"}], excluded=["agy"]))
+        self.assertFalse(P.eligible("claude", [{"lane": "codex", "kind": "quota"}]))
+        self.assertIsNone(P.next_lane([{"lane": "codex", "kind": "quota"}, {"lane": "claude", "kind": "quota"}],
+                                      unavailable=["agy"], allow_local=False))
+
+
 if __name__ == "__main__":
     unittest.main()

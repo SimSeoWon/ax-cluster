@@ -633,8 +633,31 @@ def test_candidates_run_last_within_unit_timeout():
     check("미완료는 오류가 아니다", out[0].ran and not out[0].error)
 
 
+def test_health_batch_claude_fallback_is_read_only_1135():
+    """#1135 — 주말 배치가 codex 와 claude(격리 workdir) 두 호출기를 준다. agy 는 주지 않는다."""
+    from master import layer2_verify
+    from master.batch import health
+    seen = {}
+
+    def fake_execute(paths, *, callers, deadline):
+        seen["lanes"] = sorted(callers)
+        callers["claude"]("prompt")
+        return {}
+
+    def claude(prompt, *, workdir, timeout):
+        seen["claude"] = (workdir, timeout)
+        return "ok", ""
+
+    with patch.object(health, "execute", fake_execute), patch.object(layer2_verify, "call_claude_why", claude):
+        health.execute_local(None)
+    workdir, timeout = seen["claude"]
+    check("#1135 주말 배치 호출기 = codex·claude (agy 없음)", seen["lanes"] == ["claude", "codex"], str(seen))
+    check("#1135 claude 에 격리 workdir·호출 시간 상한", "ax-weekly-health-" in workdir
+          and 0 < timeout <= health.SECONDS_PER_CALL, str(seen["claude"]))
+
+
 def main() -> int:
-    for fn in (test_candidates_run_last_within_unit_timeout, test_health_batch_scope_and_resume, test_health_batch_schedule,
+    for fn in (test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout, test_health_batch_scope_and_resume, test_health_batch_schedule,
                test_recipe_synthesis_batch_is_wired,
                test_cloud_revalidation_counts_tasks_and_runs_both_halves,
                test_weekly_plan_gate_is_origin_shape,

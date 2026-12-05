@@ -474,10 +474,12 @@ def judge(path: str, files: dict, signals: list, callers: dict, *, siblings: dic
     """`(예측 목록, 실패 사유, 시도 목록)`. 예측 목록이 None 이면 그 파일은 실패다."""
     from .work import llm_policy
     attempts = []
-    excluded = set(llm_policy.CLOUD_LANES) - callers.keys() if budget is not None else ()
+    # `#1135` — 호출부가 주지 않은 계열은 「진 것」(excluded)이 아니라 「없는 것」(unavailable)이다.
+    #    그래야 앞 계열이 한도 소진일 때 claude 가 열린다(배치: codex quota → claude).
+    unavailable = set(llm_policy.CLOUD_LANES) - callers.keys() if budget is not None else ()
     prompt, classes = build_prompt(path, files, signals, siblings), class_names(files)
     while True:
-        lane = llm_policy.next_lane(attempts, allow_local=False, excluded=excluded)
+        lane = llm_policy.next_lane(attempts, allow_local=False, unavailable=unavailable)
         if lane is None:
             tried = ", ".join(f"{a['lane']}={a['kind']}" for a in attempts) or "없음"
             return None, f"판정 계열 소진 ({tried})", attempts

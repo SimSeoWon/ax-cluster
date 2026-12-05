@@ -33,12 +33,15 @@ def classify_failure(error: str, *, kind: str = "error") -> str:
     return "quota" if evidence and hit else "error"
 
 
-def eligible(lane: str, attempts, *, allow_local: bool = True, excluded=()) -> bool:
+def eligible(lane: str, attempts, *, allow_local: bool = True, excluded=(), unavailable=()) -> bool:
     """앞선 실제 시도에 근거해 다음 호출을 허용한다. 쓰기 실패 뒤에는 호출하지 않는다.
 
     `excluded` (#840 ②) — **앞 재시도에서 형식·사실 검사에 진 클라우드**. 그 클라우드는 다시
     부르지 않고, 그 자리를 건너뛴 것으로 본다(agy 가 빠졌으면 codex 가 첫 순서). [중요] 빠진 것은
     「한도 소진」이 아니다 — claude·로컬을 여는 조건(앞 클라우드 전부 quota)을 채우지 않는다.
+    `unavailable` (`#1135`) — **이 호출부가 애초에 제공하지 않는 계열**(예: 읽기 전용이 필요한 주말 건강도
+    배치의 agy). 부르지 않고, 열림 조건에서는 그 자리를 빼고 센다 — 진 것이 아니라 없는 것이다.
+    비우면 종전 동작 그대로다.
     """
     attempts = list(attempts)
     if any(a.get("kind") in ("write", "success") for a in attempts):
@@ -46,21 +49,22 @@ def eligible(lane: str, attempts, *, allow_local: bool = True, excluded=()) -> b
     out = {family(x) for x in excluded or ()}
     seen = {family(a.get("lane", "")): a.get("kind") for a in attempts}
     name = family(lane)
-    if name in seen or name in out:
+    gone = {family(x) for x in unavailable or ()}
+    if name in seen or name in out or name in gone:
         return False
     if name == "agy":
         return not seen
     if name == "codex":
-        return "agy" in seen or "agy" in out
+        return "agy" in seen or "agy" in out or "agy" in gone
     if name == "claude":
-        return all(seen.get(n) == "quota" for n in CLOUD_LANES[:2])
-    return allow_local and all(seen.get(n) == "quota" for n in CLOUD_LANES)
+        return all(seen.get(n) == "quota" or n in gone for n in CLOUD_LANES[:2])
+    return allow_local and all(seen.get(n) == "quota" or n in gone for n in CLOUD_LANES)
 
 
 def next_lane(attempts, *, local_model: str = "", allow_local: bool = True,
-              excluded=()) -> str | None:
+              excluded=(), unavailable=()) -> str | None:
     for lane in (*CLOUD_LANES, *((local_model,) if local_model else ())):
-        if eligible(lane, attempts, allow_local=allow_local, excluded=excluded):
+        if eligible(lane, attempts, allow_local=allow_local, excluded=excluded, unavailable=unavailable):
             return lane
     return None
 

@@ -128,8 +128,13 @@ def execute_local(paths: ProjectPaths) -> dict:
             body, _, why = layer2_verify.call_codex_why(prompt, workdir=workdir, timeout=timeout)
             return body, why
 
-        # workdir가 지정되면 기존 호출기가 -s read-only를 쓰고 원격 폴백을 막는다.
-        return execute(paths, callers={"codex": codex}, deadline=deadline)
+        def claude(prompt):
+            # `#1135` — codex 한도 소진 뒤에만 열린다(llm_policy). workdir 면 도구가 Read·Grep·Glob 로 좁혀진다.
+            timeout = min(SECONDS_PER_CALL, max(1, int(deadline - time.monotonic())))
+            return layer2_verify.call_claude_why(prompt, workdir=workdir, timeout=timeout)
+
+        # workdir가 지정되면 기존 호출기가 -s read-only를 쓰고 원격 폴백을 막는다. agy 는 읽기 전용 강제가 없어 주지 않는다.
+        return execute(paths, callers={"codex": codex, "claude": claude}, deadline=deadline)
 
 
 def execute(paths: ProjectPaths, *, callers: dict, file_limit: int = FILES_PER_RUN,

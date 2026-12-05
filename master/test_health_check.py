@@ -208,6 +208,18 @@ class JudgeTests(Base):
         self.assertIn("소진", why)
         self.assertEqual([a["kind"] for a in attempts], ["error", "format"])
 
+    def test_batch_without_agy_opens_claude_after_codex_quota_1135(self):
+        budget = lambda: hc.CallBudget(6, float("inf"))
+        for codex, want_seen, want_family in ((("fail", QUOTA), ["codex", "claude"], {"claude"}),
+                                              (("fail", "boom"), ["codex"], None),
+                                              (("ok", "not json"), ["codex"], None)):
+            calls = Calls(agy=("ok", OK), codex=codex, claude=("ok", OK))
+            cs = calls.callers()
+            cs.pop("agy")
+            found, _, _ = quiet(hc.judge, "pkg/a.py", {"pkg/a.py": SMALL}, [], cs, budget=budget())
+            self.assertEqual(calls.seen, want_seen, codex)
+            self.assertEqual(want_family, found and {f["family"] for f in found})
+
     def test_format_falls_to_codex(self):
         calls = Calls(agy=("ok", "no json here"), codex=("ok", answer(unit(0))), claude=("ok", OK))
         found, _, _ = self.judge(calls)
