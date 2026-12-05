@@ -122,6 +122,7 @@ MCP가 없으면 같은 정본 `work.conductor.snapshot()`·`set_worker()`를 �
 | `census.py` · `canary.py` | 원전 인용 census(`#177`) · 영구 유실 카나리(`#182`) |
 | `gitea_group.py` · `transfer.py` · `utf8.py` · `agy_probe.py` | `gitea` 그룹 승격(`#336`) · 상태 익스포트/임포트 · 콘솔 UTF-8 강제(`#181`) · agy 라이브 프로브(`#171`) |
 | `webui/` | 8103 웹 UI — `/cluster` · `/ontology` · `/onboarding` · `/usage` · `/rag-logs` 등. `/api/v1` 은 무인증 공개, 쓰기 `/control/*` 는 요청자 토큰 |
+| `webui/health_page.py` | 코드 건강도 화면 `/health-check`(`#1115`). 저장된 의심을 프로젝트 탭별로 심한 순서로 보인다. 읽기만 하며 검사·마운트 전환은 하지 않는다 |
 | `webui/rag_logs.py` | RAG 로그 목록·요청 묶음·검색 상세(`#837`). 원문·LLM 질의·실제 검색어·당시 결과를 조회하며 자동 작업과 원문 미수집을 구분한다. 오래된 선택 검색은 페이지 밖이어도 표시한다. 등록 프로젝트 경계·조회 API는 `webui/app.py`가 담당한다 |
 | `projects/onboard.py` | 신규 프로젝트 온보딩 — 등록 한 번으로 서버·클라 전부(`#259`). 기본은 계획, `--confirm` 이 실행 |
 | `task_queue/reclaim.py` | 큐의 리스 회수·verify backlog 백그라운드 스레드(Plan v5 C.3 카나리). [주의] 모듈 독스트링이 없다 — 세부는 소스 확인 필요 |
