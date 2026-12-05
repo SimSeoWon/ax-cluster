@@ -487,7 +487,7 @@ def test_recipe_synthesis_batch_is_wired():
 def test_health_batch_scope_and_resume():
     from unittest.mock import patch
 
-    from master import diagnostic_store, health_check, layer2_verify
+    from master import diagnostic_store, layer2_verify
     from master.batch import health
     from master.context_search.paths import ProjectPaths, SourceScope
 
@@ -508,9 +508,6 @@ def test_health_batch_scope_and_resume():
         other = Path(tmp) / "other"
         paths = ProjectPaths("active", root, scope=SourceScope(roots=("pkg",)))
         (paths.repo / "pkg").mkdir(parents=True)
-        (root / health_check.RULES_FILE).write_text(
-            "rules:\n- {id: R1, title: Boundary, description: Check boundary, source: test}\n",
-            encoding="utf-8")
         git(paths, "init", "-q", "-b", "main")
         base = commit(paths, {"a.py": "a = 1\n"}, "2026-11-20T12:00:00+09:00")
         early = datetime(2026, 11, 22, tzinfo=timezone.utc)
@@ -548,7 +545,8 @@ def test_health_batch_scope_and_resume():
 
         latest = commit(paths, {f"extra{i}.py": f"a = {i}\n" for i in range(3)},
                         "2026-12-06T12:00:00+09:00")
-        callers = {"agy": lambda prompt: (None, "실패"), "codex": lambda prompt: ('{"findings": []}', "")}
+        clean = '{"units": [{"name": "", "score": 0.1, "line": 1, "reason": "단순하다"}]}'
+        callers = {"agy": lambda prompt: (None, "실패"), "codex": lambda prompt: (clean, "")}
         partial = health.execute(paths, callers=callers, now=now + timedelta(days=7))
         check("주말 건강도: 3파일·6시도 상한, 잔여 파일과 기존 완료 리비전 보존",
               partial["checked"] == 3 and partial["calls"] == 6 and len(partial["remaining"]) == 1
@@ -567,7 +565,7 @@ def test_health_batch_scope_and_resume():
             check("주말 건강도: Codex에 실제 프로젝트 경로 대신 격리 디렉터리를 전달",
                   Path(workdir).is_dir() and not Path(workdir).is_relative_to(paths.root)
                   and 0 < timeout <= health.SECONDS_PER_CALL and "value =" in prompt)
-            return '{"findings": []}', "", ""
+            return clean, "", ""
 
         index = root / "bm25.db"
         index.write_bytes(b"index fingerprint")

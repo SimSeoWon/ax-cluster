@@ -92,8 +92,7 @@ def select_window(paths: ProjectPaths, progress: Progress, now: datetime, *,
     # 저장소 전체 이력이 최근 한 주에 생겼다면 최초 커밋의 파일도 변경분이다.
     scope = health_check.resolve_scope(paths, rev=head, base=base,
                                        only=() if base else (".",), git=git)
-    version = health_check.load_rules(paths.root / health_check.RULES_FILE).version(llm=True)
-    return Window(f"weekly-health-{uuid4().hex}", version, scope)
+    return Window(f"weekly-health-{uuid4().hex}", health_check.RULE_VERSION, scope)
 
 
 def remaining(paths: ProjectPaths, window: Window) -> list[str]:
@@ -115,8 +114,6 @@ def save_completion(paths: ProjectPaths, window: Window) -> bool:
 
 
 def count_input(paths: ProjectPaths) -> int:
-    if not (paths.root / health_check.RULES_FILE).is_file():
-        return 0
     progress = read_progress(paths)
     if progress.window is not None:
         # 파일 기록 직후 중단됐으면 완료 리비전 기록을 마저 수행한다.
@@ -146,8 +143,7 @@ def execute(paths: ProjectPaths, *, callers: dict, now: datetime, file_limit: in
     with locked(paths):
         progress = read_progress(paths)
         window = select_window(paths, progress, now)
-        rules = health_check.load_rules(paths.root / health_check.RULES_FILE)
-        if rules.version(llm=True) != window.rule_version:
+        if health_check.RULE_VERSION != window.rule_version:
             raise health_check.HealthError("미완료 범위의 진단 규칙이 바뀌었다")
         if progress.window is None:
             save_progress(paths, replace(progress, window=window))
@@ -156,7 +152,7 @@ def execute(paths: ProjectPaths, *, callers: dict, now: datetime, file_limit: in
         scope = replace(window.scope, targets=pending[:file_limit])
         budget = health_check.CallBudget(call_limit, deadline if deadline is not None
                                          else time.monotonic() + SECONDS_PER_RUN)
-        result = health_check.run_scope(paths, scope, rules, callers=callers, run_id=window.run_id,
+        result = health_check.run_scope(paths, scope, callers=callers, run_id=window.run_id,
                                         budget=budget)
         pending = remaining(paths, window)
         if not pending:

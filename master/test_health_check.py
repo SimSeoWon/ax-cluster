@@ -1,29 +1,19 @@
 """health_check 검사 — 임시 트윈·실제 git·실제 SQLite, LLM 은 대역 (`#1103`)."""
 import hashlib
 import io
+import json
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import diagnostic_store as store
 from master import health_check as hc
 from master.context_search.paths import resolve
-
-RULES = """version: 1
-rules:
-  - id: R1
-    title: 공개 경로에 예외 문자열을 내지 않는다
-    description: 예외 문자열은 절대경로를 싣는다.
-    source: CLAUDE.md
-  - id: R2
-    title: 백틱 글을 셸로 넘기지 않는다
-    description: 파일로 넘긴다.
-    source: sim-desktop.md
-"""
 
 CONFIG = """track:
   local_clone: repo
@@ -66,7 +56,6 @@ class Base(unittest.TestCase):
         self.twin = self.base / "AX"
         (self.twin / "repo" / "pkg").mkdir(parents=True)
         (self.twin / "config.yaml").write_text(CONFIG, encoding="utf-8")
-        (self.twin / hc.RULES_FILE).write_text(RULES, encoding="utf-8")
         self.registry = FakeRegistry(self.base, ["AX", "Other"], "AX")
         self.paths = resolve("AX", registry=self.registry)
         self.repo = self.paths.repo
@@ -93,42 +82,21 @@ class Base(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
 
-class RuleTests(Base):
-    def test_load_and_version(self):
-        rules = hc.load_rules(self.twin / hc.RULES_FILE)
-        self.assertEqual(rules.ids(), {"R1", "R2"})
-        v = rules.version()
-        self.assertTrue(v.startswith(hc.ANALYZER_VERSION + ":"))
-        self.assertEqual(v, hc.load_rules(self.twin / hc.RULES_FILE).version())
-        self.assertTrue(rules.version(llm=False).endswith(":nollm"))
-        (self.twin / hc.RULES_FILE).write_text(RULES.replace("파일로 넘긴다", "파일로만"), encoding="utf-8")
-        self.assertNotEqual(v, hc.load_rules(self.twin / hc.RULES_FILE).version())
-
-    def test_rejects_bad_files(self):
-        p = self.twin / hc.RULES_FILE
-        for text in (RULES.replace("id: R2", "id: R1"), RULES.replace("source: sim-desktop.md", "source: ''"),
-                     RULES.replace("id: R2", "id: X2"), "version: 1\nrules: []\n"):
-            p.write_text(text, encoding="utf-8")
-            with self.assertRaises(hc.HealthError):
-                hc.load_rules(p)
-        p.unlink()
-        with self.assertRaises(hc.HealthError):
-            hc.load_rules(p)
-
-
 class ScopeTests(Base):
     def test_base_range(self):
         self.write("pkg/a.py", SMALL + "\n# changed\n")
         self.write("pkg/new.py", SMALL)
         self.write("pkg/notes.txt", "x")
         self.write("docs/x.py", SMALL + "# changed\n")
+        self.write("pkg/test_a.py", SMALL)
+        self.write("pkg/tests/b.py", SMALL)
         (self.repo / "pkg/gone.py").unlink()
         c1 = self.commit("c1")
         s = hc.resolve_scope(self.paths, base=self.c0)
         self.assertEqual(s.revision, c1)
         self.assertEqual(s.base, self.c0)
         self.assertEqual(s.targets, ["pkg/a.py", "pkg/new.py"])
-        self.assertEqual(list(s.excluded), ["docs/x.py"])
+        self.assertEqual(list(s.excluded), ["docs/x.py", "pkg/test_a.py", "pkg/tests/b.py"])
         self.assertEqual(s.deleted, ["pkg/gone.py"])
 
     def test_paths_and_missing(self):
@@ -142,14 +110,20 @@ class ScopeTests(Base):
             hc.resolve_scope(self.paths, only=("nope",))
 
 
-class MetricTests(unittest.TestCase):
-    def test_metrics_only_suspect(self):
-        found = hc.metrics(branchy(20))
-        self.assertTrue(found)
-        self.assertTrue(all(f["verdict"] == hc.SUSPECTED for f in found))
-        cc = [f for f in found if f["metric"] == "function_complexity"]
-        self.assertEqual(cc[0]["value"], 21)
+class MetricTests(Base):
+    def test_metrics_are_evidence(self):
+        self.assertEqual([(f["metric"], f["value"]) for f in hc.metrics(branchy(50))], [("function_complexity", 51)])
+        noisy = "def f():\n" + "    print(1)\n" * 11
+        self.assertEqual([(f["metric"], f["value"]) for f in hc.metrics(noisy)], [("function_logs", 11)])
         self.assertEqual(hc.metrics(SMALL), [])
+
+    def test_signals_find_copies_outside_the_targets(self):
+        self.write("pkg/a.py", dup_block("one"))
+        self.write("pkg/b.py", dup_block("two"))
+        self.write("pkg/bad.py", "def broken(:\n")
+        got = quiet(hc.signals, self.paths, self.commit("중복"))
+        self.assertEqual(sorted(got), ["pkg/a.py", "pkg/b.py", "pkg/gone.py"])
+        self.assertIn("pkg/b.py:", got["pkg/a.py"][0]["detail"])
 
     def test_comment_ratio(self):
         text = '"""doc\nmore\nmore"""\n# a\n# b\nx = 1\n'
@@ -159,8 +133,7 @@ class MetricTests(unittest.TestCase):
     def test_duplicates_across_files(self):
         out = hc.duplicates({"a.py": dup_block("f"), "b.py": dup_block("g"), "c.py": SMALL})
         self.assertEqual(sorted(out), ["a.py", "b.py"])
-        self.assertTrue(all(f["metric"] == "duplicate_block" and f["verdict"] == hc.SUSPECTED
-                            for fs in out.values() for f in fs))
+        self.assertTrue(all(f["metric"] == "duplicate_block" for fs in out.values() for f in fs))
         self.assertIn("b.py:", out["a.py"][0]["detail"])
 
 
@@ -182,25 +155,41 @@ class Calls:
 
 
 QUOTA = "429 Too Many Requests: quota exhausted, rate limit reached"
-OK = '{"findings": [{"rule": "R1", "line": 1, "evidence": "def ok", "reason": "위반"},' \
-     ' {"rule": "R9", "line": 2, "evidence": "x", "reason": "모름"}, {"rule": "", "line": 2}]}'
+
+
+def unit(score, name="", reason="한 함수가 여러 일을 한다"):
+    return {"name": name, "score": score, "line": 1, "reason": reason}
+
+
+def answer(*units):
+    return json.dumps({"units": list(units)}, ensure_ascii=False)
+
+
+OK = answer(unit(0.7))
 
 
 class JudgeTests(Base):
-    def setUp(self):
-        super().setUp()
-        self.rules = hc.load_rules(self.twin / hc.RULES_FILE)
-
     def judge(self, calls):
-        return quiet(hc.judge, "pkg/a.py", SMALL, self.rules, calls.callers())
+        return quiet(hc.judge, "pkg/a.py", SMALL, [], calls.callers())
 
-    def test_agy_first_and_verdicts(self):
+    def test_agy_first_and_never_confirms(self):
         calls = Calls(agy=("ok", "```json\n" + OK + "\n```"), codex=("ok", OK), claude=("ok", OK))
         found, why, attempts = self.judge(calls)
         self.assertEqual(calls.seen, ["agy"])
-        self.assertEqual([f["verdict"] for f in found], [hc.CONFIRMED, hc.SUSPECTED, hc.SUSPECTED])
-        self.assertEqual(found[1]["cited"], "R9")
-        self.assertEqual({f["family"] for f in found}, {"agy"})
+        self.assertEqual([(f["unit"], f["score"], f["verdict"], f["family"]) for f in found],
+                         [("", 0.7, hc.SUSPECTED, "agy")])
+
+    def test_suspect_boundary_and_classes(self):
+        text = "class Big:\n    pass\n"
+        found = hc.parse_units(answer(unit(0.49), unit(0.5, "Big")), text, "codex")
+        self.assertEqual([(f["unit"], f["verdict"]) for f in found], [("", ""), ("Big", hc.SUSPECTED)])
+
+    def test_bad_answers_are_rejected(self):
+        for bad in (answer(), answer(unit(0.5), unit(0.6)), answer(unit(0.5), unit(0.5, "None")), answer(unit(1.1)),
+                    answer(unit(-0.1)), answer(unit(True)), answer(unit("0.5")), answer(unit(0.5, reason=" ")),
+                    '{"units": [1]}', '{"findings": []}', "no json"):
+            with self.assertRaises(ValueError, msg=bad):
+                hc.parse_units(bad, SMALL, "agy")
 
     def test_quota_falls_forward_to_claude(self):
         calls = Calls(agy=("fail", QUOTA), codex=("fail", QUOTA), claude=("ok", OK))
@@ -218,14 +207,14 @@ class JudgeTests(Base):
         self.assertEqual([a["kind"] for a in attempts], ["error", "format"])
 
     def test_format_falls_to_codex(self):
-        calls = Calls(agy=("ok", "no json here"), codex=("ok", '{"findings": []}'), claude=("ok", OK))
+        calls = Calls(agy=("ok", "no json here"), codex=("ok", answer(unit(0))), claude=("ok", OK))
         found, _, _ = self.judge(calls)
-        self.assertEqual(found, [])
+        self.assertEqual([f["verdict"] for f in found], [""])
         self.assertEqual(calls.seen, ["agy", "codex"])
 
-    def test_prompt_has_rules_and_numbered_file(self):
-        p = hc.build_prompt("pkg/a.py", SMALL, self.rules)
-        self.assertIn("R1: 공개 경로", p)
+    def test_prompt_has_evidence_and_numbered_file(self):
+        p = hc.build_prompt("pkg/a.py", SMALL, [{"line": 3, "detail": "함수 f 200줄"}])
+        self.assertIn("- line 3: 함수 f 200줄", p)
         self.assertIn("    1| def ok(x):", p)
 
 
@@ -248,133 +237,65 @@ class PreflightTests(Base):
         got = self.check(target)
         self.assertEqual([f["path"] for f in got["files"]], ["pkg/a.py", "pkg/gone.py"])
         self.assertEqual(got["files"][0]["revision"], self.c0[:12])
-        self.assertIn("확인 2", got["summary"])
+        self.assertIn("의심 2", got["summary"])
+        self.assertEqual(got["files"][0]["findings"][0]["say"], "pkg/a.py 의 코드베이스가 망가진 것으로 의심 [0.7]")
         self.assertNotIn("ask", got)
 
         self.write("pkg/a.py", SMALL + "# 바뀜\n")
         self.commit("내용 변경")
-        self.assertEqual(self.check(target)["need_check"], ["pkg/a.py"])
-        (self.twin / hc.RULES_FILE).write_text(RULES.replace("파일로 넘긴다", "파일로만"), encoding="utf-8")
-        self.assertEqual(self.check(target)["need_check"], ["pkg/a.py", "pkg/gone.py"])
-
-    def test_duplicate_finding_says_as_of_check(self):
-        self.write("pkg/a.py", dup_block("one"))
-        self.write("pkg/b.py", dup_block("two"))
-        self.commit("중복")
-        calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
-        quiet(hc.run, self.paths, only=("pkg/a.py", "pkg/b.py"), callers=calls.callers())
-        self.assertIn("검사 당시 기준", self.check("pkg/a.py")["note"])
+        got = self.check(target)
+        self.assertEqual((got["need_check"], got["files"][0]["stale"]), (["pkg/a.py"], True))
+        with patch.object(hc, "RULE_VERSION", "새 기준"):
+            got = self.check(target)
+            self.assertEqual((got["need_check"], got["files"]), (["pkg/a.py", "pkg/gone.py"], []))
 
     def test_nothing_to_ask(self):
-        self.assertIsNone(self.check("reports/", "", "pkg/new.py", "docs/x.py"))
-        (self.twin / hc.RULES_FILE).unlink()
-        self.assertIsNone(self.check("pkg/a.py"))
+        self.assertIsNone(self.check("reports/", "", "pkg/new.py", "docs/x.py", "pkg/test_a.py"))
 
 
 class SuspectsTests(Base):
     def list(self):
         return quiet(hc.suspects, self.paths)
 
-    def test_list_marks_stale_and_drops_deleted(self):
+    def scan(self, path, *units):
+        out = ("ok", answer(*units))
+        quiet(hc.run, self.paths, only=(path,), callers=Calls(agy=out, codex=out, claude=out).callers())
+
+    def test_worst_first_stale_and_deleted(self):
         self.assertEqual(self.list()["files"], [])
         self.assertFalse(self.paths.diagnostic_db.exists())
-        self.write("pkg/a.py", branchy(20))
         self.write("pkg/b.py", SMALL)
-        self.commit("복잡")
-        calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
-        quiet(hc.run, self.paths, only=("pkg/a.py", "pkg/b.py", "pkg/gone.py"), callers=calls.callers())
-        seen = list(calls.seen)
-        got = self.list()
-        self.assertEqual([(f["path"], f["stale"]) for f in got["files"]],
-                         [("pkg/a.py", False), ("pkg/b.py", False), ("pkg/gone.py", False)])
-        verdicts = [f["verdict"] for f in got["files"][0]["findings"]]
-        self.assertEqual((verdicts[0], set(verdicts[1:])), (hc.CONFIRMED, {hc.SUSPECTED}))
-
-        self.write("pkg/b.py", SMALL + "# 바뀜\n")
-        (self.repo / "pkg/gone.py").unlink()
+        self.commit("b")
+        for path, score in (("pkg/a.py", 0.6), ("pkg/b.py", 0.9), ("pkg/gone.py", 0.2)):
+            self.scan(path, unit(score))
+        self.assertEqual([(f["path"], f["stale"]) for f in self.list()["files"]], [("pkg/b.py", False), ("pkg/a.py", False)])
+        self.write("pkg/a.py", SMALL + "# 바뀜\n")
+        (self.repo / "pkg/b.py").unlink()
         self.commit("변경·삭제")
-        self.assertEqual([(f["path"], f["stale"]) for f in self.list()["files"]],
-                         [("pkg/a.py", False), ("pkg/b.py", True)])
-        (self.twin / hc.RULES_FILE).write_text(RULES.replace("파일로 넘긴다", "파일로만"), encoding="utf-8")
-        self.assertTrue(all(f["stale"] for f in self.list()["files"]))
-        self.assertEqual(calls.seen, seen)
+        self.assertEqual([(f["path"], f["stale"]) for f in self.list()["files"]], [("pkg/a.py", True)])
+        self.scan("pkg/a.py", unit(0.1))
+        self.assertEqual(self.list()["files"], [])
 
-
-class CarryTests(Base):
-    """재검사에서 빠진 「확인」의 유지 (`#1108`)."""
-    OLD = '{"findings": [{"rule": "R1", "line": 2, "evidence": "return  x + 1", "reason": "문제"}]}'
-    NONE = '{"findings": []}'
-
-    def scan(self, out):
-        calls = Calls(agy=("ok", out), codex=("ok", out), claude=("ok", out))
-        quiet(hc.run, self.paths, only=("pkg/a.py",), callers=calls.callers())
-
-    def confirmed(self):
-        pre = quiet(hc.preflight, self.paths, ["pkg/a.py"])
-        sus = quiet(hc.suspects, self.paths)
-        a, b = ([f["rule"] for x in got["files"] for f in x["findings"] if f["verdict"] == hc.CONFIRMED]
-                for got in (pre, sus))
-        self.assertEqual(a, b)
-        return a
-
-    def test_kept_until_code_is_fixed(self):
-        self.scan(self.OLD)
-        self.assertEqual(self.confirmed(), ["R1"])
-        self.scan(self.OLD.replace('"R1"', '""'))          # 같은 문제를 규칙 없이 다시 지적
-        self.assertEqual(self.confirmed(), ["R1"])
-        self.scan(self.NONE)
-        self.assertEqual(self.confirmed(), ["R1"])
-        self.scan(self.OLD)                                # 다시 지적해도 한 건
-        self.assertEqual(self.confirmed(), ["R1"])
-
-        self.write("pkg/a.py", "# 다른 부분\n" + SMALL)
-        self.commit("다른 부분")
-        pre = quiet(hc.preflight, self.paths, ["pkg/a.py"])
-        self.assertEqual((pre["need_check"], pre["files"][0]["stale"]), (["pkg/a.py"], True))
-        self.assertEqual(self.confirmed(), ["R1"])
-        self.scan(self.NONE)
-        self.assertEqual(self.confirmed(), ["R1"])
-
-        self.write("pkg/a.py", SMALL.replace("x + 1", "x + 2"))
-        self.commit("고침")
-        self.assertEqual(self.confirmed(), [])
-
-    def dismiss(self, fid, reason="의도한 동작이다", answer="이건 오판이야"):
-        return quiet(hc.dismiss, self.paths, fid, reason, answer)
-
-    def test_dismissed_until_code_changes(self):
-        self.scan(self.OLD)
-        fid = quiet(hc.suspects, self.paths)["files"][0]["findings"][0]["id"]
-        for args in ((fid, " "), (fid, "이유", "")):
-            with self.assertRaises(ValueError):
-                self.dismiss(*args)
-        with self.assertRaises(hc.HealthError):
-            self.dismiss("없는id")
-        self.assertEqual(self.confirmed(), ["R1"])
-
-        self.assertEqual(self.dismiss(fid)["path"], "pkg/a.py")
-        self.assertEqual(self.confirmed(), [])
-        for again in (self.OLD, self.OLD.replace('"R1"', '""')):       # 같은 규칙 · 규칙 없는 재지적
-            self.scan(again)
-            self.assertEqual(quiet(hc.suspects, self.paths)["files"], [])
-        self.scan(self.OLD.replace('"R1"', '"R2"'))                    # 다른 규칙은 새 지적이다
-        self.assertEqual(self.confirmed(), ["R2"])
-
-        self.write("pkg/a.py", "# 다른 부분\n" + SMALL)
-        self.commit("다른 부분")
-        self.scan(self.OLD)
-        self.assertEqual(self.confirmed(), ["R2"])
-        self.write("pkg/a.py", SMALL.replace("x + 1", "x + 2"))
-        self.commit("코드 변경")
-        self.scan(self.OLD.replace("x + 1", "x + 2"))
-        self.assertEqual(self.confirmed(), ["R1"])
-
-    def test_rule_change_needs_recheck(self):
-        self.scan(self.OLD)
-        self.scan(self.NONE)
-        (self.twin / hc.RULES_FILE).write_text(RULES.replace("파일로 넘긴다", "파일로만"), encoding="utf-8")
-        self.assertEqual(self.confirmed(), [])
+    def test_old_rule_records_are_not_used(self):
+        store.record(self.paths, store.Attempt("old", self.c0, "hc1:x", 1, "success", checked={
+            "pkg/a.py": [{"kind": "drift", "verdict": "확인", "rule": "R8", "line": 1, "evidence": "x"}]}))
+        self.assertEqual(self.list()["files"], [])
         self.assertEqual(quiet(hc.preflight, self.paths, ["pkg/a.py"])["need_check"], ["pkg/a.py"])
+
+    def test_dismissed_until_file_changes(self):
+        self.scan("pkg/a.py", unit(0.8))
+        fid = self.list()["files"][0]["findings"][0]["id"]
+        for args in ((fid, " ", "오판이야"), (fid, "이유", "")):
+            with self.assertRaises(ValueError):
+                quiet(hc.dismiss, self.paths, *args)
+        with self.assertRaises(hc.HealthError):
+            quiet(hc.dismiss, self.paths, "없는id", "이유", "오판이야")
+        self.assertEqual(quiet(hc.dismiss, self.paths, fid, "의도한 구조다", "오판이야")["path"], "pkg/a.py")
+        self.scan("pkg/a.py", unit(0.8))
+        self.assertEqual(self.list()["files"], [])
+        self.write("pkg/a.py", SMALL + "# 바뀜\n")
+        self.commit("변경")
+        self.assertEqual(len(self.list()["files"]), 1)
 
 
 class RunTests(Base):
@@ -395,13 +316,10 @@ class RunTests(Base):
         calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
         rc, out, err = self.run_main("AX", "--base", self.c0, calls=calls)
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("확인 1", out)
+        self.assertIn("[0.7] 의심 pkg/a.py:1 파일 전체", out)
         self.assertIn("[health] 실행", err)
-        rules = hc.load_rules(self.twin / hc.RULES_FILE)
-        got = store.lookup(self.paths, c1, rules.version(), ["pkg/a.py"])
+        got = store.lookup(self.paths, c1, hc.RULE_VERSION, ["pkg/a.py"])
         self.assertEqual(got["status"], "applicable")
-        kinds = {f["kind"] for f in got["results"]["pkg/a.py"]["findings"]}
-        self.assertEqual(kinds, {"metric", "drift"})
         after = {n: hashlib.sha256((self.twin / n).read_bytes()).hexdigest() for n in before}
         self.assertEqual(before, after)
 
@@ -409,15 +327,15 @@ class RunTests(Base):
         self.write("pkg/a.py", SMALL + "# x\n")
         self.write("pkg/bad.py", "def broken(:\n")
         c1 = self.commit("c1")
-        res = quiet(hc.run, self.paths, base=self.c0, llm=False, run_id="r1")
+        calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
+        res = quiet(hc.run, self.paths, base=self.c0, run_id="r1", callers=calls.callers())
         self.assertEqual(res.status, "partial")
         self.assertIn("pkg/bad.py", res.failed)
         self.assertTrue(res.recorded)
         again = store.Attempt("r1", c1, res.rule_version, 1, "partial", checked=res.checked,
                               failed=res.failed, excluded=res.scope.excluded, base_revision=self.c0)
         self.assertFalse(store.record(self.paths, again))
-        rules = hc.load_rules(self.twin / hc.RULES_FILE)
-        self.assertEqual(store.lookup(self.paths, c1, rules.version(llm=False),
+        self.assertEqual(store.lookup(self.paths, c1, hc.RULE_VERSION,
                                       ["pkg/a.py", "pkg/bad.py"])["status"], "partial")
 
     def test_all_failed(self):
@@ -428,9 +346,8 @@ class RunTests(Base):
 
     def test_bounded_scope_counts_fallback_and_checkpoints(self):
         scope = hc.resolve_scope(self.paths, only=("pkg",))
-        rules = hc.load_rules(self.twin / hc.RULES_FILE)
         calls = Calls(agy=("fail", "boom"), codex=("ok", OK), claude=("ok", OK))
-        result = quiet(hc.run_scope, self.paths, scope, rules, run_id="weekly",
+        result = quiet(hc.run_scope, self.paths, scope, run_id="weekly",
                        callers=calls.callers(), budget=hc.CallBudget(2, float("inf")))
         self.assertEqual(calls.seen, ["agy", "codex"])
         self.assertEqual(list(result.checked), ["pkg/a.py"])
@@ -438,7 +355,7 @@ class RunTests(Base):
         self.assertEqual(result.failed, {})
         self.assertEqual(list(store.history(self.paths, "weekly")[0]["checked"]), ["pkg/a.py"])
 
-        timed_out = quiet(hc.run_scope, self.paths, scope, rules, run_id="late",
+        timed_out = quiet(hc.run_scope, self.paths, scope, run_id="late",
                           callers=calls.callers(), budget=hc.CallBudget(6, 0))
         self.assertEqual(calls.seen, ["agy", "codex"])
         self.assertEqual(set(timed_out.deferred.values()), {hc.TIME_LIMIT})
