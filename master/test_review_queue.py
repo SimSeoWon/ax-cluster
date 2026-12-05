@@ -68,6 +68,9 @@ def test_classify():
         ("agy: 실행파일 없음 — PATH 미등록", Q.ENV),
         ("diff 를 읽지 못했다 — 리뷰 없이 넘기지 않고 기록한다", Q.DETERMINISTIC),
         ("fatal: bad object deadbeef", Q.DETERMINISTIC),
+        # `#1114` — 해시에 429 가 들어 있어도 결정적 실패다(종전에는 QUOTA 로 갔다)
+        ("git diff 실패 — fatal: bad object 0000..ab429cd1", Q.DETERMINISTIC),
+        ("codex: 429 Too Many Requests", Q.QUOTA),
         ("상용 체인(agy → claude) 둘 다 응답 없음", Q.TRANSIENT),
     ]
     for why, want in cases:

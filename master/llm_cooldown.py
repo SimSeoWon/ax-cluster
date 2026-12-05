@@ -29,7 +29,9 @@ from pathlib import Path
 
 QUOTA_SEC = 3600
 OTHER_SEC = 600
-LIMIT_RE = re.compile(r"limit|quota|429|usage", re.I)
+# `#1114` — 맨 `429` 는 빼었다: 사유 속 커밋 해시(`…ab429cd1`)가 한도로 읽혀 쿨다운이 1시간이 됐다.
+#    429 는 `work/revise.quota_exhausted` 가 문맥(limit·quota·too many·retry)과 함께일 때만 본다.
+LIMIT_RE = re.compile(r"limit|quota|usage", re.I)
 
 
 def default_path() -> Path:
@@ -68,7 +70,10 @@ def _write(path: Path, data: dict) -> None:
 
 def classify(why: str) -> tuple[str, int]:
     """실패 사유 → (종류, 초). 한도·쿼터 표지가 있으면 1시간."""
-    return ("quota", QUOTA_SEC) if LIMIT_RE.search(why or "") else ("other", OTHER_SEC)
+    from .work.revise import quota_exhausted      # 지연 import — 이 모듈은 표준 라이브러리만 싣는다
+    text = why or ""
+    hit = LIMIT_RE.search(text) or quota_exhausted([text])
+    return ("quota", QUOTA_SEC) if hit else ("other", OTHER_SEC)
 
 
 def remaining(name: str, *, path: Path | None = None, now: float | None = None) -> float:

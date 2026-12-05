@@ -126,7 +126,8 @@ def classify(why: str) -> str:
     low = text.lower()
     if auth_reviewer(text):
         return AUTH
-    if any(m.lower() in low for m in _rv.QUOTA_MARKERS):
+    # `#1114` — 마커 단순 비교는 사유 속 커밋 해시의 `429` 를 한도로 읽었다. 판정 자체를 공용 함수에 맡긴다.
+    if _rv.quota_exhausted([text]):
         return QUOTA
     # 🔴 `#847` — agy 쿨다운(`agy_models`: 「<모델>: model cooldown Ns」)은 호출 **전에** 막힌 것이고
     #    쿨다운은 실제 소진에서만 걸린다(`#845`). 공용 마커에 넣으면 레인·작업 조각 동작이 바뀌어

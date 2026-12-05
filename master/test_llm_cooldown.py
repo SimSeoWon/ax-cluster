@@ -32,6 +32,9 @@ def test_classify_and_file():
     check("한도 표지 → 1시간", CD.classify("rc=1 — You've hit your usage limit") == ("quota", 3600))
     check("429 → 1시간", CD.classify("HTTP 429 Too Many Requests")[1] == 3600)
     check("그 밖 → 600초", CD.classify("timeout 240s") == ("other", 600))
+    # `#1114` — 해시 속 429 는 한도가 아니다 · 실제 한도 문구는 그대로 1시간
+    check("해시 속 429 → 600초", CD.classify("git diff 실패 — fatal: bad object 0000..ab429cd1") == ("other", 600))
+    check("429 session limit → 1시간", CD.classify("429 You've hit your session limit") == ("quota", 3600))
     with tempfile.TemporaryDirectory() as t:
         f = Path(t) / "cd.json"
         check("없는 파일 → 0", CD.remaining("codex", path=f) == 0)
