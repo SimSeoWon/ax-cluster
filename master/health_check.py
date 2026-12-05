@@ -389,18 +389,28 @@ def class_names(files: dict) -> set:
         else (c["name"] for c in cpp.parse_source(text)))}
 
 
+# `#1136` — 이 부모만 공유하는 것은 형제 근거가 아니다(대부분의 클래스가 공유한다). 부모 목록이 완전히 같을 때만 형제다.
+ENGINE_BASES = ("UObject", "AActor", "UActorComponent", "UUserWidget")
+
+
 def siblings_of(paths: ProjectPaths, names: set) -> dict:
-    """같은 부모를 둔 C++ 클래스 → 선언한 함수. 클래스 지도(`graph`)가 없으면 빈 것이다."""
+    """같은 부모를 둔 C++ 클래스 → 선언한 함수. 클래스 지도(`graph`)가 없으면 빈 것이다.
+
+    형제 = 부모 목록이 완전히 같은 클래스 ∪ 첫 부모(기반 클래스)가 같고 그 부모가 `ENGINE_BASES` 가 아닌 클래스
+    (`#1136`). 인터페이스만 공유하는 것은 형제로 보지 않는다.
+    """
     if not names or not graph_db.exists(paths):
         return {}
     conn = graph_db.connect(paths)
     try:
         rows = conn.execute(
             """SELECT DISTINCT c.name, m.method_name FROM classes mine
-                 JOIN classes c ON c.parents_json = mine.parents_json AND c.name != mine.name
+                 JOIN classes c ON c.name != mine.name AND (
+                      c.parents_json = mine.parents_json
+                      OR (c.parent = mine.parent AND mine.parent NOT IN (SELECT value FROM json_each(?))))
                  LEFT JOIN methods m ON m.class_name = c.name
                 WHERE mine.name IN (SELECT value FROM json_each(?)) AND mine.parents_json != '[]'
-                ORDER BY c.name, m.method_name""", (json.dumps(sorted(names)),)).fetchall()
+                ORDER BY c.name, m.method_name""", (json.dumps(ENGINE_BASES), json.dumps(sorted(names)))).fetchall()
     finally:
         conn.close()
     out: dict = {}

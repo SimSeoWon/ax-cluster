@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import diagnostic_store as store
 from master import health_check as hc
 from master.context_search.paths import resolve
-from master.graph import class_graph
+from master.graph import class_graph, db as graph_db
 
 CONFIG = """track:
   local_clone: repo
@@ -282,6 +282,20 @@ class CppTests(Base):
         self.assertIn("계정 정보를 읽는다", prompt)
         self.assertIn("- line 3: AccountManager.cpp 함수 UAccountManager::Init 로그·출력 11번", prompt)
         self.assertIn("- UWalletManager: GetGold, SetGold", prompt)
+
+    def test_siblings_by_exact_or_shared_base_1136(self):
+        conn = graph_db.connect(self.paths)
+        rows = {"UMine": ["UBase", "IA"], "UExact": ["UBase", "IA"], "UBaseKin": ["UBase", "IB"],
+                "UEngineMine": ["UObject", "IA"], "UEngineExact": ["UObject", "IA"], "UEngineOther": ["UObject", "IC"],
+                "UIfaceOnly": ["UOther", "IA"]}
+        with conn:
+            for n, ps in rows.items():
+                conn.execute("INSERT INTO classes(name, parent, parents_json) VALUES (?, ?, ?)", (n, ps[0], json.dumps(ps)))
+            conn.execute("INSERT INTO methods(class_name, method_name) VALUES ('UBaseKin', 'Tick')")
+        conn.close()
+        self.assertEqual(hc.siblings_of(self.paths, {"UMine"}), {"UExact": [], "UBaseKin": ["Tick"]})
+        self.assertEqual(hc.siblings_of(self.paths, {"UEngineMine"}), {"UEngineExact": []})
+        self.assertNotIn("UIfaceOnly", hc.siblings_of(self.paths, {"UMine"}))
 
     def test_either_file_makes_the_record_stale(self):
         self.scan("Source/G/Public/AccountManager.h")
