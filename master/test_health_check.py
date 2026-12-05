@@ -307,6 +307,7 @@ class PreflightTests(Base):
         self.assertEqual(got["files"][0]["revision"], self.c0[:12])
         self.assertIn("의심 2", got["summary"])
         self.assertEqual(got["files"][0]["findings"][0]["say"], "pkg/a.py 의 코드베이스가 망가진 것으로 의심 [0.7]")
+        self.assertEqual(got["files"][0]["findings"][0]["note"], "모델의 예측 — 확정 아님, 확정은 사람만")
         self.assertNotIn("ask", got)
 
         self.write("pkg/a.py", SMALL + "# 바뀜\n")
@@ -316,6 +317,26 @@ class PreflightTests(Base):
         with patch.object(hc, "RULE_VERSION", "새 기준"):
             got = self.check(target)
             self.assertEqual((got["need_check"], got["files"]), (["pkg/a.py", "pkg/gone.py"], []))
+
+    def test_notes_by_state(self):
+        """`#1132` — 확정은 모방 금지, 의심은 예측 표지, 오판은 숨김, 수정 완료는 빠진다. 공유 say 는 그대로."""
+        for name in ("b", "c", "d"):
+            self.write(f"pkg/{name}.py", SMALL)
+        self.commit("bcd")
+        calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
+        quiet(hc.run, self.paths, only=("pkg/a.py", "pkg/b.py", "pkg/c.py", "pkg/d.py"), callers=calls.callers())
+        lab = {f["path"]: f["findings"][0]["label"] for f in quiet(hc.suspects, self.paths)["files"]}
+        quiet(hc.set_state, self.paths, lab["pkg/a.py"], "accepted", note="확정", by="사용자")
+        quiet(hc.set_state, self.paths, lab["pkg/b.py"], "dismissed", note="오판", by="사용자")
+        quiet(hc.set_state, self.paths, lab["pkg/d.py"], "accepted", note="확정", by="사용자")
+        quiet(hc.set_state, self.paths, lab["pkg/d.py"], "applied", note="고침", by="사용자")
+        got = self.check("pkg/a.py pkg/b.py pkg/c.py pkg/d.py")
+        seen = {x["path"]: (f["state"], f["note"], f["say"]) for x in got["files"] for f in x["findings"]}
+        self.assertEqual(set(seen), {"pkg/a.py", "pkg/c.py"})
+        self.assertEqual(seen["pkg/a.py"][:2], ("확정", hc.SEARCH_WARNING_NOTE))
+        self.assertIn("망가졌다", seen["pkg/a.py"][2])
+        self.assertEqual(seen["pkg/c.py"][:2], ("의심", "모델의 예측 — 확정 아님, 확정은 사람만"))
+        self.assertNotIn("모델의 예측", seen["pkg/c.py"][2])
 
     def test_nothing_to_ask(self):
         self.assertIsNone(self.check("reports/", "", "pkg/new.py", "docs/x.py", "pkg/test_a.py"))

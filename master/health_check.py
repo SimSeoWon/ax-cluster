@@ -772,6 +772,9 @@ def search_warnings(paths: ProjectPaths, files, *, git=_git) -> dict:
         return {"health_warnings": [], "health_warnings_error": f"{type(e).__name__}: 저장된 진단을 읽지 못했다"}
 
 
+PLAN_NOTE = {"accepted": SEARCH_WARNING_NOTE, "open": "모델의 예측 — 확정 아님, 확정은 사람만"}   # `#1132` 플랜 진단 표지
+
+
 def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
     """플랜 대상 칸(`texts`)에 적힌 기존 파일의 의심 기록과 검사가 필요한 파일. 대상이 없으면 None — 검사는 하지 않는다."""
     named = sorted({m.removeprefix("./") for t in texts for m in SOURCE_PATH.findall(t or "")})
@@ -782,7 +785,8 @@ def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
     if not targets:
         return None
     need = [n for n in named if (t := target_of(n)) in targets and (t not in got or got[t]["stale"])]
-    files = [{**x, "findings": [f for f in x["findings"] if f["status"] != "applied"]} for x in got.values()]
+    files = [{**x, "findings": [{**f, "note": PLAN_NOTE.get(f["status"], "")} for f in x["findings"]
+                                if f["status"] != "applied"]} for x in got.values()]
     files = [x for x in files if x["findings"]]
     out = {"summary": f"대상 {len(targets)}개 중 {len(got)}개 검사 기록 있음 · 의심 {sum(len(x['findings']) for x in files)}",
            "files": files, "need_check": need}
