@@ -394,6 +394,56 @@ class SuspectsTests(Base):
         self.assertFalse(got["review"]["stale"])
 
 
+class SearchWarningTests(Base):
+    """검색 응답의 확정 H 경고 (`#1131`) — 확정만 · 실패는 검색을 막지 않는다."""
+
+    list = SuspectsTests.list
+    scan = SuspectsTests.scan
+
+    def setUp(self):
+        super().setUp()
+        for name in ("b", "c"):
+            self.write(f"pkg/{name}.py", SMALL)
+        self.commit("bc")
+        for name in ("a", "b", "c"):
+            self.scan(f"pkg/{name}.py", unit(0.8, reason=f"{name} 는 여러 일을 섞는다"))
+        self.labels = {f["path"]: f["findings"][0]["label"] for f in self.list()["files"]}
+        quiet(hc.set_state, self.paths, self.labels["pkg/a.py"], "accepted", note="확정", by="사용자")
+        quiet(hc.set_state, self.paths, self.labels["pkg/b.py"], "dismissed", note="오판", by="사용자")
+
+    def warn(self, files, git=hc._git):
+        return quiet(hc.search_warnings, self.paths, files, git=git)
+
+    def test_only_accepted_is_warned(self):
+        got = self.warn(["pkg/a.md", "pkg/b.md", "pkg/c.md", "pkg/a.md", "pkg.md"])
+        self.assertNotIn("health_warnings_error", got)
+        self.assertEqual([(w["file"], w["label"], w["target"]) for w in got["health_warnings"]],
+                         [("pkg/a.md", self.labels["pkg/a.py"], "pkg/a.py")])
+        w = got["health_warnings"][0]
+        self.assertIn("a 는 여러 일을 섞는다", w["reason"])
+        self.assertIn("망가졌다", w["say"])
+        self.assertEqual(w["note"], hc.SEARCH_WARNING_NOTE)
+
+    def test_no_accepted_hit_reads_no_git(self):
+        def boom(*a):
+            raise AssertionError("git 을 읽으면 안 된다")
+        self.assertEqual(self.warn(["pkg/c.md", "x/y.md"], git=boom), {"health_warnings": []})
+        self.assertEqual(self.warn([]), {"health_warnings": []})
+
+    def test_failure_is_reported_without_path(self):
+        def boom(*a):
+            raise OSError(f"{self.repo} 를 읽지 못했다")
+        got = self.warn(["pkg/a.md"], git=boom)
+        self.assertEqual(got["health_warnings"], [])
+        self.assertIn("OSError", got["health_warnings_error"])
+        self.assertNotIn(str(self.base), got["health_warnings_error"])
+
+    def test_cpp_context_paths_map_to_class_target(self):
+        stem = "Source/G/Public/Foo"
+        self.assertEqual(hc.target_of(stem + ".h"), "Source/G/Foo")
+        self.assertEqual(hc.target_of("Source/G/Private/Foo.cpp"), "Source/G/Foo")
+
+
 class FindTests(Base):
     """`#1113` — 검사할 대상을 먼저 보이고, 검사 뒤 바뀌지 않은 것은 다시 검사하지 않는다."""
 

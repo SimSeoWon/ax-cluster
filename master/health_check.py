@@ -739,6 +739,39 @@ def _suspected(paths: ProjectPaths, targets: list | None = None, git=_git, *, in
     return head, sorted(now), out
 
 
+SEARCH_WARNING_NOTE = "확정 오염 코드 — 패턴을 따라 쓰지 말 것"
+
+
+def search_warnings(paths: ProjectPaths, files, *, git=_git) -> dict:
+    """검색 결과에 붙일 **확정** H 경고 (`#1131`). 의심·오판은 싣지 않는다 — 확정은 사람만 한다.
+
+    `files` 는 히트의 `file_id`(컨텍스트 MD, 예 `master/health_check.md` · `Source/X/Public/Foo.md`)다.
+    Python 은 `stem.py`, C++ 은 헤더·구현을 묶은 대상(`target_of`)으로 잇는다. 디렉터리 단위 MD 는 잇지 못한다.
+    사람이 확정한 대상이 없으면 git 을 읽지 않는다 — 검색마다 드는 비용은 진단 DB 읽기 하나다.
+    [중요] 실패는 검색을 막지 않는다 — `health_warnings_error` 로 사유만 싣는다(절대경로 없음, 전문은 로그).
+    """
+    try:
+        accepted = {path for (path, _), m in store.marks(paths).items() if m["state"] == "accepted"}
+        want: dict[str, list[str]] = {}
+        for f in dict.fromkeys(files or ()):
+            stem = str(PurePosixPath(f).with_suffix(""))
+            for t in {stem + ".py", target_of(stem + ".h")} & accepted:
+                want.setdefault(t, []).append(f)
+        if not want:
+            return {"health_warnings": []}
+        _, _, got = _suspected(paths, sorted(want), git)
+        out = [{"file": f, "label": x["label"], "number": x["number"], "target": target,
+                "unit": x["unit"] or target, "reason": x.get("detail", ""), "say": x["say"],
+                "note": SEARCH_WARNING_NOTE}
+               for target, record in sorted(got.items()) for x in record["findings"]
+               if x["status"] == "accepted" for f in want[target]]
+        log(f"검색 경고 {paths.name} · 히트 {len(files or ())} · 확정 대상 {len(want)} · 경고 {len(out)}")
+        return {"health_warnings": out}
+    except Exception as e:                                   # noqa: BLE001
+        log(f"검색 경고 조회 실패 {paths.name} — {type(e).__name__}: {e}")
+        return {"health_warnings": [], "health_warnings_error": f"{type(e).__name__}: 저장된 진단을 읽지 못했다"}
+
+
 def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
     """플랜 대상 칸(`texts`)에 적힌 기존 파일의 의심 기록과 검사가 필요한 파일. 대상이 없으면 None — 검사는 하지 않는다."""
     named = sorted({m.removeprefix("./") for t in texts for m in SOURCE_PATH.findall(t or "")})
