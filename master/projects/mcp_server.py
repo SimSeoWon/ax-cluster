@@ -605,6 +605,7 @@ def _search_context(query: str, limit: int) -> str:
         from ..context_search import thesaurus as th
         from ..context_search.paths import resolve as resolve_paths
         from ..context_search.search import focus, open_search
+        from ..webui.routes import search_warning_fields
 
         paths = resolve_paths("")
         searcher = open_search("")
@@ -637,7 +638,7 @@ def _search_context(query: str, limit: int) -> str:
             "unresolved_terms": [u.term for u in res.unresolved],
             "hits": [h.to_dict() for h in hits],
             # 확정 H 경고(`#1131`) — 순위·로그 뒤, 히트 밖 별도 필드. 실패는 검색을 막지 않는다.
-            **_health_check().search_warnings(paths, [h.file_id for h in hits]),
+            **search_warning_fields(paths, hits),
             # [주의] 기록이 실패하면 사유를 그대로 실어 보낸다 — 조용히 사라지지 않게.
             "logged": logged.get("ok", False),
             "search_id": logged.get("search_id"),
@@ -652,11 +653,6 @@ def _search_context(query: str, limit: int) -> str:
                 import logging
                 logging.getLogger(__name__).error("RAG log write failed: %s", logged.get("reason"))
         return _fail(e)
-
-
-def _health_check():
-    from .. import health_check
-    return health_check
 
 
 @mcp.tool()

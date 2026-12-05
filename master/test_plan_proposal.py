@@ -147,17 +147,28 @@ def test_strategy_required_for_suspects():
 def test_strategy_ask_carries_notes_1132():
     """#1132 — 묻는 글은 「say — note」, 전략 비교 키는 say 그대로(같은 의심이면 다시 묻지 않는다)."""
     iss = TK.FakeIssue(TK.spec_body())
-    diag = lambda *_: {"summary": "대상", "files": [{"path": "a.py", "findings": [
-        {"unit": "", "say": "H1 a.py 의 코드베이스가 망가졌다 [0.8]", "note": "확정 오염 코드 — 패턴을 따라 쓰지 말 것"},
-        {"unit": "Big", "say": "Big 의 코드베이스가 망가진 것으로 의심 [0.7]", "note": "모델의 예측 — 확정 아님, 확정은 사람만"}]}]}
-    out = PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note, diagnose=diag)
+
+    def propose(*, note="모델의 예측 — 확정 아님, 확정은 사람만", strategy=None):
+        def diagnose(*_):
+            accepted = {"unit": "", "say": "H1 a.py 의 코드베이스가 망가졌다 [0.8]",
+                        "note": "확정 오염 코드 — 패턴을 따라 쓰지 말 것"}
+            suspected = {"unit": "Big", "say": "Big 의 코드베이스가 망가진 것으로 의심 [0.7]"}
+            if note is not None:
+                suspected["note"] = note
+            return {"summary": "대상", "files": [{"path": "a.py", "findings": [accepted, suspected]}]}
+
+        return PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note, diagnose=diagnose, strategy=strategy)
+
+    out = propose()
     ask = out["diagnostics"]["strategy_ask"]
     check("확정 항목에 모방 금지", "망가졌다 [0.8] — 확정 오염 코드 — 패턴을 따라 쓰지 말 것" in ask, ask)
     check("의심 항목에 예측 표지", "의심 [0.7] — 모델의 예측 — 확정 아님, 확정은 사람만" in ask, ask)
     pick = {"choice": "국소 개선", "why": "이유", "how": "반영"}
-    PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note, diagnose=diag, strategy=pick)
-    again = PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note, diagnose=diag)
-    check("같은 의심이면 다시 묻지 않는다(note 무관)", "strategy_ask" not in again["diagnostics"], str(again))
+    propose(strategy=pick)
+    for label, note in (("note 변경", "변경한 안내 문구"), ("note 생략", None)):
+        again = propose(note=note)
+        check(f"같은 의심이면 다시 묻지 않는다({label})", "strategy_ask" not in again["diagnostics"], str(again))
+        check(f"고른 전략을 유지한다({label})", PP.latest(iss.journals).get("strategy") == pick)
     check("전략 있으면 등록", _set(iss)["ok"])
 
 

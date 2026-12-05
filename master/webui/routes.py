@@ -43,6 +43,7 @@
 # [DOC] import 는 이 모듈이 실제로 쓰는 이름만 둔다 (#815 pyflakes 정리).
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
@@ -651,16 +652,21 @@ def _api_search(paths, query: str, limit: int) -> dict:
     logged = getattr(searcher, "last_log_result", {})
     return {"query": query, "count": len(hits),
             "results": [_search_row(paths, h) for h in hits],
-            **_search_warnings(paths, hits),
+            **search_warning_fields(paths, hits),
             "logged": logged.get("ok", False), "search_id": logged.get("search_id"),
             "request_id": logged.get("request_id"),
             **({"log_error": "검색 로그 기록 실패"} if not logged.get("ok") else {})}
 
 
-def _search_warnings(paths, hits) -> dict:
-    """확정 H 경고(`#1131`) — 결과 행 밖 별도 필드. 실패는 `health_warnings_error` 로만 나간다."""
-    from .. import health_check
-    return health_check.search_warnings(paths, [h.file_id for h in hits])
+def search_warning_fields(paths, hits) -> dict:
+    """MCP·웹 검색의 확정 H 경고 필드. 경고 조회가 실패해도 검색 결과는 유지한다."""
+    try:
+        from .. import health_check
+        return health_check.search_warnings(paths, [h.file_id for h in hits])
+    except Exception as e:                                   # noqa: BLE001 — 검색 응답은 계속
+        kind = type(e).__name__
+        logging.getLogger(__name__).warning("검색 경고 조회 실패 — %s: %s", kind, e)
+        return {"health_warnings": [], "health_warnings_error": f"{kind}: 저장된 진단을 읽지 못했다"}
 
 
 def api_context_doc(paths, file: str) -> tuple:

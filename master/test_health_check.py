@@ -1,8 +1,9 @@
 """health_check 검사 — 임시 트윈·실제 git·실제 SQLite, LLM 은 대역 (`#1103`)."""
+import builtins
 import hashlib
 import io
 import json
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 import subprocess
 import sys
@@ -284,15 +285,13 @@ class CppTests(Base):
         self.assertIn("- UWalletManager: GetGold, SetGold", prompt)
 
     def test_siblings_by_exact_or_shared_base_1136(self):
-        conn = graph_db.connect(self.paths)
         rows = {"UMine": ["UBase", "IA"], "UExact": ["UBase", "IA"], "UBaseKin": ["UBase", "IB"],
                 "UEngineMine": ["UObject", "IA"], "UEngineExact": ["UObject", "IA"], "UEngineOther": ["UObject", "IC"],
                 "UIfaceOnly": ["UOther", "IA"]}
-        with conn:
+        with closing(graph_db.connect(self.paths)) as conn, conn:
             for n, ps in rows.items():
                 conn.execute("INSERT INTO classes(name, parent, parents_json) VALUES (?, ?, ?)", (n, ps[0], json.dumps(ps)))
             conn.execute("INSERT INTO methods(class_name, method_name) VALUES ('UBaseKin', 'Tick')")
-        conn.close()
         self.assertEqual(hc.siblings_of(self.paths, {"UMine"}), {"UExact": [], "UBaseKin": ["Tick"]})
         self.assertEqual(hc.siblings_of(self.paths, {"UEngineMine"}), {"UEngineExact": []})
         self.assertNotIn("UIfaceOnly", hc.siblings_of(self.paths, {"UMine"}))
@@ -502,7 +501,7 @@ class SearchWarningTests(Base):
         self.assertIn("OSError", got["health_warnings_error"])
         self.assertNotIn(str(self.base), got["health_warnings_error"])
 
-    def entrances(self, failing=False):
+    def entrances(self, warning_patch=None):
         """두 입구(마스터 MCP · 8103 웹) 응답 — 검색기는 대역, 진단은 임시 트윈의 실제 기록."""
         from master.context_search import search as search_mod
         from master.context_search import paths as paths_mod
@@ -523,16 +522,13 @@ class SearchWarningTests(Base):
             def search(self, q, limit=10):
                 return list(hits)
 
-        def boom(*a):
-            raise OSError("읽기 실패")
-        marks = boom if failing else store.marks
         with patch.object(paths_mod, "resolve", lambda *a, **k: self.paths), \
                 patch.object(search_mod, "open_search", lambda *a: Searcher()), \
                 patch.object(cs, "ContextSearch", Searcher), \
-                patch.object(routes, "_search_row", lambda p, h: {"file": h.file_id, "score": h.rrf_score}), \
-                patch.object(hc.store, "marks", marks):
-            mcp = json.loads(quiet(mcp_server._search_context, "질의", 5))
-            web = quiet(routes._api_search, self.paths, "질의", 5)
+                patch.object(routes, "_search_row", lambda p, h: {"file": h.file_id, "score": h.rrf_score}):
+            with warning_patch or nullcontext():
+                mcp = json.loads(quiet(mcp_server._search_context, "질의", 5))
+                web = quiet(routes._api_search, self.paths, "질의", 5)
             with patch.object(hc, "search_warnings", lambda *a, **k: {}):
                 base = (json.loads(quiet(mcp_server._search_context, "질의", 5)), quiet(routes._api_search, self.paths, "질의", 5))
         return mcp, web, base
@@ -548,12 +544,37 @@ class SearchWarningTests(Base):
         self.assertEqual([h["file_id"] for h in mcp["hits"]], ["pkg/c.md", "pkg/a.md"])
 
     def test_both_entrances_fail_open(self):
-        mcp, web, (mcp0, web0) = self.entrances(failing=True)
+        warning_patch = patch.object(hc.store, "marks", side_effect=OSError("읽기 실패"))
+        self.assert_search_survives_warning_failure(warning_patch, "OSError")
+
+    def assert_search_survives_warning_failure(self, warning_patch, error_type):
+        mcp, web, (mcp0, web0) = self.entrances(warning_patch)
         self.assertTrue(mcp["ok"])
         self.assertEqual((mcp["hits"], web["results"]), (mcp0["hits"], web0["results"]))
         for got in (mcp, web):
             self.assertEqual(got["health_warnings"], [])
-            self.assertIn("OSError", got["health_warnings_error"])
+            self.assertEqual(got["health_warnings_error"], f"{error_type}: 저장된 진단을 읽지 못했다")
+
+    def test_both_entrances_keep_hits_when_warning_import_fails(self):
+        original_import = builtins.__import__
+
+        def fail_health_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if level == 2 and "health_check" in (fromlist or ()) and (globals or {}).get("__name__") in {
+                "master.projects.mcp_server", "master.webui.routes",
+            }:
+                raise ImportError(f"{self.repo}에서 건강도 모듈을 불러올 수 없다")
+            return original_import(name, globals, locals, fromlist, level)
+
+        warning_patch = patch.object(builtins, "__import__", side_effect=fail_health_import)
+        with self.assertLogs("master.webui.routes", level="WARNING") as logs:
+            self.assert_search_survives_warning_failure(warning_patch, "ImportError")
+        self.assertEqual(len(logs.output), 2)
+
+    def test_both_entrances_keep_hits_when_warning_lookup_raises(self):
+        warning_patch = patch.object(hc, "search_warnings", side_effect=RuntimeError(f"{self.repo} 읽기 실패"))
+        with self.assertLogs("master.webui.routes", level="WARNING") as logs:
+            self.assert_search_survives_warning_failure(warning_patch, "RuntimeError")
+        self.assertEqual(len(logs.output), 2)
 
     def test_dispatch_note_and_marks_1133(self):
         got = quiet(hc.dispatch_warnings, self.paths, ["pkg/a.py", "pkg/b.py", "pkg/c.py"])["health_warnings"]
@@ -567,9 +588,10 @@ class SearchWarningTests(Base):
 
     def test_ticket_warnings_from_plan_targets_1133(self):
         body = ("<!-- ax:plan:begin v=1 -->\n| ID | 상태 | 목표 | 대상 | 선행 | 검증 | 근거 |\n|---|---|---|---|---|---|---|\n"
-                "| T1 | 대기 | x | pkg/a.py · pkg/b.py | — | y | |\n| T2 | 대기 | z | reports/<번호>-x.md | T1 | y | |\n"
+                "| T1 | 대기 | x | `pkg/a.py`, (pkg/b.py) · `Source/G/Private/Foo.cpp` | — | y | |\n"
+                "| T2 | 대기 | z | pkg/<번호>/a.py · `<root>/loose.hpp` · pkg/stub.py<종류> · reports/<번호>-x.md | T1 | y | |\n"
                 "<!-- ax:plan:end -->")
-        self.assertEqual(hc.plan_target_files(body), ["pkg/a.py", "pkg/b.py"])
+        self.assertEqual(hc.plan_target_files(body), ["Source/G/Private/Foo.cpp", "pkg/a.py", "pkg/b.py"])
         got = quiet(hc.ticket_warnings, body, resolve=lambda: self.paths)
         self.assertEqual([w["file"] for w in got["health_warnings"]], ["pkg/a.py"])
         self.assertEqual(hc.ticket_warnings("플랜 없음"), {"health_warnings": []})

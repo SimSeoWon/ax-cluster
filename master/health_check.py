@@ -824,6 +824,8 @@ def health_marks(warnings) -> list[dict]:
     return out
 
 
+# 경로 안의 <이름>을 먼저 토큰에 포함시켜, 그 뒤 파일명만 경고 대상으로 잡지 않는다.
+_PATH_TOKEN_RE = re.compile(r"(?:[\w./-]|<[^<>\r\n]*>)+")
 _PATH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:py|h|hpp|cpp|cc|cs|ts|js)\b")
 
 
@@ -834,8 +836,12 @@ def plan_target_files(body: str) -> list[str]:
         plan = _PB.parse(body or "")
     except Exception:                                        # noqa: BLE001
         return []
-    found = {m.group(0) for t in (plan.tasks if plan else ()) for m in _PATH_RE.finditer(t.target or "")}
-    return sorted(f for f in found if "<" not in f)
+    found = set()
+    for task in plan.tasks if plan else ():
+        for token in _PATH_TOKEN_RE.findall(task.target or ""):
+            if "<" not in token:
+                found.update(_PATH_RE.findall(token))
+    return sorted(found)
 
 
 def ticket_warnings(body: str, *, resolve=None) -> dict:
