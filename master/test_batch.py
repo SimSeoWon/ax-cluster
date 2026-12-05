@@ -17,12 +17,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -606,8 +609,30 @@ def test_health_batch_schedule():
             schedule, {}, paths.root, input_count=1, now=after + timedelta(hours=1)).run)
 
 
+def test_candidates_run_last_within_unit_timeout():
+    """`#1110` — 남은 시간을 다 쓰는 배치가 맨 뒤이고, 유닛 제한 전에 끝낼 시각을 받는다."""
+    last = R.BATCHES[-1]
+    check("기각 후보 수집이 배치 맨 뒤다", last.schedule.key == gates.DISMISSAL_CANDIDATES.key)
+    unit = (Path(R.__file__).parents[1] / "systemd" / "ax-batch.service").read_text(encoding="utf-8")
+    limit = int(re.search(r"^TimeoutStartSec=(\d+)", unit, re.M).group(1))
+    check("배치 마감이 유닛 제한보다 앞이다", R.RUN_SECONDS < limit)
+    seen = []
+
+    def collect(paths, *, deadline):
+        seen.append(deadline - time.monotonic())
+        return {"ok": True, "complete": False, "unjudged": [], "judged": 1}
+
+    with tempfile.TemporaryDirectory() as d, \
+            patch.object(R, "BATCHES", [replace(last, gate=None, count_input=lambda _: 1)]), \
+            patch.object(gates, "should_run", lambda *a, **k: gates.Verdict(True, "검사", last.schedule.key)), \
+            patch("master.context_synth.dismissal_candidates.collect", collect):
+        out = R.run(Paths(Path(d)), {})
+    check("수집에 배치 마감 시각을 넘긴다", len(seen) == 1 and 0 < seen[0] <= R.RUN_SECONDS)
+    check("미완료는 오류가 아니다", out[0].ran and not out[0].error)
+
+
 def main() -> int:
-    for fn in (test_health_batch_scope_and_resume, test_health_batch_schedule,
+    for fn in (test_candidates_run_last_within_unit_timeout, test_health_batch_scope_and_resume, test_health_batch_schedule,
                test_recipe_synthesis_batch_is_wired,
                test_cloud_revalidation_counts_tasks_and_runs_both_halves,
                test_weekly_plan_gate_is_origin_shape,

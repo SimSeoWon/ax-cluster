@@ -33,6 +33,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -40,6 +41,10 @@ from pathlib import Path
 from . import gates, health
 
 PAUSED_EXIT = 4          # [중요] 색인기와 같은 규약
+
+
+# `ax-batch.service` 의 TimeoutStartSec(900초)보다 먼저 스스로 끝내고 정리할 시간을 남긴다 (`#1110`).
+RUN_SECONDS = 870
 
 
 @dataclass
@@ -57,6 +62,8 @@ class BatchDef:
     # 게이트가 `Schedule` 다섯 조건과 모양이 다른 배치만 준다 (`gates.should_run` 과 같은 시그니처)
     gate: object = None
     allow_force: bool = True
+    # 참이면 `execute(paths, deadline=...)` — 이 회차가 끝나야 하는 `time.monotonic()` 시각 (`#1110`)
+    takes_deadline: bool = False
 
 
 @dataclass
@@ -131,9 +138,11 @@ def _candidate_count(paths) -> int:
     return count_open(paths)
 
 
-def _candidate_run(paths) -> dict:
+def _candidate_run(paths, *, deadline: float) -> dict:
     from ..context_synth.dismissal_candidates import collect
-    result = collect(paths)
+    result = collect(paths, deadline=deadline)
+    print(f"    [기각 후보] 이번 판정 {result['judged']}건 · "
+          + ("수집 완료" if result["complete"] else "시간 상한 — 남은 항목은 다음 회차"), flush=True)
     if result.get("unjudged"):
         print(f"    [기각 후보] 미판정: {', '.join(result['unjudged'])}", flush=True)
     return result
@@ -232,10 +241,6 @@ BATCHES = [
              count_input=_plan_count,
              execute=_plan_run,
              gate=gates.should_run_weekly_plan),
-    BatchDef(schedule=gates.DISMISSAL_CANDIDATES,
-             label="기각 후보 수집 (상태 변경 없음)",
-             count_input=_candidate_count, execute=_candidate_run,
-             gate=gates.should_run_dismissal_candidates),
     BatchDef(schedule=gates.RECIPE_SYNTHESIS,
              label="레시피·안티패턴 합성 (상용 LLM · 신호 → 작업 절차서)",
              count_input=_recipe_count, execute=_recipe_run),
@@ -249,6 +254,11 @@ BATCHES = [
              execute=health.execute_local,
              gate=gates.should_run_weekly_health,
              allow_force=False),
+    # [중요] 맨 뒤 — 남은 시간을 다 쓰는 배치라 앞에 두면 뒤 배치가 시작하지 못한다 (`#1110`)
+    BatchDef(schedule=gates.DISMISSAL_CANDIDATES,
+             label="기각 후보 수집 (상태 변경 없음)",
+             count_input=_candidate_count, execute=_candidate_run,
+             gate=gates.should_run_dismissal_candidates, takes_deadline=True),
 ]
 
 
@@ -288,6 +298,7 @@ def run(paths, cfg: dict, *, now: datetime | None = None, force: bool = False) -
                    [중요] **일시 중지 게이트**(작업 중) — 넘게 만들면 원전이 피하려던
                       git lock 경쟁이 그대로 돌아온다. 그것은 `main()` 밖에 있다
     """
+    deadline = time.monotonic() + RUN_SECONDS
     out = []
     for b in BATCHES:
         o = Outcome(key=b.schedule.key, label=b.label)
@@ -313,7 +324,7 @@ def run(paths, cfg: dict, *, now: datetime | None = None, force: bool = False) -
             o.verdict = f"force — 게이트 무시 ({v.reason})"
 
         try:
-            o.result = b.execute(paths) or {}
+            o.result = (b.execute(paths, deadline=deadline) if b.takes_deadline else b.execute(paths)) or {}
         except Exception as e:                              # noqa: BLE001
             # [중요] 배치 하나가 죽어도 나머지는 돈다. 다만 **조용히 넘기지 않는다.**
             o.error = f"{type(e).__name__}: {e}"
