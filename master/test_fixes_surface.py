@@ -700,6 +700,64 @@ def test_dismiss_endpoint_live():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_health_review_endpoint_live():
+    """H 번호를 요청자 도구로 검토해도 사람의 확정은 별도로 필요하다."""
+    import os
+    from unittest.mock import patch
+    from master import diagnostic_store as store, health_check as hc
+    from master.test_health_check import Base
+    from master.test_health_page import finding
+    from master.test_tagging import _live_queue
+
+    fixture = Base()
+    fixture.setUp()
+    try:
+        (fixture.base / "projects.yaml").write_text("version: 1\nactive: AX\nprojects:\n- AX\n", encoding="utf-8")
+        store.record(fixture.paths, store.Attempt("r", fixture.c0, hc.RULE_VERSION, 1, "success", checked={
+            "pkg/a.py": [finding(0.8)]}))
+        with patch.dict(os.environ, {"AX_PROJECTS_ROOT": str(fixture.base)}):
+            client, _master, requester, worker = _live_queue(fixture.base)
+            headers = {"Authorization": f"Bearer {requester}"}
+            route = "/fixes/H1/status"
+
+            def api(method, path, payload=None):
+                if method == "POST":
+                    return client.post(path, json={**payload, "project": "AX"}, headers=headers).json()
+                return client.get(path, params={"project": "AX"}, headers=headers).json()
+
+            payload = {"serial": "h1", "revision": fixture.c0, "verdict": "supported", "severity": "mid",
+                       "impact": "공유 계산", "side_effects": "기존 입력 계약", "evidence": ["pkg/a.py:1"]}
+            review = {k: v for k, v in payload.items() if k != "serial"}
+            body = {"project": "AX", "state": "review", "review": review}
+            check("⑨ 건강도 검토 — 워커 403",
+                  client.post(route, json=body, headers={"Authorization": f"Bearer {worker}"}).status_code == 403)
+            check("⑨ 건강도 검토 — 무토큰 401", client.post(route, json=body).status_code == 401)
+            got = M.dispatch_tool("record_health_review", payload, api=api)
+            check("⑨ 건강도 검토 — 요청자가 기록하고 상태는 의심", got.get("ok") and got.get("state") == "open",
+                  str(got))
+            doc = M.tool_get_fix(api, "H1")
+            check("⑨ 건강도 검토 — 내려받기에 심각도와 부작용", doc.get("ok") and
+                  doc["review"]["severity"] == "mid" and "기존 입력 계약" in doc["body"], str(doc))
+            docs = M.tool_list_fixes(api).get("docs", [])
+            check("⑨ 건강도 검토 — 목록에서 읽기", any(d["serial"] == "H1" and d["review"]["severity"] == "mid"
+                                               for d in docs), str(docs))
+            FF.cmd_fetch(fixture.repo, "H1", api=api)
+            result = FF.cmd_check(fixture.repo, "H1", fetch=False, base="main", api=api)
+            check("⑨ 건강도 검토 — 실제 git의 검사 리비전 대조", result["items"][0]["hint"] == "unchanged", str(result))
+            try:
+                FF.cmd_prepare(fixture.repo, "H1", base="main", api=api)
+            except FF.FlowError as e:
+                check("⑨ 건강도 검토 — 미확정 수정 준비 거절", "확정되지 않았다" in str(e), str(e))
+            else:
+                check("⑨ 건강도 검토 — 미확정 수정 준비 거절", False)
+            check("⑨ 건강도 검토 — 거절 전 브랜치 미생성", not fixture.git("branch", "--list", "fix/H1"))
+            got = M.tool_update_fix_status(api, {"item": "H1", "state": "accepted", "note": "확인", "by": "사용자"})
+            check("⑨ 건강도 검토 — 사람의 확정은 별도", got.get("ok") and M.tool_get_fix(api, "H1")["status"] == "accepted",
+                  str(got))
+    finally:
+        fixture.doCleanups()
+
+
 if __name__ == "__main__":
     for fn in (test_scope, test_public_prefix_and_policy, test_nav_links_everywhere,
                test_public_page_has_no_body, test_detail_page_and_copy,
@@ -708,7 +766,7 @@ if __name__ == "__main__":
                test_flow_prepare_inplace_is_the_default,
                test_flow_worktree_leaves_checkout_alone, test_flow_diff_and_commit,
                test_flow_fetch_and_status_with_fake_api,
-               test_delivery, test_dismiss_endpoint_live):
+               test_delivery, test_dismiss_endpoint_live, test_health_review_endpoint_live):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)

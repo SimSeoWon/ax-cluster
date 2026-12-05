@@ -1,9 +1,11 @@
-"""프로젝트 등록·전환 MCP 서버 — 대화형으로 처리하기 위해 외부로 노출한다 (PLAN §5.5).
+"""프로젝트·일감·진단을 다루는 마스터 MCP 서버 (PLAN §5.5).
 
-노출 도구:
+주요 도구:
   · register_project — 디지털 트윈을 생성할 프로젝트를 등록한다(설정 파일 생성부터)
   · set_active       — 가리키는 프로젝트를 바꾼다
   · register_work    — 작업장이 일감을 등록한다 (§4.7 복구 ①)
+  · plan_* · issue_* — AX 일감의 플랜과 작업 브랜치를 관리한다
+  · health_*         — 저장된 코드 건강도 진단을 조회하고 사람의 결정을 기록한다
 
 [주의] 이 서버가 프로젝트 레지스트리를 넘어 **작업장의 단일 창구**가 되고 있다. 의도된 통합이다 —
 작업장이 엔드포인트를 여러 개 물게 하는 것보다 낫다. 다만 더 커지면 쪼갤 것.
@@ -18,9 +20,7 @@
 [중요] **작업 등록은 저장소를 만지지 않는다.** 브랜치 생성·골조 커밋은 작업장 몫이다(§4.7).
 여기서 하는 것은 큐 등록과 매니페스트 수집뿐이다.
 
-[주의] 설치된 SDK 는 `mcp` 2.0.0 이라 `mcp.server.fastmcp` 가 **없다**
-(`task_queue/mcp_server.py` 는 아직 그 경로를 쓰고 있어 stdio 모드가 깨져 있다).
-2.0.0 의 고수준 API 는 `mcp.server.MCPServer` 다.
+MCP 도구는 `mcp.server.MCPServer` 로 등록한다.
 """
 from __future__ import annotations
 
@@ -1226,7 +1226,8 @@ def health_suspects_tool(project: str = "") -> str:
     """코드베이스에서 망가진 것으로 **의심되는 부분의 목록** — 저장된 건강도 진단을 모아 보인다(읽기 전용, `#1107`).
 
     사용자가 「의심 목록 보여줘」·「코드 건강도 어때」라고 할 때 부른다. 새 검사(LLM 호출)는 하지 않는다.
-    `files` 는 망가진 정도(0~1 예측)가 큰 순서이고, `stale` 은 검사 뒤 파일이 바뀐 기록이다. 확정은 사람만 한다.
+    `files[].findings` 에 클래스별 H 번호(`label`)와 상태가 있다. 확정한 파일을 먼저 보인다.
+    `stale` 은 검사 뒤 파일이 바뀐 기록이다. 확정은 사람만 한다.
     `note` 를 함께 전한다. `project` 를 비우면 마운트된 프로젝트.
     """
     from .. import health_check
@@ -1249,6 +1250,55 @@ def health_dismiss_tool(finding_id: str, reason: str, user_answer: str, project:
     try:
         return json.dumps({"ok": True, **health_check.dismiss(resolve_mounted_only(project), finding_id, reason,
                                                               user_answer)}, ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
+def health_get_tool(serial: str, project: str = "") -> str:
+    """H 번호 하나의 대상 파일·클래스·이유·상태를 조회한다. 예: H12. 비우면 마운트된 프로젝트를 쓴다."""
+    from .. import health_check
+    from ..context_search.paths import resolve_mounted_only
+    try:
+        return json.dumps(health_check.get(resolve_mounted_only(project), serial), ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
+def health_set_state_tool(serial: str, state: Literal["accepted", "dismissed", "open"],
+                          reason: str, user_answer: str, project: str = "") -> str:
+    """H 번호를 확정(accepted)·오판(dismissed)·되돌리기(open)로 기록한다.
+
+    사용자가 직접 결정한 뒤 호출한다. `reason` 은 이유, `user_answer` 는 사용자 답 원문이다.
+    `project` 를 비우면 마운트된 프로젝트를 쓴다.
+    """
+    from .. import health_check
+    from ..context_search.paths import resolve_mounted_only
+    if state not in ("accepted", "dismissed", "open") or not reason.strip() or not user_answer.strip():
+        return _fail(ValueError("확정·오판·되돌리기 중 하나와 이유, 사용자 답 원문이 필요하다"))
+    try:
+        return json.dumps(health_check.set_state(resolve_mounted_only(project), serial, state,
+                                                 note=reason, by=user_answer), ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
+def health_record_review_tool(serial: str, revision: str, verdict: Literal["supported", "unsupported", "uncertain"],
+                              impact: str, side_effects: str, evidence: list[str],
+                              severity: Literal["high", "mid", "low"] | None = None, project: str = "") -> str:
+    """H 번호의 진위 검토를 기록한다. `revision`에는 실제로 읽은 현재 커밋 전체 해시를 준다.
+
+    `impact`는 현재 문제의 영향 범위, `side_effects`는 수정 시 부작용, `evidence`는 확인한 파일·줄과 관측 사실이다.
+    검토 결론이 supported일 때 심각도를 정한다. 사람의 확정·오판·수정 상태는 그대로다.
+    """
+    from .. import health_check
+    from ..context_search.paths import resolve_mounted_only
+    try:
+        return json.dumps(health_check.record_review(resolve_mounted_only(project), serial, revision=revision,
+                                                     verdict=verdict, impact=impact, side_effects=side_effects,
+                                                     evidence=evidence, severity=severity), ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 

@@ -365,6 +365,34 @@ class SuspectsTests(Base):
         self.commit("변경")
         self.assertEqual(len(self.list()["files"]), 1)
 
+    def test_review_revision_and_human_state(self):
+        self.scan("pkg/a.py", unit(0.8))
+        label = self.list()["files"][0]["findings"][0]["label"]
+        payload = {"revision": self.c0, "verdict": "supported", "severity": "mid",
+                   "impact": "공유 계산 호출", "side_effects": "입력 기본값의 기존 동작", "evidence": ["pkg/a.py:1 계산 경로"]}
+        bad = quiet(hc.record_review, self.paths, label, **{**payload, "severity": None})
+        self.assertFalse(bad["ok"])
+        self.assertIsNone(quiet(hc.get, self.paths, label)["review"])
+        self.assertTrue(quiet(hc.record_review, self.paths, label, **payload)["ok"])
+        got = quiet(hc.get, self.paths, label)
+        self.assertEqual((got["state"], got["current_revision"]), ("의심", self.c0))
+        self.assertEqual(got["review"]["severity_label"], "중간")
+        self.assertIn("입력 기본값의 기존 동작", got["body"])
+        self.assertTrue(quiet(hc.set_state, self.paths, label, "accepted", note="근거 확인", by="사용자")["ok"])
+        self.assertTrue(quiet(hc.set_state, self.paths, label, "applied", by="사용자")["ok"])
+        self.assertEqual(quiet(hc.get, self.paths, label)["state"], "수정 완료")
+
+        self.write("pkg/gone.py", SMALL + "# 호출 경로 변경\n")
+        head = self.commit("다른 파일 변경")
+        self.assertFalse(quiet(hc.record_review, self.paths, label, **payload)["ok"])
+        self.assertTrue(quiet(hc.get, self.paths, label)["review"]["stale"])
+        fresh = {**payload, "revision": head, "verdict": "uncertain", "severity": None, "evidence": []}
+        self.assertTrue(quiet(hc.record_review, self.paths, label, **fresh)["ok"])
+        got = quiet(hc.get, self.paths, label)
+        self.assertEqual(got["state"], "수정 완료")
+        self.assertEqual(got["review"]["verdict_label"], "판단 보류")
+        self.assertFalse(got["review"]["stale"])
+
 
 class FindTests(Base):
     """`#1113` — 검사할 대상을 먼저 보이고, 검사 뒤 바뀌지 않은 것은 다시 검사하지 않는다."""

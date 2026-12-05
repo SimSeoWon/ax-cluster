@@ -1,21 +1,7 @@
-"""
-task_queue MCP 서버 (2026-05-02 재작성: SQLite → MD 폴더 저장)
+"""AX 작업 큐와 요청자 API를 제공한다.
 
-작업 저장 구조:
-  .claude/tasks/_index.md
-  .claude/tasks/_review_queue.md
-  .claude/tasks/<work_id>/_request.md
-  .claude/tasks/<work_id>/<task_id>_<stem>.md
-  .claude/tasks/_archive/<work_id>/
-
-서버 동시성: 단일 프로세스 + threading.RLock (워커는 HTTP 만 사용해 외부 동시 쓰기 없음).
-매 상태 전이마다 MD 갱신 + git add + commit (감사 로그). git 실패는 경고만, 동작 막지 않음.
-
-3가지 실행 모드:
-  task_queue.exe                                           MCP stdio (기본)
-  task_queue.exe --serve <project_root> [port] [host]      HTTP 서버 모드 (워커 폴링)
-  task_queue.exe --status <project_root>                   상태 출력
-  task_queue.exe --list   <project_root> [status]          task 목록 출력
+HTTP 모드는 작업 큐, 프로젝트 도구 대행, 리뷰·플랜·건강도 번호의 `/fixes`를 제공한다.
+MCP stdio 모드는 큐 도구를 제공하고, CLI에는 큐 상태·작업 목록 조회도 있다.
 """
 import sys
 import json
@@ -1521,12 +1507,13 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         return {**out, "project": paths.name}
 
     # ── 수정 항목 (`#629`, 사용자 요청 2026-09-16) ────────────────────────────
-    #    `.33` 이 번호(`R12`·`P3`)로 리뷰·플랜을 받아 가고 검토 결과를 되돌린다.
+    #    `.33` 이 번호(`R12`·`P3`·`H12`)로 리뷰·플랜·건강도를 받아 가고 사람의 결정을 되돌린다.
     #    [중요] 경로가 `/api/v1` 밖이다 — 본문·수정 행이 실린다(`auth.REQUESTER_SCOPE` 주석).
     #    [중요] 거부는 다른 대행과 같이 **200 + `ok:false` + 사유**다(§12.5-c).
     @app.get("/fixes")
     def fixes_list_ep(project: str = ""):
-        """번호 붙은 리뷰·플랜 요약 — 최신 번호가 먼저. 부르는 순간 새 문서에 번호가 붙는다."""
+        """번호 붙은 리뷰·플랜과 건강도 요약을 돌려준다."""
+        from .. import health_check
         from ..context_synth import fix_index as FX
         from ..projects.config import ConfigError
         try:
@@ -1540,12 +1527,25 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         except FX.FixIndexError as e:
             _tq_log(f"[fix] [중요] 목록 실패 — {e} ({paths.name})", root)
             return {"ok": False, "status": "index_error", "reason": str(e), "project": paths.name}
+        if paths.diagnostic_db.is_file():
+            try:
+                health = health_check.suspects(paths)
+                out["docs"].extend(
+                    {"serial": f["label"], "kind": "health", "items": 1, "path": x["path"],
+                     "unit": f["unit"], "score": f["score"], "states": {f["status"]: 1}, "stale": x["stale"],
+                     "review": f.get("review")}
+                    for x in health["files"] for f in x["findings"]
+                )
+            except Exception as e:                           # noqa: BLE001 — 리뷰·플랜 목록은 내보낸다
+                _tq_log(f"[fix] 건강도 목록 실패 — {e} ({paths.name})", root)
+                out["health_error"] = "건강도 목록을 읽지 못했다. 마스터 로그를 확인한다."
         _tq_log(f"[fix] 목록 {len(out['docs'])}건 ({paths.name})", root)
         return {"ok": True, **out, "project": paths.name}
 
     @app.get("/fixes/{serial}")
     def fixes_get_ep(serial: str, project: str = ""):
         """문서 하나 — 항목(파일·라인·설명·권장 수정)과 본문 전체. `.33` 이 내려받는 자리."""
+        from .. import health_check
         from ..context_synth import fix_index as FX
         from ..projects.config import ConfigError
         try:
@@ -1553,11 +1553,20 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         except ConfigError as e:
             _tq_log(f"[fix] 내려받기 거부 {serial} — {e}", root)
             return {"ok": False, "status": "not_mounted", "reason": str(e), "project": project}
+        is_health = serial.strip().upper().startswith("H")
         try:
-            out = FX.get_doc(paths.root, serial)
+            if is_health:
+                out = health_check.get(paths, serial)
+            else:
+                out = FX.get_doc(paths.root, serial)
         except FX.FixIndexError as e:
             _tq_log(f"[fix] [중요] 내려받기 실패 {serial} — {e} ({paths.name})", root)
             return {"ok": False, "status": "index_error", "reason": str(e), "project": paths.name}
+        except Exception as e:                               # noqa: BLE001
+            if not is_health:
+                raise
+            _tq_log(f"[fix] 건강도 내려받기 실패 {serial} — {e} ({paths.name})", root)
+            return {"ok": False, "status": "health_error", "reason": "건강도 기록을 읽지 못했다", "project": paths.name}
         _tq_log(f"[fix] 내려받기 {serial} → "
                 f"{'항목 ' + str(out.get('items')) + '건' if out.get('ok') else out.get('reason')} "
                 f"({paths.name})", root)
@@ -1588,20 +1597,35 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
 
     @app.post("/fixes/{item}/status")
     def fixes_status_ep(item: str, req: FixStatusReq):
-        """항목 결정 기록 — 사람이 정한 뒤에만 온다. 태그 없음도 거절(쓰기 대행 공통)."""
+        """사람이 정한 상태 또는 H 번호 검토를 기록한다. 요청 프로젝트 태그가 필요하다."""
+        from .. import health_check
         from ..context_synth import fix_index as FX
         bad = _mount_gate(req.project, require=True)
         if bad:
             _tq_log(f"[fix] 상태 거부 {item} — {bad.get('reason')}", root)
             return bad
         paths = _mounted_paths(req.project)
+        is_health = item.strip().upper().startswith("H")
         try:
-            out = FX.set_status(paths.root, item, req.state, note=req.note, by=req.by,
-                                branch=req.branch, commit=req.commit,
-                                logf=lambda m: _tq_log(f"{m} ({paths.name})", root))
+            if is_health and req.state == "review":
+                if req.review is None:
+                    return {"ok": False, "reason": "검토 결과(review)가 필요하다", "project": paths.name}
+                out = health_check.record_review(paths, item, **req.review.model_dump())
+            elif is_health:
+                out = health_check.set_state(paths, item, req.state, note=req.note, by=req.by,
+                                             branch=req.branch, commit=req.commit)
+            else:
+                out = FX.set_status(paths.root, item, req.state, note=req.note, by=req.by,
+                                    branch=req.branch, commit=req.commit,
+                                    logf=lambda m: _tq_log(f"{m} ({paths.name})", root))
         except FX.FixIndexError as e:
             _tq_log(f"[fix] [중요] 상태 기록 실패 {item} — {e} ({paths.name})", root)
             return {"ok": False, "status": "index_error", "reason": str(e), "project": paths.name}
+        except Exception as e:                               # noqa: BLE001
+            if not is_health:
+                raise
+            _tq_log(f"[fix] 건강도 상태 기록 실패 {item} — {e} ({paths.name})", root)
+            return {"ok": False, "status": "health_error", "reason": "건강도 상태를 기록하지 못했다", "project": paths.name}
         if not out.get("ok"):
             _tq_log(f"[fix] 상태 거절 {item} {req.state} — {out.get('reason')} ({paths.name})", root)
         return {**out, "project": paths.name}

@@ -477,18 +477,26 @@ class NotAClassReq(BaseModel):
     project: str = ""
 
 
-class FixStatusReq(BaseModel):
-    """수정 항목 하나의 결정 (`#629`) — `.33` 이 번호(`R12-3`·`P3`)로 검토·적용한 뒤 되돌린다.
+class HealthReviewPayload(BaseModel):
+    """H 번호의 코드 검토 결과와 검토에 사용한 리비전."""
 
-    [중요] **사람이 정한 것만 온다** — 스킬이 적용 여부를 사용자에게 물은 뒤에 부른다.
-    이 요청은 기록만 한다 — 코드·브랜치를 건드리지 않는다.
-    """
+    revision: str
+    verdict: str
+    severity: str | None = None
+    impact: str
+    side_effects: str
+    evidence: list[str]
+
+
+class FixStatusReq(BaseModel):
+    """R·P·H 번호에 사람의 결정 또는 H 번호 검토 결과를 기록한다."""
     project: str = ""
     state: str                 # open · accepted · dismissed · stale · applied · failed
     note: str = ""
     by: str = ""
     branch: str = ""           # 적용했으면 `fix/R12`
     commit: str = ""
+    review: HealthReviewPayload | None = None
 
 
 class FixCandidatesDismissReq(BaseModel):

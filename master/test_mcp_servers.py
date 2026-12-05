@@ -91,10 +91,11 @@ check("#829 마스터 담당 MCP 타입은 claude/codex만",
 #   2종(`get_orchestration_tool`·`record_master_conductor_tool`)을 더하고 이 값을 안 고쳐
 #   **회귀가 이틀 내내 빨간 채로 있었다.** 상시 빨간 회귀는 진짜 실패를 묻는다.
 # [DOC] #734: `get_code` 가 골조에서 걷혀 도구는 38종이었다. #826 T5 가 플랜 도구 3종을, #879 T5 가 일감 흐름 2종을, #883 T5 가 보류·취소 2종을 더했다.
-check("도구 70종 등록 (get_manifest 철거 2026-09-02 · 지휘자 모드 2종 09-08 · "
+check("도구 73종 등록 (#1116 건강도 조회·상태·검토 기록 3종 · "
+      "get_manifest 철거 2026-09-02 · 지휘자 모드 2종 09-08 · "
       "지휘 상태 2종 09-08 · **프로필 2종 09-20 `#650`** · "
       "get_code 철거 2026-10-11 #734 · 플랜 3종 2026-10-31 #826 · 일감 흐름 2종 2026-11-03 #879 · 보류·취소 2종 2026-11-04 #883 · 범위 플랜 1종 2026-11-12 #639 · 인터뷰 2종 2026-11-15 #960 · 플랜 제안·자율성 2종 2026-11-15 #963 · RAG 평가 라벨 2종 2026-11-16 #855 · 웨이파인더 8종 2026-11-18 #982 · 맵 편집 2종 2026-11-19 #1000 · 분산 발주 1종 #1039 · 질문 장부·실패 장부 2종 #1040 · 분산 검수 1종 #1050 · 사이클 판정 1종 #1068 · 의심 목록 1종 #1107 · 오판 기록 1종 #1108)",
-      len(_pj) == 70, f"실제 {len(_pj)}종: {_pj}")
+      len(_pj) == 73, f"실제 {len(_pj)}종: {_pj}")
 for _t in ("plan_start_tool", "plan_set_tool", "plan_transition_tool",
            "issue_start_tool", "issue_finish_tool", "issue_pause_tool", "issue_cancel_tool",
            "interview_step_tool", "interview_spec_tool", "interview_ask_tool", "plan_propose_tool", "plan_autonomy_tool"):
@@ -108,6 +109,9 @@ check("  #1039 분산 발주 미리보기", "wayfinder_dispatch_preview_tool" in
 check("  #1039 분산 발주", "wayfinder_dispatch_tool" in _pj)
 check("  #1107 의심 목록", "health_suspects_tool" in _pj)
 check("  #1108 오판 기록", "health_dismiss_tool" in _pj)
+check("  #1116 H 번호 조회", "health_get_tool" in _pj)
+check("  #1116 H 번호 상태 기록", "health_set_state_tool" in _pj)
+check("  #1116 H 번호 검토 결과 기록", "health_record_review_tool" in _pj)
 
 
 def _dismiss_tool() -> None:
@@ -122,6 +126,34 @@ def _dismiss_tool() -> None:
 
 
 _dismiss_tool()
+
+
+def _health_tools() -> None:
+    from unittest.mock import patch
+    from master import health_check
+    from master.context_search import paths
+    with patch.object(paths, "resolve_mounted_only", return_value="트윈:AX"), \
+            patch.object(health_check, "get", return_value={"ok": True, "serial": "H12"}) as get, \
+            patch.object(health_check, "set_state", return_value={"ok": True, "id": "H12"}) as set_state, \
+            patch.object(health_check, "record_review", return_value={"ok": True, "id": "H12"}) as record_review:
+        got = json.loads(pj.health_get_tool("H12", "AX"))
+        check("  #1116 조회 인자와 응답", got.get("serial") == "H12" and get.call_args.args == ("트윈:AX", "H12"))
+        bad = json.loads(pj.health_set_state_tool("H12", "accepted", "이유", "", "AX"))
+        check("  #1116 사용자 답이 없으면 거절", bad.get("ok") is False and not set_state.called)
+        got = json.loads(pj.health_set_state_tool("H12", "accepted", "이유", "확정해", "AX"))
+        check("  #1116 확정 인자와 응답", got.get("id") == "H12"
+              and set_state.call_args.args == ("트윈:AX", "H12", "accepted")
+              and set_state.call_args.kwargs == {"note": "이유", "by": "확정해"})
+        payload = {"revision": "a" * 40, "verdict": "supported", "severity": "mid",
+                   "impact": "공유 흐름", "side_effects": "입력 계약", "evidence": ["a.py:1"]}
+        got = json.loads(pj.health_record_review_tool("H12", project="AX", **payload))
+        check("  #1116 검토 인자와 응답", got.get("ok") is True
+              and record_review.call_args.args == ("트윈:AX", "H12")
+              and record_review.call_args.kwargs == payload
+              and set_state.call_count == 1)
+
+
+_health_tools()
 check("  #1068 분산 사이클 판정", "wayfinder_cycle_tool" in _pj)
 # `#1107` — 전략이 작업장 도구 → 실제 8101 앱 → plan_proposal.propose, 그리고 마스터 MCP → propose 로 간다.
 _strategy = {"choice": "국소 개선", "why": "이유", "how": "고칠 범위"}

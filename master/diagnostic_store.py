@@ -222,3 +222,117 @@ def dismissals(paths: ProjectPaths) -> dict[str, list[dict]]:
             for row in conn.execute("SELECT * FROM dismissals ORDER BY id"):
                 out.setdefault(row["target"], []).append(dict(row))
     return out
+
+
+# ── H 번호와 사람의 상태 (`#1116`) ─────────────────────────────────────────────
+
+_MARKS = """
+CREATE TABLE IF NOT EXISTS marks (
+    id INTEGER PRIMARY KEY,
+    target TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    state TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    findings TEXT NOT NULL,
+    note TEXT NOT NULL,
+    by TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    commit_sha TEXT NOT NULL,
+    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)"""
+
+
+def numbers(paths: ProjectPaths) -> dict[tuple[str, str], int]:
+    """(검사 대상, 클래스) → H 번호. 처음 의심으로 저장된 시도의 삽입 순서를 따른다."""
+    conn = _read(paths)
+    if conn is None:
+        return {}
+    with closing(conn):
+        rows = conn.execute(
+            """SELECT checked.key AS target, json_extract(finding.value, '$.unit') AS unit
+                 FROM attempts AS a, json_each(a.payload, '$.checked') AS checked,
+                      json_each(checked.value) AS finding
+                WHERE json_type(finding.value, '$.unit') = 'text'
+                  AND json_extract(finding.value, '$.verdict') <> ''
+                GROUP BY target, unit
+                ORDER BY MIN(a.rowid), target, unit"""
+        ).fetchall()
+    return {(row["target"], row["unit"]): n for n, row in enumerate(rows, 1)}
+
+
+def mark(paths: ProjectPaths, target: str, unit: str, state: str, *, run_id: str, revision: str,
+         findings: list, note: str, by: str, previous: int | None, branch: str = "", commit: str = "") -> bool:
+    """클래스의 상태를 남긴다. 읽은 뒤 다른 상태가 기록됐으면 다시 읽도록 거절한다."""
+    with closing(sqlite3.connect(paths.diagnostic_db)) as conn:
+        sqlite_util.apply(conn)
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(_MARKS)
+            last = conn.execute("SELECT MAX(id) FROM marks WHERE target = ? AND unit = ?", (target, unit)).fetchone()
+            if last[0] != previous:
+                return False
+            conn.execute(
+                "INSERT INTO marks(target, unit, state, run_id, revision, findings, note, by, branch, commit_sha) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (target, unit, state, run_id, revision, json.dumps(findings, ensure_ascii=False), note.strip(), by.strip(),
+                 branch.strip(), commit.strip()))
+    return True
+
+
+def marks(paths: ProjectPaths) -> dict[tuple[str, str], dict]:
+    """클래스마다 사람이 마지막으로 정한 상태."""
+    conn = _read(paths)
+    if conn is None:
+        return {}
+    out: dict[tuple[str, str], dict] = {}
+    with closing(conn):
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'marks'").fetchone():
+            for row in conn.execute("SELECT * FROM marks ORDER BY id"):
+                out[row["target"], row["unit"]] = {**dict(row), "findings": json.loads(row["findings"])}
+    return out
+
+
+_REVIEWS = """
+CREATE TABLE IF NOT EXISTS health_reviews (
+    id INTEGER PRIMARY KEY,
+    target TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)"""
+
+
+def record_review(paths: ProjectPaths, target: str, unit: str, revision: str, review: dict) -> None:
+    """검토 기록을 클래스별로 쌓는다. 같은 결과의 연속 재전송은 한 번만 저장한다."""
+    payload = json.dumps(review, ensure_ascii=False, sort_keys=True)
+    with closing(sqlite3.connect(paths.diagnostic_db)) as conn:
+        sqlite_util.apply(conn)
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(_REVIEWS)
+            conn.execute("CREATE INDEX IF NOT EXISTS health_review_lookup ON health_reviews(target, unit, id)")
+            latest = conn.execute(
+                "SELECT revision, payload FROM health_reviews WHERE target = ? AND unit = ? ORDER BY id DESC LIMIT 1",
+                (target, unit),
+            ).fetchone()
+            if latest != (revision, payload):
+                conn.execute("INSERT INTO health_reviews(target, unit, revision, payload) VALUES (?, ?, ?, ?)",
+                             (target, unit, revision, payload))
+
+
+def reviews(paths: ProjectPaths) -> dict[tuple[str, str], dict]:
+    """클래스마다 가장 최근 검토 결과를 읽는다."""
+    conn = _read(paths)
+    if conn is None:
+        return {}
+    with closing(conn):
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'health_reviews'").fetchone():
+            return {}
+        rows = conn.execute(
+            """SELECT target, unit, revision, payload, recorded_at FROM health_reviews
+               WHERE id IN (SELECT MAX(id) FROM health_reviews GROUP BY target, unit)"""
+        ).fetchall()
+    return {(r["target"], r["unit"]): {**json.loads(r["payload"]), "revision": r["revision"],
+                                      "recorded_at": r["recorded_at"]} for r in rows}

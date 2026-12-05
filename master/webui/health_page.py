@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from .. import diagnostic_store, health_check
 from ..status import _CSS
-from .fixes_page import _EXTRA, _resolve
+from .fixes_page import _COPY_JS, _EXTRA, _copy_btn, _resolve
 from .nav import SIDE_CSS, nav_html
 
 _e = html.escape
@@ -33,11 +33,26 @@ details.hc .all p{margin:.35rem 0}
 def _row(item: dict) -> str:
     found = sorted(item["findings"], key=lambda f: -f["score"])
     stale = ' <span class="chip failed">검사 뒤 바뀜</span>' if item["stale"] else ""
-    reasons = "".join(f'<p><b>{f["score"]:g} · {_e(f["unit"] or "파일 전체")}</b><br>{_e(f["detail"])}</p>' for f in found)
+    labels, reasons = [], []
+    for f in found:
+        label = f'{_e(f["label"])} {_e(f["state"])}'
+        review = f.get("review")
+        if review and review["severity_label"]:
+            label += f' · 심각도 {_e(review["severity_label"])}'
+        labels.append(label)
+        reasons.append(f'<p><b>{label} · {f["score"]:g} · {_e(f["unit"] or "파일 전체")}</b> '
+                       f'{_copy_btn(f["label"])}<br>{_e(f["detail"])}</p>')
+        if review:
+            old = " · 검토 뒤 변경 있음" if review["stale"] else ""
+            evidence = "".join(f'<li>{_e(ref)}</li>' for ref in review["evidence"])
+            reasons.append(f'<p><b>{_e(review["verdict_label"])}</b> · 검토 {_e(review["revision"][:12])}{old}'
+                           f'<br>영향 범위 {_e(review["impact"])}<br>수정 부작용 {_e(review["side_effects"])}</p>')
+            if evidence:
+                reasons.append(f'<ul>{evidence}</ul>')
     return (f'<details class="hc"><summary><span class="score">{found[0]["score"]:g}</span>'
             f'<span class="name">{_e(item["path"].rsplit("/", 1)[-1])}{stale}</span>'
-            f'<span class="why">{_e(found[0]["detail"])}</span></summary>'
-            f'<div class="all"><p class="mono">{_e(item["path"])}</p>{reasons}</div></details>')
+            f'<span class="why">{" · ".join(labels)} · {_e(found[0]["detail"])}</span></summary>'
+            f'<div class="all"><p class="mono">{_e(item["path"])}</p>{"".join(reasons)}</div></details>')
 
 
 def _body(project: str, registry) -> str:
@@ -67,7 +82,7 @@ def render(project: str = "", *, registry=None) -> tuple:
 <h1>코드 건강도</h1>
 <div class="sub" style="margin-bottom:1.2rem">망가진 것으로 의심되는 클래스 · 0~1 예측이 클수록 심하다 · 확정은 사람이 한다</div>
 {body}
-</main></div></body></html>"""
+</main></div>{_COPY_JS}</body></html>"""
 
 
 def page(project: str = "") -> tuple:

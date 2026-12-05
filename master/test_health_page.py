@@ -45,6 +45,23 @@ class HealthPageTests(Base):
         self.assertIn('class="on" href="/health-check?project=Other"', text)
         self.assertFalse(self.paths.diagnostic_db.exists())
 
+    def test_class_review_is_shown_with_state_and_escaped(self):
+        store.record(self.paths, store.Attempt("r", self.c0, hc.RULE_VERSION, 1, "success", checked={
+            "pkg/a.py": [finding(0.75, unit="A"), finding(0.8, unit="B")]}))
+        units = quiet(hc.suspects, self.paths)["files"][0]["findings"]
+        a, b = (f["label"] for f in units)
+        self.assertNotEqual(a, b)
+        review = quiet(hc.record_review, self.paths, b, revision=self.c0, verdict="supported", severity="high",
+                       impact="<공유 흐름>", side_effects="<입력 기본값>", evidence=["pkg/a.py:1 <근거>"])
+        self.assertTrue(review["ok"])
+        status, text = self.render()
+        self.assertEqual(status, 200)
+        self.assertIn(f"{b} 의심 · 심각도 높음", text)
+        for escaped in ("&lt;공유 흐름&gt;", "&lt;입력 기본값&gt;", "&lt;근거&gt;"):
+            self.assertIn(escaped, text)
+        self.assertIn(f'data-copy="{a}"', text)
+        self.assertIn(f'data-copy="{b}"', text)
+
     def test_failure_hides_internal_path(self):
         with patch.object(store, "latest_checked", side_effect=OSError("/home/secret")):
             status, text = self.render()

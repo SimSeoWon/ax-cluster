@@ -39,7 +39,7 @@ from pathlib import Path
 FIXES_REL = Path(".ax/fixes")
 BASE = "origin/main"
 STATES = ("open", "accepted", "dismissed", "stale", "applied", "failed")
-_SERIAL = re.compile(r"^\s*([RrPp])(\d+)(?:-(\d+))?\s*$")
+_SERIAL = re.compile(r"^\s*([RrPpHh])(\d+)(?:-(\d+))?\s*$")
 _INT = re.compile(r"\d+")
 
 HINT_LABEL = {
@@ -67,8 +67,8 @@ def _mcp():
 
 def parse_serial(text: str) -> tuple:
     m = _SERIAL.match(text or "")
-    if not m:
-        raise FlowError(f"번호 형식이 아니다: {text!r} (예: R12 · P3 · R12-3)")
+    if not m or (m.group(1).upper() == "H" and m.group(3)):
+        raise FlowError(f"번호 형식이 아니다: {text!r} (예: R12 · P3 · R12-3 · H12)")
     return m.group(1).upper(), int(m.group(2)), (int(m.group(3)) if m.group(3) else None)
 
 
@@ -129,8 +129,14 @@ def cmd_list(root: Path, *, api=None) -> dict:
         raise FlowError(f"목록을 받지 못했다: {(got or {}).get('reason') if isinstance(got, dict) else got}")
     for d in got.get("docs") or []:
         when = d.get("created") or d.get("week") or ""
+        if d.get("kind") == "health":
+            print(f"{d['serial']:>5} 건강도 {d.get('path', '')} {d.get('unit') or '파일 전체'} "
+                  f"{d.get('score')} {d.get('states')}")
+            continue
         print(f"{d['serial']:>5} {d.get('kind', ''):<6} {when:<16} {d.get('author', ''):<12} "
               f"항목 {d.get('items', 0):>3} {d.get('severity')} {d.get('states')}")
+    if got.get("health_error"):
+        print(f"[fix] 건강도 목록: {got['health_error']}")
     return got
 
 
@@ -207,6 +213,8 @@ def _check_md(result: dict, doc: dict) -> str:
     if result.get("kind") == "review":
         lines += [f"- 리뷰 커밋: `{result.get('review_commit', '')[:12]}` · "
                   f"이 PC 에 있음 {result.get('commit_known')} · main 에 들어감 {result.get('commit_in_main')}"]
+    if result.get("kind") == "health":
+        lines += [f"- 건강도 검사 리비전: `{doc.get('revision', '')}` · 상태 {doc.get('state', '')}"]
     lines += [f"- 대조 시각: {result['checked_at']}",
               "- [주의] 단서는 판정이 아니다 — 합당한지는 코드를 읽고 사람과 정한다", "",
               "| 항목 | 파일:라인 | 단서 | 지금 줄 | 심각도 | 지적 | 권장 수정 |",
@@ -215,7 +223,10 @@ def _check_md(result: dict, doc: dict) -> str:
         src = by_id.get(r.get("id")) or {}
         where = f"{r.get('file')}:{r.get('line') or '-'}"
         now = ",".join(str(n) for n in r.get("now_lines") or []) or "-"
-        lines.append(f"| {_cell(r.get('id'))} | {_cell(where)} | {_cell(HINT_LABEL.get(r.get('hint'), r.get('hint')))} "
+        hint = HINT_LABEL.get(r.get("hint"), r.get("hint"))
+        if result.get("kind") == "health" and r.get("hint") in ("unchanged", "unknown"):
+            hint = {"unchanged": "검사 뒤 파일이 안 바뀌었다", "unknown": "검사 당시 파일을 읽지 못했다"}[r["hint"]]
+        lines.append(f"| {_cell(r.get('id'))} | {_cell(where)} | {_cell(hint)} "
                      f"| {now} | {_cell(src.get('severity'))} | {_cell(src.get('description'))} "
                      f"| {_cell(src.get('recommendation'))} |")
     if result.get("kind") == "plan":
@@ -247,6 +258,19 @@ def cmd_check(root: Path, serial: str, *, fetch: bool = True, base: str = BASE, 
                                                   commit, base)[0] == 0)
         for it in doc.get("items_detail") or []:
             result["items"].append(check_review_item(root, commit, it, base=base, have_commit=have))
+    elif doc.get("kind") == "health":
+        revision = str(doc.get("revision") or "")
+        have = bool(re.fullmatch(r"[0-9a-f]{7,40}", revision)) and (
+            git(root, "cat-file", "-e", f"{revision}^{{commit}}")[0] == 0
+        )
+        item = next(iter(doc.get("items_detail") or []), {})
+        for path in str(doc.get("target_file") or "").split(","):
+            if path.strip():
+                data = {**item, "id": s, "file": path, "line": item.get("line") if path == item.get("file") else None}
+                row = check_review_item(root, revision, data, base=base, have_commit=have)
+                if row.get("why"):
+                    row["why"] = "검사 리비전의 파일을 읽지 못했다"
+                result["items"].append(row)
     else:
         for t in [_clean_path(x) for x in str(doc.get("target_file") or "").split(",") if x.strip()]:
             exists = git(root, "cat-file", "-e", f"{base}:{t}")[0] == 0
@@ -303,7 +327,7 @@ def _dirty(root: Path) -> str:
     return "\n".join(kept)
 
 
-def cmd_prepare(root: Path, serial: str, *, mode: str = "auto", base: str = BASE) -> dict:
+def cmd_prepare(root: Path, serial: str, *, mode: str = "auto", base: str = BASE, api=None) -> dict:
     """④ 적용 자리를 만든다. `mode` 는 auto(기본) · inplace · worktree.
 
     auto 는 **깨끗하면 inplace, 더러우면 거절**이다 — 자동으로 worktree 로 도망가지 않는다.
@@ -312,6 +336,13 @@ def cmd_prepare(root: Path, serial: str, *, mode: str = "auto", base: str = BASE
     if mode not in ("auto", "inplace", "worktree"):
         raise FlowError(f"모르는 mode: {mode!r} (auto · inplace · worktree)")
     s = doc_serial(serial)
+    if s.startswith("H"):
+        got = _call(_mcp().tool_get_fix, _api(root, api), s)
+        if not isinstance(got, dict) or not got.get("ok"):
+            reason = got.get("reason") if isinstance(got, dict) else str(got)
+            raise FlowError(f"{s} 상태를 확인하지 못했다: {reason}")
+        if got.get("kind") != "health" or got.get("status") != "accepted":
+            raise FlowError(f"{s} 는 확정되지 않았다 — 확정한 것만 수정 준비한다")
     if mode in ("auto", "inplace"):
         # [중요] 재사용 판정이 먼저다 — 이미 그 브랜치면 **갈아탈 것이 없으니** 더러움은 무관하다.
         if _current_branch(root) == f"fix/{s}":
@@ -454,8 +485,8 @@ def cmd_commit(root: Path, serial: str, items: list, message: str = "") -> dict:
     _stage(wt, "add", "-A")
     text = (message or "").strip()
     subject = text.splitlines()[0] if text else "리뷰 지적 수정"
-    git(wt, "commit", "-q", "-m", f"fix({','.join(ids)}): {subject}",
-        "-m", f"자동 리뷰·플랜 {s} — ax-fix", check=True)
+    source = "코드 건강도" if s.startswith("H") else "자동 리뷰·플랜"
+    git(wt, "commit", "-q", "-m", f"fix({','.join(ids)}): {subject}", "-m", f"{source} {s} — ax-fix", check=True)
     _, sha = git(wt, "rev-parse", "HEAD")
     _, stat = git(wt, "show", "--shortstat", "--format=", "HEAD")
     sha = sha.strip()
