@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#1121 Claude Code 코드모드 — AX 클러스터 적용 가능성 결과 보고서</title>
+<style>
+:root {
+  color-scheme: light;
+  font-family: system-ui, "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #1d2832;
+  background: #f4f6f7;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: #065d67; text-underline-offset: .18em; }
+a:hover { color: #0b4a52; }
+a:focus-visible { outline: 3px solid #0e7580; outline-offset: 3px; }
+.layout {
+  margin: 0 auto; max-width: 84rem; padding: clamp(1rem, 4vw, 3.5rem);
+  display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
+  gap: clamp(1rem, 4vw, 3rem); align-items: start;
+}
+nav {
+  position: sticky; top: 2rem; padding: 1.1rem 1.15rem;
+  border: 1px solid #d5dfe2; border-radius: .65rem; background: #fff;
+  font-size: .88rem; line-height: 1.5;
+}
+nav strong { display: block; margin-bottom: .7rem; color: #0e7580; }
+nav ol { padding-left: 1.3rem; margin: 0; }
+nav li { margin-block: .4rem; }
+nav a { text-decoration: none; }
+nav a:hover { text-decoration: underline; }
+main { min-width: 0; }
+header {
+  background: #fff; border: 1px solid #d5dfe2; border-radius: .65rem;
+  padding: 1.6rem 1.8rem; margin-bottom: 1.4rem;
+}
+header h1 { margin: 0 0 .5rem; font-size: clamp(1.35rem, 2.6vw, 1.8rem); line-height: 1.35; }
+.meta { color: #56656f; font-size: .9rem; }
+.verdict {
+  margin-top: 1.2rem; padding: 1rem 1.2rem; border-radius: .5rem;
+  background: #e8f5ef; border-left: 5px solid #1f8a5b; font-size: 1.05rem; line-height: 1.6;
+}
+.verdict b { color: #14603f; }
+section {
+  background: #fff; border: 1px solid #d5dfe2; border-radius: .65rem;
+  padding: 1.4rem 1.8rem; margin-bottom: 1.4rem; line-height: 1.7;
+}
+section h2 { margin-top: 0; font-size: 1.25rem; color: #0e4e56; }
+section h3 { font-size: 1.02rem; margin-bottom: .4rem; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; margin: .8rem 0; }
+th, td { text-align: left; vertical-align: top; padding: .55rem .65rem; border-bottom: 1px solid #e3e9eb; }
+th { background: #eef3f4; font-weight: 600; }
+code { font-family: ui-monospace, "JetBrains Mono", Consolas, monospace; font-size: .86em;
+  background: #eef2f3; padding: .08em .35em; border-radius: .25em; overflow-wrap: anywhere; }
+.pill { display: inline-block; padding: .1em .6em; border-radius: 999px; font-size: .82rem; font-weight: 600; white-space: nowrap; }
+.ok { background: #dcf1e6; color: #14603f; }
+.was { background: #fdeccc; color: #7a4b00; }
+.no { background: #f0e1e1; color: #8a2424; }
+.warn { background: #fff6e5; border-left: 5px solid #d08a00; padding: .8rem 1rem; border-radius: .4rem; margin: .8rem 0; }
+.quote { border-left: 4px solid #b9cbd0; padding: .3rem 0 .3rem 1rem; color: #3c4a53; margin: .6rem 0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .9rem; margin: .8rem 0; }
+.card { border: 1px solid #d5dfe2; border-radius: .5rem; padding: .9rem 1rem; background: #fafcfc; }
+.card b { display: block; margin-bottom: .3rem; color: #0e4e56; }
+ol.rec li, ul li { margin-block: .35rem; }
+footer { color: #6b7a83; font-size: .85rem; padding: .5rem 0 2rem; }
+@media (max-width: 52rem) {
+  .layout { grid-template-columns: 1fr; }
+  nav { position: static; }
+  table { display: block; overflow-x: auto; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav aria-label="목차">
+  <strong>목차</strong>
+  <ol>
+    <li><a href="#summary">결론</a></li>
+    <li><a href="#scope">지시와 범위</a></li>
+    <li><a href="#what">코드모드란 (#1122)</a></li>
+    <li><a href="#judge">AX 상태 판정 (#1124)</a></li>
+    <li><a href="#update">.33 업데이트 (#1125)</a></li>
+    <li><a href="#rec">채택한 권고</a></li>
+    <li><a href="#caution">쓰기 전에 알아 둘 것</a></li>
+    <li><a href="#side">부수 결과 (#1123)</a></li>
+    <li><a href="#left">남은 것</a></li>
+  </ol>
+</nav>
+
+<main>
+<header id="summary">
+  <h1>Claude Code 코드모드 — AX 클러스터 적용 가능성 리서치·검사 결과</h1>
+  <div class="meta">일감 <a href="http://192.168.0.57:8080/issues/1121">#1121</a> (웨이파인더 Root) · 노드 #1122 · #1124 · #1125 · 부수 #1123 · 2026-12-05 · Claude</div>
+  <div class="verdict">
+    <b>적용 가능하다 — 대화형 세션에서, 필요할 때 그 세션만 켠다.</b><br>
+    AX 의 무인 경로는 전부 <code>claude -p</code> 라 코드모드가 무시되고, 바꿀 코드·배달물은 없다.
+    판정표 6행 전부 <span class="pill ok">맞음</span> · 권고는 사용자가 채택했다(2026-12-05 15:43).
+  </div>
+</header>
+
+<section id="scope">
+  <h2>1. 사용자 지시와 범위</h2>
+  <div class="quote">「일단 일감을 만들고 웨이파인더를 이용해 우리 프로젝트에 적용할 수 있는지 리서치하고 검사하여 결과를 도출하자」</div>
+  <div class="quote">「일단 일감을 클로드 한정으로 진행하자. 제미나이는 안티그래비티에서 진행할게!」</div>
+  <p>제미나이 CLI 쪽은 지도에서 범위 밖으로 옮겼다(안개 F2 → 범위 밖).</p>
+  <p><b>목적지(확정)</b> — #1121 에 적용 대상별 판정표가 행마다 공식 문서 인용 또는 실측 로그 근거를 달고 남고,
+  그 판정에 따른 권고를 사용자가 채택하거나 기각했다.</p>
+  <h3>웨이파인더 진행</h3>
+  <table>
+    <tr><th>단계</th><th>노드</th><th>타입</th><th>결과</th></tr>
+    <tr><td>1</td><td>#1122 코드모드 골 리서치</td><td>프리필(골 쪽)</td><td>문서 기준표 + 대화형·<code>-p</code> 실측</td></tr>
+    <tr><td>1</td><td>#1124 AX 현재 상태 판정</td><td>프리필(바닥 쪽)</td><td>판정표 6행 — 맞음 5 · 틀림 1</td></tr>
+    <tr><td>2</td><td>#1125 .33 Claude Code 업데이트</td><td>작업</td><td>2.1.302 → 2.1.337, 틀림 해소</td></tr>
+  </table>
+</section>
+
+<section id="what">
+  <h2>2. 코드모드가 무엇인가 — 골 쪽 리서치 (#1122)</h2>
+  <p>Claude 가 도구 호출 여러 개를 JavaScript 한 덩어리로 짜서 <code>REPL</code> 도구로 한 번에 실행하는 실험 기능이다.
+  출처: <a href="https://code.claude.com/docs/en/code-mode">code.claude.com/docs/en/code-mode</a> (2026-12-05 전문) + 마스터 실측.</p>
+  <table>
+    <tr><th>항목</th><th>내용</th><th>근거</th></tr>
+    <tr><td>켜기</td><td>환경변수 <code>CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1</code> · v2.1.323 이상 · 네이티브 빌드</td><td>문서</td></tr>
+    <tr><td>동작</td><td>JS 를 <code>REPL</code> 로 실행 — 그 안의 호출은 보통 도구 이름(<code>Bash</code>·MCP 이름)으로 기록</td><td>문서 · T4</td></tr>
+    <tr><td>대화형 터미널</td><td><b>켜진다</b> — 머리줄 「Code Mode (experimental) is on」</td><td>T4 실측</td></tr>
+    <tr><td>무인 <code>claude -p</code></td><td><b>무시된다</b> — 에러 없이 보통 도구로 돈다(REPL 0건)</td><td>문서에 없음 · T3 실측</td></tr>
+    <tr><td>VS Code·데스크톱·클라우드·백그라운드</td><td>동작 안 함</td><td>문서</td></tr>
+    <tr><td>AX 훅</td><td><code>UserPromptSubmit</code>(입력 장부) · <code>Stop</code> 둘 다 정상</td><td>T3·T4 실측</td></tr>
+    <tr><td>권한</td><td>bypass·auto 는 코드 끝까지 무프롬프트 · auto 분류기는 코드 한 덩어리를 1회 검사</td><td>문서 · 확인창</td></tr>
+    <tr><td>샌드박스</td><td>셸에만 적용 — JS 와 파일·웹·MCP 호출은 샌드박스 밖</td><td>문서</td></tr>
+    <tr><td>resume</td><td>코드모드를 켠 채로만 재개</td><td>문서 · 머리줄</td></tr>
+    <tr><td>서브에이전트</td><td><code>tools</code> 목록에 <code>REPL</code> 을 더해야 사용</td><td>문서</td></tr>
+    <tr><td>Chrome·computer use</td><td>꺼짐</td><td>확인창</td></tr>
+  </table>
+  <p class="meta">트랜스크립트: T3(<code>-p</code>) <code>05c45a35-…</code> · T4(대화형) <code>7f207a56-d032-4511-8c2d-4980ed7d1753.jsonl</code> · 측정 전후 <code>~/.claude/settings.json</code> 불변.</p>
+</section>
+
+<section id="judge">
+  <h2>3. AX 현재 상태 판정 — 바닥 쪽 (#1124)</h2>
+  <p>판정 기준(측정 전 확정): <span class="pill ok">맞음</span> 켜지거나 무시돼도 AX 동작이 깨지지 않는다 ·
+  <span class="pill no">틀림</span> 필수 경로가 깨지거나 조건 미달 · 모름 = 측정 불가.</p>
+  <table>
+    <tr><th>대상</th><th>판정</th><th>근거</th></tr>
+    <tr><td>① 마스터 대화형 지휘 세션 (.57, 2.1.337)</td><td><span class="pill ok">맞음</span></td>
+        <td>코드모드 세션에서 <code>REPL</code> 안 <code>list_projects_tool</code> 호출 성공 · 훅 정상 · AX 절차에 Chrome 필수 경로 0건</td></tr>
+    <tr><td>② .33 요청자 대화형 세션</td><td><span class="pill ok">맞음</span><br><span class="pill was">처음엔 틀림</span></td>
+        <td>처음 2.1.302 &lt; 2.1.323 → #1125 에서 2.1.337 로 업데이트</td></tr>
+    <tr><td>③ 워커 claude 지휘자 모드</td><td><span class="pill ok">맞음</span></td>
+        <td><code>master/work/runner.py:540</code> · <code>client/runtime/session1_conductor.py:212</code> — <code>claude -p</code></td></tr>
+    <tr><td>④ 무인 <code>-p</code> 경로 (층2·리뷰·usage·relay)</td><td><span class="pill ok">맞음</span></td>
+        <td><code>layer2_verify.py:643</code> · <code>usage.py:119</code> · <code>relay/agents.py:77</code> — 전부 <code>-p</code></td></tr>
+    <tr><td>⑤ AX 훅 (prompt_ledger · stop_gate)</td><td><span class="pill ok">맞음</span></td>
+        <td>#1122 T3·T4 · #1124 T3 실측</td></tr>
+    <tr><td>⑥ 각 기계 settings.json env</td><td><span class="pill ok">맞음</span></td>
+        <td>네 대 모두 코드모드 변수 없음 — 의도치 않게 켜질 경로 없음</td></tr>
+  </table>
+  <h3>기계별 claude 버전 (조회 시점)</h3>
+  <div class="cards">
+    <div class="card"><b>.57 마스터</b>2.1.337 — 최소 버전 충족</div>
+    <div class="card"><b>.33 요청자</b>2.1.302 → <b>2.1.337</b> (#1125)</div>
+    <div class="card"><b>.2 Windows 워커</b>2.1.316 — 미달이지만 <code>-p</code> 만 써서 영향 없음</div>
+    <div class="card"><b>.43 BC-250</b>2.1.222 — 미달이지만 <code>-p</code> 만 써서 영향 없음</div>
+  </div>
+</section>
+
+<section id="update">
+  <h2>4. .33 업데이트 (#1125)</h2>
+  <table>
+    <tr><th>항목</th><th>전</th><th>후</th></tr>
+    <tr><td>버전</td><td>2.1.302</td><td><b>2.1.337</b></td></tr>
+    <tr><td>settings.json SHA256</td><td><code>2D15BA41…E4C368</code></td><td>같음</td></tr>
+    <tr><td>실행 파일 경로</td><td><code>C:\Users\USER\.local\bin\claude.exe</code></td><td>같음</td></tr>
+    <tr><td>설치된 버전 폴더</td><td>2.1.286 · 2.1.294 · 2.1.302</td><td>2.1.294 · 2.1.302 · 2.1.337</td></tr>
+  </table>
+  <ul>
+    <li>실행 직전 claude 프로세스 0 확인 → SSH <code>claude update</code> 1회, rc 0. SSH 세션 0 에서도 문제없었다.</li>
+    <li>업데이터가 가장 오래된 2.1.286 폴더를 스스로 정리했다(최근 3개 유지로 보임 — 관측만).</li>
+    <li>.33 은 <code>autoUpdatesChannel: latest</code> 인데 뒤처져 있었다 — 원인은 조사하지 않았다.</li>
+  </ul>
+</section>
+
+<section id="rec">
+  <h2>5. 채택한 권고 (2026-12-05 15:43)</h2>
+  <ol class="rec">
+    <li><b>마스터·.33 대화형 세션</b> — 쓰고 싶을 때만 <code>CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude</code> 로 그 세션만 켠다.
+        <code>settings.json</code> env 로 상시 켜지 않는다(실험 기능 · 코드모드로만 재개 · Chrome 꺼짐).</li>
+    <li><b>첫 실행의 「Make auto mode your default permission mode?」 제안은 거절한다</b> — 받아들이면 전역 기본 권한 모드가 바뀐다.</li>
+    <li><b>무인 경로</b>(워커 지휘자·층2·리뷰·usage·relay) — 변경 없음.</li>
+    <li><b>.2·.43 워커</b> — 업데이트·설정 불필요.</li>
+    <li><b>AX 코드·배달물</b> — 변경 없음.</li>
+  </ol>
+  <h3>켜는 법</h3>
+  <p>터미널에서: <code>CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude</code> (Windows PowerShell 은
+  <code>$env:CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1; claude</code>) → 「Yes, turn on Code Mode」 → auto 기본값 창은 거절.
+  그 세션을 다시 열 때(<code>--resume</code>·<code>--continue</code>)도 같은 변수를 켠다.</p>
+</section>
+
+<section id="caution">
+  <h2>6. 쓰기 전에 알아 둘 것</h2>
+  <div class="warn">화면에는 <code>● Bash(...)</code> 로만 보여, REPL 을 거쳤는지는 화면으로 구분하기 어렵다 — 트랜스크립트로만 확인된다.</div>
+  <ul>
+    <li>auto 모드의 안전 검사는 코드 한 덩어리를 실행 전에 한 번 읽고, 그 코드가 부르는 도구 호출을 하나씩 보지 않는다.</li>
+    <li>JS 와 그 MCP·파일·웹 호출은 샌드박스 밖이다 — AX 지휘 세션은 지금 bypass 라 해당 없음.</li>
+    <li>문서상 <code>UserPromptSubmit</code> 훅에는 코드 출력이 실리지 않는다(v2.1.328+) — AX 장부 훅은 입력만 쓰므로 영향 없음(실측 정상).</li>
+  </ul>
+</section>
+
+<section id="side">
+  <h2>7. 부수 결과 — #1123 커밋 0 검증 일감 마감 경로</h2>
+  <ul>
+    <li><b>발견</b> — 코드를 안 바꾸는 검증 노드(#1122·#1124)를 <code>issue_finish</code> 가 「main 이후 커밋이 없다」로 거절했다. 두 번 다 취소 뒤 손으로 「완료」 처리했다.</li>
+    <li><b>수정</b> <code>7813cf2</code> — 인터뷰 분류가 <code>verify</code> 일 때만 커밋 0 마감을 허용(나머지는 종전대로 거절). 잠금 해제 → 「완료」·100 → 웨이파인더 맵 갱신까지 이어진다.</li>
+    <li><b>실물</b> — #1125 가 이 경로로 처음 닫혔다(<code>finish.span: 커밋 0 · 분류 verify — 코드 무변경 마감</code>).</li>
+  </ul>
+</section>
+
+<section id="left">
+  <h2>8. 남은 것</h2>
+  <ul>
+    <li>제미나이 CLI 쪽 코드모드 — Antigravity 에서 따로 진행(이 일감 범위 밖).</li>
+    <li>.2·.33 자동 업데이트가 뒤처진 원인 — 조사하지 않았다.</li>
+    <li>Root #1121 마감 — 미리보기상 막는 것 0건, 사용자 결정 대기.</li>
+  </ul>
+</section>
+
+<footer>최종 결과는 Redmine #1121 마감 노트가 정본이다. Markdown 원본: <code>reports/265-1121-claude-code-mode-applicability.md</code></footer>
+</main>
+</div>
+</body>
+</html>
