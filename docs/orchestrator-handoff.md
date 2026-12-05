@@ -6,7 +6,7 @@
 
 - **Root #1121 완료**(2026-12-05 15:47) — Claude Code 코드모드 AX 적용 리서치. 노드 #1122(골)·#1124(바닥 판정표 6행 전부 맞음)·
   #1125(`.33` claude 2.1.302 → 2.1.337, settings.json 무변경) 모두 완료. 리포트 `265`(md+html, 커밋 `46cea73`).
-  채택한 권고: 대화형 세션에서 필요할 때만 `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude` 로 그 세션만 켠다 — settings.json env 상시 켜기 안 함 ·
+  🔴 **코드모드 상시 켜짐**(사용자 16:1x 「그냥 모두 코드모드 사용하자」 — 처음 채택한 「세션별로만」을 바꿨다): .57·.2·.33·.43 `~/.claude/settings.json` env 에 `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`, 백업 `settings.json.bak-20261205-codemode`. Codex 인계 영향 없음 ·
   첫 실행의 「auto mode 를 기본 권한 모드로」 제안은 거절 · 무인 `-p` 경로·워커·AX 코드는 변경 없음(-p 에서 무시됨).
   제미나이 쪽은 사용자가 Antigravity 에서 따로 한다. `.2`·`.33` 자동 업데이트가 뒤처진 원인은 미조사.
 - **#1123 완료·100**(버그) — 커밋 0 인 검증(verify) 분류 일감도 `issue_finish` 로 마감된다(잠금 해제·「완료」·웨이파인더 맵).

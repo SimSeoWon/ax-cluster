@@ -83,6 +83,7 @@ footer { color: #6b7a83; font-size: .85rem; padding: .5rem 0 2rem; }
     <li><a href="#judge">AX 상태 판정 (#1124)</a></li>
     <li><a href="#update">.33 업데이트 (#1125)</a></li>
     <li><a href="#rec">채택한 권고</a></li>
+    <li><a href="#change">권고 변경 — 상시 켜기</a></li>
     <li><a href="#caution">쓰기 전에 알아 둘 것</a></li>
     <li><a href="#side">부수 결과 (#1123)</a></li>
     <li><a href="#left">남은 것</a></li>
@@ -94,7 +95,8 @@ footer { color: #6b7a83; font-size: .85rem; padding: .5rem 0 2rem; }
   <h1>Claude Code 코드모드 — AX 클러스터 적용 가능성 리서치·검사 결과</h1>
   <div class="meta">일감 <a href="http://192.168.0.57:8080/issues/1121">#1121</a> (웨이파인더 Root) · 노드 #1122 · #1124 · #1125 · 부수 #1123 · 2026-12-05 · Claude</div>
   <div class="verdict">
-    <b>적용 가능하다 — 대화형 세션에서, 필요할 때 그 세션만 켠다.</b><br>
+    <b>적용 가능하다 — 네 대(.57·.2·.33·.43) 모두 상시로 켰다.</b><br>
+    처음 채택은 「필요할 때 그 세션만」이었으나 사용자가 같은 날 「모두 코드모드 사용」으로 바꿨다(<a href="#change">권고 변경</a>).<br>
     AX 의 무인 경로는 전부 <code>claude -p</code> 라 코드모드가 무시되고, 바꿀 코드·배달물은 없다.
     판정표 6행 전부 <span class="pill ok">맞음</span> · 권고는 사용자가 채택했다(2026-12-05 15:43).
   </div>
@@ -195,6 +197,17 @@ footer { color: #6b7a83; font-size: .85rem; padding: .5rem 0 2rem; }
   <p>터미널에서: <code>CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude</code> (Windows PowerShell 은
   <code>$env:CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1; claude</code>) → 「Yes, turn on Code Mode」 → auto 기본값 창은 거절.
   그 세션을 다시 열 때(<code>--resume</code>·<code>--continue</code>)도 같은 변수를 켠다.</p>
+</section>
+
+<section id="change">
+  <h2>5-1. 권고 변경 — 네 대 상시 켜기 (2026-12-05 16:1x)</h2>
+  <div class="quote">「그냥 모두 코드모드 사용하자.」</div>
+  <ul>
+    <li>CLI 대화형으로만 작업하고 원격 작업은 따로 시키지 않아, <code>-p</code>·데스크톱·Chrome 제약이 실사용에 해당하지 않는다.</li>
+    <li>.57·.2·.33·.43 의 <code>~/.claude/settings.json</code> <code>env</code> 에 <code>CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1</code> — 백업 <code>settings.json.bak-20261205-codemode</code>. 상시로 켜 두면 「코드모드로만 재개」 제약도 저절로 맞는다.</li>
+    <li><b>Codex 인계 영향 없음</b> — 이 env 는 Claude Code 만 읽고, 인계 자료(인계서·Redmine·git·잠금·플랜)와 트랜스크립트의 도구 이름은 그대로다.</li>
+    <li>워커 <code>-p</code> 경로는 무시하므로 동작 변화 없음. 위 권고 1(세션별로만)은 이 변경으로 대체됐다.</li>
+  </ul>
 </section>
 
 <section id="caution">
