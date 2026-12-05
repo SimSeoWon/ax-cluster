@@ -691,7 +691,16 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     except IssueFlowError as e:
         return _refuse(log, "span", str(e))
     if not commits:
-        return _refuse(log, "span", f"{branch} 에 {MAIN} 이후 커밋이 없다 — 마칠 것이 없다")
+        # 🔴 `#1123` — 코드 무변경 분류(verify)만 커밋 0 으로 마감한다. 그 밖은 종전대로 거절.
+        cat = _category_of(issue_id, getter, injected, log)
+        if cat not in NO_CODE_CATEGORIES:
+            return _refuse(log, "span", f"{branch} 에 {MAIN} 이후 커밋이 없다 — 마칠 것이 없다 "
+                                        f"(분류 {cat or '없음'} — 커밋 0 마감은 "
+                                        f"{'·'.join(NO_CODE_CATEGORIES)} 분류만, #1123)")
+        return _finish_no_code(issue_id, confirm=confirm, repo=repo, wt=wt, branch=branch, base=base, end=end,
+                               category=cat, lroot=lroot, lock_held=lock_held, noter=noter,
+                               map_hook=map_hook if (map_hook is not None or injected) else _default_map_hook,
+                               log=log)
     if local_main != remote:
         return _refuse(log, "base", f"로컬 {MAIN} {local_main[:12]} ≠ {REMOTE}/{MAIN} {remote[:12]} — "
                                     "동기화는 사람이 정한다")
@@ -799,6 +808,76 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
             "next": next_cmd,
             "why": " · ".join(problems), "log": log.lines}
 
+
+# ── `#1123` 코드 무변경 마감 ──────────────────────────────────────────────────
+
+NO_CODE_CATEGORIES = ("verify",)       # 인터뷰 분류 — 코드를 바꾸지 않고 실물을 재서 판정한다(`#1025`)
+
+
+def _category_of(issue_id, getter, injected: bool, log: _Log) -> str:
+    """착수 전 인터뷰가 확정한 분류(노트에서 복원). 못 읽으면 "" — 호출자는 커밋 0 마감을 거절한다."""
+    if getter is None and injected:
+        log("category", "대역 실행 — getter 없음, 분류 판정 생략(커밋 0 마감 불가)")
+        return ""
+    from master import interview as IV
+    try:
+        cat = IV.status(issue_id, getter=getter or _default_getter).get("category") or ""
+    except Exception as e:                              # noqa: BLE001 — 읽기 실패는 거절로(fail-closed)
+        log("category", f"[주의] 분류를 못 읽었다 — {type(e).__name__}: {e}")
+        return ""
+    log("category", f"인터뷰 분류 {cat or '없음'}")
+    return cat
+
+
+def _finish_no_code(issue_id, *, confirm: bool, repo: Path, wt, branch: str, base: str, end: str, category: str,
+                    lroot, lock_held: bool, noter, map_hook, log: _Log) -> dict:
+    """`#1123` — 커밋 0 인 verify 일감의 마감. 관문(잠금·체크리스트·판정표)은 호출 전에 통과했다.
+
+    push·ff·마감 추적 등록·리뷰 연결은 대상이 없어 건너뛴다(로그). 승인 시 worktree 제거(또는 main 전환) →
+    브랜치 삭제 → 기록 쪽(`INF.finish_no_code_record` — 잠금 해제 · 「완료」·100 노트 · `map_hook`).
+    """
+    summary = {"issue_id": issue_id, "branch": branch, "base": base, "end": end, "commits": [], "files": 0,
+               "repo": str(wt or repo), "no_code": True, "category": category}
+    if wt is not None:
+        summary["checkout"] = str(repo)
+    if _git(repo, "merge-base", "--is-ancestor", end, MAIN)[0] != 0:
+        return _refuse(log, "span", f"{branch} 끝 {end[:12]} 이 {MAIN} 에서 도달 가능하지 않다 — 지우면 잃는다")
+    log("span", f"커밋 0 · 분류 {category} — 코드 무변경 마감")
+    if not confirm:
+        log("preview", "confirm=False — 아무것도 바꾸지 않았다")
+        return {"ok": True, "confirmed": False, **summary, "log": log.lines,
+                "next": f"승인하면 finish({issue_id}, confirm=True) — 코드 무변경 마감: push·main 전진·마감 추적 등록·"
+                        f"리뷰 연결 건너뜀 · " + (f"worktree {wt} 제거 · " if wt is not None else f"{MAIN} 전환 · ")
+                        + f"{branch} 삭제 · " + ("잠금 해제 · " if lock_held else "")
+                        + "Redmine 「완료」·100 · 웨이파인더 노드면 맵 갱신"}
+
+    done: list[str] = []
+    problems: list[str] = []
+    log("skip", "push·ff·마감 추적 등록·리뷰 연결 — 커밋 0 이라 해당 없음")
+    rc, out = _wt_remove(repo, wt) if wt is not None else _git(repo, "switch", MAIN)
+    step = "worktree_remove" if wt is not None else "switch"
+    deleted = False
+    if rc != 0:
+        problems.append(f"{step}: {out[-200:]}")
+        log(step, f"실패 — {out[-200:]}")
+    else:
+        done.append(step)
+        log(step, f"{wt} 제거" if wt is not None else f"{MAIN} 으로")
+        rc, out = _git(repo, "branch", "-d", branch)
+        if rc == 0:
+            deleted = True
+            done.append("delete_branch")
+            log("delete_branch", f"{branch} 삭제(main 에서 도달 가능)")
+        else:
+            problems.append(f"branch -d: {out[-200:]}")
+            log("delete_branch", f"실패 — {out[-200:]}")
+
+    got = INF.finish_no_code_record(issue_id, category=category, branch=branch, deleted=deleted, lroot=lroot,
+                                    lock_held=lock_held, noter=noter, log=log, done=done, problems=problems,
+                                    by="issue_flow.finish", map_hook=map_hook)
+    return {"ok": not problems, "confirmed": True, **summary, "done": done, "registered": False, "round": None,
+            "lock_released": got["lock_released"], "closed": got["closed"], "map": got["map"],
+            "next": "코드 무변경 — 재기동·배달 대상 없음", "why": " · ".join(problems), "log": log.lines}
 
 
 def _default_map_hook(issue_id, *, logf=None):

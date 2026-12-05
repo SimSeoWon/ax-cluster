@@ -477,6 +477,53 @@ def t_finish_no_commits(tmp):
     check("커밋 0 → 거절", not r["ok"] and r["step"] == "span", str(r))
 
 
+class Classified(Issue):
+    """착수 전 인터뷰 분류 노트를 단 일감 (`#1123`)."""
+    def __init__(self, body: str, category: str):
+        super().__init__(body)
+        self.journals = [{"notes": f"[ax:interview step=classify category={category} v=1]\n분류", "created_on": "t"}]
+
+    def get(self, iid):
+        return {**super().get(iid), "journals": self.journals}
+
+
+def t_finish_no_code_verify(tmp):
+    """`#1123` — verify 분류 커밋 0 은 코드 무변경 마감, 그 밖 분류는 span 거절 유지."""
+    repo = make_repo(tmp)
+    lk = tmp / "lk"
+    iss = Classified(SPEC + PLAN, "verify")
+    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
+    origin0 = sh(repo, "rev-parse", "origin/main")
+    calls: list = []
+    hook = lambda n, logf=None: calls.append(n) or {"ok": True}      # noqa: E731
+    n0 = len(iss.notes)
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp), lock_root=lk, map_hook=hook)
+    check("verify 커밋 0 미리보기 → ok · no_code", r["ok"] and r["confirmed"] is False and r.get("no_code")
+          and r.get("category") == "verify", str(r)[:300])
+    check("미리보기 → 쓰기 0", len(iss.notes) == n0 and head_of(repo) == "issue/7" and IL.current(lk) and not calls)
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp), lock_root=lk,
+                  map_hook=hook)
+    check("verify 커밋 0 승인 → 잠금 해제·완료·맵", r["ok"] and r["closed"] and r["lock_released"] and calls == [7]
+          and IL.current(lk) is None, str(r)[:400])
+    check("→ 「완료」·100 노트(코드 무변경)", iss.notes[-1][1] == "완료" and iss.ratios[-1] == 100
+          and "코드 무변경" in iss.notes[-1][0], str(iss.notes[-1])[:200])
+    check("→ push·추적 등록 0 · 브랜치 삭제 · main", sh(repo, "rev-parse", "origin/main") == origin0
+          and not IT.state_path(twin(tmp)).exists() and sh(repo, "branch", "--list", "issue/7") == ""
+          and head_of(repo) == "main", str(r.get("done")))
+    check("→ 건너뜀 로그", any("해당 없음" in x for x in r["log"]), str(r["log"])[:300])
+
+    for cat in ("bug", ""):
+        sub = tmp / f"c{cat or 'none'}"
+        sub.mkdir()
+        repo2 = make_repo(sub)
+        other = Classified(SPEC + PLAN, cat) if cat else Issue(SPEC + PLAN)
+        IF.start(8, repo=repo2, getter=other.get, noter=other.note, lock_root=sub / "lk")
+        r = IF.finish(8, confirm=True, repo=repo2, noter=other.note, getter=other.get, review_root=twin(sub),
+                      lock_root=sub / "lk", map_hook=hook)
+        check(f"분류 {cat or '없음'} 커밋 0 → span 거절 유지", not r["ok"] and r["step"] == "span"
+              and f"분류 {cat or '없음'}" in r["why"] and IL.current(sub / "lk"), str(r)[:300])
+
+
 def t_finish_origin_moved(tmp):
     repo, iss, base, end = started(tmp)
     other = tmp / "other"
@@ -1206,7 +1253,7 @@ def main() -> int:
                t_finish_tree_never_reverts, t_old_finish_sequence_rewrites_tree,
                t_finish_main_in_other_worktree, t_finish_worktree_query_failure,
                t_finish_switch_failure_preserves_branch,
-               t_finish_no_commits, t_finish_origin_moved, t_finish_push_rejected,
+               t_finish_no_commits, t_finish_no_code_verify, t_finish_origin_moved, t_finish_push_rejected,
                t_finish_register_failure_reported, t_finish_injected_without_root,
                t_git_stderr_not_in_value,
                t_start_noter_exception_rolls_back, t_start_getter_exception,

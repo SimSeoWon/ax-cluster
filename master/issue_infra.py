@@ -559,6 +559,75 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
             "closed": closed, "redmine": res, "map": map_result}
 
 
+NO_CODE_NOTE = ("코드 무변경 마감(분류 {category}, #1123): `{branch}` 에 main 이후 커밋 0 — push·main 전진·"
+                "마감 추적 등록·리뷰 연결은 해당 없다(건너뜀) · 브랜치 `{branch}` 삭제{deleted} · 잠금 {lock}\n\n"
+                "「완료」·100 — 판정 결과는 이 일감의 노트·본문이 정본이다")
+
+
+def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool, lroot, lock_held: bool, noter,
+                          log: Log, done: list, problems: list, by: str, map_hook=None) -> dict:
+    """`#1123` — 커밋 0 인 코드 무변경(verify) 일감 종료의 기록 쪽: 잠금 해제 → 「완료」·100 노트 → `map_hook`.
+
+    등록할 커밋 범위가 없으므로 `finish_record` 의 추적 등록·리뷰 연결은 없다. 잠금 해제가 실패하면 닫지 않는다
+    (완료 관문이 어차피 거절한다 — 노트만 남긴다). 맵 갱신 실패는 마감을 되돌리지 않는다(`finish_record` 와 같은 규칙).
+    지금은 마스터 로컬 흐름(`issue_flow.finish`)만 부른다 — `.33` `infra_finish` 는 비범위다.
+    """
+    from master import issue_lock as IL
+    n = int(issue_id)
+    released = not lock_held or lroot is NO_LOCK
+    lock_text = "미사용(대역 실행)" if lroot is NO_LOCK else ("기록 없음" if not lock_held else "")
+    if lock_held and lroot is not NO_LOCK:
+        try:
+            rel = IL.release(lroot, n, op="finish", by=by, why=f"코드 무변경 마감(분류 {category})",
+                             logf=lock_logf(log))
+        except Exception as e:                          # noqa: BLE001
+            rel = {"ok": False, "why": f"{type(e).__name__}: {e}"}
+        if rel.get("ok"):
+            released = True
+            done.append("release")
+            lock_text = "해제(finish)"
+            log("release", f"잠금 해제({rel.get('was', '?')}→없음)")
+        else:
+            problems.append(f"잠금 해제: {rel.get('why')}")
+            lock_text = f"해제 실패 — {rel.get('why')}"
+            log("release", f"실패 — {rel.get('why')}")
+
+    note = NO_CODE_NOTE.format(category=category, branch=branch, deleted="" if deleted else " 실패", lock=lock_text)
+    closed = False
+    if released:
+        res = call_redmine(noter, issue_id, notes=note, status_name=CLOSE_STATUS, done_ratio=CLOSE_RATIO)
+        if res.startswith("[주의]"):
+            problems.append(f"Redmine 닫기: {res}")
+            log("close", f"[주의] 「{CLOSE_STATUS}」 실패 — {res}")
+        else:
+            closed = True
+            done += ["close", "redmine"]
+            log("close", f"「{CLOSE_STATUS}」·{CLOSE_RATIO} — 코드 무변경 마감")
+    else:
+        res = call_redmine(noter, issue_id, notes=note + "\n\n열어 둔다 — 잠금을 풀지 못했다")
+        log("close", "열어 둔다 — 잠금 해제 실패")
+        if res.startswith("[주의]"):
+            problems.append(f"Redmine: {res}")
+
+    map_result = None
+    if closed and map_hook is not None:
+        try:
+            map_result = map_hook(n, logf=lambda line: log("map", line))
+        except Exception as e:                           # noqa: BLE001
+            map_result = {"ok": False, "why": f"{type(e).__name__}: {e}"}
+        if not isinstance(map_result, dict):
+            map_result = {"ok": False, "why": f"맵 갱신 반환 형식 오류 {map_result!r}"[:200]}
+        if map_result.get("skipped"):
+            log("map", f"건너뜀 — {map_result['skipped']}")
+        elif map_result.get("ok"):
+            done.append("map")
+            log("map", "웨이파인더 맵 갱신")
+        else:
+            log("map", f"[주의] 맵 갱신 실패 — {str(map_result.get('why'))[:300]} · 마감은 그대로 · "
+                       "wayfinder_sync_tool 로 다시 맞춘다")
+    return {"lock_released": "release" in done, "closed": closed, "redmine": res, "map": map_result}
+
+
 # ── 마감 범위 검증 (`#933`) ────────────────────────────────────────────────────
 
 GIT_TIMEOUT = 60

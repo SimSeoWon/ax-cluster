@@ -460,7 +460,7 @@ def t_shared_with_local():
     import inspect
     src = inspect.getsource(IF)
     for fn in ("plan_gate", "lock_gate", "start_note", "resume_record", "finish_lock_check", "finish_record",
-               "pause_lock", "pause_note", "cancel_state", "cancel_record"):
+               "pause_lock", "pause_note", "cancel_state", "cancel_record", "finish_no_code_record"):
         check(f"issue_flow 가 INF.{fn} 를 부른다", f"INF.{fn}(" in src)
     for dup in ("IL.release(", "IL.acquire(lroot, n, branch=branch, start_rev=start_rev",
                 "it.register(", "TRACK_OK.format("):
