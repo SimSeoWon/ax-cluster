@@ -1,10 +1,15 @@
 """Diagnostic store tests using real SQLite connections in isolated project twins."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
+import fcntl
 from pathlib import Path
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
+from threading import Barrier
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import diagnostic_store as store
@@ -27,11 +32,11 @@ class DiagnosticStoreTests(unittest.TestCase):
         self.assertEqual(store.latest_checked(self.paths, "rules1"), {})
         self.assertIsNone(store.latest_success(self.paths, "rules1"))
         self.assertEqual(store.history(self.paths, "first"), [])
-        self.assertFalse(self.paths.diagnostic_db.exists())
+        self.assertEqual(list(self.root.iterdir()), [other_root])
         self.assertTrue(store.record(self.paths, self.success))
         self.assertTrue(self.paths.diagnostic_db.is_file())
         self.assertEqual(store.latest_checked(other, "rules1"), {})
-        self.assertFalse(other.diagnostic_db.exists())
+        self.assertEqual(list(other_root.iterdir()), [])
 
     def test_latest_checked_is_per_rule_version(self):
         store.record(self.paths, self.success)
@@ -67,11 +72,50 @@ class DiagnosticStoreTests(unittest.TestCase):
         self.assertEqual([row["number"] for row in store.history(self.paths, "first")], [1, 2])
         self.assertEqual(store.latest_success(self.paths, "rules1")["revision"], "rev2")
 
+    def _record_concurrently(self, attempts):
+        start = Barrier(len(attempts), timeout=10)
+
+        def record(attempt):
+            start.wait()
+            return store.record(self.paths, attempt)
+
+        with ThreadPoolExecutor(max_workers=len(attempts)) as pool:
+            return list(pool.map(record, attempts))
+
     def test_concurrent_first_write_replay(self):
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            results = list(pool.map(lambda _: store.record(self.paths, self.success), range(3)))
+        results = self._record_concurrently([self.success] * 3)
         self.assertEqual(sorted(results), [False, False, True])
         self.assertEqual(len(store.history(self.paths, "first")), 1)
+
+    def test_concurrent_first_write_distinct_attempts_use_wal(self):
+        attempts = [replace(self.success, run_id=f"run-{number}") for number in range(3)]
+        self.assertEqual(self._record_concurrently(attempts), [True, True, True])
+        for attempt in attempts:
+            records = store.history(self.paths, attempt.run_id)
+            self.assertEqual([row["run_id"] for row in records], [attempt.run_id])
+        with closing(sqlite3.connect(self.paths.diagnostic_db)) as conn:
+            self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+
+    def test_wal_setup_failure_releases_lock_and_connection(self):
+        path = self.paths.diagnostic_db
+        lock_path = path.with_name(f".{path.name}.wal.lock")
+        connections = []
+
+        def fail_setup(conn):
+            connections.append(conn)
+            with lock_path.open("ab") as lock:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            raise RuntimeError("WAL setup failed")
+
+        with patch.object(store.sqlite_util, "apply", fail_setup):
+            with self.assertRaisesRegex(RuntimeError, "WAL setup failed"):
+                store.record(self.paths, self.success)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            connections[0].execute("SELECT 1")
+        with lock_path.open("ab") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertTrue(store.record(self.paths, self.success))
 
 
 if __name__ == "__main__":

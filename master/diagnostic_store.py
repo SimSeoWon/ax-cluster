@@ -1,8 +1,9 @@
 """프로젝트 트윈의 검사 실행 이력과 대상별 최근 결과."""
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
+import fcntl
 import json
 import sqlite3
 
@@ -90,6 +91,19 @@ def _read(paths: ProjectPaths) -> sqlite3.Connection | None:
     return None
 
 
+@contextmanager
+def _write_connection(paths: ProjectPaths, *, foreign_keys: bool = False):
+    path = paths.diagnostic_db
+    # WAL 연결 설정을 직렬화하고 쓰기 트랜잭션은 SQLite 잠금에 맡긴다.
+    with closing(sqlite3.connect(path)) as conn:
+        with path.with_name(f".{path.name}.wal.lock").open("ab") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if foreign_keys:
+                conn.execute("PRAGMA foreign_keys = ON")
+            sqlite_util.apply(conn)
+        yield conn
+
+
 def record(paths: ProjectPaths, attempt: Attempt) -> bool:
     """완료된 시도를 저장한다. 같은 실행·시도의 동일 재전송은 False다."""
     if not all((attempt.run_id, attempt.revision, attempt.rule_version)) or attempt.number < 1:
@@ -107,9 +121,7 @@ def record(paths: ProjectPaths, attempt: Attempt) -> bool:
                           "excluded": attempt.excluded}, ensure_ascii=False,
                          sort_keys=True, allow_nan=False)
     identity = (attempt.revision, attempt.rule_version, attempt.base_revision)
-    with closing(sqlite3.connect(paths.diagnostic_db)) as conn:
-        conn.execute("PRAGMA foreign_keys = ON")
-        sqlite_util.apply(conn)
+    with _write_connection(paths, foreign_keys=True) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version == 0:
             conn.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA + "\nPRAGMA user_version = 1;\nCOMMIT;")
@@ -200,8 +212,7 @@ def dismiss(paths: ProjectPaths, target: str, finding: dict, revision: str, reas
     """사용자가 오판으로 정한 지적을 남긴다(`#1108`)."""
     if not reason.strip() or not user_answer.strip():
         raise ValueError("오판 처리에는 이유(reason)와 사용자 답(user_answer)이 필요하다")
-    with closing(sqlite3.connect(paths.diagnostic_db)) as conn:
-        sqlite_util.apply(conn)
+    with _write_connection(paths) as conn:
         with conn:
             conn.execute(_DISMISSALS)
             conn.execute(
@@ -264,8 +275,7 @@ def numbers(paths: ProjectPaths) -> dict[tuple[str, str], int]:
 def mark(paths: ProjectPaths, target: str, unit: str, state: str, *, run_id: str, revision: str,
          findings: list, note: str, by: str, previous: int | None, branch: str = "", commit: str = "") -> bool:
     """클래스의 상태를 남긴다. 읽은 뒤 다른 상태가 기록됐으면 다시 읽도록 거절한다."""
-    with closing(sqlite3.connect(paths.diagnostic_db)) as conn:
-        sqlite_util.apply(conn)
+    with _write_connection(paths) as conn:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(_MARKS)
@@ -307,8 +317,7 @@ CREATE TABLE IF NOT EXISTS health_reviews (
 def record_review(paths: ProjectPaths, target: str, unit: str, revision: str, review: dict) -> None:
     """검토 기록을 클래스별로 쌓는다. 같은 결과의 연속 재전송은 한 번만 저장한다."""
     payload = json.dumps(review, ensure_ascii=False, sort_keys=True)
-    with closing(sqlite3.connect(paths.diagnostic_db)) as conn:
-        sqlite_util.apply(conn)
+    with _write_connection(paths) as conn:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(_REVIEWS)
