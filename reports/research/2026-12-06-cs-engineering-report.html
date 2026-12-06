@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AX Cluster 상세 분석 및 CS 기반 개발 공정 개선안</title>
+<style>
+:root {
+  --bg: #f4f6f7;
+  --surface: #ffffff;
+  --surface-alt: #f6f9f9;
+  --text: #1d2832;
+  --muted: #526773;
+  --border: #d5dfe2;
+  --accent: #0e7580;
+  --accent-soft: #e7f2f2;
+  --accent-link: #065d67;
+  --warn: #b45309;
+  --warn-bg: #fef3c7;
+  --danger: #b91c1c;
+  --danger-bg: #fee2e2;
+  --ok: #15803d;
+  --ok-bg: #dcfce7;
+  --code-bg: #eef4f4;
+  --pre-bg: #162028;
+  --pre-text: #e6eef2;
+  font-family: system-ui, -apple-system, "Noto Sans KR", "Malgun Gothic", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+[data-theme="dark"] {
+  --bg: #0f171d;
+  --surface: #162028;
+  --surface-alt: #1c2832;
+  --text: #e5edf2;
+  --muted: #9ab0bc;
+  --border: #2a3b47;
+  --accent: #2dd4bf;
+  --accent-soft: #133136;
+  --accent-link: #5eead4;
+  --warn: #fbbf24;
+  --warn-bg: #3b2a0c;
+  --danger: #f87171;
+  --danger-bg: #3f1515;
+  --ok: #4ade80;
+  --ok-bg: #10331e;
+  --code-bg: #1f2e39;
+  --pre-bg: #0b1116;
+  --pre-text: #e6eef2;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; line-height: 1.72; }
+a { color: var(--accent-link); text-underline-offset: .2em; }
+a:hover { opacity: .85; }
+
+.layout {
+  margin: 0 auto;
+  max-width: 86rem;
+  padding: clamp(1rem, 3vw, 2.75rem);
+  display: grid;
+  grid-template-columns: minmax(14rem, 18rem) minmax(0, 1fr);
+  gap: clamp(1rem, 3vw, 2.5rem);
+  align-items: start;
+}
+
+nav {
+  position: sticky;
+  top: 1.5rem;
+  max-height: calc(100vh - 3rem);
+  overflow: auto;
+  padding: 1.15rem;
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  background: var(--surface);
+  font-size: .87rem;
+}
+.nav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: .8rem;
+  padding-bottom: .6rem;
+  border-bottom: 1px solid var(--border);
+}
+.theme-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  border-radius: .45rem;
+  padding: .25rem .55rem;
+  font-size: .78rem;
+  cursor: pointer;
+}
+nav ul { list-style: none; padding: 0; margin: 0; }
+nav > ul > li { margin: .5rem 0; }
+nav > ul > li > a { font-weight: 600; text-decoration: none; display: block; padding: .2rem .35rem; border-radius: .35rem; }
+nav > ul > li > a:hover { background: var(--accent-soft); }
+nav ul ul { padding-left: .85rem; margin-top: .25rem; border-left: 2px solid var(--border); }
+nav ul ul li { margin: .25rem 0; }
+nav ul ul a { text-decoration: none; color: var(--muted); font-size: .82rem; display: block; padding: .1rem .25rem; }
+nav ul ul a:hover { color: var(--accent-link); }
+
+main {
+  background: var(--surface);
+  padding: clamp(1.25rem, 3.5vw, 3rem);
+  border-radius: .75rem;
+  border: 1px solid var(--border);
+  border-top: .35rem solid var(--accent);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1.2rem;
+  font-size: .86rem;
+  color: var(--muted);
+  margin-bottom: 1.5rem;
+}
+h1 { font-size: clamp(1.65rem, 3.4vw, 2.35rem); line-height: 1.25; margin: 0 0 .6rem; }
+h2 {
+  font-size: 1.45rem;
+  border-top: 2px solid var(--border);
+  padding-top: 1.5rem;
+  margin-top: 3rem;
+  scroll-margin-top: 1rem;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+}
+.part-tag {
+  font-size: .75rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  padding: .2rem .55rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-link);
+}
+h3 { font-size: 1.12rem; margin-top: 1.75rem; scroll-margin-top: 1rem; color: var(--text); }
+h4 { font-size: .98rem; margin-top: 1.2rem; }
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+  gap: .85rem;
+  margin: 1.25rem 0 1.75rem;
+}
+.kpi {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  border-radius: .65rem;
+  padding: .9rem 1rem;
+}
+.kpi-label { font-size: .78rem; color: var(--muted); font-weight: 600; }
+.kpi-val { font-size: 1.45rem; font-weight: 800; color: var(--accent-link); margin: .2rem 0; line-height: 1.2; }
+.kpi-sub { font-size: .77rem; color: var(--muted); }
+.kpi.warn .kpi-val { color: var(--warn); }
+.kpi.danger .kpi-val { color: var(--danger); }
+
+.callout {
+  border-left: 4px solid var(--accent);
+  background: var(--accent-soft);
+  padding: .9rem 1.1rem;
+  border-radius: 0 .5rem .5rem 0;
+  margin: 1.2rem 0;
+  font-size: .93rem;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-bg); }
+.callout.danger { border-left-color: var(--danger); background: var(--danger-bg); }
+
+.badge {
+  display: inline-block;
+  padding: .12rem .5rem;
+  border-radius: 999px;
+  font-size: .76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.badge.ok { background: var(--ok-bg); color: var(--ok); }
+.badge.warn { background: var(--warn-bg); color: var(--warn); }
+.badge.danger { background: var(--danger-bg); color: var(--danger); }
+.badge.info { background: var(--accent-soft); color: var(--accent-link); }
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: .88rem;
+  margin: 1.1rem 0 1.5rem;
+}
+th, td {
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  padding: .55rem .7rem;
+}
+th { background: var(--accent-soft); font-weight: 700; }
+tbody tr:nth-child(even) { background: var(--surface-alt); }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+code {
+  background: var(--code-bg);
+  padding: .12em .32em;
+  border-radius: .28rem;
+  font-size: .86em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+pre {
+  background: var(--pre-bg);
+  color: var(--pre-text);
+  padding: 1rem 1.15rem;
+  border-radius: .6rem;
+  overflow-x: auto;
+  font-size: .84rem;
+  line-height: 1.55;
+}
+pre code { background: none; padding: 0; color: inherit; }
+
+/* CSS Bar Charts */
+.chart-box {
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+  padding: 1rem 1.15rem;
+  background: var(--surface-alt);
+  margin: 1.2rem 0 1.5rem;
+}
+.chart-title { font-weight: 700; font-size: .92rem; margin-bottom: .75rem; }
+.bar-row {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr 9.5rem;
+  gap: .75rem;
+  align-items: center;
+  margin: .45rem 0;
+  font-size: .84rem;
+}
+.bar-row.wide { grid-template-columns: 15.5rem 1fr 8.5rem; }
+.bar-track {
+  background: var(--border);
+  border-radius: 999px;
+  height: .85rem;
+  overflow: hidden;
+}
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.bar-fill.warn { background: var(--warn); }
+.bar-fill.danger { background: var(--danger); }
+
+.cards-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: 1rem;
+  margin: 1rem 0 1.5rem;
+}
+.card {
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+  padding: 1rem 1.1rem;
+  background: var(--surface-alt);
+}
+.card h4 { margin: 0 0 .45rem; color: var(--accent-link); }
+
+.formula {
+  text-align: center;
+  font-size: 1.08rem;
+  font-family: ui-serif, Georgia, serif;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  padding: .75rem;
+  margin: 1rem 0;
+}
+
+@media (max-width: 58rem) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  nav { position: static; max-height: none; }
+}
+@media (max-width: 42rem) {
+  .bar-row, .bar-row.wide { grid-template-columns: 1fr; gap: .2rem; }
+  table { display: block; overflow-x: auto; }
+}
+@media print {
+  :root { --bg: #fff; }
+  .layout { display: block; padding: 0; }
+  nav, .theme-btn { display: none; }
+  main { border: none; padding: 0; }
+  h2, h3 { break-after: avoid; }
+  tr, .chart-box, .kpi { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav aria-label="보고서 목차">
+    <div class="nav-head">
+      <strong>목차</strong>
+      <button class="theme-btn" id="themeToggle" type="button">다크 모드</button>
+    </div>
+    <ul>
+      <li><a href="#overview">총괄 요약 &amp; 실측 현황</a>
+        <ul>
+          <li><a href="#ov-arch">아키텍처 &amp; 핵심 강점</a></li>
+          <li><a href="#ov-bottlenecks">4대 공학적 병목</a></li>
+          <li><a href="#ov-roadmap">우선순위 로드맵</a></li>
+        </ul>
+      </li>
+      <li><a href="#part-01">01. CI/CD · 테스트 하네스</a>
+        <ul>
+          <li><a href="#p1-baseline">테스트·패키징 실측</a></li>
+          <li><a href="#p1-research">TIA &amp; 불변 환경 리서치</a></li>
+          <li><a href="#p1-design">3-Tier CI/CD 설계</a></li>
+        </ul>
+      </li>
+      <li><a href="#part-02">02. 맨먼스 · 토큰 경제학</a>
+        <ul>
+          <li><a href="#p2-baseline">COCOMO &amp; 프로세스 세금</a></li>
+          <li><a href="#p2-research">DORA 5th · Brooks · Amdahl</a></li>
+          <li><a href="#p2-design">Track S/M/L &amp; Zero-Commit Handoff</a></li>
+        </ul>
+      </li>
+      <li><a href="#part-03">03. God Module 리팩터링</a>
+        <ul>
+          <li><a href="#p3-baseline">Top 10 AST 복잡도 실측</a></li>
+          <li><a href="#p3-research">LLM Context Rot &amp; Strangler Fig</a></li>
+          <li><a href="#p3-design">Top 5 모듈 분해안 &amp; 가드레일</a></li>
+        </ul>
+      </li>
+      <li><a href="#part-04">04. 트레이드오프 &amp; 의사결정</a>
+        <ul>
+          <li><a href="#p4-matrix">6대 트레이드오프 매트릭스</a></li>
+          <li><a href="#p4-atam">ATAM-Lite &amp; 경량 ADR</a></li>
+          <li><a href="#p4-action">종합 실행 제언</a></li>
+        </ul>
+      </li>
+    </ul>
+  </nav>
+
+  <main>
+    <header id="overview">
+      <h1>AX Cluster 상세 분석 및 CS 기반 개발 공정 개선안</h1>
+      <div class="meta">
+        <span><strong>작성일:</strong> 2026-12-06</span>
+        <span><strong>대상 저장소:</strong> <code>/home/sim/ax-cluster</code></span>
+        <span><strong>기준 커밋:</strong> <code>8d4a3b6</code> (총 1,992 commits)</span>
+        <span><strong>진입 지침:</strong> <code>AGENTS.md</code> (<code>AX-ENTRY-MARK: repo</code>)</span>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">총 코드 규모 (Python)</div>
+          <div class="kpi-val">196,856 LOC</div>
+          <div class="kpi-sub">프로덕션 110.3k · 테스트 86.5k (비율 0.78)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">환산 맨먼스 (4개월 실투입)</div>
+          <div class="kpi-val">3.3~5.4 MY</div>
+          <div class="kpi-sub">1,992 commits · 455개 이슈 · 리포트 280+</div>
+        </div>
+        <div class="kpi danger">
+          <div class="kpi-label">최근 프로세스 세금</div>
+          <div class="kpi-val">60%</div>
+          <div class="kpi-sub">docs/handoff 커밋 비중 (refactor 0.6%)</div>
+        </div>
+        <div class="kpi warn">
+          <div class="kpi-label">테스트 하네스 부채</div>
+          <div class="kpi-val">26개 미등록</div>
+          <div class="kpi-sub">263개 중 237개 등록 · 정규식 136종</div>
+        </div>
+        <div class="kpi danger">
+          <div class="kpi-label">최대 함수 복잡도</div>
+          <div class="kpi-val">1,533L / CC 295</div>
+          <div class="kpi-sub"><code>task_queue/server.py</code> 단일 함수</div>
+        </div>
+        <div class="kpi warn">
+          <div class="kpi-label">표준 패키징/CI 파일</div>
+          <div class="kpi-val">0개</div>
+          <div class="kpi-sub"><code>.venv</code> 110개 패키지 미잠금</div>
+        </div>
+      </div>
+
+      <h3 id="ov-arch">시스템 아키텍처 및 이미 확보한 CS 강점</h3>
+      <p>
+        <strong>AX Cluster</strong>는 1인 개발자가 이기종 4대 머신(<code>.57</code> Ubuntu 마스터, <code>.2</code> Windows UE5 워커+추론, <code>.33</code> Windows 게임 요청자/워커, <code>.43</code> Fedora BC-250 추론+워커)을 묶어 <strong>코드베이스 디지털 트윈</strong>을 자동 유지하고, 다중 AI 에이전트(Claude / Codex / Gemini Neon / 로컬 LLM)의 구현·검증을 지휘하는 자체 호스팅 소프트웨어 공장입니다.
+      </p>
+      <div class="cards-2">
+        <div class="card">
+          <h4>트윈 성장 루프 (Event-Driven)</h4>
+          <p>Gitea <code>post-receive</code> → 스풀 → <code>inotify</code> 색인기 → Tree-sitter 관계 그래프(LLM 0) → 로컬 LLM 컨텍스트 합성 + 사실 게이트 → A/B 더블버퍼 무중단 재색인 → 별도 타이머 리뷰 큐.</p>
+        </div>
+        <div class="card">
+          <h4>작업 실행 루프 (7단계 + Wayfinder)</h4>
+          <p>요청자 골조·동결 → 마스터 분해·파견 → 워커 격리 worktree 구현 → 3층 게이트(정적/동결 → LLM 판정 → 빌드/테스트) → 요청자 통합 및 2개 사람 게이트(전진/finalize).</p>
+        </div>
+      </div>
+      <ul>
+        <li><strong>무중단 A/B 세대 교체</strong>: <code>generation.py</code> 포인터 스위칭으로 벡터·BM25 색인 읽기 무중단 보장.</li>
+        <li><strong>분산 동시성 제어</strong>: <code>task_queue</code>의 Claim/Lease + Epoch Fencing으로 좀비 워커 지연 쓰기 차단.</li>
+        <li><strong>결정적 사실 게이트</strong>: AST 기반 심볼 검증(<code>verify.py</code>, <code>layer1.py</code>)으로 LLM 환각을 O(N) 정적 차단.</li>
+        <li><strong>Fail-Closed 보안 &amp; WAL</strong>: 베어러 토큰 부재 시 기동 거부(<code>auth.py</code>), SQLite WAL 공통화(<code>sqlite_util.py</code>).</li>
+        <li><strong>규율의 코드화</strong>: 문서 규칙 누락을 <code>issue_wrapup.py</code> 상태 머신으로 강제.</li>
+      </ul>
+
+      <h3 id="ov-bottlenecks">실측에서 드러난 4대 공학적 병목</h3>
+      <ol>
+        <li><strong>프로세스 세금 급증 &amp; 리팩터링 고갈</strong>: <code>docs/handoff</code> 비중이 28%→60%로 상승한 반면 <code>refactor</code>는 4개월간 12건(0.6%).</li>
+        <li><strong>God Module &amp; 변경 증폭</strong>: 1,700~2,841 LOC 대형 파일들이 Git Churn 1~6위를 그대로 차지.</li>
+        <li><strong>테스트 하네스 파편화</strong>: 26개 테스트 누락(9.9%), 136종 출력 정규식, 237회 별도 Python 프로세스 기동.</li>
+        <li><strong>재현성 부재 &amp; CD 동기 결합</strong>: <code>pyproject.toml</code>/lockfile 전무, <code>issue_wrapup</code>이 LLM 세션 컨텍스트와 대기 시간에 동기 결합.</li>
+      </ol>
+
+      <h3 id="ov-roadmap">우선순위 로드맵 (ROI 순)</h3>
+      <table>
+        <thead>
+          <tr><th>단계</th><th>핵심 과제</th><th>기대 효과</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="badge ok">Quick Win (1~2주)</span></td>
+            <td>Track S 경량 마감 도입 · Zero-Commit Handoff · <code>pyproject.toml</code> + lockfile · 미등록 26개 테스트 편입</td>
+            <td>프로세스 세금 60%→30% 이하, 회귀 사각지대 0%, 환경 재현성 확보</td>
+          </tr>
+          <tr>
+            <td><span class="badge info">중기 (1개월)</span></td>
+            <td><code>mcp_server.py</code> → <code>task_queue/server.py</code> → <code>bundle.py</code> Strangler 분해 · <code>pytest-xdist</code> 표준화</td>
+            <td>LLM 컨텍스트 토큰 절감, 테스트 실행 5~10배 단축</td>
+          </tr>
+          <tr>
+            <td><span class="badge warn">장기 (지속)</span></td>
+            <td><code>issue_wrapup</code> 비동기 CD 분리(Gitea/systemd) · AST 기반 Tier 0 TIA · ATAM-Lite &amp; ADR 정착</td>
+            <td>지휘자 세션과 배포 디커플링, 5초 이내 로컬 피드백 루프</td>
+          </tr>
+        </tbody>
+      </table>
+    </header>
+
+    <!-- ==================== PART 01 ==================== -->
+    <section id="part-01">
+      <h2><span class="part-tag">Detail 01</span> CI/CD 파이프라인 · 테스트 하네스 · 재현성 현대화</h2>
+
+      <h3 id="p1-baseline">1. 현황 실측 (Empirical Baseline)</h3>
+      <table>
+        <thead>
+          <tr><th>항목</th><th class="num">실측 수치</th><th>상세 내용</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>master/test_*.py</code> 총 개수</td><td class="num"><strong>263개</strong></td><td>전체 테스트 266개 (86,541 LOC)</td></tr>
+          <tr><td><code>checks.json</code> 공식 등록</td><td class="num"><strong>237개</strong></td><td>누락(missing) 파일 0건</td></tr>
+          <tr><td><strong>미등록(Unregistered) 테스트</strong></td><td class="num"><strong>26개 (9.9%)</strong></td><td><code>test_issue_flow.py</code>, <code>test_issue_infra.py</code>, <code>test_issue_lock.py</code>, <code>test_ontology.py</code>, <code>test_plan_block.py</code> 등 핵심 모듈 포함</td></tr>
+          <tr><td><code>count_pattern</code> 고유 정규식</td><td class="num"><strong>136종</strong></td><td><code>unittest</code> 51개, <code>N/M 통과</code> 31개, <code>통과 N · 실패 M</code> 22개, 파일별 커스텀 133개</td></tr>
+          <tr><td>설치된 품질 도구 (<code>.venv</code>)</td><td class="num"><code>mypy</code>, <code>unittest</code></td><td><code>pytest</code>, <code>pytest-xdist</code>, <code>ruff</code>, <code>coverage</code> <strong>미설치</strong></td></tr>
+          <tr><td>선언적 패키징/CI 설정</td><td class="num"><strong>0개</strong></td><td><code>pyproject.toml</code>, <code>requirements.txt</code>, <code>Makefile</code>, <code>.pre-commit-config.yaml</code>, <code>.gitea/</code> 부재</td></tr>
+          <tr><td><code>.venv</code> 설치 패키지</td><td class="num"><strong>110개</strong></td><td><code>chromadb</code>, <code>fastapi</code>, <code>fastembed</code>, <code>grpcio</code> 등 네이티브/ML 의존성 포함</td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout danger">
+        <strong>핵심 결함 3가지:</strong>
+        (1) 수동 화이트리스트(<code>checks.json</code>) 때문에 핵심 일감 흐름 테스트 포함 <strong>9.9%(26개)가 공식 게이트에서 누락</strong>되어 있습니다.
+        (2) 237개 파일마다 매번 새 Python 인터프리터를 기동하고 136종의 정규식으로 stdout을 파싱합니다.
+        (3) <code>issue_wrapup.py</code>의 oneshot 대기(최대 900초)와 워커 배달(최대 1,800초)이 지휘자 LLM 세션에 동기 결합되어 있고, 인수인계서 커밋 때문에 매번 2회 왕복 호출됩니다.
+      </div>
+
+      <h3 id="p1-research">2. CS · 산업계 리서치 근거</h3>
+      <ul>
+        <li><strong>Test Impact Analysis (TIA)</strong>: 동적 커버리지 기반(<code>pytest-testmon</code>) 또는 정적 AST import 그래프 기반(<code>pytest-impact</code>)으로 변경 파일의 영향권 테스트만 선별 실행합니다. AX Cluster는 이미 <code>dependency_graph.db</code>와 AST 파서를 보유해 정적 TIA 구현 비용이 매우 낮습니다.</li>
+        <li><strong>워커 풀 병렬화 (<code>pytest-xdist</code>)</strong>: <code>pytest -n auto --dist=loadscope</code>는 CPU 코어 수만큼 워커 프로세스를 한 번만 띄워 재사용하므로 프로세스 기동 횟수를 237회 → 8회로 96% 절감합니다.</li>
+        <li><strong>불변 환경 (Reproducible Builds)</strong>: 110개 패키지가 암묵적으로 깔린 <code>.venv</code>는 전형적인 Snowflake Server 안티패턴입니다. <code>pyproject.toml</code> + <code>uv.lock</code>(또는 <code>requirements.lock</code>)으로 해시 잠금해야 <em>"어느 PC가 꺼져도 신규 워커 초기화 가능"</em> 원칙을 코드로 보장합니다.</li>
+      </ul>
+
+      <h3 id="p1-design">3. 3-Tier CI/CD 파이프라인 설계</h3>
+<pre><code>[Tier 0: 로컬 즉시 피드백 (&lt; 5초)]
+  git diff → ruff check(변경 파일) + mypy(변경 파일) + AST 역의존 테스트 선별 실행(TIA)
+
+[Tier 1: 일감 마감 게이트 (~15~30초)]
+  pytest -n 8 --dist=loadscope --junitxml=result.xml (263개 전수 자동 디스커버리, 미등록 0건)
+
+[Tier 2: 비동기 CD (main push 트리거, LLM 토큰 소모 0)]
+  Gitea post-receive → ax-deploy.service
+    ① service_freshness.check() → WAIT_FOR oneshot 대기 → 선택적 재기동
+    ② master.client update (마운트 프로젝트 배달·대조)
+    ③ master.client master-local --apply --check
+    ④ Redmine 이슈 노트 자동 기록 + 실패 시 웹 UI/알림 게이트</code></pre>
+
+      <h4>단계적 마이그레이션 전략</h4>
+      <ol>
+        <li><strong>1단계 (1일)</strong>: 미등록 26개 테스트 전수 점검 후 공식 스위트 편입 또는 폐기.</li>
+        <li><strong>2단계 (1주)</strong>: 신규 테스트는 <code>unittest</code>/<code>pytest</code> 표준만 허용. 기존 136종 커스텀 스크립트는 단일 레거시 래퍼 + JUnit XML 계약으로 통폐합.</li>
+        <li><strong>3단계 (2~4주)</strong>: <code>pyproject.toml</code>에 <code>dependencies</code> / <code>dev</code> / <code>worker</code> 의존성 분리 선언 및 <code>pytest-xdist</code> 전환.</li>
+      </ol>
+    </section>
+
+    <!-- ==================== PART 02 ==================== -->
+    <section id="part-02">
+      <h2><span class="part-tag">Detail 02</span> 맨먼스 · 토큰 경제학 및 프로세스 경량화 (Track S/M/L)</h2>
+
+      <h3 id="p2-baseline">1. 현황 실측: 프로세스 세금(Process Tax)의 급증</h3>
+      <p>
+        총 196,856 LOC를 4개월에 구축한 것은 전통적 1인 개발(COCOMO II 기준 월 3,000~5,000 LOC) 대비 <strong>10~15배 생산성 증폭(3.3~5.4 Man-Year 규모)</strong>입니다. 그러나 월별 커밋 분포를 보면 <strong>절차·문서·인수인계 커밋이 전체의 60%까지 급증</strong>했습니다.
+      </p>
+
+      <div class="chart-box">
+        <div class="chart-title">월별 docs/handoff 커밋 비중 추이 (2026-08 ~ 2026-12)</div>
+        <div class="bar-row">
+          <span>2026-08 (482건)</span>
+          <div class="bar-track"><div class="bar-fill" style="width:28%"></div></div>
+          <span><strong>28%</strong> · refactor 6</span>
+        </div>
+        <div class="bar-row">
+          <span>2026-09 (250건)</span>
+          <div class="bar-track"><div class="bar-fill" style="width:37%"></div></div>
+          <span><strong>37%</strong> · refactor 0</span>
+        </div>
+        <div class="bar-row">
+          <span>2026-10 (450건)</span>
+          <div class="bar-track"><div class="bar-fill" style="width:35%"></div></div>
+          <span><strong>35%</strong> · refactor 1</span>
+        </div>
+        <div class="bar-row">
+          <span>2026-11 (652건)</span>
+          <div class="bar-track"><div class="bar-fill warn" style="width:54%"></div></div>
+          <span><strong>54%</strong> · refactor 3</span>
+        </div>
+        <div class="bar-row">
+          <span>2026-12 (158건)</span>
+          <div class="bar-track"><div class="bar-fill danger" style="width:60%"></div></div>
+          <span><strong>60%</strong> · refactor 2</span>
+        </div>
+      </div>
+
+      <ul>
+        <li>전체 1,992 커밋 중 <strong>인수인계 단독 커밋 210건(10.5%) + 리포트 단독 커밋 201건(10.1%) = 20.6%</strong>.</li>
+        <li>참조된 고유 이슈 455건의 이슈당 커밋 <strong>중앙값은 2건(평균 3.02건)</strong> — 코드 수정 1건짜리 소규모 일감에도 리포트·인수인계 고정 비용이 붙어 오버헤드가 50~67%에 달함.</li>
+        <li>운영 텔레메트리 자산: <code>usage_log.jsonl</code> <strong>7,163건</strong>, <code>issue_flow.jsonl</code> <strong>5,193건</strong>이 이미 축적되어 정량 KPI 확장이 즉시 가능.</li>
+      </ul>
+
+      <h3 id="p2-research">2. CS · 산업계 리서치 근거 (2025–2026 DORA &amp; AI Economics)</h3>
+      <ul>
+        <li><strong>DORA 5번째 지표 (Deployment Rework Rate) &amp; Verification Tax</strong>: AI가 코드 생성 비용을 0에 가깝게 만들었지만, 검증·리뷰·재작업 비용이 새로운 병목입니다. 게이트가 과도하게 무거워지면 J-Curve 생산성 저하가 발생합니다.</li>
+        <li><strong>브룩스의 법칙(Brooks's Law)의 AI 변형</strong>: 인간 팀의 O(n²) 통신 경로가 멀티 에이전트 환경에서는 <strong>세션·에이전트 교대 시 인수인계·리포트·스펙 동기화 비용</strong>으로 변형됩니다. 토큰 소비량을 생산성으로 착각하는 <em>Tokenmaxxing</em>을 경계해야 합니다.</li>
+        <li><strong>암달의 법칙(Amdahl's Law)</strong>: AX Cluster 자체 실측(<em>"워커 2대는 12% 빠르고 90% 비쌌다"</em>)이 이를 증명합니다.</li>
+      </ul>
+      <div class="formula">
+        S(N) = 1 / ( s + (1 − s) / N ) &nbsp;&nbsp;—&nbsp;&nbsp; 직렬 구간 s = 0.7 이면 N → ∞ 여도 최대 1.43× 한계
+      </div>
+      <p>
+        직렬 구간(인터뷰·골조·통합·게이트·인수인계·wrapup) <code>s</code>를 절반(0.7 → 0.35)으로 줄이면 <strong>단일 세션만으로도 1.54× 빨라지고 토큰 비용은 오히려 감소</strong>합니다.
+      </p>
+
+      <h3 id="p2-design">3. Adaptive Governance (Track S / M / L) &amp; Zero-Commit Handoff</h3>
+      <table>
+        <thead>
+          <tr><th>구분</th><th>Track S (경량 / Fast-Track)</th><th>Track M (표준 / Standard)</th><th>Track L (중량 / Architectural)</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>대상 기준</strong></td>
+            <td>문서, 단일 파일 &lt;50 LOC 버그, 테스트 보강, 설정 오타</td>
+            <td>일반 기능 추가/수정, 2~5개 파일, 기존 구조 내</td>
+            <td>아키텍처·프로토콜·MCP 변경, 다중 머신, 탐색형</td>
+          </tr>
+          <tr>
+            <td><strong>착수 인터뷰</strong></td>
+            <td><span class="badge ok">생략</span> (1줄 요약 + 영향 파일)</td>
+            <td>간소화 (명세·파급 중심)</td>
+            <td>현행 6단계 전체 / Wayfinder</td>
+          </tr>
+          <tr>
+            <td><strong>리포트 작성</strong></td>
+            <td><span class="badge ok">생략</span> (커밋 + Redmine 1줄)</td>
+            <td>선택적 (비자명한 실증 시)</td>
+            <td>필수 (<code>reports/NNN-...md</code>)</td>
+          </tr>
+          <tr>
+            <td><strong>인수인계서</strong></td>
+            <td><strong>자동 생성 뷰로 대체</strong> (커밋 0)</td>
+            <td>핵심 결정 변경 시에만</td>
+            <td>필수</td>
+          </tr>
+          <tr>
+            <td><strong>검증 게이트</strong></td>
+            <td>Tier 0 (TIA) + Tier 1</td>
+            <td>Tier 0 + Tier 1 + 리뷰 큐</td>
+            <td>Tier 0 + Tier 1 + 분산/층3 + 사람 게이트</td>
+          </tr>
+          <tr>
+            <td><strong>예상 프로세스 세금</strong></td>
+            <td><strong>~10%</strong></td>
+            <td><strong>~25%</strong></td>
+            <td><strong>~40%</strong></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout">
+        <strong>Zero-Commit Handoff 원칙:</strong> 최근 커밋·열린 이슈·서비스 신선도·활성 잠금 같은 <em>기계 상태</em>는 <code>ax-projects</code> MCP가 DB/Git에서 동적 렌더링하고, <code>orchestrator-handoff.md</code>에는 <em>인간/지휘자의 미결 판단</em>만 변경 시에 기록해 <code>wrapup rc=2</code> 이중 왕복을 제거합니다.
+      </div>
+    </section>
+
+    <!-- ==================== PART 03 ==================== -->
+    <section id="part-03">
+      <h2><span class="part-tag">Detail 03</span> God Module 아키텍처 부채 및 리팩터링 설계</h2>
+
+      <h3 id="p3-baseline">1. Top 10 God Module AST 복잡도 실측</h3>
+      <div class="chart-box">
+        <div class="chart-title">상위 대형 모듈 LOC &amp; 누적 변경(Churn) 프로파일</div>
+        <div class="bar-row wide"><code>master/client/bundle.py</code><div class="bar-track"><div class="bar-fill danger" style="width:100%"></div></div><span>2,841L · Churn 93</span></div>
+        <div class="bar-row wide"><code>client/runtime/client_mcp.py</code><div class="bar-track"><div class="bar-fill danger" style="width:86%"></div></div><span>2,448L · CC 116</span></div>
+        <div class="bar-row wide"><code>master/task_queue/server.py</code><div class="bar-track"><div class="bar-fill danger" style="width:68%"></div></div><span>1,930L · <strong>CC 295</strong></span></div>
+        <div class="bar-row wide"><code>master/work/review.py</code><div class="bar-track"><div class="bar-fill warn" style="width:68%"></div></div><span>1,923L · CC 77</span></div>
+        <div class="bar-row wide"><code>master/projects/mcp_server.py</code><div class="bar-track"><div class="bar-fill warn" style="width:64%"></div></div><span>1,804L · Churn 87</span></div>
+        <div class="bar-row wide"><code>master/work/runner.py</code><div class="bar-track"><div class="bar-fill warn" style="width:62%"></div></div><span>1,759L · Churn 55</span></div>
+        <div class="bar-row wide"><code>master/work/infer.py</code><div class="bar-track"><div class="bar-fill danger" style="width:60%"></div></div><span>1,691L · CC 94</span></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr><th>파일</th><th class="num">LOC</th><th class="num">Churn</th><th class="num">함수</th><th class="num">Imports</th><th>최장 함수 (LOC / CC)</th><th>병목 유형</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>master/client/bundle.py</code></td><td class="num">2,841</td><td class="num"><strong>93</strong></td><td class="num">109</td><td class="num">21</td><td><code>_deliver</code> (201L / CC 44)</td><td>다중 책임 집적</td></tr>
+          <tr><td><code>client/runtime/client_mcp.py</code></td><td class="num">2,448</td><td class="num">54</td><td class="num">78</td><td class="num">10</td><td><code>dispatch_tool</code> (176L / <strong>CC 116</strong>)</td><td>거대 조건 분기 디스패처</td></tr>
+          <tr><td><code>master/task_queue/server.py</code></td><td class="num">1,930</td><td class="num"><strong>76</strong></td><td class="num">111</td><td class="num"><strong>30</strong></td><td><code>_run_http_server</code> (<strong>1,533L / CC 295</strong>)</td><td>클로저 중첩 모놀리스</td></tr>
+          <tr><td><code>master/work/review.py</code></td><td class="num">1,923</td><td class="num">28</td><td class="num">45</td><td class="num">10</td><td><code>advance_work</code> (269L / CC 77)</td><td>절차적 상태 머신</td></tr>
+          <tr><td><code>master/projects/mcp_server.py</code></td><td class="num">1,804</td><td class="num"><strong>87</strong></td><td class="num">81</td><td class="num">22</td><td><code>_search_context</code> (55L / CC 12)</td><td>평면적 툴 집적 (분할 최적 1순위)</td></tr>
+          <tr><td><code>master/work/runner.py</code></td><td class="num">1,759</td><td class="num">55</td><td class="num">63</td><td class="num">24</td><td><code>run_worker_session1</code> (173L / CC 51)</td><td>실행·회수·세션 혼재</td></tr>
+          <tr><td><code>master/work/followup.py</code></td><td class="num">1,754</td><td class="num">—</td><td class="num">61</td><td class="num">22</td><td><code>prepare_round</code> (129L / CC 55)</td><td>후속 검사·통합·노트 혼재</td></tr>
+          <tr><td><code>master/work/infer.py</code></td><td class="num">1,691</td><td class="num">53</td><td class="num">43</td><td class="num">18</td><td><code>commit_task</code> (<strong>437L / CC 94</strong>)</td><td>Git·파견·파싱 거대 함수</td></tr>
+          <tr><td><code>master/wayfinder.py</code></td><td class="num">1,662</td><td class="num">—</td><td class="num">83</td><td class="num">8</td><td><code>claim</code> (79L / CC 28)</td><td>도메인 로직 집적</td></tr>
+          <tr><td><code>master/events/consumer.py</code></td><td class="num">1,396</td><td class="num">33</td><td class="num">45</td><td class="num">19</td><td><code>process_event</code> (306L / CC 58)</td><td>라우팅·색인·게이트 혼재</td></tr>
+        </tbody>
+      </table>
+
+      <h3 id="p3-research">2. LLM 시대의 모듈성: Context Rot &amp; Strangler Fig</h3>
+      <p>
+        대형 컨텍스트 윈도우(128k~1M) 시대에도 2,500줄짜리 단일 파일은 <strong>Shared Token Budget 소모</strong>와 <strong>Lost-in-the-Middle(Context Rot)</strong>을 유발해 에이전트의 패치 정확도를 떨어뜨리고 토큰 단가를 악화시킵니다. AX Cluster는 <strong>Test/Prod 비율 0.78</strong>이라는 강력한 테스트 안전망을 이미 갖추고 있으므로, 외부 파사드를 유지한 채 Bounded Context별로 점진 추출하는 <strong>Strangler Fig 패턴</strong>이 가장 안전하고 효과적입니다.
+      </p>
+
+      <h3 id="p3-design">3. Top 5 모듈 맞춤형 분해안 및 가드레일</h3>
+      <div class="cards-2">
+        <div class="card">
+          <h4>1순위: <code>mcp_server.py</code> (1,804L / Churn 87)</h4>
+          <p>개별 함수는 55L/CC 12 이하로 깔끔함. <code>master/projects/tools/{rag,ontology,plan,wayfinder,health,issue}.py</code>로 도메인별 분리 후 <code>mcp_server.py</code>는 100줄 미만 조립기로 축소.</p>
+        </div>
+        <div class="card">
+          <h4>2순위: <code>task_queue/server.py</code> (1,533L 단일 함수)</h4>
+          <p>클로저 중첩을 해체해 <code>routes_{work,task,admin}.py</code>(HTTP)와 <code>service.py</code>(claim/lease/fencing 순수 도메인)로 3-Layer 분리.</p>
+        </div>
+        <div class="card">
+          <h4>3순위: <code>client/bundle.py</code> (2,841L / Churn 93)</h4>
+          <p>Strategy + Builder 패턴으로 <code>targets/{windows,linux}.py</code>, <code>assets/{skills,codex,claude}.py</code>, <code>deliver.py</code>로 분리하고 <code>bundle.py</code>는 파사드 유지.</p>
+        </div>
+        <div class="card">
+          <h4>4순위: <code>client_mcp.py</code> &amp; <code>infer.py</code></h4>
+          <p><code>dispatch_tool</code>(CC 116)은 딕셔너리 Command Registry로 15L/CC 3으로 축소. <code>commit_task</code>(437L)는 <code>prepare→execute→verify→persist</code> 파이프라인 스테이지로 분리.</p>
+        </div>
+      </div>
+
+      <div class="callout warn">
+        <strong>지속 가드레일:</strong> <code>health_check.py</code>에 소프트 캡(<strong>파일 800 LOC · 함수 80 LOC · CC 15</strong>)을 연동하고, 매 마일스톤(20개 일감)당 최소 2~3개 일감을 순수 리팩터링에 배정하는 <strong>15% 리팩터링 예산제</strong>를 도입합니다.
+      </div>
+    </section>
+
+    <!-- ==================== PART 04 ==================== -->
+    <section id="part-04">
+      <h2><span class="part-tag">Detail 04</span> CS 트레이드오프 매트릭스 및 의사결정 프레임워크</h2>
+
+      <h3 id="p4-matrix">1. AX Cluster 6대 핵심 트레이드오프 매트릭스</h3>
+      <table>
+        <thead>
+          <tr><th>트레이드오프 축</th><th>현재 선택</th><th>얻는 것 (+)</th><th>지불하는 비용 (−)</th><th>권장 균형점</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>1. 안전성 vs 속도</strong></td>
+            <td>모든 일감에 동일 게이트·리포트·wrapup</td>
+            <td>무인 사고 0, 높은 감사 추적성</td>
+            <td>프로세스 세금 60%, <code>refactor</code> 0.6%</td>
+            <td><strong>Track S/M/L 차등 게이트</strong></td>
+          </tr>
+          <tr>
+            <td><strong>2. 문서 SSOT vs 코드 SSOT</strong></td>
+            <td>다층 수동 문서(HANDOFF·README·PLAN)</td>
+            <td>세션 교대 시 맥락 보존</td>
+            <td>인수인계 커밋 10.5%, 드리프트 유지비</td>
+            <td>상태는 <strong>동적 뷰</strong>, 문서는 <strong>ADR만</strong></td>
+          </tr>
+          <tr>
+            <td><strong>3. 테스트 격리 vs 속도</strong></td>
+            <td>237개 개별 Python 서브프로세스</td>
+            <td>전역 상태 오염 원천 차단</td>
+            <td>프로세스 기동 비용, 136종 정규식</td>
+            <td><code>pytest-xdist</code> + <strong>Tier 0 TIA</strong></td>
+          </tr>
+          <tr>
+            <td><strong>4. 수평 분산 vs 단일 세션</strong></td>
+            <td>7단계 분산 + Wayfinder 다중 사이클</td>
+            <td>증분 컴파일 안정성, UE 오프로딩</td>
+            <td>+90% 비용 / +12% 속도 (암달의 법칙)</td>
+            <td><strong>UE 빌드·대규모 구현만</strong> 분산</td>
+          </tr>
+          <tr>
+            <td><strong>5. 로컬 추론 vs 클라우드</strong></td>
+            <td>합성·초안 로컬 / 본문·판정 클라우드</td>
+            <td>반복 색인·배치 비용 0</td>
+            <td>BC-250 메모리 압박(35B시 513MB)</td>
+            <td>로컬 <strong>14B 이하 고정</strong> + 캐시 최적화</td>
+          </tr>
+          <tr>
+            <td><strong>6. 프로세스 분리 vs 모놀리스</strong></td>
+            <td>상주 3개 + oneshot 3개 서비스</td>
+            <td>장애 격리, 독립 재기동</td>
+            <td><code>WAIT_FOR</code> 대기, 포트/인증 관리</td>
+            <td>경계 유지 + 내부 <strong>Bounded Context</strong> 분해</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3 id="p4-atam">2. 1인 분산 시스템용 ATAM-Lite &amp; 경량 ADR</h3>
+      <p>
+        전통적인 SEI ATAM 워크숍은 1인 개발에 과하므로, Track L 아키텍처 변경 시 <strong>5분 자가 진단(ATAM-Lite)</strong>과 <code>docs/adr/NNNN-&lt;slug&gt;.md</code>(20~40줄 경량 ADR)만 강제합니다.
+      </p>
+      <ol>
+        <li><strong>품질 드라이버 Zero-Sum 명시</strong>: <em>"이 결정으로 무엇을 얻고, 무엇을 의도적으로 포기하는가?"</em></li>
+        <li><strong>민감도 지점(Sensitivity Point) 1곳 특정</strong>: <em>"부하/장애 시 가장 먼저 깨지는 병목(예: BC-250 513MB, SQLite WAL, Windows Session 1)은?"</em></li>
+        <li><strong>운영성·인지 부하 게이트</strong>: <em>"6개월 뒤 새 세션의 에이전트가 이 기능을 수정하려면 몇 개 파일을 동시에 열어야 하는가?"</em></li>
+      </ol>
+
+      <h3 id="p4-action">3. 종합 실행 우선순위</h3>
+      <ol>
+        <li><strong>[1순위 · 프로세스]</strong> Track S 경량 마감 + Zero-Commit Handoff → 프로세스 세금 60%를 절반 이하로 즉각 절감.</li>
+        <li><strong>[2순위 · 재현성/품질]</strong> <code>pyproject.toml</code> + lockfile 고정 + 미등록 26개 테스트 편입 → 재현성과 회귀 사각지대 해소.</li>
+        <li><strong>[3순위 · 구조]</strong> <code>mcp_server.py</code> → <code>task_queue/server.py</code> → <code>bundle.py</code> 순 Strangler 분해 → LLM 컨텍스트 토큰 효율 직결.</li>
+        <li><strong>[4순위 · 자동화]</strong> <code>pytest-xdist</code> + AST Tier 0 TIA + 비동기 CD(<code>ax-deploy</code>) 분리 → 초고속 피드백 및 세션 해방.</li>
+      </ol>
+    </section>
+  </main>
+</div>
+
+<script>
+(function () {
+  const root = document.documentElement;
+  const btn = document.getElementById('themeToggle');
+  const saved = localStorage.getItem('ax-cs-report-theme');
+  if (saved === 'dark') {
+    root.setAttribute('data-theme', 'dark');
+    btn.textContent = '라이트 모드';
+  }
+  btn.addEventListener('click', function () {
+    const isDark = root.getAttribute('data-theme') === 'dark';
+    if (isDark) {
+      root.removeAttribute('data-theme');
+      localStorage.setItem('ax-cs-report-theme', 'light');
+      btn.textContent = '다크 모드';
+    } else {
+      root.setAttribute('data-theme', 'dark');
+      localStorage.setItem('ax-cs-report-theme', 'dark');
+      btn.textContent = '라이트 모드';
+    }
+  });
+})();
+</script>
+</body>
+</html>
