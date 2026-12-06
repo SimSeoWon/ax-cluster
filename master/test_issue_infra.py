@@ -579,7 +579,7 @@ def t_finish_fixes_hook_1169(tmp):
     check("#1169 훅 로그가 단계 로그에 남는다", any("fixes: 대역 적용" in x for x in lines), str(lines[-3:]))
     got, problems, note, _ = record(ok, lambda *a, **k: {"ok": False, "line": "리뷰 지적 처리: 충돌 1"})
     check("#1169 not ok → problems 한 줄 · 마감 그대로", got["closed"] is True
-          and problems == ["리뷰 지적 처리: 리뷰 지적 처리: 충돌 1"], str(problems))
+          and problems == ["리뷰 지적 처리: 충돌 1"], str(problems))
 
     def boom(*a, **k):
         raise OSError("디스크")

@@ -591,7 +591,7 @@ def _run_fixes(hook, root, n: int, *, base: str, end: str, branch: str, round, l
     if got.get("line"):
         log("fixes", got["line"])
     if not got.get("ok", True):
-        problems.append(f"리뷰 지적 처리: {got.get('line') or '실패'}"[:400])
+        problems.append((got.get("line") or "리뷰 지적 처리: 실패")[:400])
     return got
 
 
