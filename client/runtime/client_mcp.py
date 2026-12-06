@@ -835,6 +835,30 @@ def tool_dismiss_fix_candidates(api, args: dict) -> dict:
     return api("POST", "/fixes/candidates/dismiss", payload)
 
 
+def tool_create_review_tickets(api, args: dict) -> dict:
+    """고른 R 항목 → 리뷰 문서당 Redmine 일감 하나 (`#1177`). 기본은 미리보기다.
+
+    [중요] 쓰기는 `confirm` 이 불리언 `true` 일 때만이다 — 사용자가 미리보기를 보고 승인한 뒤.
+    문자열 `"true"` 같은 값은 조용히 미리보기로 떨어뜨리지 않고 거절한다.
+    """
+    raw = args.get("items")
+    if isinstance(raw, str):
+        raw = raw.replace(",", " ").split()
+    items = [str(i).strip() for i in (raw or []) if str(i or "").strip()]
+    if not items:
+        raise ClientError("items 가 비었다 — 리뷰 항목 번호를 행까지 고른다(R12-3)")
+    confirm = args.get("confirm", False)
+    if confirm is not True and confirm not in (None, False):
+        raise ClientError(f"confirm 은 불리언 true(생성) 또는 생략(미리보기)이다 (받은 값 {confirm!r})")
+    payload = {"items": items}
+    if confirm is True:
+        payload["confirm"] = True
+    by = str(args.get("by") or "").strip()
+    if by:
+        payload["by"] = by
+    return api("POST", "/fixes/review-tickets", payload)
+
+
 # ── 일감 흐름·플랜 (`#884` T6) — 8101 `/api/v1/issue/*`·`/api/v1/plan/*` 대행 ─────────────────
 # [중요] **git 은 이 기계(요청자 worktree)가 하고 인프라는 기록만 한다** — 잠금·마감 추적·Redmine 노트.
 #    마스터 로컬 흐름(`issue_flow`)과 같은 함수(`master/issue_infra.py`)가 서버에서 돈다.
@@ -1721,6 +1745,18 @@ TOOLS = [
          "items": {"type": "array", "items": {"type": "string"},
                    "description": "고른 후보 번호 — 리뷰는 행까지 R12-3 · 플랜은 P3"},
          "by": {"type": "string", "description": "누가 골랐나"}}}},
+    {"name": "create_review_tickets",
+     "description": "고른 리뷰 항목(R12-3)을 **리뷰 문서(R12)마다 Redmine 일감 하나**로 만든다 (`#1177`). "
+                    "기본은 **미리보기**다 — 문서별 제목·본문(끝 줄 `Review-Items: …`)·대상 Redmine 프로젝트를 "
+                    "돌려주고 아무것도 쓰지 않는다. [중요] **사용자가 미리보기를 보고 승인한 뒤에만** "
+                    "`confirm: true` 로 다시 부른다 — 그때 일감을 만들고 항목을 accepted + 일감 번호로 기록한다. "
+                    "이미 일감이 연결된 문서는 새로 만들지 않고 그 번호를 돌려준다(existing). "
+                    "결과가 불명확한 문서는 pending 으로 남아 다시 만들지 않는다. 코드·브랜치는 건드리지 않는다.",
+     "inputSchema": {"type": "object", "required": ["items"], "properties": {
+         "items": {"type": "array", "items": {"type": "string"},
+                   "description": "고른 리뷰 항목 — 행까지 R12-3"},
+         "confirm": {"type": "boolean", "description": "true = 생성 (사용자 승인 뒤) · 생략 = 미리보기"},
+         "by": {"type": "string", "description": "누가 골랐나"}}}},
     {"name": "find_history",
      "description": "이 프로젝트의 **과거 결정 기록**을 찾는다 (원전 α′ history — 온톨로지 시드의 "
                     "1순위 원천). 작업 시작 직후에 `find_recipes`·`get_anti_patterns` 와 함께 "
@@ -2235,7 +2271,8 @@ def dispatch_tool(name: str, args: dict, *, api=None, papi=None, cache=None,
                 # history 읽기 (`#306`) — 쓰기(`log_history`)와 같은 대행 자리
                 "find_history",
                 # 수정 항목 (`#630`) — 8101 `/fixes` 대행
-                "list_fixes", "get_fix", "update_fix_status", "record_health_review", "dismiss_fix_candidates"):
+                "list_fixes", "get_fix", "update_fix_status", "record_health_review", "dismiss_fix_candidates",
+                "create_review_tickets"):
         a = api or queue_api(root)
         if name in ("add_object_alias", "mark_not_a_class"):
             # 프로젝트는 배달된 config 가 안다 — #210(활성 스위치)에 흔들리지 않게 실어 보낸다
@@ -2272,6 +2309,8 @@ def dispatch_tool(name: str, args: dict, *, api=None, papi=None, cache=None,
             return tool_record_health_review(a, args)
         if name == "dismiss_fix_candidates":
             return tool_dismiss_fix_candidates(a, args)
+        if name == "create_review_tickets":
+            return tool_create_review_tickets(a, args)
         if name == "redmine_list_issues":
             return tool_redmine_list_issues(a, status=str(args.get("status") or "open"),
                                             tracker=str(args.get("tracker") or ""),

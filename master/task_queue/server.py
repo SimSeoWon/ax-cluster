@@ -58,6 +58,19 @@ class _IssueReq(BaseModel):
     issue_id: int
 
 
+class FixReviewTicketsReq(BaseModel):
+    """고른 R 항목 → 리뷰 문서당 Redmine 일감 하나 (`#1177`). 기본은 미리보기다.
+
+    [중요] `confirm` 은 형 변환 없이 받는다 — JSON 불리언 `true` 만 쓰기이고 `"true"`·`1` 은
+    미리보기다(코어 `create_review_tickets` 가 `is True` 로 판정한다). 모르는 키는 422 다.
+    """
+    model_config = ConfigDict(extra="forbid")
+    project: str = ""
+    items: list[str]
+    confirm: object = False
+    by: str = ""
+
+
 class IssueStartReq(_IssueReq):
     branch: str = ""
     start_rev: str = ""
@@ -1595,6 +1608,37 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         except FX.FixIndexError as e:
             _tq_log(f"[fix] [중요] 일괄 기각 실패 — {e} ({paths.name})", root)
             return {"ok": False, "status": "index_error", "reason": str(e), "project": paths.name}
+        return {**out, "project": paths.name}
+
+    @app.post("/fixes/review-tickets")
+    def fixes_review_tickets_ep(req: FixReviewTicketsReq):
+        """고른 리뷰 항목을 리뷰 문서별로 묶어 Redmine 일감을 만든다 (`#1177`) — 기본은 미리보기.
+
+        [중요] 사람이 미리보기를 보고 승인한 뒤에만 `confirm: true` 로 다시 온다. 태그 없음·비마운트는
+        다른 쓰기 대행과 같이 200 + `ok:false` 로 거절한다. 일감 쓰기는 `redmine.create_issue` 하나다.
+        """
+        from ..context_synth import fix_index as FX
+        from ..context_synth import review_tickets as RT
+        bad = _mount_gate(req.project, require=True)
+        if bad:
+            _tq_log(f"[fix] 리뷰 대응 일감 거부 — {bad.get('reason')}", root)
+            return bad
+        paths = _mounted_paths(req.project)
+        mode = "생성" if req.confirm is True else "미리보기"
+        _tq_log(f"[fix] 리뷰 대응 일감 {mode} 요청 {len(req.items)}건 by={req.by or '-'} ({paths.name})", root)
+        try:
+            out = RT.create_review_tickets(paths, req.items, confirm=req.confirm is True, by=req.by)
+        except FX.FixIndexError as e:
+            _tq_log(f"[fix] [중요] 리뷰 대응 일감 실패 — {e} ({paths.name})", root)
+            return {"ok": False, "status": "index_error", "reason": str(e), "project": paths.name}
+        for g in out.get("groups", []):
+            _tq_log(f"[fix] 리뷰 대응 일감 {g.get('review')} {g.get('status')}"
+                    f"{' #' + str(g['issue']) if g.get('issue') else ''}"
+                    f" 항목 {len(g.get('items') or [])}건"
+                    f"{' — ' + str(g['reason']) if g.get('reason') else ''} ({paths.name})", root)
+        if out.get("reason") or out.get("rejected"):
+            _tq_log(f"[fix] 리뷰 대응 일감 {mode} ok={out.get('ok')} 거절 {len(out.get('rejected') or [])}건"
+                    f"{' — ' + str(out['reason']) if out.get('reason') else ''} ({paths.name})", root)
         return {**out, "project": paths.name}
 
     @app.post("/fixes/{item}/status")

@@ -81,6 +81,12 @@ def test_scope():
     check("① #967 [중요] 일괄 기각 하위 경로는 403 (정확 일치)",
           _status("POST", "/fixes/candidates/dismiss/x", rq) == 403)
     check("① #967 [중요] 워커는 일괄 기각 403", _status("POST", "/fixes/candidates/dismiss", wk) == 403)
+    check("① #1177 요청자 POST /fixes/review-tickets 200",
+          _status("POST", "/fixes/review-tickets", rq) == 200)
+    check("① #1177 [중요] 리뷰 대응 일감 하위 경로는 403 (정확 일치)",
+          _status("POST", "/fixes/review-tickets/x", rq) == 403)
+    check("① #1177 [중요] 워커는 리뷰 대응 일감 403", _status("POST", "/fixes/review-tickets", wk) == 403)
+    check("① #1177 무토큰은 리뷰 대응 일감 401", _status("POST", "/fixes/review-tickets", None) == 401)
     check("① [중요] 워커는 403", _status("GET", "/fixes", wk) == 403)
     check("① [중요] 토큰 없으면 401", _status("GET", "/fixes", None) == 401)
     check("① [중요] `/api/v1` 아래가 아니다 (8103 무인증 접두 회피)",
@@ -95,12 +101,13 @@ def test_public_prefix_and_policy():
     check("② /reviews 는 8103 공개 화면이다", "/reviews" in PREFIXES, str(PREFIXES))
     check("② [중요] /fixes 는 8103 공개 접두에 없다", not any(p.startswith("/fixes") for p in PREFIXES))
     for key in ("GET /fixes", "GET /fixes/{serial}", "POST /fixes/{item}/status",
-                "POST /fixes/candidates/dismiss"):
+                "POST /fixes/candidates/dismiss", "POST /fixes/review-tickets"):
         check(f"② 태그 정책 선언: {key}", tagging.POLICY.get(key) == tagging.MOUNT,
               str(tagging.POLICY.get(key)))
     src = (Path(__file__).parent / "task_queue" / "server.py").read_text(encoding="utf-8")
     for deco in ('@app.get("/fixes")', '@app.get("/fixes/{serial}")',
-                 '@app.post("/fixes/{item}/status")', '@app.post("/fixes/candidates/dismiss")'):
+                 '@app.post("/fixes/{item}/status")', '@app.post("/fixes/candidates/dismiss")',
+                 '@app.post("/fixes/review-tickets")'):
         check(f"② 서버 라우트가 정책 키와 같은 글자다: {deco}", deco in src)
 
 
@@ -359,8 +366,22 @@ def test_client_tools():
         check("④ #967 빈 목록 거절", False)
     except M.ClientError:
         check("④ #967 빈 목록 거절", True)
+    M.dispatch_tool("create_review_tickets", {"items": ["R12-3", " R12-4 ", ""]}, api=api)
+    check("④ #1177 create_review_tickets 기본 → 미리보기(confirm 을 싣지 않는다)",
+          calls[-1] == ("POST", "/fixes/review-tickets", {"items": ["R12-3", "R12-4"]}), str(calls[-1]))
+    M.dispatch_tool("create_review_tickets", {"items": "R1-1, R2-2", "confirm": True, "by": "사람"}, api=api)
+    check("④ #1177 불리언 true 만 생성으로 싣는다 · 문자열 목록",
+          calls[-1] == ("POST", "/fixes/review-tickets",
+                        {"items": ["R1-1", "R2-2"], "confirm": True, "by": "사람"}), str(calls[-1]))
+    for bad in ({"items": []}, {"items": ["R1-1"], "confirm": "true"}, {"items": ["R1-1"], "confirm": 1}):
+        n = len(calls)
+        try:
+            M.dispatch_tool("create_review_tickets", bad, api=api)
+            check(f"④ #1177 거절: {bad}", False)
+        except M.ClientError:
+            check(f"④ #1177 거절: {bad} (요청 없음)", len(calls) == n)
     names = {t["name"] for t in M.TOOLS}
-    fix_tools = ("list_fixes", "get_fix", "update_fix_status", "dismiss_fix_candidates")
+    fix_tools = ("list_fixes", "get_fix", "update_fix_status", "dismiss_fix_candidates", "create_review_tickets")
     check("④ 도구 셋이 등록돼 있다", set(fix_tools) <= names)
     for banned in ("decide", "patch", "merge", "reject", "finalize", "approve"):
         check(f"④ 결정 도구 금지어에 걸리지 않는다: {banned}",
@@ -700,6 +721,67 @@ def test_dismiss_endpoint_live():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_review_tickets_endpoint_live():
+    """#1177 — 실물 앱에서 리뷰 대응 일감 엔드포인트의 거절 경로·미리보기 기본·불리언 판정을 본다.
+
+    [중요] 코어는 대역으로 바꿔 Redmine 에 닿지 않는다 — 엔드포인트가 넘기는 confirm 값만 본다.
+    """
+    import os
+    import tempfile
+    from unittest.mock import patch
+    from master.context_synth import review_tickets as RT
+    from master.test_tagging import _live_queue
+    tmp = Path(tempfile.mkdtemp(prefix="ax-1177-"))
+    old = os.environ.get("AX_PROJECTS_ROOT")
+    seen = []
+
+    def fake(paths, items, *, confirm=False, by=""):
+        seen.append((paths.name, list(items), confirm, by))
+        return {"ok": True, "preview": not confirm, "redmine_project": "ax-cluster",
+                "groups": [{"review": "R1", "items": list(items),
+                            "status": "created" if confirm else "preview"}], "rejected": []}
+    try:
+        proots = tmp / "projects"
+        for n in ("AXCluster", "NS"):
+            (proots / n).mkdir(parents=True)
+        (proots / "projects.yaml").write_text(
+            "version: 1\nactive: AXCluster\nprojects:\n- AXCluster\n- NS\n", encoding="utf-8")
+        os.environ["AX_PROJECTS_ROOT"] = str(proots)
+        c, _m, req_t, wrk_t = _live_queue(tmp)
+        H = {"Authorization": f"Bearer {req_t}"}
+        r = "/fixes/review-tickets"
+        body = {"project": "AXCluster", "items": ["R1-1"]}
+        with patch.object(RT, "create_review_tickets", fake):
+            check("⑩ #1177 [중요] 워커 토큰 → 403",
+                  c.post(r, json=body, headers={"Authorization": f"Bearer {wrk_t}"}).status_code == 403)
+            check("⑩ #1177 무토큰 → 401", c.post(r, json=body).status_code == 401)
+            j = c.post(r, json={"items": ["R1-1"]}, headers=H).json()
+            check("⑩ #1177 [중요] 태그 없음 → no_project_tag", j.get("status") == "no_project_tag", str(j)[:160])
+            j = c.post(r, json={**body, "project": "NS"}, headers=H).json()
+            check("⑩ #1177 [중요] 비마운트 → not_mounted", j.get("status") == "not_mounted", str(j)[:160])
+            check("⑩ #1177 거절 경로는 코어를 부르지 않는다", seen == [], str(seen))
+            check("⑩ #1177 모르는 키 → 422",
+                  c.post(r, json={**body, "reason": "x"}, headers=H).status_code == 422)
+            j = c.post(r, json=body, headers=H).json()
+            check("⑩ #1177 기본은 미리보기", j.get("preview") is True and seen[-1][2] is False
+                  and j.get("project") == "AXCluster", str(j)[:200])
+            for v in ("true", 1):
+                c.post(r, json={**body, "confirm": v}, headers=H)
+                check(f"⑩ #1177 [중요] confirm={v!r} 은 미리보기다", seen[-1][2] is False, str(seen[-1]))
+            j = c.post(r, json={**body, "confirm": True, "by": "사람"}, headers=H).json()
+            check("⑩ #1177 불리언 true 만 생성", seen[-1] == ("AXCluster", ["R1-1"], True, "사람")
+                  and j["groups"][0]["status"] == "created", str(seen[-1]))
+        j = c.post(r, json={"project": "AXCluster", "items": ["R1-1"]}, headers=H).json()
+        check("⑩ #1177 실물 코어 — Redmine 매핑 없는 트윈은 쓰지 않고 거절",
+              j.get("ok") is False and j.get("preview") is True and j.get("reason"), str(j)[:200])
+    finally:
+        if old is None:
+            os.environ.pop("AX_PROJECTS_ROOT", None)
+        else:
+            os.environ["AX_PROJECTS_ROOT"] = old
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_health_review_endpoint_live():
     """H 번호를 요청자 도구로 검토해도 사람의 확정은 별도로 필요하다."""
     import os
@@ -766,7 +848,8 @@ if __name__ == "__main__":
                test_flow_prepare_inplace_is_the_default,
                test_flow_worktree_leaves_checkout_alone, test_flow_diff_and_commit,
                test_flow_fetch_and_status_with_fake_api,
-               test_delivery, test_dismiss_endpoint_live, test_health_review_endpoint_live):
+               test_delivery, test_dismiss_endpoint_live, test_review_tickets_endpoint_live,
+               test_health_review_endpoint_live):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)
