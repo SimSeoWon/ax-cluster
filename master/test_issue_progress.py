@@ -18,6 +18,7 @@
     ⑬ summary 전이 — running · 노트 실패면 닫지 않음 · 포기(abandoned) 노트 · 큐에서 사라지면 waiting
     ⑭ 같은 범위의 옛 범위 항목 — done 은 재사용 안 함(failed) · pending 은 채택
     ⑮ 해시 지적이 없으면 종전 범위 리뷰와 같다(판정 절 없음) · 판정 절 누락은 1회 재시도
+    ⑯ `#1169` 리뷰 지적 재시도 — 대기 항목 재적용 · 진척 있을 때만 노트 · 범위 재읽기 · 닫힌 라운드 제외
 
 `.venv/bin/python master/test_issue_progress.py`
 """
@@ -832,6 +833,84 @@ def test_공개_apply_를_쓴다():
     check("⑩ il.apply 사용", "il.apply(" in src and "il._apply(" not in src)
 
 
+def _seed_fix_review(root):
+    """`#1169` — R1(항목 3)을 트윈에 둔다."""
+    from master.context_synth import fix_index as FX
+    d = Path(root) / "reviews" / "Sim"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "2026-12-01_1000_aaaaaaaa.md").write_text(
+        f"# 자동 코드 리뷰\n\n- 커밋: `{'a' * 40}`\n- 작성자: Sim\n- 파일: 1개\n- 생성: 2026-12-01 10:00\n\n"
+        + _review_body(), encoding="utf-8")
+    FX.sweep(root)
+    return FX
+
+
+def test_리뷰_지적_재시도_1169():
+    """`#1169` T4 — 재시도 대기는 같은 (항목, 커밋)으로 다시 적용 · 진척 있을 때만 노트 한 줄 · 범위 못 읽음은 미러에서 다시 읽기."""
+    root, shas = make_twin(2)
+    try:
+        FX = _seed_fix_review(root)
+        register(root, shas, base=shas[0], end=shas[1])
+        T.set_fixes(root, N, results=[{"item": "R1-2", "commit": shas[1], "result": "pending", "why": "OSError"},
+                                      {"item": "R1-3", "commit": shas[1], "result": "conflict", "why": "dismissed"}])
+        logs, noter = [], Noter()
+        out = P.sync_issue_tracks(Paths(root), noter=noter, watermark="", logf=logs.append)
+        st = FX.load(root)["status"]
+        check("재시도 → R1-2 applied · 커밋 연결", (st.get("R1-2") or {}).get("state") == "applied"
+              and st["R1-2"].get("commit") == shas[1], str(st))
+        check("충돌 항목은 다시 시도하지 않는다", "R1-3" not in st, str(st))
+        check("라운드 fixes 갱신 · 재시도 대기 0", T.pending_fixes(T.current(root, N)) == []
+              and out["fixes_retried"] == 1 and out["fixes_applied"] == 1, str(out))
+        fix_notes = [x for x in noter.calls if "리뷰 지적 처리 재시도" in x[1]]
+        check("진척 → 노트 한 줄", len(fix_notes) == 1 and "applied 1" in fix_notes[0][1], str(noter.calls))
+        P.sync_issue_tracks(Paths(root), noter=noter, watermark="", logf=logs.append)
+        check("다시 돌아도 할 일 없음 · 노트 중복 없음",
+              len([x for x in noter.calls if "리뷰 지적 처리 재시도" in x[1]]) == 1, str(noter.calls))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    root, shas = make_twin(1)
+    try:
+        FX = _seed_fix_review(root)
+        repo = Path(root) / "repo"
+        git(repo, "commit", "-q", "--allow-empty", "-m", "fix\n\nFixes-Review: R1-1")
+        fix = git(repo, "rev-parse", "HEAD").stdout.strip()
+        register(root, [shas[0], fix], base=shas[0], end=fix)
+        T.set_fixes(root, N, results=[], scan_error="git log 실패(rc=128)")
+        logs, noter = [], Noter()
+        P.sync_issue_tracks(Paths(root), noter=noter, watermark="", logf=logs.append)
+        st = FX.load(root)["status"]
+        check("범위 못 읽음 → 미러에서 다시 읽어 R1-1 applied", (st.get("R1-1") or {}).get("commit") == fix, str(st))
+        check("scan_error 해소", not T.fixes_need_scan(T.current(root, N)))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    root, shas = make_twin(1)
+    try:
+        FX = _seed_fix_review(root)
+        register(root, shas, base=shas[0], end=shas[0])
+        T.set_fixes(root, N, results=[{"item": "R1-2", "commit": shas[0], "result": "pending", "why": "x"}])
+        bad = lambda *a, **k: (_ for _ in ()).throw(OSError("잠금"))   # noqa: E731
+        orig = FX.set_status
+        FX.set_status = bad
+        try:
+            logs, noter = [], Noter()
+            P.sync_issue_tracks(Paths(root), noter=noter, watermark="", logf=logs.append)
+        finally:
+            FX.set_status = orig
+        check("여전히 실패 → 대기 유지 · 노트 없음(10분마다 쌓지 않는다)",
+              T.pending_fixes(T.current(root, N)) == [{"item": "R1-2", "commit": shas[0]}]
+              and not [x for x in noter.calls if "리뷰 지적" in x[1]], str(noter.calls))
+        for h in shas:
+            T.set_hash(root, N, h, state="done")
+        T.set_summary(root, N, state="queued")
+        T.set_summary(root, N, state="done")
+        P.sync_issue_tracks(Paths(root), noter=noter, watermark="", logf=logs.append)
+        check("종합 리뷰가 닫힌 라운드는 더 시도하지 않는다", "R1-2" not in FX.load(root)["status"])
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 if __name__ == "__main__":
     for fn in (test_걷기_커서_기준_950, test_공개_apply_를_쓴다, test_done_과_포기_한_노트, test_노트_실패는_다음_회차가_다시, test_워터마크, test_워터마크_부재는_회차당_한_번,
                test_미러_부재_기한과_한번_알림, test_미러_부재_노트_실패와_조회실패,
@@ -840,7 +919,7 @@ if __name__ == "__main__":
                test_추적_밖과_연결, test_깨진_추적_파일, test_실_redmine_가드,
                test_main_이_drain_앞뒤로_부른다,
                test_종합_등재는_전부_종결_뒤, test_종합_리뷰_한_바퀴, test_종합_상태_전이,
-               test_같은_범위의_옛_항목, test_지적_없으면_종전_범위_리뷰):
+               test_같은_범위의_옛_항목, test_지적_없으면_종전_범위_리뷰, test_리뷰_지적_재시도_1169):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)

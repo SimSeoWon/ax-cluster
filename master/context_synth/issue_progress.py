@@ -382,6 +382,42 @@ def note_text(root, rnd: dict, fresh: list) -> str:
     return "\n".join(lines)
 
 
+def _fixes_round(paths, rnd: dict, noter, counts: dict, log) -> None:
+    """`#1169` — 마감 때 못 끝낸 리뷰 지적 처리(재시도 대기·범위 못 읽음)를 다시 시도한다.
+
+    라운드가 열려 있는 동안(종합 리뷰 done/abandoned 전)만 `open_rounds` 에 나오므로 그때까지만 돈다.
+    진척(재시도 대기가 아닌 결과)이 있을 때만 노트 한 줄 — 그대로면 로그만 남겨 10분마다 노트를 쌓지 않는다.
+    노트 실패는 기록을 되돌리지 않는다(라운드 fixes 가 정본).
+    """
+    if not (it.pending_fixes(rnd) or it.fixes_need_scan(rnd)):
+        return
+    from . import review_fixes as rf                                # noqa: PLC0415
+    n, rnum = rnd["issue_id"], rnd["round"]
+    tag = f"#{n} 회차 {rnum}"
+    out = rf.retry(paths.root, rnd, repo=getattr(paths, "repo", None), logf=log)
+    if out is None:
+        log(f"[issue-progress] [주의] {tag} 리뷰 지적 범위 재읽기 보류 — 추적 미러 경로가 없다")
+        return
+    counts["fixes_retried"] += 1
+    c = out.get("counts") or {}
+    counts["fixes_applied"] += c.get("applied", 0)
+    progressed = any(r["result"] != "pending" for r in out.get("results") or ()) or bool(out.get("bad"))
+    log(f"[issue-progress] {tag} 리뷰 지적 재시도 — {out.get('line') or '변화 없음'}")
+    if not progressed or not out.get("line"):
+        return
+    if noter is None:
+        log(f"[issue-progress] [주의] {tag} 리뷰 지적 재시도 노트 생략 — 등록된 트윈 루트가 아니다")
+        return
+    try:
+        res = str(noter(n, notes=f"리뷰 지적 처리 재시도(마감 라운드 {rnum}) — {out['line']}"))
+    except Exception as e:                                          # noqa: BLE001
+        res = f"[주의] {type(e).__name__}: {e}"
+    if res.startswith("[주의]"):
+        log(f"[issue-progress] [주의] {tag} 리뷰 지적 재시도 노트 실패 — 기록은 라운드 fixes 에 있다: {res[:160]}")
+        return
+    counts["fixes_noted"] += 1
+
+
 def _note_round(paths, rnd: dict, noter, counts: dict, log) -> None:
     """③ — 종결·미기록 해시를 노트 하나로. 실패면 noted 를 건드리지 않는다."""
     fresh = [h for h in rnd["hashes"] if h["state"] in it.HASH_TERMINAL and not h.get("noted")]
@@ -613,7 +649,7 @@ def sync_issue_tracks(paths, *, noter=None, watermark=None, logf=None, clock=Non
                              "noted_notes", "noted_hashes", "note_failed", "note_skipped", "errors",
                              "range_queued", "range_running", "range_done", "range_abandoned",
                              "range_noted", "range_note_failed", "range_stale", "missing", "missing_notes",
-                             "missing_recovered")}
+                             "missing_recovered", "fixes_retried", "fixes_applied", "fixes_noted")}
     root = paths.root
     try:
         if not it.state_path(root).exists():
@@ -650,6 +686,7 @@ def sync_issue_tracks(paths, *, noter=None, watermark=None, logf=None, clock=Non
             if cur is not None:
                 _note_missing_round(paths, cur, missing, noter, counts, log)
                 _note_round(paths, cur, noter, counts, log)
+                _fixes_round(paths, cur, noter, counts, log)     # `#1169` — 종합 리뷰가 닫기 전에
                 # `#884` T4 — 해시가 다 끝났으면 종합 리뷰 등재·추적
                 cur = next((r for r in it.rounds(root, n) if r["round"] == rnum), None)
                 if cur is not None:
@@ -665,6 +702,7 @@ def sync_issue_tracks(paths, *, noter=None, watermark=None, logf=None, clock=Non
         f"종합 등재 {counts['range_queued']} · 종합 done {counts['range_done']} · "
         f"종합 포기 {counts['range_abandoned']} · 종합 노트 실패 {counts['range_note_failed']} · "
         f"종합 보류 {counts['range_stale']} · 미러 부재 {counts['missing']} · 부재 노트 {counts['missing_notes']} · "
-        f"부재 복구 {counts['missing_recovered']} · 오류 {counts['errors']}")
+        f"부재 복구 {counts['missing_recovered']} · 리뷰 지적 재시도 {counts['fixes_retried']}"
+        f"(applied {counts['fixes_applied']}) · 오류 {counts['errors']}")
     return {"ok": counts["errors"] == 0 and counts["note_failed"] == 0
             and counts["range_note_failed"] == 0, **counts}
