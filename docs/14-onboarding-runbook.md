@@ -210,6 +210,7 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update --all   # 등록 
 프로필이 색인 전용 또는 `kind: code`인 프로젝트는 루트 `CLAUDE.md`·`AGENTS.md`에 관리 블록을
 쓰지 않고 기존 사람 파일을 보존한다. Claude의 ax-client는 `.mcp.json` 대신 해당 체크아웃의
 로컬 스코프(`~/.claude.json`)에 등록하며, `check`도 그 등록을 대조한다.
+`#1180`(2026-12-06)부터 AXCluster처럼 `kind: code`인 프로젝트의 요청자에게도 자동 리뷰 `R` 번호 대응에 쓰는 `ax-fix`를 기본 배달한다. 색인 전용 프로젝트의 기본 배달 목록은 `spec.py`의 `INDEX_ONLY_SKILLS`를 따른다.
 요청자의 관리 훅은 파일 배달과 등록을 따로 확인한다. `plan`은
 `.claude/settings.json`의 훅 등록 항목을 보여 주며, 관리 항목만 교체하고 사용자 훅은 보존한다.
 `.claude/settings.local.json`은 사람 파일이므로 건드리지 않는다.

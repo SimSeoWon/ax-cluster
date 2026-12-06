@@ -253,7 +253,7 @@ ax-cluster/
 |---|---|---|
 | 작업 큐 | 8101 | `ax-task-queue.service` |
 | 추론 브로커 | 8102 | `ax-broker.service` |
-| 프로젝트 레지스트리 (MCP) + **웹 UI** | 8103 | `ax-projects.service` (`/`·`/ontology`·`/cluster`·`/onboarding`·`/distributed-work`·`/commit-flow`·`/wayfinder-flow`·`/issue-flow`·`/gate-flow`·`/rag-logs`·`/reviews`·`/reports`·`/usage`) |
+| 프로젝트 레지스트리 (MCP) + **웹 UI** | 8103 | `ax-projects.service` (`/`·`/ontology`·`/cluster`·`/onboarding`·`/distributed-work`·`/commit-flow`·`/wayfinder-flow`·`/issue-flow`·`/gate-flow`·`/rag-logs`·`/reviews`·`/health-check`·`/reports`·`/usage`) |
 | ↳ 지휘 제어 표면 | 8103 | `/control/*` — **요청자 토큰 전용** (무인증 401 · 워커 403) |
 | 색인기 | — | `ax-indexer.path`(inotify) → `ax-indexer.service` |
 | 리뷰 큐 소비자 | — | `ax-review-queue.timer`(10분) → `ax-review-queue.service` |
@@ -320,6 +320,7 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update              # �
 #      /onboarding = 시스템 설명·온보딩 · /distributed-work = 분산 작업 흐름
 #      /wayfinder-flow = 웨이파인더 · /issue-flow = 일감 생명주기 · /gate-flow = 검증 게이트
 #      기존 /onboarding.html도 분산 작업 흐름을 연다.
+#      /health-check = 코드 건강도(저장된 의심 항목을 심한 순서로 조회)
 #      좌측 목록의 /reports = 작업 리포트(작업 기록·실증·연구 보고서)
 #      화면마다 같은 좌측 목록으로 이동한다(목록 정본: master/webui/nav.py)
 #      [중요] /cluster 상단 「지휘 상태」 = 마스터 담당(claude/codex) + 워커 실행 모드
@@ -339,6 +340,7 @@ journalctl -u ax-indexer -n 30 --no-pager                # push → 트윈 성�
 일감 번호(관측 연결)로 조회한다. 기간은 **로그 기록일 기준**이며, 저장 시각에 기록된 시간대의 날짜를 사용한다(현재 서버 기록은 KST, +09:00).
 상세에는 **사용자 원문 → LLM 검색 질의 → 확장·실제 검색어 → 당시 반환 결과**가 연결된다.
 한 요청의 여러 검색을 모아 볼 수 있고, 반환 순위·본문·채널 점수를 당시 스냅샷으로 확인한다(`#837`).
+원문이 없는 요청 묶음은 「자동 작업 · 사용자 명령 원문 없음」과 「사용자 명령 원문 미수집」으로 구분해 표시한다.
 「이 검색 상세 링크」를 열면 선택한 검색을 펼쳐 보여 준다. 요청 ID가 있으면 검색어·상태·작업 분류·기간 조건을
 풀고 같은 요청의 관련 검색 첫 페이지를 보여 준다. 프로젝트와 일감 번호 조건은 유지한다. 요청 ID가 없는 기록은
 선택한 검색 한 건만 표시한다. 선택한 검색이 관련 검색 목록의 현재 페이지에 없으면 별도로 표시하며, 목록 건수에는
@@ -364,7 +366,7 @@ journalctl -u ax-indexer -n 30 --no-pager                # push → 트윈 성�
 ## 웨이파인더
 
 마스터 세션에서 탐색형 일감은 [`ax-wayfinder`](master/skills/ax-wayfinder/SKILL.md)로 진행한다.
-Root 지도는 목적지와 선행 조건 없이 바로 집을 수 있는 첫 노드 하나 이상으로 시작한다(`#1028`).
+Root 지도에는 목적지와 첫 노드 하나 이상을 둔다. 첫 노드는 선행 조건 없이 바로 집을 수 있어야 한다(`#1028`).
 지도 미리보기를 확인하고 동의한 뒤 등록한다. 이후 드러난 작업도 제안과 사용자 동의를 거쳐 지도에 붙인다.
 검색·조사·구현은 선점한 노드 일감에서 진행한다. `search_context_tool`은 일감 번호가 Root이거나 Root 여부를
 판정할 수 없으면 검색을 거절한다(`#1079`). 작업 노드의 부모 사슬과 선행에 프리필이 없으면 기존 자료와 그 자료가
@@ -377,7 +379,12 @@ Root 지도는 목적지와 선행 조건 없이 바로 집을 수 있는 첫 �
 등록하면 기다리던 노드의 선행이 새 노드로 바뀐다. 안개를 해소하거나 범위 밖으로 옮기면 해당 키의 선행이 풀린다.
 
 바닥 쪽 프리필을 마감하려면 일감 본문에 판정표가 있어야 한다. 각 행에 대상, 맞음·틀림·모름 중 하나, 근거
-`rag:<request_id>` 또는 `온톨로지:<항목>`을 적는다. 마감 응답의 `map.next.candidates`는 「틀림」을 수정 노드
+`rag:<request_id>` 또는 `온톨로지:<항목>`을 적는다. 판정표는 `wayfinder_verdict_tool(node_id, rows)`로 기록한다(`#1174`).
+`rows`에는 `target`, `verdict`, `evidence`를 담은 행을 하나 이상 전달한다. 기존 판정표가 있으면 영역 전체를 교체하고,
+영역 밖 본문은 보존한다. Root 지도에 있는 바닥 쪽 프리필 노드만 대상이며, 지도나 Redmine에서 이미 완료 상태이거나
+행 형식이 잘못되면 쓰기를 거절한다.
+
+마감 응답의 `map.next.candidates`는 「틀림」을 수정 노드
 후보로, 「모름」을 안개 후보로 보여 준다. 후보는 제안과 사용자 동의 뒤에 등록한다. `basis.material`이 완료된
 바닥 쪽 프리필 판정표의 대상이면 「맞음」 판정만 근거로 쓸 수 있다.
 
@@ -430,6 +437,7 @@ LLM 사용량을 기록하며, `--out`에는 이미 존재하는 디렉터리 �
 | `plan_start` · `interview_step` · `interview_spec` · `plan_propose` · `plan_set` · `plan_transition` · `plan_autonomy` | 착수 전 인터뷰(`ax:spec`) → 플랜 제안·동의 등록(`ax:plan`) → 태스크 상태 전이(`#826`·`#960`·`#963`) |
 | `issue_start` · `issue_finish` · `issue_pause` · `issue_cancel` | 일감 브랜치(`issue/<N>`) 시작·잠금(`#883`)·마감 추적·노드 마감 시 Root 맵 자동 갱신(`#879`·`#982`) |
 | `wayfinder_create` · `wayfinder_status` · `wayfinder_sync` · `wayfinder_propose` · `wayfinder_register` · `wayfinder_edit_propose` · `wayfinder_edit_apply` · `wayfinder_claim` · `wayfinder_verified` · `wayfinder_close` | 탐색형 큰 일감의 웨이파인더 맵(`ax-wayfinder`, `#982`·`#1000`) — Root 지도·Frontier·새 노드 제안/등록(안개 졸업·형제 중복·재검증 B)·안개/범위 밖/목적지 편집·Root 마감 사람 게이트 |
+| `wayfinder_verdict_tool` | 바닥 쪽 프리필 일감 본문의 판정표 기록·교체(`#1174`) |
 | `wayfinder_dispatch_preview` · `wayfinder_dispatch` | 웨이파인더 분산 사이클의 발주 미리보기와 사용자 승인 발주 |
 | `wayfinder_review` · `wayfinder_cycle` | 분산 노드의 요청자 검수·Root 반영 및 다음 사이클·main 반영 판정 |
 | `rag_label` · `rag_labels` | RAG 검색 유용성 평가 라벨 기록·조회(`#855`·`#980`) |
