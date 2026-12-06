@@ -69,6 +69,7 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
     ax-projects:wayfinder_register_tool(root_id, proposal, user_answer)   제안 등록 (사람 게이트)
     ax-projects:wayfinder_claim_tool(root_id, node_id, owner, prepare_only)   Frontier 선점 또는 분산 인터뷰용 티켓 준비
     ax-projects:wayfinder_verified_tool(root_id, node_id, evidence)    재검증 노드 완료 (근거 필수)
+    ax-projects:wayfinder_verdict_tool(node_id, rows)                   바닥 쪽 프리필 본문 판정표 쓰기 (#1174)
     ax-projects:wayfinder_close_tool(root_id, confirm, user_answer)    Root 마감 미리보기·마감 (사람 게이트)
     ax-projects:wayfinder_edit_propose_tool(root_id, op, target, text, reason)   맵 편집 제안 (쓰기 0)
     ax-projects:wayfinder_edit_apply_tool(root_id, proposal, user_answer)      맵 편집 적용 (사람 게이트)
@@ -84,6 +85,8 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
    - **바닥 쪽** — 그 골을 기준으로 지금 프로젝트 상태를 RAG·온톨로지로 판정하는 프리필(부모 Root). 기존 코드가
      잘못 작성됐을 수 있으므로 「무엇이 있나」 목록이 아니라 **판정표**(대상 · 맞음/틀림/모름 · 근거 `rag:<request_id>`
      또는 `온톨로지:<항목>`)를 일감 본문에 남긴다 — 없으면 마감이 거절된다(`#1091` ⓐ, 형식은 `master/verdict_block.py`).
+     쓰기는 `ax-projects:wayfinder_verdict_tool(node_id, rows)`(`#1174`) — 행은 `{"target", "verdict", "evidence"}`,
+     영역을 통째로 바꾸고 영역 밖 본문은 그대로 둔다. 형식 오류·골 쪽·작업 노드·완료 노드는 쓰기 0 으로 거절된다.
      **바닥 쪽 프리필은 전부 이 판정 노드다** — 상태 판정이 아닌 조사(무엇을 만들까 등)는 골 쪽에 둔다.
    어느 쪽을 먼저 집을지는 순서가 정해져 있지 않다 — 3절의 `next.recommend` 가 우선순위로 추천한다.
    **선행이 걸린 노드는 만들지 않는다** — 도구가 거절한다.

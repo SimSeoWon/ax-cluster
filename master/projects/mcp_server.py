@@ -1697,6 +1697,22 @@ def wayfinder_verified_tool(root_id: int, node_id: int, evidence: str) -> str:
 
 
 @mcp.tool()
+def wayfinder_verdict_tool(node_id: int, rows: list[dict]) -> str:
+    """바닥 쪽 프리필 노드 일감 본문의 판정표(ax:verdict)를 쓴다 (`#1174`).
+
+    `rows` 는 `[{"target", "verdict"(맞음·틀림·모름), "evidence"(rag:<request_id> · 온톨로지:<항목>)}]`. 영역이 없으면
+    본문 끝에 더하고 있으면 통째로 바꾼다(영역 밖 본문 불변). 노드 표지·프리필·바닥 쪽이 아니거나 완료된 노드,
+    형식 오류는 쓰기 0 으로 거절한다. 판정 내용의 옳음은 보지 않는다 — 사람 게이트 없음(`#1091`).
+    쓴 뒤 그 노드는 `issue_finish_tool` 의 판정표 관문을 통과한다.
+    """
+    from .. import wayfinder
+    try:
+        return json.dumps(wayfinder.write_verdict(node_id, rows), ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
 def wayfinder_close_tool(root_id: int, confirm: bool = False, user_answer: str = "") -> str:
     """Root(맵) 마감 — 사람 게이트 (`#982`).
 
