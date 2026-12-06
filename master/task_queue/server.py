@@ -63,12 +63,14 @@ class FixReviewTicketsReq(BaseModel):
 
     [중요] `confirm` 은 형 변환 없이 받는다 — JSON 불리언 `true` 만 쓰기이고 `"true"`·`1` 은
     미리보기다(코어 `create_review_tickets` 가 `is True` 로 판정한다). 모르는 키는 422 다.
+    `#1183` — `milestone` 은 생성 때 필수다(코어가 열린 버전인지 대조해 아니면 쓰기 0 거절).
     """
     model_config = ConfigDict(extra="forbid")
     project: str = ""
     items: list[str]
     confirm: object = False
     by: str = ""
+    milestone: str = ""
 
 
 class IssueStartReq(_IssueReq):
@@ -1640,9 +1642,11 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
             return bad
         paths = _mounted_paths(req.project)
         mode = "생성" if req.confirm is True else "미리보기"
-        _tq_log(f"[fix] 리뷰 대응 일감 {mode} 요청 {len(req.items)}건 by={req.by or '-'} ({paths.name})", root)
+        _tq_log(f"[fix] 리뷰 대응 일감 {mode} 요청 {len(req.items)}건 by={req.by or '-'} "
+                f"마일스톤={req.milestone or '-'} ({paths.name})", root)
         try:
-            out = RT.create_review_tickets(paths, req.items, confirm=req.confirm is True, by=req.by)
+            out = RT.create_review_tickets(paths, req.items, confirm=req.confirm is True, by=req.by,
+                                           milestone=req.milestone)
         except FX.FixIndexError as e:
             _tq_log(f"[fix] [중요] 리뷰 대응 일감 실패 — {e} ({paths.name})", root)
             return {"ok": False, "status": "index_error", "reason": str(e), "project": paths.name}

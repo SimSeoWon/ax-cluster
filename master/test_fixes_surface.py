@@ -369,11 +369,14 @@ def test_client_tools():
     M.dispatch_tool("create_review_tickets", {"items": ["R12-3", " R12-4 ", ""]}, api=api)
     check("④ #1177 create_review_tickets 기본 → 미리보기(confirm 을 싣지 않는다)",
           calls[-1] == ("POST", "/fixes/review-tickets", {"items": ["R12-3", "R12-4"]}), str(calls[-1]))
-    M.dispatch_tool("create_review_tickets", {"items": "R1-1, R2-2", "confirm": True, "by": "사람"}, api=api)
-    check("④ #1177 불리언 true 만 생성으로 싣는다 · 문자열 목록",
+    M.dispatch_tool("create_review_tickets", {"items": "R1-1, R2-2", "confirm": True, "by": "사람",
+                                              "milestone": "마일스톤 9 - 버그/개선"}, api=api)
+    check("④ #1177 불리언 true 만 생성으로 싣는다 · 문자열 목록 · #1183 milestone",
           calls[-1] == ("POST", "/fixes/review-tickets",
-                        {"items": ["R1-1", "R2-2"], "confirm": True, "by": "사람"}), str(calls[-1]))
-    for bad in ({"items": []}, {"items": ["R1-1"], "confirm": "true"}, {"items": ["R1-1"], "confirm": 1}):
+                        {"items": ["R1-1", "R2-2"], "milestone": "마일스톤 9 - 버그/개선", "confirm": True,
+                         "by": "사람"}), str(calls[-1]))
+    for bad in ({"items": []}, {"items": ["R1-1"], "confirm": "true"}, {"items": ["R1-1"], "confirm": 1},
+                {"items": ["R1-1"], "confirm": True}, {"items": ["R1-1"], "confirm": True, "milestone": "  "}):
         n = len(calls)
         try:
             M.dispatch_tool("create_review_tickets", bad, api=api)
@@ -848,8 +851,8 @@ def test_review_tickets_endpoint_live():
     old = os.environ.get("AX_PROJECTS_ROOT")
     seen = []
 
-    def fake(paths, items, *, confirm=False, by=""):
-        seen.append((paths.name, list(items), confirm, by))
+    def fake(paths, items, *, confirm=False, by="", milestone=""):
+        seen.append((paths.name, list(items), confirm, by, milestone))
         return {"ok": True, "preview": not confirm, "redmine_project": "ax-cluster",
                 "groups": [{"review": "R1", "items": list(items),
                             "status": "created" if confirm else "preview"}], "rejected": []}
@@ -881,8 +884,9 @@ def test_review_tickets_endpoint_live():
             for v in ("true", 1):
                 c.post(r, json={**body, "confirm": v}, headers=H)
                 check(f"⑩ #1177 [중요] confirm={v!r} 은 미리보기다", seen[-1][2] is False, str(seen[-1]))
-            j = c.post(r, json={**body, "confirm": True, "by": "사람"}, headers=H).json()
-            check("⑩ #1177 불리언 true 만 생성", seen[-1] == ("AXCluster", ["R1-1"], True, "사람")
+            j = c.post(r, json={**body, "confirm": True, "by": "사람", "milestone": "M9"}, headers=H).json()
+            check("⑩ #1177 불리언 true 만 생성 · #1183 milestone 전달",
+                  seen[-1] == ("AXCluster", ["R1-1"], True, "사람", "M9")
                   and j["groups"][0]["status"] == "created", str(seen[-1]))
         j = c.post(r, json={"project": "AXCluster", "items": ["R1-1"]}, headers=H).json()
         check("⑩ #1177 실물 코어 — Redmine 매핑 없는 트윈은 쓰지 않고 거절",

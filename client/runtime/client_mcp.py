@@ -876,6 +876,14 @@ def tool_create_review_tickets(api, args: dict) -> dict:
     if confirm is not True and confirm not in (None, False):
         raise ClientError(f"confirm 은 불리언 true(생성) 또는 생략(미리보기)이다 (받은 값 {confirm!r})")
     payload = {"items": items}
+    # `#1183` — 생성에는 사람이 고른 마일스톤이 필수다. 미리보기의 milestones·milestone_recommended 를
+    #    보이고 물은 뒤 그 값을 싣는다. 비었으면 요청하지 않고 거절한다(서버 코어도 같은 거절을 한다).
+    milestone = str(args.get("milestone") or "").strip()
+    if confirm is True and not milestone:
+        raise ClientError("milestone 이 비었다 — 미리보기의 milestones 중 하나를 사용자에게 물어 싣는다"
+                          "(추천: milestone_recommended)")
+    if milestone:
+        payload["milestone"] = milestone
     if confirm is True:
         payload["confirm"] = True
     by = str(args.get("by") or "").strip()
@@ -1785,11 +1793,15 @@ TOOLS = [
                     "돌려주고 아무것도 쓰지 않는다. [중요] **사용자가 미리보기를 보고 승인한 뒤에만** "
                     "`confirm: true` 로 다시 부른다 — 그때 일감을 만들고 항목을 accepted + 일감 번호로 기록한다. "
                     "이미 일감이 연결된 문서는 새로 만들지 않고 그 번호를 돌려준다(existing). "
-                    "결과가 불명확한 문서는 pending 으로 남아 다시 만들지 않는다. 코드·브랜치는 건드리지 않는다.",
+                    "결과가 불명확한 문서는 pending 으로 남아 다시 만들지 않는다. 코드·브랜치는 건드리지 않는다. "
+                    "`#1183` — 미리보기는 열린 버전(milestones)과 추천(milestone_recommended)을 준다. "
+                    "[중요] 생성 전에 어느 마일스톤에 넣을지 **사용자에게 묻고** 그 값을 milestone 으로 싣는다 — "
+                    "없거나 열린 버전이 아니면 거절된다.",
      "inputSchema": {"type": "object", "required": ["items"], "properties": {
          "items": {"type": "array", "items": {"type": "string"},
                    "description": "고른 리뷰 항목 — 행까지 R12-3"},
          "confirm": {"type": "boolean", "description": "true = 생성 (사용자 승인 뒤) · 생략 = 미리보기"},
+         "milestone": {"type": "string", "description": "생성 시 필수 — 사용자가 고른 열린 버전 이름(미리보기 milestones 중)"},
          "by": {"type": "string", "description": "누가 골랐나"}}}},
     {"name": "find_history",
      "description": "이 프로젝트의 **과거 결정 기록**을 찾는다 (원전 α′ history — 온톨로지 시드의 "
