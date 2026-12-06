@@ -79,6 +79,29 @@ def parseable_rows(body: str) -> int:
 
 
 _CONV_HEADER = "| 파일 | 항목 | 위반 내용 | 라인 | 심각도 |"
+_CONV_TITLE = "## 1. 변경분 코딩 컨벤션"
+
+
+def drop_python_conventions(body: str) -> tuple[str, int]:
+    """`#1184` — 1절(코딩 컨벤션) 표에서 `.py` 파일 행을 지운다. 헤더·구분선·다른 언어 행·다른 절은 그대로.
+
+    Python 컨벤션 지적은 리뷰 대상에서 뺐다(실측: 누적 276건 중 applied 13 · 사용자 2026-12-07).
+    프롬프트가 행을 쓰지 말라고 하지만 모델이 어길 수 있으므로 저장 직전에 코드가 강제한다.
+    헤더는 남기므로 형식 판정(`format_ok`)은 그대로 통과한다. 돌려주는 수는 지운 행 수다.
+    """
+    out, dropped, in_conv = [], 0, False
+    for ln in body.splitlines():
+        s = ln.strip()
+        if s.startswith("#"):
+            in_conv = s.startswith(_CONV_TITLE)
+        elif in_conv and s.startswith("|"):
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            first = cells[0] if cells else ""
+            if first.lower().endswith(".py") and "---" not in first:
+                dropped += 1
+                continue
+        out.append(ln)
+    return "\n".join(out) + ("\n" if body.endswith("\n") else ""), dropped
 _SAFETY_HEADER = "| 파일 | 위험도 | 라인 | 설명 | 권장 수정 |"
 # `#815` ④ — 골조 지시 이행 (사용자 결정 2026-10-18: 층2 차단이 아니라 리뷰 큐 지적으로 모은다).
 #    구분은 둘 — `불이행`(지시를 안 따랐다) · `골조 모순`(지시가 동결 선언·다른 지시와 충돌, 코드는 한쪽을 따랐다)
@@ -475,7 +498,9 @@ def build_prompt(*, diff: str, files: list, commit: str, domains: str = "",
         "  ## 3. 영향 분석\n"
         + ("  (자유 서술 — 호출자·모듈·CLI·서비스에 줄 수 있는 영향)\n"
            "- Python 검토: 예외 처리·반환값·자원 수명·동시성·입력 검증을 diff 근거로 확인한다.\n"
-           "- 프로젝트 규약을 지어내거나 UE·Blueprint 규칙을 적용하지 않는다.\n" if python else
+           "- 프로젝트 규약을 지어내거나 UE·Blueprint 규칙을 적용하지 않는다.\n"
+           "- 1절(코딩 컨벤션)은 표 헤더만 두고 행을 쓰지 않는다 — Python 스타일·서식·명명 의견은 "
+           "리뷰 대상이 아니며 2절로 옮겨 적지도 않는다.\n" if python else
            "  (자유 서술 — 이 변경이 의존 파일·Blueprint 에 줄 수 있는 영향)\n")
         + (_INTENT_RULES if intent else "")
         + (_VERDICT_RULES if verdict else "")
@@ -521,8 +546,10 @@ def format_example(kind: str = "unreal", *, intent: bool = False, verdict: bool 
     if verdict:
         base = base + "\n" + _VERDICT_EXAMPLE
     if kind == "code":
-        return (base.replace("Source/ModularStage/Mission", "master/module")
-                .replace("X.cpp", "example.py").replace("bFlag 접두 누락", "프로젝트 명명 규약 위반"))
+        # `#1184` — Python 리뷰는 1절에 행을 쓰지 않는다: 예시도 헤더·구분선만 둔다
+        return drop_python_conventions(base.replace("Source/ModularStage/Mission", "master/module")
+                                       .replace("X.cpp", "example.py")
+                                       .replace("bFlag 접두 누락", "프로젝트 명명 규약 위반"))[0]
     return base
 
 
@@ -719,6 +746,10 @@ def review_commit(paths, commit: str, files: list, *,
         r.error = "리뷰 응답이 비었다"
         return r
     r.format_ok = format_ok(body, intent=intent)
+    if review_kind(paths) == "code":
+        body, dropped = drop_python_conventions(body)
+        if dropped:
+            log("review", f"{commit[:8]} Python 컨벤션 행 {dropped}건 제외 — 리뷰 대상 아님 (#1184)")
 
     from datetime import datetime
     ts = datetime.now()
@@ -950,6 +981,10 @@ def review_range(paths, issue_id, base: str, end: str, files: list, *,
         r.error = "리뷰 응답이 비었다"
         return r
     r.format_ok = format_ok(body, intent=intent, verdict=verdict)
+    if review_kind(paths) == "code":
+        body, dropped = drop_python_conventions(body)
+        if dropped:
+            log("review", f"{subject} Python 컨벤션 행 {dropped}건 제외 — 리뷰 대상 아님 (#1184)")
 
     from datetime import datetime
     ts = datetime.now()
