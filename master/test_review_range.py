@@ -527,12 +527,30 @@ def test_range_homonym_notice_971():
     shutil.rmtree(root)
 
 
+def test_range_drops_python_conventions_1184():
+    """#1184 — 범위 리뷰도 저장 직전에 code 프로젝트의 .py 컨벤션 행을 지운다(C++ 행·안전성 행은 그대로)."""
+    root, base, end = make_repo()
+    enqueue_range(root, base, end)
+    body = BODY.replace("|---|---|---|---|---|\n\n## 2.", "|---|---|---|---|---|\n"
+                        "| master/a.py | 공백 | 쉼표 뒤 공백 | 3 | 낮음 |\n"
+                        "| Source/M/A.cpp | 네이밍 | bFlag 접두 누락 | 1 | 낮음 |\n\n## 2.", 1)
+    with patch.object(RG, "review_kind", lambda paths: "code"), \
+            patch.object(RG, "review_source_files", lambda paths, files: list(files)):
+        r = R.run_once(Paths(root), range_noter=noter, review_call=lambda p, **kw: body)
+    text = Path(r.written).read_text(encoding="utf-8") if r and r.written else ""
+    check("#1184 범위 리뷰 저장본에 .py 컨벤션 행 없음", text and "쉼표 뒤 공백" not in text, r and r.state)
+    check("#1184 C++ 컨벤션·안전성 행 유지 · 헤더 유지", "bFlag 접두 누락" in text and "0으로 나눔" in text
+          and RG._CONV_HEADER in text and RG.format_ok(text))
+    shutil.rmtree(root, ignore_errors=True)
+
+
 def main() -> int:
     for fn in (test_range_homonym_notice_971, test_enqueue_contract, test_run_range, test_bad_range_is_deterministic,
                test_end_not_yet_in_mirror_is_transient, test_notify_issue,
                test_drain_waits_across_runs,
                test_commit_prompt_unchanged, test_verdict_contract,
-               test_range_issue_context, test_range_note_retry_cap, test_range_excluded_files_970):
+               test_range_issue_context, test_range_note_retry_cap, test_range_excluded_files_970,
+               test_range_drops_python_conventions_1184):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_review_range: {PASS}/{total} 통과")

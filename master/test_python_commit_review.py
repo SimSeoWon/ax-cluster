@@ -68,6 +68,7 @@ class PythonCommitReview(unittest.TestCase):
 ## 1. 변경분 코딩 컨벤션
 | 파일 | 항목 | 위반 내용 | 라인 | 심각도 |
 |---|---|---|---|---|
+| src/divide.py | PEP 8 (E731) | lambda 대입 | 1 | 낮음 |
 ## 2. 변경분 버그·안전성
 | 파일 | 위험도 | 라인 | 설명 | 권장 수정 |
 |---|---|---|---|---|
@@ -89,6 +90,11 @@ class PythonCommitReview(unittest.TestCase):
         body = Path(done.written).read_text()
         self.assertTrue(G.format_ok(body))
         self.assertEqual(G.parseable_rows(body), 1)
+        # #1184 — 모델이 Python 컨벤션 행을 적어도 저장본에는 없다(헤더는 남고 안전성 행은 그대로)
+        self.assertNotIn("PEP 8 (E731)", body)
+        self.assertIn(G._CONV_HEADER, body)
+        self.assertIn("ZeroDivisionError", body)
+        self.assertIn("1절(코딩 컨벤션)은 표 헤더만", prompts[1])
         self.assertFalse(list((self.root / "reviews" / "_drafts").rglob("*.md")))
 
     def test_project_kind_selects_prompt_even_with_same_file_extension(self):

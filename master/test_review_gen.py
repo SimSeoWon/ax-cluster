@@ -442,9 +442,10 @@ _GOLDEN = {
     "bp-unreal-False": "fec46f197150526ae43e4e79272442e4a4a0bb2ca3cf47d6184cdd845c706ef4",
     "bp-unreal-True": "07b61c0d81de6cf9b8b72f9edab1447f11cae6a9a45bb76c9e24d57b9989be5f",
     "ex-unreal": "2af61ce6d0e2d718d4941bb5803984f1c6cd4f7f467c408d41b777496173dfb4",
-    "bp-code-False": "05b8d8b82fe48bdc3cfbc2d8715f19f756f6393836b7d677426cf57c1c23d802",
-    "bp-code-True": "1d572908429386cb10036a3a6a54fed9840a36af3cc27ce04c244a9ce8a5dd52",
-    "ex-code": "a20d07d0218e1bd4f3456bb43bb92318d322308e6d4177ed96b61b48b902263e",
+    # `#1184` — Python 프롬프트에 「1절은 헤더만」 한 줄 · code 예시에서 컨벤션 행을 뺐다(의도된 변경)
+    "bp-code-False": "fe94a770ca01de74f30ca60dc112957ccd0af9608402ac63cdc659e1fb834e03",
+    "bp-code-True": "be73214a819fdbebf7dc55b8357e242ceba077885c5d13e8f6a5983293ca61ae",
+    "ex-code": "cf644d45b3cfb5db9e6d1362ee86d85f40bfd6e18a680255c0153fa873bee068",
 }
 
 _PSEUDO_DIFF = ("--- a/m.py\n+++ b/m.py\n@@ -1,3 +1,2 @@\n"
@@ -495,7 +496,7 @@ def test_intent_section_only_when_pseudo_removed():
         ex = RG.format_example(kind, intent=True)
         check(f"  예시가 3절 뒤에 빈 4절 표를 둔다 ({kind})",
               ex.index("## 3. 영향 분석") < ex.index("## 4. 골조 지시 이행")
-              and RG.parseable_rows(ex) == 1, str(RG.parseable_rows(ex)))
+              and RG.parseable_rows(ex) == (0 if kind == "code" else 1), str(RG.parseable_rows(ex)))
 
 
 def test_intent_format_is_fail_closed():
@@ -664,6 +665,28 @@ def test_excluded_files_are_named_in_prompt_970():
     check("970 제외 목록이 비면 종전과 바이트 동일", RG.build_prompt(diff="d", files=["x"], commit="abc", excluded=[]) == base)
 
 
+def test_drop_python_conventions_1184():
+    """#1184 — 1절 .py 행만 지운다: 헤더·구분선·C++ 행·2절 .py 행·다른 모듈 절은 그대로."""
+    body = ("### master\n\n## 1. 변경분 코딩 컨벤션\n" + RG._CONV_HEADER + "\n|---|---|---|---|---|\n"
+            "| master/a.py | 공백 | 쉼표 뒤 공백 | 3 | 낮음 |\n"
+            "| Source/X.cpp | 네이밍 | bFlag 접두 누락 | 9 | 낮음 |\n\n"
+            "## 2. 변경분 버그·안전성\n" + RG._SAFETY_HEADER + "\n|---|---|---|---|---|\n"
+            "| master/a.py | 높음 | 5 | None 역참조 | 검사 |\n\n## 3. 영향 분석\n없음\n\n"
+            "### client\n\n## 1. 변경분 코딩 컨벤션\n" + RG._CONV_HEADER + "\n|---|---|---|---|---|\n"
+            "| client/b.PY | 임포트 | 위치 | 1 | 낮음 |\n\n## 2. 변경분 버그·안전성\n" + RG._SAFETY_HEADER
+            + "\n|---|---|---|---|---|\n\n## 3. 영향 분석\n없음\n")
+    out, n = RG.drop_python_conventions(body)
+    check("#1184 .py 컨벤션 행 2건 제거(대소문자 무관)", n == 2 and "쉼표 뒤 공백" not in out and "client/b.PY" not in out, str(n))
+    check("#1184 C++ 컨벤션 행·2절 .py 행 유지", "bFlag 접두 누락" in out and "None 역참조" in out)
+    check("#1184 헤더 유지 → 형식 판정 통과", out.count(RG._CONV_HEADER) == 2 and RG.format_ok(out))
+    check("#1184 소비자 행 수 = C++ 1 + 안전성 1", RG.parseable_rows(out) == 2, str(RG.parseable_rows(out)))
+    check("#1184 지울 것이 없으면 그대로", RG.drop_python_conventions(out) == (out, 0))
+    check("#1184 Python 프롬프트에만 규칙 한 줄", "1절(코딩 컨벤션)은 표 헤더만" in RG.build_prompt(
+        diff=_GOLD_DIFF, files=["x.py"], commit="abcdef1234567890", kind="code")
+        and "1절(코딩 컨벤션)은 표 헤더만" not in RG.build_prompt(
+            diff=_GOLD_DIFF, files=["x.cpp"], commit="abcdef1234567890", kind="unreal"))
+
+
 def main() -> int:
     for fn in (test_serial_travels_to_journal, test_excluded_files_are_named_in_prompt_970,
                test_trivial_detection, test_author_exclusion_skips_before_llm,
@@ -674,7 +697,8 @@ def main() -> int:
                test_generation_chain_is_codex_first_but_verification_is_not,
                test_intent_section_only_when_pseudo_removed, test_intent_format_is_fail_closed,
                test_scope_rules, test_diff_cap_is_opt_out,
-               test_issue_context_injection, test_review_commit_passes_context):
+               test_issue_context_injection, test_review_commit_passes_context,
+               test_drop_python_conventions_1184):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_review_gen: {PASS}/{total} 통과")
