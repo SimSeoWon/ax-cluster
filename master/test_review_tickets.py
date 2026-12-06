@@ -1,0 +1,166 @@
+"""선택 리뷰 일감의 미리보기, 중복 방지, 부분 실패와 기록 복구 경계."""
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from master.context_search.paths import ProjectPaths  # noqa: E402
+from master.context_synth import fix_index as FX  # noqa: E402
+from master.context_synth import review_tickets as RT  # noqa: E402
+from master.test_fix_index import review_text  # noqa: E402
+
+
+class ReviewTicketsTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="review-tickets-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.paths = ProjectPaths("AX", self.root, clone_dir="snapshot")
+        author = self.root / "reviews" / "sim"
+        author.mkdir(parents=True)
+        for time, commit in (("1101", "a" * 40), ("1102", "b" * 40)):
+            name = f"2026-12-06_{time}_{commit[:8]}.md"
+            (author / name).write_text(review_text(commit, "sim"), encoding="utf-8")
+        FX.sweep(self.root)
+        self.project = Mock(return_value="ax-tests")
+        self.title = Mock(side_effect=lambda _repo, commit: f"제목 {commit[0]}")
+        self.create = Mock(return_value={"id": 20})
+
+    def run_tickets(self, items, *, confirm=False):
+        return RT.create_review_tickets(self.paths, items, confirm=confirm, by="tester",
+                                        project_lookup=self.project, commit_title=self.title,
+                                        create=self.create)
+
+    def test_preview_groups_and_does_not_write(self):
+        before = FX.index_path(self.root).read_bytes()
+        got = self.run_tickets(["r01-2", "R2-1", "R1-3", "R1-2"])
+        self.assertTrue(got["ok"] and got["preview"])
+        self.assertEqual([x["items"] for x in got["groups"]], [["R1-2", "R1-3"], ["R2-1"]])
+        group = got["groups"][0]
+        self.assertEqual(group["subject"], "[리뷰 대응] R1 — 제목 a")
+        description = group["description"]
+        self.assertIn("R1-2 `Source/NS/Hidden/Secret.cpp:10`", description)
+        self.assertIn("비밀설명_널역참조0", description)
+        self.assertIn("IsValid 추가", description)
+        self.assertIn("`Fixes-Review:`", description)
+        self.assertEqual(description.splitlines()[-1], "Review-Items: R1-2, R1-3")
+        self.assertEqual(FX.index_path(self.root).read_bytes(), before)
+        self.title.assert_any_call(self.root / "snapshot", "a" * 40)
+        self.assertTrue(self.run_tickets(["R1-2"], confirm="true")["preview"])
+        self.assertEqual(FX.index_path(self.root).read_bytes(), before)
+        self.create.assert_not_called()
+
+    def test_invalid_rows_and_project_do_not_create(self):
+        got = self.run_tickets(["R1", "R1-99", "P1"], confirm=True)
+        self.assertFalse(got["ok"])
+        self.assertEqual({x["item"] for x in got["rejected"]}, {"R1", "R1-99", "P1"})
+        self.project.return_value = ""
+        self.assertFalse(self.run_tickets(["R1-1"], confirm=True)["ok"])
+        self.create.assert_not_called()
+
+    def test_range_fallback_and_untrusted_hash(self):
+        range_dir = self.root / "reviews" / "_range"
+        range_dir.mkdir()
+        base, end = "c" * 40, "d" * 40
+        body = (f"# 범위 검토\n\n- 범위: `{base}..{end}`\n- 일감: #42\n"
+                + review_text(end, "sim", header=False))
+        (range_dir / "review.md").write_text(body, encoding="utf-8")
+        FX.sweep(self.root)
+        self.title.side_effect = None
+        self.title.return_value = ""
+        group = self.run_tickets(["R3-1"])["groups"][0]
+        self.assertEqual(group["subject"], "[리뷰 대응] R3 — 일감 #42 범위 cccccccccccc..dddddddddddd")
+        self.title.assert_called_once_with(self.paths.repo, end)
+        data = FX.load(self.root)
+        data["docs"]["R1"]["commit"] = "--all"
+        FX._save(self.root, data)
+        self.title.reset_mock()
+        self.assertFalse(self.run_tickets(["R1-1"], confirm=True)["ok"])
+        self.title.assert_not_called()
+        self.create.assert_not_called()
+
+    def test_create_and_skip_later_rows_from_existing_review(self):
+        first = self.run_tickets(["R1-1", "R1-2"], confirm=True)
+        self.assertTrue(first["ok"])
+        self.assertEqual(first["groups"][0]["issue"], 20)
+        self.assertEqual(self.create.call_args.kwargs, {"project": "ax-tests"})
+        state = FX.load(self.root)["status"]
+        self.assertEqual({item: entry["issue"] for item, entry in state.items()}, {"R1-1": 20, "R1-2": 20})
+        self.assertTrue(all(entry["state"] == "accepted" for entry in state.values()))
+        later = self.run_tickets(["R1-2", "R1-3"], confirm=True)["groups"][0]
+        self.assertEqual((later["status"], later["issue"], later["unlinked"]), ("existing", 20, ["R1-3"]))
+        self.assertNotIn("R1-3", FX.load(self.root)["status"])
+        self.assertEqual(self.create.call_count, 1)
+
+    def test_rejected_group_preserves_state_and_can_retry(self):
+        FX.set_status(self.root, "R2-1", "accepted", note="기존 기록")
+        before = FX.load(self.root)["status"]["R2-1"]
+        self.create.side_effect = [{"id": 20}, {"error": "HTTP 422"}, {"id": 21}]
+        got = self.run_tickets(["R1-1", "R2-1", "R2-2"], confirm=True)
+        self.assertFalse(got["ok"])
+        self.assertEqual([x["status"] for x in got["groups"]], ["created", "failed"])
+        self.assertIn("HTTP 422", got["groups"][1]["reason"])
+        data = FX.load(self.root)
+        self.assertEqual(data["status"]["R2-1"], before)
+        self.assertNotIn("R2-2", data["status"])
+        self.assertNotIn(RT._PENDING, data)
+        retry = self.run_tickets(["R2-1", "R2-2"], confirm=True)["groups"][0]
+        self.assertEqual((retry["status"], retry["issue"]), ("created", 21))
+
+    def test_timeout_blocks_another_create(self):
+        self.create.side_effect = TimeoutError
+        result = self.run_tickets(["R1-1"], confirm=True)["groups"][0]
+        self.assertEqual(result["status"], "pending")
+        data = FX.load(self.root)
+        self.assertIn("R1", data[RT._PENDING])
+        self.assertEqual(data["status"], {})
+        later = self.run_tickets(["R1-2"], confirm=True)["groups"][0]
+        self.assertEqual(later["status"], "pending")
+        self.assertEqual(self.create.call_count, 1)
+
+    def test_save_failure_after_create_reports_id_and_blocks_retry(self):
+        save = FX._save
+
+        def fail_status_write(root, data):
+            if data["status"]:
+                raise OSError("index write failed")
+            save(root, data)
+
+        with patch.object(FX, "_save", side_effect=fail_status_write):
+            result = self.run_tickets(["R1-1", "R1-2"], confirm=True)["groups"][0]
+        self.assertEqual((result["status"], result["issue"]), ("pending", 20))
+        data = FX.load(self.root)
+        self.assertIn("R1", data[RT._PENDING])
+        self.assertEqual(data["status"], {})
+        self.assertEqual(self.run_tickets(["R1-2"], confirm=True)["groups"][0]["status"], "pending")
+        self.assertEqual(self.create.call_count, 1)
+
+    def test_two_confirmations_for_same_review_create_once(self):
+        start, finish = Event(), Event()
+
+        def creating(*_args, **_kwargs):
+            start.set()
+            if not finish.wait(5):
+                raise TimeoutError
+            return {"id": 20}
+
+        self.create.side_effect = creating
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(self.run_tickets, ["R1-1"], confirm=True)
+            self.assertTrue(start.wait(5))
+            second = pool.submit(self.run_tickets, ["R1-2"], confirm=True)
+            finish.set()
+            a, b = first.result(5)["groups"][0], second.result(5)["groups"][0]
+        self.assertEqual((a["status"], b["status"], b["issue"]), ("created", "existing", 20))
+        self.assertEqual(self.create.call_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
