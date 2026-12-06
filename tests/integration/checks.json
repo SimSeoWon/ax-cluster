@@ -385,6 +385,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_review_fixes.py",
+    "count_pattern": "(?m)^(?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_followup.py",
     "count_pattern": "(?m)^OK test_followup: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180
