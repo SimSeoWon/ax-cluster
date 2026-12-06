@@ -37,6 +37,42 @@ STRATEGIES = {
 STRATEGY_ID = "C0"                  # 체크리스트의 전략 항목 — 서버가 쓴다
 
 
+def _diag_findings(diag) -> tuple[dict, list]:
+    """`#1167` — 진단 응답을 검증한 뒤 `(suspected, asks)` 를 **한 번에** 만든다.
+
+    오입력(사전 아닌 항목 · 문자열 아닌 say/unit · 문자열/None 아닌 note · 같은 (파일, 단위) 중복)은 모호한 상태다 —
+    부분 상태를 남긴 채 제안하지 않고 `ProposalError` 로 멈춘다(쓰기 0). 사유에 파일·단위·칸을 싣는다.
+    """
+    def bad(where: str, why: str):
+        raise ProposalError(f"건강도 진단 입력 불일치 — {where}: {why}. 플랜 제안을 멈췄다(쓰지 않았다) — "
+                            f"건강도 기록을 확인한 뒤 다시 제안한다 (#1167)")
+    if diag is None:
+        return {}, []
+    if not isinstance(diag, dict) or not isinstance(diag.get("files", []), list):
+        bad("진단 응답", "files 가 목록이 아니다")
+    suspected, asks = {}, []
+    for x in diag.get("files", []):
+        if not isinstance(x, dict) or not isinstance(x.get("path"), str) or not isinstance(x.get("findings"), list):
+            bad("진단 응답", "파일 항목에 path(문자열)·findings(목록)가 없다")
+        for f in x["findings"]:
+            if not isinstance(f, dict):
+                bad(x["path"], "진단 항목이 사전이 아니다")
+            unit = f.get("unit")
+            where = f"{x['path']} {unit if isinstance(unit, str) else ''}".strip()
+            if not isinstance(unit, str):
+                bad(where, "unit 칸이 문자열이 아니다")
+            if not isinstance(f.get("say"), str) or not f["say"].strip():
+                bad(where, "say 칸이 비었거나 문자열이 아니다")
+            if f.get("note") is not None and not isinstance(f["note"], str):
+                bad(where, f"note 칸이 문자열이 아니다({type(f['note']).__name__})")
+            if where in suspected:
+                bad(where, "같은 파일·단위 진단이 중복됐다")
+            suspected[where] = f["say"]
+            # `#1132` — 묻는 글에만 표지(확정: 모방 금지 · 의심: 예측)를 잇는다. 전략 비교 키(suspected)는 say 그대로.
+            asks.append(" — ".join(filter(None, (f["say"], f.get("note")))))
+    return suspected, asks
+
+
 class ProposalError(PB.PlanError):
     """제안·대조 규칙 거절 — `PlanError` 계열이라 기존 표면이 같은 모양(plan_refused)으로 돌려준다."""
 
@@ -249,13 +285,10 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
     if diagnose is not None:
         try:
             diag = diagnose(project, [t["target"] for t in norm])
-            suspected = {f"{x['path']} {f['unit']}".strip(): f["say"]
-                         for x in (diag or {}).get("files", []) for f in x["findings"]}
-            # `#1132` — 묻는 글에만 표지(확정: 모방 금지 · 의심: 예측)를 잇는다. 전략 비교 키(suspected)는 say 그대로.
-            asks = [" — ".join(filter(None, (f["say"], f.get("note"))))
-                    for x in (diag or {}).get("files", []) for f in x["findings"]]
         except Exception as e:                           # noqa: BLE001 — 조회 실패로 제안을 막지 않는다
             diag = {"error": f"건강도 진단을 조회하지 못했다 — {type(e).__name__}: {e}"}
+        else:
+            suspected, asks = _diag_findings(diag)       # `#1167` — 오입력은 여기서 멈춘다(쓰기 0)
     prop = _proposal(norm, cl, value, strategy=strategy, suspected=suspected, prev=latest(got.get("journals")))
     cl = prop["checklist"]
     _draft(body, norm, cl, value)                     # 형식·선행 규칙을 지금 판정한다

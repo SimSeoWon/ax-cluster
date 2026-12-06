@@ -300,13 +300,43 @@ def test_change_autonomy_replans_waiting_only():
         1, 0.5, "x", getter=TK.FakeIssue(TK.spec_body()).get, noter=iss.note)))
 
 
+def test_diag_mismatch_stops_proposal_1167():
+    """#1167 R663-2·R663-3 — 진단 오입력은 부분 상태를 남기지 않고 제안을 멈춘다(쓰기 0). 정상·조회 실패는 그대로."""
+    def run(findings, files=None):
+        iss = TK.FakeIssue(TK.spec_body())
+        before = len(iss.journals)
+        diag = {"summary": "s", "files": files if files is not None else [{"path": "a.py", "findings": findings}]}
+        msg = _err(lambda: PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note, diagnose=lambda *_: diag))
+        return msg, len(iss.journals) - before
+
+    ok = {"unit": "U", "say": "U 의심 [0.7]"}
+    for name, findings, files, want in (
+            ("note 비문자열", [{**ok, "note": 3}], None, "note 칸"),
+            ("say 비문자열", [{"unit": "U", "say": None}], None, "say 칸"),
+            ("unit 비문자열", [{"unit": 1, "say": "x"}], None, "unit 칸"),
+            ("항목이 사전 아님", ["U 의심"], None, "사전이 아니다"),
+            ("같은 파일·단위 중복", [ok, dict(ok)], None, "중복"),
+            ("files 가 목록 아님", None, "a.py", "files 가 목록이 아니다"),
+            ("파일 항목 형식", None, [{"path": "a.py"}], "findings")):
+        msg, wrote = run(findings, files)
+        check(f"#1167 {name} → 제안 거절·쓰기 0", want in msg and "#1167" in msg and wrote == 0, f"{msg!r} wrote={wrote}")
+    msg, _ = run([{**ok, "note": 3}])
+    check("#1167 사유에 파일·단위가 실린다", "a.py U" in msg, msg)
+    iss = TK.FakeIssue(TK.spec_body())
+    out = PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note,
+                     diagnose=lambda *_: {"summary": "s", "files": [{"path": "a.py", "findings": [
+                         {**ok, "note": None}, {"unit": "V", "say": "V 의심 [0.6]", "note": "예측"}]}]})
+    ask = out["diagnostics"]["strategy_ask"]
+    check("#1167 정상(note None·문자열)은 그대로 묻는다", ask.startswith("U 의심 [0.7] · V 의심 [0.6] — 예측"), ask)
+
+
 def main() -> int:
     for fn in (test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
                test_strategy_required_for_suspects, test_strategy_ask_carries_notes_1132, test_strategy_carries_over,
                test_set_requires_proposal_and_consent,
                test_latest_proposal_wins, test_edit_after_flow_needs_new_proposal_and_keeps_states,
                test_legacy_plan_edit_unchanged, test_broken_latest_proposal, test_proposal_missing_keys_is_broken, test_blank_checklist_id_falls_back_970,
-               test_change_autonomy_replans_waiting_only):
+               test_change_autonomy_replans_waiting_only, test_diag_mismatch_stops_proposal_1167):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_plan_proposal: {PASS}/{total} 통과")
