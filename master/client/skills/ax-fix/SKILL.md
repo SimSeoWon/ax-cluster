@@ -1,6 +1,6 @@
 ---
 name: ax-fix
-description: 자동 리뷰·주간 플랜·코드 건강도를 번호(R12 · P3 · H12)로 받아 지금 main과 대조한다. 사용자가 고른 항목만 RAG를 쓰는 서브 에이전트가 fix/번호 브랜치에서 고친다. "R12 검토해볼까", "P3 수정해볼까", "H12 검토해볼까", "H12 수정해", "리뷰 목록 보여줘", "플랜 목록", "/ax-fix" 같은 발화에 발동. 분산 작업 검수(#N 리뷰·머지 검토)는 ax-review를 쓴다.
+description: 자동 리뷰·주간 플랜·코드 건강도를 번호(R12 · P3 · H12)로 받아 지금 main과 대조한다. 사용자가 고른 항목만 RAG를 쓰는 서브 에이전트가 fix/번호 브랜치에서 고치거나 리뷰 대응 Redmine 일감으로 넘긴다. "R12 검토해볼까", "R12 일감으로 만들어", "#1177 리뷰만 보여줘", "P3 수정해볼까", "H12 검토해볼까", "H12 수정해", "리뷰 목록 보여줘", "플랜 목록", "/ax-fix" 같은 발화에 발동. 분산 작업 검수(#N 리뷰·머지 검토)는 ax-review를 쓴다.
 ---
 
 # ax-fix — 리뷰·플랜·건강도 항목을 검토하고 적용한다
@@ -13,6 +13,7 @@ description: 자동 리뷰·주간 플랜·코드 건강도를 번호(R12 · P3 
 - 1. 흐름
 - 2. 단계
 - H 번호 검토와 수정
+- 마스터에서 쓸 때
 - 3. 멈추는 자리
 
 ## 개요
@@ -29,6 +30,8 @@ description: 자동 리뷰·주간 플랜·코드 건강도를 번호(R12 · P3 
     「리뷰 목록 보여줘」
     「플랜 목록」
     「고칠 리뷰 있어?」
+    「#1177 리뷰만 보여줘」 · 「이번 주 미결 리뷰」
+    「R12 일감으로 만들어」
     「/ax-fix」
 
 구획은 위 목차의 제목으로 찾아 읽는다 — 절차는 「0. [중요] 먼저 — 이 스킬인지 가른다」부터다.
@@ -54,6 +57,7 @@ description: 자동 리뷰·주간 플랜·코드 건강도를 번호(R12 · P3 
     ② 내려받기      fix_flow.py fetch R12   → .ax/fixes/R12/doc.md · doc.json
     ③ 대조          fix_flow.py check R12   → .ax/fixes/R12/check.md  (지금 origin/main 기준 사실)
     ④ 판정·질의     항목마다 「합당 / 해당 없음 / 의도된 동작 의심」 + 근거 → 사용자에게 묻는다   ← 사람
+                    「일감으로」를 고른 항목은 ax-client:create_review_tickets 미리보기 → 승인 → 생성 (#1180)
     ⑤ 적용          fix_flow.py prepare R12  → **고칠 자리를 사람에게 먼저 말하고** 수락분만 고친다
                     → fix_flow.py diff R12 로 확인 → 커밋 여부 묻는다 ← 사람 → fix_flow.py commit
                     → worktree 모드였으면 fix_flow.py release R12 로 브랜치 점유를 푼다
@@ -61,7 +65,7 @@ description: 자동 리뷰·주간 플랜·코드 건강도를 번호(R12 · P3 
 
 도구:
 
-    MCP      mcp__ax-client__list_fixes · ax-client:get_fix · ax-client:update_fix_status
+    MCP      mcp__ax-client__list_fixes · ax-client:get_fix · ax-client:update_fix_status · ax-client:create_review_tickets
     스크립트  <프로젝트 Python> .ax/lib/axmaster/clientside/fix_flow.py list|fetch|check|prepare|diff|commit|release|status
 
 [중요] **맨 `py`나 `python`을 쓰지 않는다.** 먼저 `.ax/config.json`의
@@ -77,6 +81,16 @@ description: 자동 리뷰·주간 플랜·코드 건강도를 번호(R12 · P3 
 
 번호 없이 *"고칠 리뷰 있어?"* 로 오면 `ax-client:list_fixes` 를 부르고 **미결 항목이 있는 것**을 표로 보여 준다
 (번호 · 날짜 · 작성자 · 항목 수 · high/mid/low · 결정 상태). 무엇부터 할지는 사용자가 고른다.
+
+범위를 말하면 필터로 좁힌다(`#1180` — 서버가 거른다, 모두 선택):
+
+    issue      개발 일감 번호 — 그 일감 커밋의 리뷰와 범위 리뷰     「#1177 리뷰만」
+    serial     문서 번호 목록 — R12, R13
+    since/until  YYYY-MM-DD (리뷰 생성일, 양 끝 포함)             「이번 주」는 날짜로 바꿔 보여 준다
+    open_only  미결 항목이 있는 문서만                           「고칠 것」·「미결」
+
+스크립트로는 `fix_flow.py list --issue 1177 --open-only`(`--serial`·`--since`·`--until`). 작성자 기준(「내 리뷰」)
+필터는 아직 없다 — 목록의 작성자 칸을 보여 주고 사람이 고른다.
 웹에서도 같은 목록이 보인다: `http://192.168.0.57:8103/reviews`.
 
 ### ② 내려받기
@@ -111,7 +125,14 @@ worktree. 이 체크아웃의 작업 트리는 사람이 고치던 중일 수 �
     | R12-2 | 해당 없음 | 3f2a1c 에서 가드가 이미 들어갔다 | stale |
     | R12-3 | 의도 의심 | 호출부가 늘 유효한 값을 넘긴다 — 사람이 판단 | 보류 |
 
-그리고 묻는다: **"적용할 항목 · 기각할 항목 · 보류할 항목을 골라 주세요."**
+그리고 묻는다: **"적용할 항목 · 일감으로 만들 항목 · 기각할 항목 · 보류할 항목을 골라 주세요."**
+
+**「일감으로」** (`#1180`) — 지금 고치지 않고 Redmine 일감으로 넘길 항목이다. 고른 항목으로
+`ax-client:create_review_tickets(items=[…])` 를 **미리보기**로 부르고(기본, 쓰기 없음) 문서별 제목·본문
+(끝 줄 `Review-Items: …`)·대상 Redmine 프로젝트를 보여 준다. 사용자가 승인하면 같은 항목으로
+`confirm: true` 를 실어 다시 부른다 — 리뷰 문서 하나에 일감 하나가 생기고 항목은 `accepted` + 일감 번호로 기록된다.
+응답의 `existing`(이미 연결된 일감)·`pending`(결과 확인 필요)·`rejected` 를 그대로 보고한다. 그 일감을 고칠 때는
+커밋 끝에 `Fixes-Review:` 트레일러를 적는다(⑥).
 [중요] 답을 받기 전에는 **아무것도 고치지 않고 아무것도 기록하지 않는다.**
 [주의] 짧은 수긍(`응`)은 방금 한 질문이 무엇이었는지 확인한 뒤에만 승인으로 읽는다.
 
@@ -210,6 +231,18 @@ worktree. 이 체크아웃의 작업 트리는 사람이 고치던 중일 수 �
    일감으로 등록한다.
 6. 커밋은 `fix_flow.py commit H12 --items H12 --message "<한 줄 요지>"`로 한다. 승인된 결과를 기록할 때
    `ax-client:update_fix_status`에 `item: H12`, `state: applied`, `branch: fix/H12`, `commit`, `by`를 보낸다.
+
+## 마스터에서 쓸 때
+
+AXCluster 는 마스터가 요청자다(`#1180`). 마스터 운영 저장소(`/home/sim/ax-cluster`)는 서비스가 실행하는 코드라
+늘 `main` 이고, `ax-client` 설정·토큰은 `~/.local/share/ax-client` 에 있다. 그래서:
+
+- ①~④ 와 「일감으로」만 쓴다. 스크립트는 운영 저장소에서 소스 그대로 부르고 설정 루트를 준다:
+
+      /home/sim/ax-cluster/.venv/bin/python client/runtime/fix_flow.py --config-root ~/.local/share/ax-client fetch R12
+
+- ⑤ 적용(`prepare`·`commit`·`release`)은 설정 루트가 체크아웃과 다르면 스크립트가 거절한다. 「적용」을 골라도
+  「일감으로」 만들어 `ax-plan` 흐름(`.ax-issues/<N>` worktree)에서 고친다 — 커밋에 `Fixes-Review:` 트레일러.
 
 ## 3. 멈추는 자리
 
