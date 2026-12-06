@@ -586,6 +586,52 @@ def test_claude_skills_sync_and_check() -> None:
               and (ml.MASTER_CLIENT_SKILLS[0] / "SKILL.md").exists()
               and ml.Paths.default().extra_skills == ml.MASTER_CLIENT_SKILLS)
 
+        # `#1182` R703-1 — 명시한 정본이 없거나 SKILL.md 가 없으면 조용히 건너뛰지 않고 missing_source
+        gone, nosk = root / "client_skills" / "ax-gone", root / "client_skills" / "ax-nosk"
+        nosk.mkdir()
+        probs = dict(ml.skill_link_problems(skills_dir, claude_skills, (ext, gone, nosk)))
+        check("#1182 R703-1 없는 정본 → missing_source", probs.get("ax-gone") == "missing_source", str(probs))
+        check("#1182 R703-1 SKILL.md 없는 정본 → missing_source", probs.get("ax-nosk") == "missing_source", str(probs))
+        (skills_dir / "junk").mkdir()
+        check("#1182 skills_dir 의 SKILL.md 없는 하위 디렉터리는 그대로 건너뜀",
+              "junk" not in dict(ml.skill_link_problems(skills_dir, claude_skills)))
+        p.extra_skills = (ext, gone)
+        out = io.StringIO()
+        ml._run = lambda argv, timeout=60: (1, "stub")
+        ml.shutil.which = lambda name: None
+        ml.codex_get_live = lambda name=ml.SERVER: {}
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = ml.apply(p, "test-proj", facts=f)
+            with contextlib.redirect_stdout(io.StringIO()) as cout:
+                crc = ml.check(p, "test-proj", smoke=False)
+        finally:
+            ml._run, ml.shutil.which, ml.codex_get_live = keep
+        check("#1182 R703-1 apply — 없는 정본은 링크를 만들지 않고 [실패]",
+              rc == 1 and not (claude_skills / "ax-gone").exists() and not (claude_skills / "ax-gone").is_symlink()
+              and "정본" in out.getvalue() and "ax-gone" in out.getvalue(), out.getvalue()[-400:])
+        check("#1182 R703-1 check — claude skills 행이 missing_source 로 실패", crc != 0
+              and "ax-gone(missing_source)" in cout.getvalue(), cout.getvalue()[-400:])
+
+        # `#1182` R703-2 — skills_dir 가 없어도 extra_skills 는 링크·대조한다
+        (claude_skills / "ax-ext").unlink()
+        p.skills_dir, p.extra_skills = None, (ext,)
+        ml._run = lambda argv, timeout=60: (1, "stub")
+        ml.shutil.which = lambda name: None
+        ml.codex_get_live = lambda name=ml.SERVER: {}
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                ml.apply(p, "test-proj", facts=f)
+            with contextlib.redirect_stdout(io.StringIO()) as cout:
+                ml.check(p, "test-proj", smoke=False)
+        finally:
+            ml._run, ml.shutil.which, ml.codex_get_live = keep
+        check("#1182 R703-2 skills_dir 없음 — apply 가 extra 정본 링크를 만든다",
+              (claude_skills / "ax-ext").is_symlink() and (claude_skills / "ax-ext").resolve() == ext.resolve())
+        check("#1182 R703-2 skills_dir 없음 — check 가 claude skills 행을 낸다",
+              "claude skills" in cout.getvalue() and "스킬 1종 일치" in cout.getvalue(), cout.getvalue()[-400:])
+        p.skills_dir = skills_dir
+
 
 def _apply_with_cli_present(p: ml.Paths) -> tuple:
     """`claude` 가 PATH 에 있는 것처럼 apply 를 돌린다 → `(rc, 출력, CLI 호출 목록)`."""

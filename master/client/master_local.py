@@ -631,13 +631,19 @@ def skill_link_problems(skills_dir, claude_skills, extra=()) -> list:
 
     상태: `missing`(없음) · `broken`(깨진 링크) · `elsewhere`(다른 대상을 가리킴) · `not_link`(링크가 아닌
     같은 이름 — 사람이 만든 것일 수 있어 지우지 않는다). 종전 대조는 이름만 봐서 셋 다 통과로 판정했다.
+    `missing_source`(`#1182` R703-1) — `extra` 로 **명시한** 정본이 없거나 `SKILL.md` 가 없다. `skills_dir` 아래의
+    SKILL.md 없는 하위 디렉터리는 스킬이 아닐 수 있어 건너뛰지만, 명시한 정본의 부재는 경로 파손·오타다.
     """
     out = []
     dirs = sorted(Path(skills_dir).iterdir()) if skills_dir and Path(skills_dir).is_dir() else []
-    dirs += [Path(x) for x in extra or ()]               # `#1180` master/skills 밖 정본
+    dirs = [d for d in dirs if d.is_dir() and (d / "SKILL.md").exists()]
+    for x in extra or ():                                # `#1180` master/skills 밖 정본
+        d = Path(x)
+        if d.is_dir() and (d / "SKILL.md").exists():
+            dirs.append(d)
+        else:
+            out.append((d.name, "missing_source"))
     for d in dirs:
-        if not (d.is_dir() and (d / "SKILL.md").exists()):
-            continue
         link = Path(claude_skills) / d.name if claude_skills else None
         if link is None or (not link.exists() and not link.is_symlink()):
             out.append((d.name, "missing"))
@@ -990,12 +996,18 @@ def apply(p: Paths, project: str, *, facts=None) -> int:
         print(f"{LOG} [실패] agy 권한: {ex}")
 
     # ── Claude skills 링크 동기화 (`#929`) ──────────────────────
-    if p.skills_dir and p.skills_dir.is_dir() and p.claude_skills is not None:
+    # `#1182` R703-2 — skills_dir 가 없어도 명시한 정본(extra_skills)은 링크한다
+    if ((p.skills_dir and p.skills_dir.is_dir()) or p.extra_skills) and p.claude_skills is not None:
         try:
             p.claude_skills.mkdir(parents=True, exist_ok=True)
             where = {Path(x).name: Path(x) for x in p.extra_skills or ()}
             for name, state in skill_link_problems(p.skills_dir, p.claude_skills, p.extra_skills):
-                d, link = where.get(name, p.skills_dir / name), p.claude_skills / name
+                d, link = where.get(name) or Path(p.skills_dir) / name, p.claude_skills / name
+                if state == "missing_source":
+                    # `#1182` R703-1 — 명시한 정본이 없다: 링크를 만들지 않고 실패로 센다(사람이 경로를 고친다)
+                    bad += 1
+                    print(f"{LOG} [실패] claude skills: 정본 {d} 가 없거나 SKILL.md 가 없다 — 링크를 만들지 않았다")
+                    continue
                 if state in ("not_link", "elsewhere"):
                     # `#970` D1 — 다른 대상 링크는 바꾸지 않는다: 작업 사본(.ax-issues/N)에서 돌리면 정본이
                     #    곧 지워질 worktree 를 가리키게 된다. 사람이 보고 정한다(check 도 실패로 보인다).
@@ -1116,8 +1128,9 @@ def check(p: Paths, project: str, *, smoke: bool = True) -> int:
     rc, out = _run(["agy", "mcp", "list"], timeout=30)
     row("agy mcp list", rc == 0 and SERVER in out, f"rc={rc}")
     # Claude 스킬 링크 대조 (`#929`)
-    if p.skills_dir and p.skills_dir.is_dir():
-        master_skills = sorted(d.name for d in p.skills_dir.iterdir() if d.is_dir() and (d / "SKILL.md").exists())
+    if (p.skills_dir and p.skills_dir.is_dir()) or p.extra_skills:      # `#1182` R703-2
+        master_skills = sorted(d.name for d in p.skills_dir.iterdir() if d.is_dir() and (d / "SKILL.md").exists()) \
+            if p.skills_dir and p.skills_dir.is_dir() else []
         master_skills += [Path(x).name for x in p.extra_skills or () if (Path(x) / "SKILL.md").exists()]
         probs = skill_link_problems(p.skills_dir, p.claude_skills, p.extra_skills)   # `#970` D1 · `#1180` 밖 정본
         row("claude skills", not probs,
