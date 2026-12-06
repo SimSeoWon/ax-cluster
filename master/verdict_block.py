@@ -106,3 +106,24 @@ def render(items: list[Verdict]) -> str:
     text = "\n".join(lines)
     parse(text)
     return text
+
+
+HEADING = "## 판정표 (골 기준 상태 체크)"
+
+
+def put(body: str, items: list[Verdict]) -> str:
+    """`#1174` — 본문의 판정표 영역을 만들거나 통째로 바꾼다. 영역 밖 글자는 그대로 둔다.
+
+    새 표는 `render` 로 검증한다. 지금 본문의 영역이 깨져 있으면(태그 짝·버전 오류 등) 고쳐 덮지 않고
+    `VerdictError` 로 거절한다 — 어느 글이 판정표인지 코드가 짐작하지 않는다. 영역이 없으면 본문 끝에 제목과 함께 더한다.
+    """
+    body = body or ""
+    nl = "\r\n" if "\r\n" in body else "\n"
+    text = render(items).replace("\n", nl)
+    parse(body)                                  # 지금 영역이 깨졌으면 여기서 거절
+    begin = BEGIN_RE.search(body)
+    if begin is not None:
+        end = body.index(END_TAG, begin.end()) + len(END_TAG)
+        return body[:begin.start()] + text + body[end:]
+    base = body.rstrip("\r\n")
+    return (base + nl + nl if base else "") + HEADING + nl + nl + text + nl
