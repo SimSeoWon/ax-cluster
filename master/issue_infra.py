@@ -46,6 +46,7 @@ import json
 import re
 import sys
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 BRANCH_PREFIX = "issue/"
@@ -445,10 +446,34 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
     [중요] 등록이 실패하면 잠금을 풀지 않는다 — 리뷰가 어디에도 이어지지 않은 채 세션이 다음
     일감으로 가는 조용한 유실을 막는다. 노트·`why` 가 그 사실을 말한다.
     """
-    from master import issue_lock as IL
     n = int(issue_id)
+    registered, track_round, track_text, root = _track_register(
+        n, project=project, track_root_fn=track_root_fn, lroot=lroot, lock_held=lock_held, base=base, end=end,
+        commits=commits, register=register, log=log, done=done, problems=problems, by=by)
+    fixes = None
+    if registered:
+        _after_register(root, n, base=base, end=end, health_hook=health_hook, link=link, log=log, done=done,
+                        problems=problems)
+        if fixes_hook is not None:
+            fixes = _run_fixes(fixes_hook, root, n, base=base, end=end, branch=branch, round=track_round,
+                               log=log, problems=problems)
+    lock_text = _finish_lock_text(lroot, n, lock_held=lock_held, registered=registered, round=track_round,
+                                  log=log, done=done, problems=problems, by=by)
+    note = partial(_finish_note, base=base, end=end, commits=commits, branch=branch, deleted=deleted,
+                   track=track_text, lock=lock_text, fixes=fixes)
+    closed, res = _close_or_note(noter, issue_id, close=registered, note=note, log=log, done=done,
+                                 problems=problems)
+    map_result = _run_map(map_hook, n, log=log, done=done, unchanged=True) if closed else None
+    return {"registered": registered, "round": track_round, "lock_released": "release" in done,
+            "closed": closed, "redmine": res, "map": map_result, "fixes": fixes}
+
+
+def _track_register(n: int, *, project: str, track_root_fn, lroot, lock_held: bool, base: str, end: str,
+                    commits: list, register, log: Log, done: list, problems: list, by: str) -> tuple:
+    """마감 추적 등록 — `(registered, round, 노트의 추적 문단, 추적 루트)`. 실패는 `problems` 에 적는다."""
+    from master import issue_lock as IL
     hashes = [c[:40] for c in commits]
-    registered, track_round, track_text, root = False, None, "", None
+    root = None
     try:
         root = track_root_fn()
         extra = {}
@@ -462,93 +487,108 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
         if not isinstance(reg, dict):
             raise RuntimeError(f"등록 반환 형식 오류: {reg!r}"[:200])
         if reg.get("ok"):
-            registered, track_round = True, reg.get("round")
             done.append("register")
-            log("register", f"라운드 {track_round} · 해시 {len(hashes)}개"
+            log("register", f"라운드 {reg.get('round')} · 해시 {len(hashes)}개"
                             + (" (이미 등록)" if reg.get("already") else "") + f" · {root}")
-            track_text = TRACK_OK.format(round=track_round, n=len(hashes),
-                                         already=" (같은 범위가 이미 등록돼 있었다)" if reg.get("already") else "",
-                                         base12=base[:12], end12=end[:12])
-        else:
-            why = f"{reg.get('reason', '?')}: {reg.get('why', '')}"
-            problems.append(f"마감 추적 등록: {why}")
-            log("register", f"거절 — {why}")
-            track_text = TRACK_FAIL.format(why=why)
+            return True, reg.get("round"), TRACK_OK.format(
+                round=reg.get("round"), n=len(hashes),
+                already=" (같은 범위가 이미 등록돼 있었다)" if reg.get("already") else "",
+                base12=base[:12], end12=end[:12]), root
+        why = f"{reg.get('reason', '?')}: {reg.get('why', '')}"
+        problems.append(f"마감 추적 등록: {why}")
+        log("register", f"거절 — {why}")
     except Exception as e:                              # noqa: BLE001 — IssueTrackError·경로 해석 포함
         why = f"{type(e).__name__}: {e}"
         problems.append(f"마감 추적 등록: {why}")
         log("register", f"실패 — {why}")
-        track_text = TRACK_FAIL.format(why=why)
+    return False, None, TRACK_FAIL.format(why=why), root
 
-    if registered and health_hook is not None:          # `#1137` — 주말 건강도 주간 목록에 범위를 쌓는다
+
+def _after_register(root, n: int, *, base: str, end: str, health_hook, link, log: Log, done: list,
+                    problems: list) -> None:
+    """등록 뒤 훅 — 주말 건강도 주간 목록(`#1137`, 실패해도 조용히) → 리뷰 연결(실패는 `problems`)."""
+    if health_hook is not None:                         # `#1137` — 주말 건강도 주간 목록에 범위를 쌓는다
         try:
             hk = health_hook(root, n, base=base, end=end)
             log("health", f"주간 목록에 범위 수집 · 풀지 않은 범위 {hk.get('ranges', '?')}")
         except Exception as e:                          # noqa: BLE001 — 마감을 막지 않는다
             log("health", f"[주의] 주간 목록 수집 실패 — {type(e).__name__}: {e} · 마감은 계속")
-
-    if registered:                                      # 색인기가 이미 넣은 해시를 줍는다
-        try:
-            lk = link(root, n, logf=lambda line: log("link", line))
-            if isinstance(lk, dict) and lk.get("ok"):
-                done.append("link")
-                log("link", f"이음 {len(lk.get('linked') or [])} · 큐에 없음 {len(lk.get('untouched') or [])}")
-            else:
-                why = (lk.get("why") or lk.get("reason") or lk.get("errors")) if isinstance(lk, dict) \
-                    else f"반환 형식 오류 {lk!r}"
-                problems.append(f"리뷰 연결: {str(why)[:200]}")
-                log("link", f"[주의] 실패 — {str(why)[:200]} · 다음 동기화 회차가 다시 잇는다")
-        except Exception as e:                          # noqa: BLE001
-            problems.append(f"리뷰 연결: {type(e).__name__}: {e}")
-            log("link", f"[주의] 예외 — {type(e).__name__}: {e} · 다음 동기화 회차가 다시 잇는다")
-
-    fixes = _run_fixes(fixes_hook, root, n, base=base, end=end, branch=branch, round=track_round,
-                       log=log, problems=problems) if registered and fixes_hook is not None else None
-
-    if lroot is NO_LOCK:
-        lock_text = "미사용(대역 실행)"
-    elif not lock_held:
-        lock_text = "기록 없음 — 해제할 것 없음(#883 이전 시작)"
-        log("release", "잠금 기록 없음 — 해제할 것 없음")
-    elif not registered:
-        lock_text = "유지 — 마감 추적 등록이 실패해 풀지 않았다(리뷰가 이어지지 않은 채 다음으로 가지 않게)"
-        log("release", "[중요] 등록 실패 — 잠금 유지")
-    else:
-        try:
-            rel = IL.release(lroot, n, op="finish", by=by, why=f"마감 추적 라운드 {track_round} 등록",
-                             logf=lock_logf(log))
-        except Exception as e:                          # noqa: BLE001
-            rel = {"ok": False, "why": f"{type(e).__name__}: {e}"}
-        if rel.get("ok"):
-            done.append("release")
-            lock_text = "해제(finish) — 다음 일감을 시작할 수 있다"
-            log("release", f"잠금 해제({rel.get('was', '?')}→없음)")
+    try:                                                # 색인기가 이미 넣은 해시를 줍는다
+        lk = link(root, n, logf=lambda line: log("link", line))
+        if isinstance(lk, dict) and lk.get("ok"):
+            done.append("link")
+            log("link", f"이음 {len(lk.get('linked') or [])} · 큐에 없음 {len(lk.get('untouched') or [])}")
         else:
-            problems.append(f"잠금 해제: {rel.get('why')}")
-            lock_text = f"해제 실패 — {rel.get('why')}"
-            log("release", f"실패 — {rel.get('why')}")
+            why = (lk.get("why") or lk.get("reason") or lk.get("errors")) if isinstance(lk, dict) \
+                else f"반환 형식 오류 {lk!r}"
+            problems.append(f"리뷰 연결: {str(why)[:200]}")
+            log("link", f"[주의] 실패 — {str(why)[:200]} · 다음 동기화 회차가 다시 잇는다")
+    except Exception as e:                              # noqa: BLE001
+        problems.append(f"리뷰 연결: {type(e).__name__}: {e}")
+        log("link", f"[주의] 예외 — {type(e).__name__}: {e} · 다음 동기화 회차가 다시 잇는다")
 
+
+def _release_lock(lroot, n: int, *, why: str, log: Log, done: list, problems: list, by: str) -> tuple:
+    """일감 잠금 해제(op=finish) — `(ok, 실패 사유)`. `finish_record`·`finish_no_code_record` 공용."""
+    from master import issue_lock as IL
+    try:
+        rel = IL.release(lroot, n, op="finish", by=by, why=why, logf=lock_logf(log))
+    except Exception as e:                              # noqa: BLE001
+        rel = {"ok": False, "why": f"{type(e).__name__}: {e}"}
+    if rel.get("ok"):
+        done.append("release")
+        log("release", f"잠금 해제({rel.get('was', '?')}→없음)")
+        return True, ""
+    problems.append(f"잠금 해제: {rel.get('why')}")
+    log("release", f"실패 — {rel.get('why')}")
+    return False, rel.get("why")
+
+
+def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round, log: Log,  # noqa: A002
+                      done: list, problems: list, by: str) -> str:
+    """`finish_record` 의 잠금 단계 — 등록이 성공했을 때만 푼다. 노트의 잠금 문구를 돌려준다."""
+    if lroot is NO_LOCK:
+        return "미사용(대역 실행)"
+    if not lock_held:
+        log("release", "잠금 기록 없음 — 해제할 것 없음")
+        return "기록 없음 — 해제할 것 없음(#883 이전 시작)"
+    if not registered:
+        log("release", "[중요] 등록 실패 — 잠금 유지")
+        return "유지 — 마감 추적 등록이 실패해 풀지 않았다(리뷰가 이어지지 않은 채 다음으로 가지 않게)"
+    ok, why = _release_lock(lroot, n, why=f"마감 추적 라운드 {round} 등록", log=log, done=done,
+                            problems=problems, by=by)
+    return "해제(finish) — 다음 일감을 시작할 수 있다" if ok else f"해제 실패 — {why}"
+
+
+def _finish_note(state: str, *, base: str, end: str, commits: list, branch: str, deleted: str, track: str,
+                 lock: str, fixes) -> str:
+    """`finish_record` 의 「리뷰 요청」 노트 — `state` 문단만 닫기 결과에 따라 다르다."""
     lines = "\n".join(f"- `{c[:12]}` {c[41:]}" for c in commits)
+    return FINISH_NOTE.format(base=base, end=end, n=len(commits), end12=end[:12], branch=branch,
+                              deleted=deleted, commits=lines, track=track, lock=lock, state=state) \
+        + (f"\n{fixes['line']}" if fixes and fixes.get("line") else "")
 
-    def _note(state: str) -> str:
-        return FINISH_NOTE.format(base=base, end=end, n=len(commits), end12=end[:12], branch=branch,
-                                  deleted=deleted, commits=lines, track=track_text, lock=lock_text, state=state) \
-            + (f"\n{fixes['line']}" if fixes and fixes.get("line") else "")
+
+def _close_or_note(noter, issue_id, *, close: bool, note, log: Log, done: list, problems: list) -> tuple:
+    """노트 + 「완료」·100 닫기(`close`), 아니면 열어 둔 채 노트만 — `(closed, Redmine 응답)`.
+
+    닫기가 거절·실패하면 노트만 다시 보내 기록을 남기고 `problems` 에 적는다(`#889`).
+    """
     closed = False
-    if registered:
-        res = call_redmine(noter, issue_id, notes=_note(STATE_CLOSE),
+    if close:
+        res = call_redmine(noter, issue_id, notes=note(STATE_CLOSE),
                            status_name=CLOSE_STATUS, done_ratio=CLOSE_RATIO)
         if res.startswith("[주의]"):
             problems.append(f"Redmine 닫기: {res}")
             log("close", f"[주의] 「{CLOSE_STATUS}」 실패 — {res}")
             # 거절이면 노트도 안 붙었다 — 기록은 남긴다(노트만)
-            res = call_redmine(noter, issue_id, notes=_note(STATE_CLOSE_FAIL.format(why=res[:300])))
+            res = call_redmine(noter, issue_id, notes=note(STATE_CLOSE_FAIL.format(why=res[:300])))
         else:
             closed = True
             done.append("close")
             log("close", f"「{CLOSE_STATUS}」·{CLOSE_RATIO} — main 적용으로 마감(#889)")
     else:
-        res = call_redmine(noter, issue_id, notes=_note(STATE_OPEN))
+        res = call_redmine(noter, issue_id, notes=note(STATE_OPEN))
         log("close", "열어 둔다 — 마감 추적 등록 실패")
     if res.startswith("[주의]"):
         problems.append(f"Redmine: {res}")
@@ -556,24 +596,31 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
     else:
         done.append("redmine")
         log("redmine", "리뷰 요청 노트")
-    map_result = None
-    if closed and map_hook is not None:                  # `#982` T5 — 닫힌 뒤에만, 실패해도 마감은 그대로
-        try:
-            map_result = map_hook(n, logf=lambda line: log("map", line))
-        except Exception as e:                           # noqa: BLE001
-            map_result = {"ok": False, "why": f"{type(e).__name__}: {e}"}
-        if not isinstance(map_result, dict):
-            map_result = {"ok": False, "why": f"맵 갱신 반환 형식 오류 {map_result!r}"[:200]}
-        if map_result.get("skipped"):
-            log("map", f"건너뜀 — {map_result['skipped']}")
-        elif map_result.get("ok"):
-            done.append("map")
-            log("map", "웨이파인더 맵 갱신" + (" (변화 없음)" if map_result.get("changed") is False else ""))
-        else:
-            log("map", f"[주의] 맵 갱신 실패 — {str(map_result.get('why'))[:300]} · 마감은 그대로 · "
-                       "wayfinder_sync_tool 로 다시 맞춘다")
-    return {"registered": registered, "round": track_round, "lock_released": "release" in done,
-            "closed": closed, "redmine": res, "map": map_result, "fixes": fixes}
+    return closed, res
+
+
+def _run_map(map_hook, n: int, *, log: Log, done: list, unchanged: bool = False):
+    """`#982` T5 — 닫힌 뒤의 웨이파인더 맵 갱신. 실패해도 마감은 그대로(`[주의]` 로그 · `ok=False`).
+
+    `finish_record`·`finish_no_code_record` 공용 — `unchanged` 면 변화 없음을 로그에 붙인다.
+    """
+    if map_hook is None:
+        return None
+    try:
+        got = map_hook(n, logf=lambda line: log("map", line))
+    except Exception as e:                               # noqa: BLE001
+        got = {"ok": False, "why": f"{type(e).__name__}: {e}"}
+    if not isinstance(got, dict):
+        got = {"ok": False, "why": f"맵 갱신 반환 형식 오류 {got!r}"[:200]}
+    if got.get("skipped"):
+        log("map", f"건너뜀 — {got['skipped']}")
+    elif got.get("ok"):
+        done.append("map")
+        log("map", "웨이파인더 맵 갱신" + (" (변화 없음)" if unchanged and got.get("changed") is False else ""))
+    else:
+        log("map", f"[주의] 맵 갱신 실패 — {str(got.get('why'))[:300]} · 마감은 그대로 · "
+                   "wayfinder_sync_tool 로 다시 맞춘다")
+    return got
 
 
 def _run_fixes(hook, root, n: int, *, base: str, end: str, branch: str, round, log, problems: list):  # noqa: A002
@@ -608,25 +655,13 @@ def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool
     (완료 관문이 어차피 거절한다 — 노트만 남긴다). 맵 갱신 실패는 마감을 되돌리지 않는다(`finish_record` 와 같은 규칙).
     지금은 마스터 로컬 흐름(`issue_flow.finish`)만 부른다 — `.33` `infra_finish` 는 비범위다.
     """
-    from master import issue_lock as IL
     n = int(issue_id)
     released = not lock_held or lroot is NO_LOCK
     lock_text = "미사용(대역 실행)" if lroot is NO_LOCK else ("기록 없음" if not lock_held else "")
     if lock_held and lroot is not NO_LOCK:
-        try:
-            rel = IL.release(lroot, n, op="finish", by=by, why=f"코드 무변경 마감(분류 {category})",
-                             logf=lock_logf(log))
-        except Exception as e:                          # noqa: BLE001
-            rel = {"ok": False, "why": f"{type(e).__name__}: {e}"}
-        if rel.get("ok"):
-            released = True
-            done.append("release")
-            lock_text = "해제(finish)"
-            log("release", f"잠금 해제({rel.get('was', '?')}→없음)")
-        else:
-            problems.append(f"잠금 해제: {rel.get('why')}")
-            lock_text = f"해제 실패 — {rel.get('why')}"
-            log("release", f"실패 — {rel.get('why')}")
+        released, why = _release_lock(lroot, n, why=f"코드 무변경 마감(분류 {category})", log=log, done=done,
+                                      problems=problems, by=by)
+        lock_text = "해제(finish)" if released else f"해제 실패 — {why}"
 
     note = NO_CODE_NOTE.format(category=category, branch=branch, deleted="" if deleted else " 실패", lock=lock_text)
     closed = False
@@ -645,22 +680,7 @@ def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool
         if res.startswith("[주의]"):
             problems.append(f"Redmine: {res}")
 
-    map_result = None
-    if closed and map_hook is not None:
-        try:
-            map_result = map_hook(n, logf=lambda line: log("map", line))
-        except Exception as e:                           # noqa: BLE001
-            map_result = {"ok": False, "why": f"{type(e).__name__}: {e}"}
-        if not isinstance(map_result, dict):
-            map_result = {"ok": False, "why": f"맵 갱신 반환 형식 오류 {map_result!r}"[:200]}
-        if map_result.get("skipped"):
-            log("map", f"건너뜀 — {map_result['skipped']}")
-        elif map_result.get("ok"):
-            done.append("map")
-            log("map", "웨이파인더 맵 갱신")
-        else:
-            log("map", f"[주의] 맵 갱신 실패 — {str(map_result.get('why'))[:300]} · 마감은 그대로 · "
-                       "wayfinder_sync_tool 로 다시 맞춘다")
+    map_result = _run_map(map_hook, n, log=log, done=done) if closed else None
     return {"lock_released": "release" in done, "closed": closed, "redmine": res, "map": map_result}
 
 
