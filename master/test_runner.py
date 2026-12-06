@@ -2120,8 +2120,38 @@ def test_health_note_1133() -> None:
     check("#1133 확정 없으면 job 에 키 없음(옛 job 과 같은 모양)", len(jobs) > 1 and "health_marks" not in jobs[1])
 
 
+def test_health_marks_mismatch_blocks_1167() -> None:
+    """#1167 R665-1 — 형식 어긋난 확정 H 는 지휘자를 띄우지 않고 BLOCKED · 정상이면 실제 붙인 건수로 로그."""
+    import tempfile
+    from unittest.mock import patch
+    L = _load_launcher()
+    ok = {"file": "pkg/a.py", "label": "H3"}
+    check("#1167 health_marks_of 정상·없음·null", L.health_marks_of({"health_marks": [ok]}) == ([ok], 0)
+          and L.health_marks_of({}) == ([], 0) and L.health_marks_of({"health_marks": None}) == ([], 0))
+    check("#1167 health_marks_of 어긋남 셈", L.health_marks_of({"health_marks": [ok, {"file": "가.py", "label": "H1"}, 3]})
+          == ([ok], 2) and L.health_marks_of({"health_marks": "H3"}) == ([], 1))
+
+    def boom(*a, **k):
+        raise AssertionError("build_argv 를 부르면 안 된다")
+    with tempfile.TemporaryDirectory(prefix="ax-s1-1167-") as tmp:
+        root = Path(tmp) / "co"
+        d = root / ".ax" / "session1" / "m" / "r"
+        d.mkdir(parents=True)
+        (d / "job.json").write_text(json.dumps({"task_id": "m", "mode": "codex", "request_id": "q9", "timeout": 30,
+                                                "health_marks": [ok, {"file": "가.py", "label": "H1"}]}), encoding="utf-8")
+        with patch.object(L, "_winsession_paths", lambda: [_fake_winsession(Path(tmp) / "w2", 2)]), \
+                patch.object(L, "build_argv", boom):
+            rc = L.run_job(root, d)
+        log = (d / "launcher.log").read_text(encoding="utf-8")
+        out = (d / "out.txt").read_text(encoding="utf-8")
+        check("#1167 형식 불일치 → rc MARKS_REFUSE_RC · 지휘자 안 돌림", rc == L.MARKS_REFUSE_RC != 0, str(rc))
+        check("#1167 결과·로그에 어긋난 수", "형식 불일치 1건" in out and "RESULT: BLOCKED" in out
+              and "형식 불일치 1건" in log and "사실 문장을 지시문에 붙였다" not in log, log[-300:])
+        check("#1167 done.flag 는 쓴다", (d / "done.flag").read_text() == "q9")
+
+
 def main() -> int:
-    for fn in (test_health_note_1133,test_master_windows_direct_refused, test_parse, test_pick, test_command, test_codex_windows_sandbox,
+    for fn in (test_health_note_1133, test_health_marks_mismatch_blocks_1167,test_master_windows_direct_refused, test_parse, test_pick, test_command, test_codex_windows_sandbox,
                test_codex_linux_agy_writable_root,
                test_agent_report, test_codex_error_report, test_beater, test_run_task,
                test_queue_calls, test_run_once_happy, test_run_once_returns_the_task,

@@ -101,6 +101,7 @@ MODES = ("codex", "claude")
 DEFAULT_MODE = "codex"
 MODE_REFUSE_RC = 2                   # 모드 거절 — 지휘자를 돌리지 않았다
 SESSION0_REFUSE_RC = 3               # 세션 0 거절 — 지휘자를 돌리지 않았다 (`#832`)
+MARKS_REFUSE_RC = 4                  # 확정 H 형식 불일치 — 지휘자를 돌리지 않았다 (`#1167`)
 JOB, OUT, RC, DONE = "job.json", "out.txt", "rc.txt", "done.flag"
 TICKET_GRANT = "node-ticket.grant"
 TERMINATED = "terminated.flag"
@@ -180,11 +181,28 @@ SELF_REPO_NOTE = (
 HEALTH_NOTE = "The AX master records human-confirmed damaged code patterns in: {marks}."
 
 
+def _mark_ok(m) -> bool:
+    return isinstance(m, dict) and all(isinstance(m.get(k), str) and m[k].isascii() and m[k] for k in ("file", "label"))
+
+
+def health_marks_of(job: dict) -> tuple[list, int]:
+    """`#1167` R665-1 — job 의 확정 H → `(유효 항목, 어긋난 수)`. 키가 없거나 null 이면 `([], 0)`.
+
+    마스터(`health_check.health_marks`)가 ASCII·형식을 걸러 보내므로 어긋난 항목은 계약 위반이다 —
+    호출자는 모호한 상태로 보고 지휘자를 띄우지 않는다.
+    """
+    raw = job.get("health_marks")
+    if raw is None:
+        return [], 0
+    if not isinstance(raw, list):
+        return [], 1
+    ok = [m for m in raw if _mark_ok(m)]
+    return ok, len(raw) - len(ok)
+
+
 def health_note(marks) -> str:
     """`[{file, label}]` → 사실 문장. 비거나 ASCII 아닌 항목만이면 빈 글 — 지시문이 종전 그대로다."""
-    shown = [f"{m['file']} ({m['label']})" for m in (marks or ())
-             if isinstance(m, dict) and all(isinstance(m.get(k), str) and m[k].isascii() and m[k]
-                                            for k in ("file", "label"))]
+    shown = [f"{m['file']} ({m['label']})" for m in (marks or ()) if _mark_ok(m)]
     return HEALTH_NOTE.format(marks=", ".join(shown)) if shown else ""
 
 
@@ -637,7 +655,13 @@ def run_job(root: Path, d: Path) -> int:
     assignment = re.fullmatch(r"node-[0-9]+-([0-9a-f]{32})", str(job.get("task_id", ""))) if node_ticket else None
     if mode == "codex" and assignment:
         approvals.append(f'mcp_servers.ax-client.env.AX_NODE_TICKET_TRACE_ID="{assignment[1]}"')
-    marks = job.get("health_marks") if isinstance(job.get("health_marks"), list) else []
+    marks, bad_marks = health_marks_of(job)
+    if bad_marks:
+        # 🔴 `#1167` — 형식이 어긋난 확정 H 는 모호한 상태다: 일부만 붙이거나 다 버리고 진행하지 않는다
+        rc, out = MARKS_REFUSE_RC, (f"ERROR [런처] 확정 H 형식 불일치 {bad_marks}건 — 지휘자를 띄우지 않았다 (#1167)"
+                                    "\nRESULT: BLOCKED")
+        _log(d, f"🔴 확정 H 형식 불일치 {bad_marks}건 — 지휘자를 띄우지 않았다(유효 {len(marks)}건)")
+        return finish()
     argv = build_argv(root, files, approvals, self_repo=job.get("self_repo") is True,
                       mode=mode, **({"health_marks": marks} if marks else {}), **ticket_args)
     if marks and not node_ticket:
