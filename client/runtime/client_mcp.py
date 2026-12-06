@@ -781,7 +781,7 @@ def tool_log_usage(api, args: dict) -> dict:
 FIX_STATES = ("open", "accepted", "dismissed", "stale", "applied", "failed")
 
 
-FIX_FILTERS = ("issue", "serial", "since", "until", "open_only")
+FIX_FILTERS = ("issue", "serial", "since", "until", "open_only", "author")   # author: #1181
 
 
 def tool_list_fixes(api, args: dict | None = None) -> dict:
@@ -1724,7 +1724,8 @@ TOOLS = [
      "description": "자동 리뷰·주간 플랜·코드 건강도의 **번호 목록**(R12 · P3 · H12)을 본다 — 번호·날짜·작성자·항목 수·"
                     "심각도 건수·결정 상태. 본문은 없다. 사용자가 번호를 고르면 `get_fix` 로 받는다. "
                     "필터(`#1180`, 모두 선택): issue(그 일감의 커밋·범위 리뷰) · serial(R12, R13) · "
-                    "since/until(YYYY-MM-DD, 리뷰 생성일) · open_only(미결 항목이 있는 것만). 없으면 전체다. "
+                    "since/until(YYYY-MM-DD, 리뷰 생성일) · open_only(미결 항목이 있는 것만) · "
+                    "author(작성자 쉼표 목록, 대소문자 무시 완전 일치 — 「내 리뷰」는 SimSeoWon,Simkung). 없으면 전체다. "
                     "[중요] 적용 여부는 사람이 정한다 — 리뷰·플랜은 제안이지 지시가 아니다(원전 원칙). "
                     "레드마인 `#N` 과 다른 번호다.",
      "inputSchema": {"type": "object", "properties": {
@@ -1732,7 +1733,8 @@ TOOLS = [
          "serial": {"type": "string", "description": "문서 번호 목록 — 예: R12, R13"},
          "since": {"type": "string", "description": "YYYY-MM-DD (포함)"},
          "until": {"type": "string", "description": "YYYY-MM-DD (포함)"},
-         "open_only": {"type": "boolean", "description": "미결 항목이 있는 문서만"}}}},
+         "open_only": {"type": "boolean", "description": "미결 항목이 있는 문서만"},
+         "author": {"type": "string", "description": "작성자 쉼표 목록 — 예: SimSeoWon,Simkung"}}}},
     {"name": "get_fix",
      "description": "번호 하나(R12 · P3 · H12)의 **본문과 항목 전체**를 받는다 — 리뷰는 파일·라인·설명·권장 수정과 "
                     "항목 번호(R12-3), 플랜은 대상 파일과 개선안, 건강도는 클래스·이유·상태를 받는다. "

@@ -385,6 +385,9 @@ def test_client_tools():
     check("④ #1180 list_fixes 필터 → 쿼리(빈 값은 안 싣는다)",
           calls[-1] == ("GET", "/fixes?issue=1177&serial=R1%2C%20R2&since=2026-12-01&open_only=true", None),
           str(calls[-1]))
+    M.dispatch_tool("list_fixes", {"author": "SimSeoWon,Simkung"}, api=api)
+    check("④ #1181 list_fixes author → 쿼리", calls[-1] == ("GET", "/fixes?author=SimSeoWon%2CSimkung", None),
+          str(calls[-1]))
     M.dispatch_tool("list_fixes", {"open_only": False, "issue": 0}, api=api)
     check("④ #1180 거짓·0 은 싣지 않는다 → 전체", calls[-1] == ("GET", "/fixes", None), str(calls[-1]))
     for bad in ({"issue": "abc"}, {"open_only": "yes"}):
@@ -755,8 +758,13 @@ def test_flow_config_root():
         FF._mcp = lambda: FakeMcp()
         FF.CONFIG_ROOT = tmp
         FF.cmd_list(Path.cwd(), filters={"issue": "1177", "open_only": True})
+        n0 = len(seen)
+        with redirect_stdout(io.StringIO()):
+            FF.main(["--config-root", str(tmp), "list", "--author", "Simkung"])
+        check("⑥ #1181 CLI list --author 가 도구로 간다",
+              any(isinstance(x, tuple) and x[1].get("author") == "Simkung" for x in seen[n0:]), str(seen[n0:]))
         check("⑥ #1180 큐 호출은 설정 루트로", seen and seen[0] == tmp, str(seen))
-        check("⑥ #1180 list 필터가 도구로 간다", seen[-1] == ("list", {"issue": "1177", "open_only": True}), str(seen))
+        check("⑥ #1180 list 필터가 도구로 간다", seen[1] == ("list", {"issue": "1177", "open_only": True}), str(seen))
         for name, fn in (("prepare", lambda: FF.cmd_prepare(Path.cwd(), "R1")),
                          ("commit", lambda: FF.cmd_commit(Path.cwd(), "R1", ["R1-1"])),
                          ("release", lambda: FF.cmd_release(Path.cwd(), "R1"))):

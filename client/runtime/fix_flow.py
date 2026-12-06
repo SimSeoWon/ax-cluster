@@ -10,6 +10,7 @@
     py .ax/lib/axmaster/clientside/fix_flow.py release R12     ⑥ 브랜치 점유를 푼다 (worktree 모드)
     py .ax/lib/axmaster/clientside/fix_flow.py status R12-3 applied --branch fix/R12 --commit <sha> --note "…"
     py fix_flow.py list --issue 1177 --open-only              #1180 필터(일감·--serial·--since/--until·미결만)
+    py fix_flow.py list --author SimSeoWon,Simkung            #1181 작성자 필터(「내 리뷰」)
     py fix_flow.py --config-root ~/.local/share/ax-client fetch R12   #1180 마스터 — 설정 루트만 따로,
                                                               적용 단계(prepare·commit·release)는 거절한다
 
@@ -589,6 +590,7 @@ def main(argv=None) -> int:
     sp.add_argument("--since", default="", help="YYYY-MM-DD")
     sp.add_argument("--until", default="", help="YYYY-MM-DD")
     sp.add_argument("--open-only", action="store_true")
+    sp.add_argument("--author", default="", help="작성자 쉼표 목록 (예: SimSeoWon,Simkung) — #1181")
     for name in ("fetch", "check", "diff"):
         sp = sub.add_parser(name)
         sp.add_argument("serial")
@@ -620,7 +622,8 @@ def main(argv=None) -> int:
     try:
         if args.cmd == "list":
             cmd_list(root, filters={"issue": args.issue, "serial": args.serial, "since": args.since,
-                                    "until": args.until, "open_only": args.open_only})
+                                    "until": args.until, "open_only": args.open_only,
+                                    "author": args.author})
         elif args.cmd == "fetch":
             cmd_fetch(root, args.serial)
         elif args.cmd == "check":
