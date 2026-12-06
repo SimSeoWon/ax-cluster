@@ -562,6 +562,30 @@ def test_claude_skills_sync_and_check() -> None:
         check("D1 링크가 아닌 같은 이름 디렉터리는 문제로 보고(지우지 않는다)",
               dict(ml.skill_link_problems(skills_dir, claude_skills)).get("ax-third") == "not_link")
 
+        # `#1180` — master/skills 밖 정본(요청자 스킬)도 같은 규칙으로 링크·대조한다
+        ext = root / "client_skills" / "ax-ext"
+        ext.mkdir(parents=True)
+        (ext / "SKILL.md").write_text("---\nname: ax-ext\n---\n")
+        p.extra_skills = (ext,)
+        check("#1180 밖 정본 누락 감지",
+              dict(ml.skill_link_problems(skills_dir, claude_skills, p.extra_skills)).get("ax-ext") == "missing")
+        keep = (ml._run, ml.shutil.which, ml.codex_get_live)
+        ml._run = lambda argv, timeout=60: (1, "stub")
+        ml.shutil.which = lambda name: None
+        ml.codex_get_live = lambda name=ml.SERVER: {}
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                ml.apply(p, "test-proj", facts=f)
+        finally:
+            ml._run, ml.shutil.which, ml.codex_get_live = keep
+        check("#1180 apply 가 밖 정본 링크를 그 정본으로 만든다",
+              (claude_skills / "ax-ext").is_symlink() and (claude_skills / "ax-ext").resolve() == ext.resolve()
+              and "ax-ext" not in dict(ml.skill_link_problems(skills_dir, claude_skills, p.extra_skills)))
+        check("#1180 운영 기본값에 ax-fix 정본이 있다",
+              [x.name for x in ml.MASTER_CLIENT_SKILLS] == ["ax-fix"]
+              and (ml.MASTER_CLIENT_SKILLS[0] / "SKILL.md").exists()
+              and ml.Paths.default().extra_skills == ml.MASTER_CLIENT_SKILLS)
+
 
 def _apply_with_cli_present(p: ml.Paths) -> tuple:
     """`claude` 가 PATH 에 있는 것처럼 apply 를 돌린다 → `(rc, 출력, CLI 호출 목록)`."""

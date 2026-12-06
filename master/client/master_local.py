@@ -109,6 +109,7 @@ class Paths:
     skills_dir: Path | None = None       # `#929` master/skills 정본 디렉터리
     claude_skills: Path | None = None    # `#929` ~/.claude/skills 링크 디렉터리
     codex_hooks: Path | None = None      # `#1040` ~/.codex/hooks.json (Claude 는 claude_settings 의 hooks)
+    extra_skills: tuple = ()             # `#1180` master/skills 밖 정본 스킬 디렉터리(요청자 스킬을 마스터도 쓴다)
 
     def __post_init__(self) -> None:
         if self.agy_settings is None:
@@ -135,7 +136,14 @@ class Paths:
                    codex_toml=h / ".codex" / "config.toml",
                    agy_json=h / ".gemini" / "config" / "mcp_config.json",
                    legacy_root=h / ".codex" / SERVER,
-                   projects_token=_auth.DEFAULT_TOKEN_FILE)
+                   projects_token=_auth.DEFAULT_TOKEN_FILE,
+                   extra_skills=MASTER_CLIENT_SKILLS)
+
+
+# `#1180` — 요청자 배달 스킬 중 마스터 세션도 쓰는 것. 정본은 `master/client/skills/<이름>` 한 벌이고
+#    `~/.claude/skills/<이름>` 링크를 master/skills 와 같은 규칙으로 맞추고 대조한다. 마스터에서의 쓰임새
+#    (①~④·「일감으로」만, 적용 거절)는 그 SKILL.md 의 「마스터에서 쓸 때」가 말한다.
+MASTER_CLIENT_SKILLS = (REPO / "master" / "client" / "skills" / "ax-fix",)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -618,16 +626,16 @@ def agy_approvals(text: str, name: str = SERVER) -> tuple:
                         if isinstance(a, str) and a.startswith(pre) and a.endswith(post)))
 
 
-def skill_link_problems(skills_dir, claude_skills) -> list:
+def skill_link_problems(skills_dir, claude_skills, extra=()) -> list:
     """`#970` D1 — 정본 스킬마다 `~/.claude/skills/<이름>` 링크 상태. 문제만 `[(이름, 상태)]` 로 돌려준다.
 
     상태: `missing`(없음) · `broken`(깨진 링크) · `elsewhere`(다른 대상을 가리킴) · `not_link`(링크가 아닌
     같은 이름 — 사람이 만든 것일 수 있어 지우지 않는다). 종전 대조는 이름만 봐서 셋 다 통과로 판정했다.
     """
     out = []
-    if not skills_dir or not Path(skills_dir).is_dir():
-        return out
-    for d in sorted(Path(skills_dir).iterdir()):
+    dirs = sorted(Path(skills_dir).iterdir()) if skills_dir and Path(skills_dir).is_dir() else []
+    dirs += [Path(x) for x in extra or ()]               # `#1180` master/skills 밖 정본
+    for d in dirs:
         if not (d.is_dir() and (d / "SKILL.md").exists()):
             continue
         link = Path(claude_skills) / d.name if claude_skills else None
@@ -985,8 +993,9 @@ def apply(p: Paths, project: str, *, facts=None) -> int:
     if p.skills_dir and p.skills_dir.is_dir() and p.claude_skills is not None:
         try:
             p.claude_skills.mkdir(parents=True, exist_ok=True)
-            for name, state in skill_link_problems(p.skills_dir, p.claude_skills):
-                d, link = p.skills_dir / name, p.claude_skills / name
+            where = {Path(x).name: Path(x) for x in p.extra_skills or ()}
+            for name, state in skill_link_problems(p.skills_dir, p.claude_skills, p.extra_skills):
+                d, link = where.get(name, p.skills_dir / name), p.claude_skills / name
                 if state in ("not_link", "elsewhere"):
                     # `#970` D1 — 다른 대상 링크는 바꾸지 않는다: 작업 사본(.ax-issues/N)에서 돌리면 정본이
                     #    곧 지워질 worktree 를 가리키게 된다. 사람이 보고 정한다(check 도 실패로 보인다).
@@ -1109,7 +1118,8 @@ def check(p: Paths, project: str, *, smoke: bool = True) -> int:
     # Claude 스킬 링크 대조 (`#929`)
     if p.skills_dir and p.skills_dir.is_dir():
         master_skills = sorted(d.name for d in p.skills_dir.iterdir() if d.is_dir() and (d / "SKILL.md").exists())
-        probs = skill_link_problems(p.skills_dir, p.claude_skills)     # `#970` D1 — 대상까지 대조
+        master_skills += [Path(x).name for x in p.extra_skills or () if (Path(x) / "SKILL.md").exists()]
+        probs = skill_link_problems(p.skills_dir, p.claude_skills, p.extra_skills)   # `#970` D1 · `#1180` 밖 정본
         row("claude skills", not probs,
             f"문제 {len(probs)}종: {', '.join(f'{n}({s})' for n, s in probs)}" if probs
             else f"스킬 {len(master_skills)}종 일치")

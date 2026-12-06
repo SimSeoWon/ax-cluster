@@ -196,12 +196,13 @@ INDEX_ONLY_WORKSHOP = (".claude/hooks/domain_hint.py", ".claude/hooks/hook_paths
 # 🔴 **`kind: code` 의 배달** (`#695` P6 · 사용자 결정 2026-09-30). 분산 작업이 **있으므로**
 #    등재·전진·검수 스킬과 워커의 `ax-work` 가 필요하다. 색인 전용과 같은 것은 「UE 가 아닌
 #    배달」 규약이다 — 커밋된 진입 파일을 안 쓰고 MCP 는 로컬 스코프(`index_only` 플래그가 그 뜻).
-#    [주의] 뺀 것 둘(사용자 결정): `ax-fix` — 자동 리뷰가 UE 전제라 비UE 에선 꺼 뒀다(`consumer`) ·
-#    `ax-infer` — 추론만 하는 옛 경로다. 워커 파견은 `ax-work` 가 계약이다.
+#    [주의] 뺀 것 하나(사용자 결정): `ax-infer` — 추론만 하는 옛 경로다. 워커 파견은 `ax-work` 가 계약이다.
+#    `ax-fix` 는 P6 에서 「자동 리뷰가 UE 전제」라 뺐다가 `#1180`(사용자 결정 2026-12-06)에서 넣었다 —
+#    자동 리뷰가 비UE(AXCluster)에도 돌고 R 번호·리뷰 대응 일감(`#1177`)이 생겨 그 전제가 사라졌다.
 #    `ax-issue`(`#884` T6)는 받는다 — git·Redmine·트윈 잠금만 쓰고 UE 전제가 없다. 색인 전용은 안 받는다
 #    (요청자 저장소에서 일감을 구현하는 흐름이 아니다).
 CODE_SKILLS = {"worker": ("ax-work",),
-               "requester": ("ax-request", "ax-ontology", "ax-advance", "ax-review", "ax-gemini",
+               "requester": ("ax-request", "ax-ontology", "ax-advance", "ax-review", "ax-fix", "ax-gemini",
                              "ax-issue", "ax-autonomy")}
 # 훅은 **스크립트 전부** — 완료 알림(`work_completion`)·대기 고지(`pending_works`)가 분산 작업의
 #    배선이다. `editor_mcp` 는 `pending_works` 가 import 하고, 옵트인이 없으면 조용하다(`notice`

@@ -1058,14 +1058,14 @@ def test_code_kind_delivery():
           spec.skills_for("worker", code) == ("ax-work",) and spec.skills_for("worker", idx) == (),
           str(spec.skills_for("worker", code)))
     req = spec.skills_for("requester", code)
-    check("요청자는 등재·전진·검수·온톨로지·리서치·일감(#884 T6)·자율성(#963)",
-          set(req) == {"ax-request", "ax-ontology", "ax-advance", "ax-review", "ax-gemini", "ax-issue",
+    check("요청자는 등재·전진·검수·온톨로지·리서치·일감(#884 T6)·자율성(#963)·리뷰 대응(#1180)",
+          set(req) == {"ax-request", "ax-ontology", "ax-advance", "ax-review", "ax-fix", "ax-gemini", "ax-issue",
                        "ax-autonomy"},
           str(req))
     check("  색인 전용 요청자는 ax-issue 를 받지 않는다 (#884 T6)",
           "ax-issue" not in spec.skills_for("requester", idx), str(spec.skills_for("requester", idx)))
-    check("  ax-fix · ax-infer 는 뺐다 (사용자 결정)",
-          "ax-fix" not in req and "ax-infer" not in spec.skills_for("worker", code))
+    check("  ax-infer 는 뺐다 (사용자 결정) · ax-fix 는 #1180 에서 넣었다",
+          "ax-fix" in req and "ax-infer" not in spec.skills_for("worker", code))
     hooks = {h[2] for h in spec.managed_hooks_for("requester", code)}
     check("🔴 완료 알림·대기 고지 훅을 받는다",
           {".claude/hooks/work_completion.py", ".claude/hooks/pending_works.py"} <= hooks, str(hooks))
