@@ -1,0 +1,761 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>인사 평가 성과 보고서 — AX Cluster 상세 분석 및 확장 로드맵</title>
+<style>
+:root { color-scheme: light; font-family: system-ui, "Noto Sans KR", sans-serif; color: #1d2832; background: #f4f6f7; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: #065d67; text-underline-offset: .18em; }
+a:focus-visible, summary:focus-visible { outline: 3px solid #0e7580; outline-offset: 3px; }
+.layout { margin: 0 auto; max-width: 84rem; padding: clamp(1rem, 4vw, 3.5rem); display: grid; grid-template-columns: minmax(12rem, 16.5rem) minmax(0, 1fr); gap: clamp(1rem, 4vw, 3.5rem); align-items: start; }
+nav { position: sticky; top: 2rem; max-height: calc(100vh - 4rem); overflow: auto; padding: 1rem; border: 1px solid #d5dfe2; border-radius: .6rem; background: #fff; font-size: .88rem; }
+nav strong, nav > a { display: block; margin-bottom: .7rem; }
+nav ol { padding-left: 1.35rem; margin: .35rem 0 .75rem; }
+nav li { margin-block: .4rem; }
+main { background: #fff; padding: clamp(1.2rem, 4vw, 3rem); border-top: .35rem solid #0e7580; min-width: 0; line-height: 1.75; overflow-wrap: anywhere; }
+h1 { font-size: clamp(1.65rem, 3.5vw, 2.45rem); line-height: 1.24; margin-top: 0; }
+.meta { color: #4f6870; font-size: .92rem; border-left: 3px solid #0e7580; padding: .6rem 1rem; background: #f6f9f9; margin-bottom: 1.8rem; }
+.meta p { margin: .25rem 0; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr)); gap: .85rem; margin: 1.4rem 0 1.8rem; }
+.kpi { border: 1px solid #d5dfe2; border-top: 3px solid #0e7580; border-radius: .45rem; padding: .85rem 1rem; background: #fafcfc; }
+.kpi .num { font-size: 1.55rem; font-weight: 700; color: #065d67; line-height: 1.2; }
+.kpi .label { font-size: .82rem; font-weight: 600; color: #364a54; margin-top: .25rem; }
+.kpi .sub { font-size: .78rem; color: #5b7179; margin-top: .2rem; }
+h2 { border-top: 1px solid #d5dfe2; padding-top: 1.25rem; margin-top: 2.5rem; }
+h3 { margin-top: 1.75rem; color: #123740; }
+h2, h3 { scroll-margin-top: 1rem; }
+table { border-collapse: collapse; width: 100%; font-size: .89rem; margin-block: 1.2rem; }
+th, td { border: 1px solid #d5dfe2; text-align: left; vertical-align: top; padding: .58rem .68rem; }
+th { background: #e7f2f2; }
+tbody tr:nth-child(even) { background: #f6f9f9; }
+code { background: #eef4f4; padding: .1em .3em; border-radius: .2rem; font-size: .87em; }
+.callout { border: 1px solid #d5dfe2; border-left: 4px solid #0e7580; background: #f8fbfb; padding: .95rem 1.15rem; border-radius: .35rem; margin: 1.2rem 0; }
+.callout strong { color: #065d67; }
+.roadmap-flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .9rem; margin: 1.3rem 0 1.6rem; }
+.stage { border: 1px solid #cfdbe0; border-radius: .5rem; padding: 1rem; background: #fbfdfd; }
+.stage.s1 { border-top: 4px solid #0e7580; }
+.stage.s2 { border-top: 4px solid #2563eb; }
+.stage.s3 { border-top: 4px solid #7c3aed; }
+.stage .tag { display: inline-block; font-size: .75rem; font-weight: 700; padding: .15rem .5rem; border-radius: .3rem; margin-bottom: .45rem; }
+.stage.s1 .tag { background: #dff2ef; color: #065d67; }
+.stage.s2 .tag { background: #dbeafe; color: #1e40af; }
+.stage.s3 .tag { background: #ede9fe; color: #5b21b6; }
+.stage h4 { margin: .15rem 0 .45rem; font-size: 1rem; }
+.stage p { margin: 0; font-size: .86rem; color: #364a54; }
+.pill { display: inline-block; padding: .12rem .46rem; border-radius: .3rem; font-size: .77rem; font-weight: 600; background: #e7f2f2; color: #065d67; margin-right: .25rem; }
+.pill-warn { background: #fef3c7; color: #92400e; }
+.pill-ok { background: #dff2ef; color: #065d67; }
+.pill-miss { background: #fde8e8; color: #9b1c1c; }
+.viz-box { border: 1px solid #d5dfe2; border-radius: .6rem; background: #fafdfd; padding: 1.25rem; margin: 1.2rem 0 1.8rem; }
+.viz-top { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1.4rem; align-items: center; margin-bottom: 1.3rem; }
+.gauge-wrap { display: flex; flex-direction: column; align-items: center; gap: .3rem; }
+.gauge-cap { font-size: .78rem; color: #4f6870; font-weight: 600; }
+.stat-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+.stat-card { border: 1px solid #d5dfe2; border-radius: .45rem; padding: .75rem .9rem; background: #fff; }
+.stat-card.done { border-left: 4px solid #0e7580; }
+.stat-card.partial { border-left: 4px solid #d97706; }
+.stat-card.missing { border-left: 4px solid #dc2626; }
+.stat-card .snum { font-size: 1.45rem; font-weight: 700; line-height: 1.15; }
+.stat-card.done .snum { color: #065d67; }
+.stat-card.partial .snum { color: #b45309; }
+.stat-card.missing .snum { color: #b91c1c; }
+.stat-card .slbl { font-size: .82rem; font-weight: 600; color: #2b414c; margin-top: .18rem; }
+.stat-card .ssub { font-size: .75rem; color: #5b7179; margin-top: .12rem; }
+.pipe-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: .7rem; margin: 1rem 0 1.25rem; }
+.pipe-node { border: 1px solid #cfdbe0; border-radius: .45rem; background: #fff; padding: .75rem .8rem; display: flex; flex-direction: column; gap: .4rem; }
+.pipe-head { display: flex; justify-content: space-between; align-items: center; gap: .3rem; font-size: .84rem; font-weight: 700; color: #1d2832; }
+.pipe-pct { font-size: .78rem; font-weight: 700; }
+.pipe-bar { height: .48rem; background: #e8eef0; border-radius: 99px; overflow: hidden; }
+.pipe-fill { height: 100%; border-radius: 99px; }
+.fill-ok { background: #0e7580; }
+.fill-warn { background: #d97706; }
+.fill-miss { background: #dc2626; }
+.pipe-desc { font-size: .76rem; color: #4f6870; line-height: 1.45; }
+.viz-filters { display: flex; flex-wrap: wrap; gap: .4rem; margin: 1rem 0 .85rem; }
+.flt-btn { appearance: none; border: 1px solid #cfdbe0; background: #fff; color: #2b414c; font: inherit; font-size: .82rem; font-weight: 600; padding: .35rem .75rem; border-radius: 99px; cursor: pointer; }
+.flt-btn[aria-pressed="true"] { background: #0e7580; border-color: #0e7580; color: #fff; }
+.gap-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(16.5rem, 1fr)); gap: .75rem; }
+.gap-card { border: 1px solid #d5dfe2; border-radius: .45rem; background: #fff; padding: .8rem .9rem; font-size: .84rem; line-height: 1.5; }
+.gap-card.st-done { border-top: 3px solid #0e7580; }
+.gap-card.st-partial { border-top: 3px solid #d97706; }
+.gap-card.st-missing { border-top: 3px solid #dc2626; }
+.gap-card[hidden] { display: none; }
+.gap-card h4 { margin: .35rem 0 .3rem; font-size: .9rem; color: #123740; }
+.gap-card p { margin: 0; color: #3d525c; font-size: .81rem; }
+.arch-stack { display: flex; flex-direction: column; gap: .75rem; margin: 1.2rem 0 1.6rem; }
+.arch-tier { border: 1px solid #cfdbe0; border-radius: .55rem; padding: 1rem 1.15rem; background: #fff; }
+.arch-tier.t-top { border-top: 4px solid #7c3aed; background: #faf8ff; }
+.arch-tier.t-mid { border-top: 4px solid #2563eb; background: #f7faff; }
+.arch-tier.t-bot { border-top: 4px solid #0e7580; background: #f6fbfb; }
+.arch-tier h4 { margin: 0 0 .35rem; font-size: .96rem; color: #123740; }
+.arch-tier p { margin: 0; font-size: .84rem; color: #364a54; }
+.arch-nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .65rem; margin-top: .7rem; }
+.arch-node { border: 1px solid #d5dfe2; border-radius: .4rem; background: #fff; padding: .65rem .8rem; font-size: .8rem; }
+.arch-node strong { display: block; color: #065d67; margin-bottom: .2rem; }
+.arch-arrow { text-align: center; font-size: .8rem; font-weight: 600; color: #4f6870; line-height: 1.2; }
+@media (max-width: 46rem) { .viz-top { grid-template-columns: 1fr; } .stat-row { grid-template-columns: 1fr; } }
+.tabs { display: flex; flex-wrap: wrap; gap: .5rem; border-bottom: 2px solid #d5dfe2; margin: 0 0 1.6rem; padding-bottom: .55rem; }
+.tab-btn { appearance: none; border: 1px solid #cfdbe0; background: #f4f7f8; color: #2b414c; font: inherit; font-size: .92rem; font-weight: 600; padding: .55rem 1.05rem; border-radius: .45rem; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.tab-btn:hover { background: #e7f2f2; border-color: #0e7580; }
+.tab-btn[aria-selected="true"] { background: #0e7580; border-color: #0e7580; color: #fff; }
+.tab-panel[hidden] { display: none; }
+.nav-group[hidden] { display: none; }
+@media (max-width: 52rem) { .layout { grid-template-columns: minmax(0, 1fr); } nav { position: static; max-height: none; } }
+@media (max-width: 38rem) { table { display: block; overflow-x: auto; } table thead, table tbody { min-width: 28rem; } }
+@media print { :root { background: #fff; } .layout { display: block; padding: 0; } nav, .tabs { display: none; } .tab-panel[hidden] { display: block !important; page-break-before: always; } main { padding: 0; } tr, .stage, .kpi { break-inside: avoid; } h2, h3 { break-after: avoid; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav aria-label="보고서 목차">
+  <strong>목차</strong>
+  <div id="nav-review" class="nav-group">
+    <a href="#summary">1. Executive Summary</a>
+    <a href="#evolution">2. 프로젝트 진화 과정</a>
+    <a href="#architecture">3. 시스템 아키텍처 분석</a>
+    <a href="#methodologies">4. 6대 방법론 내재화</a>
+    <a href="#competencies">5. 인사 평가 핵심 역량</a>
+    <a href="#roadmap">6. 향후 3단계 확장 로드맵</a>
+    <ol>
+      <li><a href="#short-term">단기: 디지털 트윈·CI/CD·PR</a></li>
+      <li><a href="#mid-term">중기: 에이전트 자율성 고도화</a></li>
+      <li><a href="#long-term">장기: 전 개발실 연결·통합 레이어</a></li>
+    </ol>
+  </div>
+  <div id="nav-factory" class="nav-group" hidden>
+    <a href="#cf-viz">1. 준비도 &amp; 갭 비주얼라이저</a>
+    <a href="#cf-why">2. 증강 개발 → 코드 팩토리</a>
+    <a href="#cf-gaps">3. 보유 자산 vs 부족 요소(Gap)</a>
+    <a href="#cf-steps">4. 중기 전환 3단계 청사진</a>
+    <a href="#cf-coexist">5. 자율성 0.5 vs 1.0 공존 모델</a>
+  </div>
+  <div id="nav-longterm" class="nav-group" hidden>
+    <a href="#lt-arch">1. 3계층 전 개발실 아키텍처</a>
+    <a href="#lt-limits">2. 기술적 한계 &amp; 보안 딜레마</a>
+    <a href="#lt-registry">3. 공유 레지스트리 권한 분리</a>
+    <a href="#lt-lifecycle">4. 갱신·제거 라이프사이클</a>
+    <a href="#lt-impact">5. 신규 구성 &amp; 개발실 매니징</a>
+  </div>
+</nav>
+
+<main>
+<h1>인사 평가 성과 보고서 — AX Cluster<br><span style="font-size:.62em;font-weight:500;color:#4f6870;">RAG 지식 관리에서 개발실 단위 AI 엔지니어링 운영 플랫폼으로</span></h1>
+
+<div class="meta">
+  <p><strong>작성일 · 대상</strong>: 2026-12-07 · AX Cluster (<code>~/ax-cluster</code>) · 실측 기간: 2026-08-05 ~ 2026-12-07 (약 4개월)</p>
+  <p><strong>문서 성격</strong>: 자유양식 인사 평가용 프로젝트 상세 분석 및 성과·비전 기술서 · 별첨 <code>#1090</code> 코드 팩토리 &amp; 장기 확장 아키텍처 포함</p>
+</div>
+
+<div class="tabs" role="tablist" aria-label="보고서 탭">
+  <button id="tab-btn-review" class="tab-btn" role="tab" aria-selected="true" aria-controls="panel-review">1. 인사 평가 본문</button>
+  <button id="tab-btn-factory" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-factory">2. 별첨: 코드 팩토리(#1090)</button>
+  <button id="tab-btn-longterm" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-longterm">3. 별첨: 장기 계획 (전 개발실 확장)</button>
+</div>
+
+<section id="panel-review" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-review">
+
+<h2 id="summary">1. Executive Summary (핵심 요약)</h2>
+<div class="callout">
+  <strong>핵심 성과 및 1차 지향점</strong>: 단순 프로젝트 RAG 관리 시스템으로 출발한 도구를 4개월 만에 멀티 머신·멀티 에이전트 기반의 <strong>‘AI 엔지니어링 운영 OS(AX Cluster)’</strong>로 진화시킴. 무작정 사람을 배제하는 ‘코드 팩토리’보다 <strong>증강 개발(Augmented Coding)</strong>을 1차 지향점으로 삼아, <strong>인터뷰·디버그·검증·보고의 핵심 공정을 코드에 강제</strong>함으로써 에이전트와 사용자 모두가 개발 포커싱을 유지하고 인지적 부채·인지적 포기에 빠지지 않도록 설계함.
+</div>
+<p>본 프로젝트의 핵심 가치는 최신 AI 코딩 트렌드를 단편적으로 모방한 데 있지 않다. <strong>RAG · 스펙 주도 개발(SDD) · 로렌 탄(Lauren Tan) <code>pstack</code> · 애디 오스마니(Addy Osmani) <code>interview-me</code> · 맷 포콕(Matt Pocock) 웨이파인더(Wayfinder) · 켄트 백(Kent Beck) 증강 코딩(Augmented Coding)</strong> 등 글로벌 최신 엔지니어링 방법론을 선제적으로 리서치하고, LLM이 프롬프트 지침을 우회·생략하는 실전 한계를 실증한 뒤 <strong>파이썬 상태 머신·훅(Hook) 관문·자동화 테스트·디지털 트윈으로 강제되는 실운영 인프라로 내재화</strong>한 것이 본질적 차별점이다.</p>
+
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="num">2,036</div>
+    <div class="label">누적 커밋 수</div>
+    <div class="sub">4개월간 월평균 500+ 커밋</div>
+  </div>
+  <div class="kpi">
+    <div class="num">111,108</div>
+    <div class="label">프로덕션 LOC</div>
+    <div class="sub">302개 Python 모듈 · 17개 패키지</div>
+  </div>
+  <div class="kpi">
+    <div class="num">87,313</div>
+    <div class="label">자동화 테스트 LOC</div>
+    <div class="sub">266개 테스트 파일 (비율 78.6%)</div>
+  </div>
+  <div class="kpi">
+    <div class="num">342</div>
+    <div class="label">기술·리서치 보고서</div>
+    <div class="sub">설계·장애 실증·방법론 자산화</div>
+  </div>
+  <div class="kpi">
+    <div class="num">121 / 13</div>
+    <div class="label">MCP 도구 / 공용 스킬</div>
+    <div class="sub">Claude · Codex · Gemini 통합</div>
+  </div>
+</div>
+
+<h2 id="evolution">2. 프로젝트 진화 과정 (단순 RAG → AI 엔지니어링 운영 플랫폼)</h2>
+<table>
+  <thead>
+    <tr>
+      <th>시기</th>
+      <th>커밋 수</th>
+      <th>진화 단계</th>
+      <th>주요 달성 내용</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>2026.08</strong></td>
+      <td>482</td>
+      <td>기반 구축 (M1~M5)</td>
+      <td>프로젝트별 RAG·온톨로지·디지털 트윈 복원, 마스터-워커 토폴로지 정립, <code>task_queue</code>(claim/lease/fencing) 및 초기 작업 파이프라인 구축</td>
+    </tr>
+    <tr>
+      <td><strong>2026.09</strong></td>
+      <td>250</td>
+      <td>분산 파이프라인 · 권한 격리</td>
+      <td>정본 7단계 분산 작업 루프 확정, Gitea 브랜치/원격 쓰기 가드, 교차 리뷰 큐 및 마감 추적 기반 정립</td>
+    </tr>
+    <tr>
+      <td><strong>2026.10</strong></td>
+      <td>450</td>
+      <td>다중 프로젝트 · 멀티 에이전트 통합</td>
+      <td>인프라 저장소(<code>AXCluster</code>)와 게임(UE5) 프로젝트 완전 격리, Claude·Codex·Gemini(Antigravity) 멀티 에이전트 통합, 워커 지휘자 모드(<code>lane</code>/<code>claude</code>/<code>codex</code>) 및 자동 배달·정렬 완성</td>
+    </tr>
+    <tr>
+      <td><strong>2026.11~12</strong></td>
+      <td>854</td>
+      <td>거버넌스 · 품질 · 건강도 고도화</td>
+      <td>스펙 6항목 템플릿(<code>#911</code>), 착수 전 인터뷰 상태 머신(<code>#939</code>·<code>#960</code>) 및 대화 장부·입력/Stop 훅 관문(<code>#1040</code>·<code>#1051</code>), 웨이파인더 지도(<code>#982</code>), 코드베이스 건강도 진단 및 전략 게이트(<code>#1097</code>·<code>#1107</code>·<code>#1116</code>)</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="architecture">3. 시스템 아키텍처 상세 분석</h2>
+
+<h3>3.1 물리 토폴로지 및 책임 분리</h3>
+<p>단일 PC의 한계를 넘어 이기종 OS(Linux·Windows)·UE5 빌드 환경·로컬 추론 노드를 하나의 클러스터로 결합하되, <strong>역할과 Git 쓰기 권한을 엄격히 분리</strong>해 운영 사고를 원천 차단했다.</p>
+<ul>
+  <li><strong>인프라 마스터 (<code>.57</code> Linux)</strong>: RAG·온톨로지·디지털 트윈·작업 큐(<code>task_queue</code>)·추론 브로커·자동 리뷰·MCP 서버(<code>8101</code>/<code>8102</code>/<code>8103</code>)·Redmine(<code>8080</code>) 주관. 운영 <code>main</code> 보존과 격리 worktree(<code>issue/&lt;N&gt;</code>) 개발 분리.</li>
+  <li><strong>보조 워커 + 추론 노드 (<code>.2</code> Windows UE5 / <code>.43</code> BC-250 Fedora)</strong>: 마스터가 파견한 조각 구현, UE5 빌드·테스트(층3 판정), 로컬 LLM 추론(전처리·임베딩·요약 오프로딩) 수행.</li>
+  <li><strong>사용자 작업 PC (<code>.33</code> Windows)</strong>: 게임 개발·요청자 환경과 AXCluster 워커 체크아웃을 물리 경로로 완전 분리하여 사용자 작업 트리를 보호.</li>
+</ul>
+
+<h3>3.2 5계층 소프트웨어 아키텍처 (17개 서브시스템 · 302개 모듈)</h3>
+<table>
+  <thead>
+    <tr>
+      <th>아키텍처 계층</th>
+      <th>핵심 패키지 · 모듈</th>
+      <th>역할 및 기술적 특징</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>① 지식 · 디지털 트윈 계층</strong></td>
+      <td><code>context_synth</code>(35) · <code>ontology</code>(29) · <code>context_search</code>(17) · <code>graph</code>(7)</td>
+      <td>프로젝트별 소스·문서·클래스 의존 그래프·도메인 불변식을 합성해 <strong>프로젝트 디지털 트윈</strong> 구축. 검색 로그·라벨링·감사로 RAG 품질 상시 관측</td>
+    </tr>
+    <tr>
+      <td><strong>② 거버넌스 · 계약 계층</strong></td>
+      <td><code>interview*</code> · <code>spec_block</code> · <code>plan_*</code> · <code>wayfinder*</code> · <code>map_block</code></td>
+      <td>착수 전 인터뷰 상태 머신, 대화 장부(<code>UserPromptSubmit</code>/<code>Stop</code> 훅), <code>ax:spec</code> 6항목, <code>ax:plan</code> v3(자율성·완료 체크리스트), 웨이파인더 지도(Root + 노드 + 검증 노드)</td>
+    </tr>
+    <tr>
+      <td><strong>③ 분산 실행 · 조율 계층</strong></td>
+      <td><code>work</code>(47) · <code>task_queue</code>(14) · <code>client</code>(14) · <code>projects</code>(10) · <code>broker</code>(6) · <code>relay</code>(7)</td>
+      <td>claim/lease/fencing 기반 동시성 제어, 다중 프로젝트 트윈 격리, 워커 자동 배달·정렬(<code>check</code>), 로컬/상용 LLM 추론 라우팅</td>
+    </tr>
+    <tr>
+      <td><strong>④ 품질 · 검증 · 유지보수 계층</strong></td>
+      <td><code>health*</code> · <code>batch</code>(4) · <code>doc_sync</code>(5) · <code>events</code>(6) · 리뷰 큐</td>
+      <td>작성 모델과 다른 계열 모델이 검증하는 <strong>교차 계열 자동 리뷰</strong>, 주간 코드베이스 건강도 진단 및 구조 전략 선택(<code>C0</code>), 소스 근거 운영 문서 자동 최신화</td>
+    </tr>
+    <tr>
+      <td><strong>⑤ 운영 인터페이스 계층</strong></td>
+      <td><code>webui</code>(21) · <code>skills</code>(13종) · MCP 서버(121도구)</td>
+      <td>Claude·Codex·Gemini가 동일한 계약과 도구 표면으로 협업할 수 있는 표준 인터페이스 및 관측 대시보드</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="methodologies">4. 글로벌 6대 엔지니어링 방법론 내재화 및 AX 고유의 차별화</h2>
+<p>외부 방법론을 단순히 문서로 번역해 두지 않고, <strong>실운영에서 검증된 문제 해결 메커니즘으로 재설계·코드화</strong>했다.</p>
+<table>
+  <thead>
+    <tr>
+      <th>방법론 / 원전</th>
+      <th>핵심 철학</th>
+      <th>AX Cluster 내재화 및 코드 강제 구현</th>
+      <th>원본 대비 AX의 진화 포인트</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>RAG &amp; 온톨로지</strong></td>
+      <td>환각 억제 및 코드베이스 맥락 기반 응답</td>
+      <td><code>context_search</code> + <code>ontology</code> + <code>graph</code> + <code>interview_materials.py</code>로 착수 전 파이썬이 일감·RAG·온톨로지·보고서·최근 완료 이력을 자동 수집·주입</td>
+      <td>단순 벡터 검색을 넘어 <strong>도메인 불변식·클래스 그래프·이슈 히스토리가 결합된 프로젝트 디지털 트윈</strong>으로 확장</td>
+    </tr>
+    <tr>
+      <td><strong>스펙 주도 개발(SDD) &amp; 로렌 탄 <code>pstack</code></strong></td>
+      <td>모호한 요청 대신 관측 가능한 스펙·계약 중심 개발</td>
+      <td><code>docs/issue-spec.md</code> 6항목(문제·맥락 / 초반 분류 / 관측 결과 / 범위·비범위 / 완료 조건 / 열린 결정), 기능 분해 표(Capability Map), 3단 경계</td>
+      <td>Redmine 이슈 본문 <code>ax:spec</code> 영역 파싱·검증(<code>spec_block.py</code>)과 <code>ax:plan</code> 완료 체크리스트(<code>C&lt;n&gt;</code>) 마감 게이트로 직결</td>
+    </tr>
+    <tr>
+      <td><strong>애디 오스마니 <code>interview-me</code></strong></td>
+      <td>코딩 전 1질문·가설·확신도·명시 승인으로 진짜 의도 발굴</td>
+      <td><code>master/interview.py</code>(고정 5+1 단계·건너뜀·재기록 무효화), <code>interview_categories.py</code>, <code>interview_ledger.py</code>(질문 선등록·원문 대조·Stop 훅)</td>
+      <td>순수 마크다운 지침의 한계(LLM의 승인 오인·생략 <code>#1037</code>·<code>#1050</code>)를 <strong>파이썬 상태 머신과 훅 관문으로 강제</strong></td>
+    </tr>
+    <tr>
+      <td><strong>맷 포콕 웨이파인더</strong></td>
+      <td>대형 목표를 탐색 가능한 지도와 검증 노드로 분할 실행</td>
+      <td><code>ax-wayfinder</code> 스킬, <code>map_block.py</code>, 신규 기능 분류 확정 시 분기 질문(<code>#982</code>), 코드 무변경 실물 판정 전용 분류 <code>category-verify.md</code>(<code>#1025</code>)</td>
+      <td>노드 마감 시 다음 행동을 자동 안내하고, 구현과 실물 판정을 분리해 대형 기능의 드리프트 차단</td>
+    </tr>
+    <tr>
+      <td><strong>켄트 백 증강 코딩</strong></td>
+      <td>AI의 속도와 인간의 판단력·테스트 안전망의 결합</td>
+      <td>사람 게이트(전진·마감·전략 확정)와 AI 자율 실행 경계 분리, <strong>266개 테스트 파일(87,313 LOC)</strong>, 교차 계열 자동 리뷰, 코드베이스 건강도 진단 및 전략 게이트</td>
+      <td>AI 코딩의 최대 리스크인 <strong>인지적 부채(Cognitive Debt)</strong>와 <strong>아키텍처 드리프트</strong>를 측정·진단·전략 선택 루프로 통제</td>
+    </tr>
+    <tr>
+      <td><strong>실증 기반 운영 루프 (AX 고유)</strong></td>
+      <td>실패는 숨기지 않고 보고·기록·자동화 관문으로 고정</td>
+      <td>342건의 리서치·작업 보고서, Fail-Closed 원칙, <code>check_result</code> 실패 장부(변경 안 실패 vs 변경 밖 실패 분리)</td>
+      <td>운영 중 발생한 단 한 번의 우회·오작동도 회귀 테스트와 코드 관문으로 영구 봉인</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="competencies">5. 인사 평가 핵심 역량 어필 포인트</h2>
+<ul>
+  <li><span class="pill">기술 리더십</span> <strong>선제적 리서치와 실전 내재화</strong>: 글로벌 AI 엔지니어링 담론(SDD, Augmented Coding, Agent Skills, Wayfinder, Codebase Health)을 빠르게 흡수해 342건의 보고서로 체계화하고, 11만 줄 규모의 실운영 플랫폼으로 구현.</li>
+  <li><span class="pill">시스템 설계</span> <strong>프롬프트 의존을 넘어선 결정론적 가드레일</strong>: LLM은 확률적 시스템이므로 절차·권한·진위는 코드·훅·테스트로 강제해야 한다는 원칙을 확립하고 상태 머신·대화 장부·fencing·Gitea 가드로 실증.</li>
+  <li><span class="pill">품질 규율</span> <strong>압도적 검증 체계</strong>: 프로덕션(111,108 LOC) 대비 <strong>78.6%에 달하는 자동화 테스트(87,313 LOC, 266파일)</strong>와 공식 통합 검사(223+ 케이스)를 상시 유지하며, 가상 테스트와 운영 실증을 엄격히 분리.</li>
+  <li><span class="pill">운영 효율</span> <strong>비용 최적화 및 멀티 에이전트 오케스트레이션</strong>: 로컬 추론 노드(BC-250) 오프로딩, 점진적 공개 스킬 설계, Claude·Codex·Gemini 이기종 모델 역할 분담 및 교차 리뷰로 비용 대비 품질 극대화.</li>
+</ul>
+
+<h2 id="roadmap">6. 향후 계획 및 3단계 확장 로드맵</h2>
+<p>현재 완성된 단일 프로젝트 운영 OS를 기반으로 <strong>단기(디지털 트윈·CI/CD·PR 인프라 완성) → 중기(에이전트 자율성 <code>0.5 → 1.0</code> 코드 팩토리화) → 장기(전 개발실 인프라 서버 연결·확장 및 개발실 단위 매니징 통합 레이어)</strong>의 3단계 확장을 추진한다.</p>
+
+<div class="roadmap-flow">
+  <div class="stage s1">
+    <span class="tag">1차 · 단기 · 증강 개발</span>
+    <h4>공정 강제 · 디지털 트윈 · CI/CD · PR</h4>
+    <p>인터뷰·디버그·검증·보고 코드 강제로 <strong>포커싱 유지·인지적 부채 방지</strong> + <strong>디지털 트윈·CI/CD·PR</strong> 인프라 완성</p>
+  </div>
+  <div class="stage s2">
+    <span class="tag">중기 · 자율화</span>
+    <h4>에이전트 자율성 고도화</h4>
+    <p>검증된 안전망 위에서 자율성 슬라이더 <code>0.5 → 1.0</code> 확장, 선택적 <strong>Code Factory</strong> 자동화 확보</p>
+  </div>
+  <div class="stage s3">
+    <span class="tag">장기 · 전 개발실 확장</span>
+    <h4>서버 연결 &amp; 통합 매니징 레이어</h4>
+    <p><strong>모든 개발실 인프라 서버 연결</strong>(이식·신규 구성) + 상위 <strong>개발실 단위 매니징 통합 레이어</strong></p>
+  </div>
+</div>
+
+<h3 id="short-term">① 1차 목표 및 단기 계획 — ‘증강 개발’ 완성 · 디지털 트윈 · CI/CD · Pull Request(PR) 인프라</h3>
+<ul>
+  <li><strong>핵심 공정의 코드 강제를 통한 증강 개발(Augmented Coding) 확립 (1차 최우선 목표)</strong>: 사람을 배제하고 코드를 대량 생산하는 ‘코드 팩토리’를 성급히 추구하기보다, <strong>인터뷰·디버그·검증·보고 등 필수 핵심 공정을 코드와 훅에 강제</strong>함. 이를 통해 에이전트와 사용자 모두가 현재 개발 중인 문제에 대한 <strong>지속적인 포커싱(Focus)</strong>을 유지하고, AI 시대 최대 위험인 <strong>인지적 부채(Cognitive Debt)와 인지적 포기(Cognitive Surrender)</strong>를 구조적으로 방지함.</li>
+  <li><strong>프로젝트 디지털 트윈 퀄리티 고도화</strong>: 코드·온톨로지·설계 의도·이슈 히스토리가 응축된 프로젝트 디지털 트윈의 정밀도와 최신성을 끌어올려, 사람과 AI 모두가 신뢰하는 단일 진실 공급원(SSOT) 완성.</li>
+  <li><strong>CI/CD 및 Pull Request(PR) 가능 인프라 구성</strong>: 브랜치 격리·자동 회귀 검사(CI/CD)·교차 자동 리뷰·완료 전 <code>Floor Guard</code>를 결합해, 에이전트와 개발자의 변경 사항을 표준화된 <strong>Pull Request(PR) 워크플로우</strong>로 안전하게 검증·병합할 수 있는 인프라 완성.</li>
+  <li><strong>코드베이스 유지·관리성 및 분석 고도화</strong>: 코드베이스 건강도 진단, 아키텍처 드리프트 탐지, 변경 전략 관문을 정교화해 장기 운영 시에도 품질이 유지되는 기반 확립.</li>
+</ul>
+
+<h3 id="mid-term">② 중기 계획 — 검증된 안전망 위에서 에이전트 자율성 고도화 (<code>0.5 → 1.0</code>)</h3>
+<ul>
+  <li><strong>자율성 슬라이더 확장 (<code>0.5 → 1.0</code>)</strong>: 1차 목표인 증강 개발 체계와 단기 인프라(디지털 트윈·CI/CD·PR·건강도 관문)가 충분히 검증된 위에서, 현재 <code>ax:plan</code> v3에 도입된 자율성 체계(기본 <code>0.5</code> — 사람 확인 중심, 본격 고도화 전 단계)를 <strong><code>1.0</code> 수준까지 단계적으로 확장</strong>.</li>
+  <li><strong>선택적 코드 팩토리(Code Factory) 옵션 확보</strong>: 스펙과 완료 조건이 명확하고 위험이 통제된 작업에 한해, 구현·테스트·교차 리뷰·PR 생성까지 끝단 자동화가 가능한 고자율 개발 모드를 선택적으로 가동할 수 있도록 진화.</li>
+</ul>
+
+<h3 id="long-term">③ 장기 계획 — 전 개발실 인프라 서버 연결·확장 및 개발실 단위 매니징 통합 레이어</h3>
+<ul>
+  <li><strong>모든 개발실 인프라 서버의 상호 연결 및 확장 구조</strong>: 각 프로젝트·개발실의 디지털 트윈과 지식이 축적된 인프라 서버들을 서로 연결(Federation)하여, <strong>A ↔ B 프로젝트 간 검증된 기능·자산의 상호 이식</strong>과 <strong>신규 프로젝트의 손쉬운 즉시 구성(Bootstrapping)</strong>이 가능한 확장형 인프라 구축.</li>
+  <li><strong>개발실 단위 매니징 통합 레이어</strong>: 연결된 인프라 서버들의 상위 레이어에 <strong>개발실 단위 매니징을 처리하는 통합 서버</strong>를 구축해, 다수 개발 팀 간의 기술 의존성·공용 자산·코드베이스 건강도·품질 및 진행 현황을 개발실 차원에서 가시화하고 조율하는 조직 단위 AI 엔지니어링 플랫폼 완성.</li>
+</ul>
+</section>
+
+<section id="panel-factory" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-factory" hidden>
+<h2 id="cf-viz" style="margin-top:0;border-top:none;padding-top:0;">1. 코드 팩토리 준비도 &amp; 갭(Gap) 비주얼라이저</h2>
+<div class="viz-box">
+  <div class="viz-top">
+    <div class="gauge-wrap" aria-label="코드 팩토리 전체 준비도 55퍼센트">
+      <svg width="124" height="124" viewBox="0 0 120 120" role="img" aria-label="전체 준비도 55%">
+        <circle cx="60" cy="60" r="48" fill="none" stroke="#e4ecef" stroke-width="12"/>
+        <circle cx="60" cy="60" r="48" fill="none" stroke="#0e7580" stroke-width="12"
+                stroke-dasharray="165.9 301.6" stroke-linecap="round" transform="rotate(-90 60 60)"/>
+        <text x="60" y="57" text-anchor="middle" font-size="23" font-weight="700" fill="#065d67">55%</text>
+        <text x="60" y="75" text-anchor="middle" font-size="11" fill="#4f6870">팩토리 준비도</text>
+      </svg>
+      <span class="gauge-cap">재료 보유 높음 · 격리/연결 미완</span>
+    </div>
+    <div class="stat-row">
+      <div class="stat-card done">
+        <div class="snum">6건</div>
+        <div class="slbl">작업 완료 (Done)</div>
+        <div class="ssub">스펙·인터뷰·정적검사·통합테스트·리뷰 큐</div>
+      </div>
+      <div class="stat-card partial">
+        <div class="snum">5건</div>
+        <div class="slbl">미흡 · 부분 구현 (Partial)</div>
+        <div class="ssub">자율성 0.5·Docker 호스트·브랜치 CLI·출구 게이트</div>
+      </div>
+      <div class="stat-card missing">
+        <div class="snum">5건</div>
+        <div class="slbl">부족 · 미구현 핵심 갭 (Missing)</div>
+        <div class="ssub">실행 샌드박스·자동 CI·Lying Tests·자동 PR·원격 승인</div>
+      </div>
+    </div>
+  </div>
+
+  <strong>파이프라인 6단계별 준비도 (병목 구간 시각화)</strong>
+  <div class="pipe-grid">
+    <div class="pipe-node">
+      <div class="pipe-head"><span>① 입구 (스펙·인터뷰)</span><span class="pipe-pct" style="color:#065d67;">90%</span></div>
+      <div class="pipe-bar"><div class="pipe-fill fill-ok" style="width:90%;"></div></div>
+      <div class="pipe-desc"><code>#911</code>·<code>#960</code>·<code>#1040</code> 완료. <code>1.0</code>용 간소화만 남음</div>
+    </div>
+    <div class="pipe-node">
+      <div class="pipe-head"><span>② 격리 샌드박스</span><span class="pipe-pct" style="color:#b91c1c;">25%</span></div>
+      <div class="pipe-bar"><div class="pipe-fill fill-miss" style="width:25%;"></div></div>
+      <div class="pipe-desc">호스트 Docker만 존재. <strong>실행용 컨테이너 미구현</strong></div>
+    </div>
+    <div class="pipe-node">
+      <div class="pipe-head"><span>③ 린터·정적 검사</span><span class="pipe-pct" style="color:#065d67;">80%</span></div>
+      <div class="pipe-bar"><div class="pipe-fill fill-ok" style="width:80%;"></div></div>
+      <div class="pipe-desc"><code>pystatic.py</code>·규칙 검사 보유. 린트 자동 승격 미흡</div>
+    </div>
+    <div class="pipe-node">
+      <div class="pipe-head"><span>④ 자동 CI + 오라클</span><span class="pipe-pct" style="color:#b45309;">45%</span></div>
+      <div class="pipe-bar"><div class="pipe-fill fill-warn" style="width:45%;"></div></div>
+      <div class="pipe-desc"><code>checks.json</code> 보유. <strong>push 자동 CI·Lying Tests 감시 부재</strong></div>
+    </div>
+    <div class="pipe-node">
+      <div class="pipe-head"><span>⑤ 풀 리퀘스트(PR)</span><span class="pipe-pct" style="color:#b91c1c;">30%</span></div>
+      <div class="pipe-bar"><div class="pipe-fill fill-miss" style="width:30%;"></div></div>
+      <div class="pipe-desc">브랜치 CLI만 존재. <strong>Gitea 자동 PR·성적표 부착 미구현</strong></div>
+    </div>
+    <div class="pipe-node">
+      <div class="pipe-head"><span>⑥ 출구 (Human Seam)</span><span class="pipe-pct" style="color:#b45309;">60%</span></div>
+      <div class="pipe-bar"><div class="pipe-fill fill-warn" style="width:60%;"></div></div>
+      <div class="pipe-desc">동기 게이트 완료. <strong><code>#941</code> 비동기 원격 승인 미연동</strong></div>
+    </div>
+  </div>
+
+  <strong>세부 항목별 현황 (필터로 상태별 조회)</strong>
+  <div class="viz-filters" role="group" aria-label="항목 상태 필터">
+    <button class="flt-btn" data-filter="all" aria-pressed="true">전체 (16)</button>
+    <button class="flt-btn" data-filter="done" aria-pressed="false">작업 완료 (6)</button>
+    <button class="flt-btn" data-filter="partial" aria-pressed="false">미흡 · 부분 구현 (5)</button>
+    <button class="flt-btn" data-filter="missing" aria-pressed="false">부족 · 미구현 핵심 갭 (5)</button>
+  </div>
+
+  <div class="gap-cards" id="gap-cards">
+    <article class="gap-card st-done" data-status="done">
+      <span class="pill pill-ok">완료</span>
+      <h4>스펙 6항목 &amp; 착수 전 인터뷰 상태 머신</h4>
+      <p><code>#911</code>·<code>#960</code> — <code>spec_block.py</code>·<code>interview.py</code>·<code>interview_materials.py</code>로 고정 단계 순서와 재료 자동 수집 완료.</p>
+    </article>
+    <article class="gap-card st-done" data-status="done">
+      <span class="pill pill-ok">완료</span>
+      <h4>대화 장부 · 원문 대조 · Stop 훅 관문</h4>
+      <p><code>#1040</code>·<code>#1051</code> — <code>interview_ledger.py</code>와 <code>interview_gate: enforce</code>로 문답 진위와 미처리 답 턴 종료를 코드로 강제.</p>
+    </article>
+    <article class="gap-card st-done" data-status="done">
+      <span class="pill pill-ok">완료</span>
+      <h4>웨이파인더 지도 &amp; 실물 검증 노드</h4>
+      <p><code>#982</code>·<code>#1025</code> — <code>map_block.py</code> 및 코드 무변경 판정 전용 <code>category-verify.md</code>로 대형 기능 분할·판정 체계 확립.</p>
+    </article>
+    <article class="gap-card st-done" data-status="done">
+      <span class="pill pill-ok">완료</span>
+      <h4>정적 검사기 &amp; 규칙 자동 검증</h4>
+      <p><code>master/work/pystatic.py</code>(pyflakes·imports·mypy)와 <code>test_conventions.py</code>로 코드 품질·규칙 위반 자동 검출.</p>
+    </article>
+    <article class="gap-card st-done" data-status="done">
+      <span class="pill pill-ok">완료</span>
+      <h4>대규모 자동화 테스트 스위트</h4>
+      <p>단위 테스트 266파일(87,313 LOC) + 공식 통합 검사 <code>checks.json</code>(223~232건)으로 회귀 검증 오라클 알맹이 확보.</p>
+    </article>
+    <article class="gap-card st-done" data-status="done">
+      <span class="pill pill-ok">완료</span>
+      <h4>Gitea 쓰기 가드 · worktree 격리 · 교차 리뷰</h4>
+      <p><code>issue/&lt;N&gt;</code> 격리 worktree, <code>origin</code> push 봉인, 작성 계열과 다른 모델의 해시별·종합 교차 자동 리뷰 가동 중.</p>
+    </article>
+
+    <article class="gap-card st-partial" data-status="partial">
+      <span class="pill pill-warn">미흡 · 부분</span>
+      <h4>자율성 슬라이더 (<code>ax:plan</code> v3, 기본 0.5)</h4>
+      <p>스키마·재제안 도구(<code>plan_autonomy</code>)는 구현됐으나, <code>1.0</code> 모드에서 중간 확인을 생략하는 입출구 이중 게이트 실행 로직은 미완.</p>
+    </article>
+    <article class="gap-card st-partial" data-status="partial">
+      <span class="pill pill-warn">미흡 · 부분</span>
+      <h4>Docker 인프라 (호스트 가동 중 · 작업 격리 미완)</h4>
+      <p><code>.57</code>에 Docker가 설치되어 Redmine·Gitea가 돌고 있으나, 에이전트 실행 자체는 운영 호스트에서 직접 수행되어 권한 팝업이 남음.</p>
+    </article>
+    <article class="gap-card st-partial" data-status="partial">
+      <span class="pill pill-warn">미흡 · 부분</span>
+      <h4>브랜치 관리 CLI (<code>wayfinder_branches.py</code>)</h4>
+      <p>로컬 브랜치 생성·병합 CLI는 존재하나, Gitea 웹 결재 창구(PR)에 Diff·CI 성적표를 묶어 올리는 흐름은 미연결.</p>
+    </article>
+    <article class="gap-card st-partial" data-status="partial">
+      <span class="pill pill-warn">미흡 · 부분</span>
+      <h4>사람 출구 게이트 (동기 승인 한정)</h4>
+      <p><code>finalize</code>·⑦ 전진 게이트는 탄탄하나, 마스터 대화창에 사람이 상주해야 승인 가능해 비동기 공장 운영에는 한계.</p>
+    </article>
+    <article class="gap-card st-partial" data-status="partial">
+      <span class="pill pill-warn">미흡 · 부분</span>
+      <h4>코드베이스 건강도 진단 &amp; 인터뷰 질적 방어</h4>
+      <p><code>#1107</code>·<code>#1116</code> 진단은 도입됐으나 주간 배치(<code>weekly_health: false</code>) 보류 중. <code>#956</code> 보강 포인트(확신도 경고·Anti-Rationalization)도 잔존.</p>
+    </article>
+
+    <article class="gap-card st-missing" data-status="missing">
+      <span class="pill pill-miss">부족 · 미구현</span>
+      <h4>에이전트 전용 일회용 Docker 실행 샌드박스</h4>
+      <p>운영 <code>~/ax-cluster</code>·<code>systemd</code>·DB를 차단하고 코드 복사본+<code>.venv</code>만 담아 팝업 0건으로 돌릴 컨테이너 이미지 미구축.</p>
+    </article>
+    <article class="gap-card st-missing" data-status="missing">
+      <span class="pill pill-miss">부족 · 미구현</span>
+      <h4>push 이벤트 기반 자동 CI &amp; 실패 자동 환류</h4>
+      <p>브랜치 push 시 <code>pystatic</code>·<code>checks.json</code>을 자동 실행하고 빨간불 핑거프린트를 샌드박스로 돌려보내는 자동 재시도 루프 부재.</p>
+    </article>
+    <article class="gap-card st-missing" data-status="missing">
+      <span class="pill pill-miss">부족 · 미구현</span>
+      <h4>Lying Tests(<code>#1073</code>) · Floor Guard <code>git diff</code> 감시</h4>
+      <p>AI가 기존 <code>assert</code> 삭제·<code>@skip</code> 추가·<code># noqa</code> 무단 삽입으로 테스트를 통과시키는 꼼수를 차단하는 자동 감사 미구현.</p>
+    </article>
+    <article class="gap-card st-missing" data-status="missing">
+      <span class="pill pill-miss">부족 · 미구현</span>
+      <h4>Gitea PR 자동 생성 &amp; CI 성적표 부착</h4>
+      <p>합격한 작업 브랜치만 Gitea PR로 자동 제출하고 변경 요약·Diff·테스트 통과표를 자동 첨부하는 결재 창구 미구축.</p>
+    </article>
+    <article class="gap-card st-missing" data-status="missing">
+      <span class="pill pill-miss">부족 · 미구현</span>
+      <h4><code>#941</code> 디스코드 봇 비동기 출구 승인 연동</h4>
+      <p>초록불 PR 도달 또는 동일 실패 N회 누적 시 스마트폰으로 원격 호출해 <code>/confirm</code>으로 마감·배포하는 비동기 관제 미연동.</p>
+    </article>
+  </div>
+</div>
+
+<h2 id="cf-why">2. 왜 ‘증강 개발(1차) → 선택적 코드 팩토리(중기)’인가</h2>
+<div class="callout">
+  <strong>근거 자료</strong>: Redmine <code>#1090</code> (<code>reports/research/2026-12-01-1090-code-factory-primer-and-ax-architecture.md</code>) · <code>#1073</code> (Lying Tests 감시) · <code>#941</code> (디스코드 원격 승인)
+</div>
+<p>AX 클러스터는 이미 코드 팩토리 구성 재료의 대부분(Redmine 스펙·인터뷰 관문, 로컬 Gitea, Docker, <code>pystatic.py</code>, <code>checks.json</code> 통합 검사, 워커 격리 브랜치)을 보유하고 있다. 그럼에도 <strong>1차 목표를 증강 개발(Augmented Coding)에 두고 코드 팩토리를 중기 과제로 배치한 이유</strong>는 명확하다.</p>
+<ul>
+  <li>사람의 이해와 포커싱이 빠진 자동화는 <strong>인지적 부채(Cognitive Debt)</strong>와 <strong>테스트 약화(Lying Tests)</strong>를 빠르게 누적시킨다.</li>
+  <li>따라서 <strong>1차·단기</strong>에서 인터뷰·디버그·검증·보고의 핵심 공정 강제와 디지털 트윈·CI/CD·PR 인프라를 완성한 뒤, <strong>중기</strong>에 자율성 슬라이더(<code>0.5 → 1.0</code>)로 안전하게 통제된 영역부터 코드 팩토리 모드를 여는 것이 정석이다.</li>
+</ul>
+
+<h2 id="cf-gaps">3. AX 현재 보유 자산 vs 코드 팩토리 부족 요소(Gap) 6대 영역</h2>
+<table>
+  <thead>
+    <tr>
+      <th>코드 팩토리 6대 요소</th>
+      <th>AX 클러스터 현재 보유 자산</th>
+      <th>현재 부족한 연결 고리 (Gap)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>① 입구 (스펙·플랜)</strong></td>
+      <td><span class="pill pill-ok">보유</span> Redmine 일감 + <code>#1040</code> 인터뷰 관문 + <code>ax-plan</code> + 웨이파인더 맵(<code>#982</code>)</td>
+      <td><span class="pill pill-warn">보강 필요</span> 자율성 <code>1.0</code> 모드에서 중간 마이크로 확인을 줄이고 <strong>입구·출구 이중 게이트</strong>로 단순화</td>
+    </tr>
+    <tr>
+      <td><strong>② 격리 샌드박스 (Docker)</strong></td>
+      <td><span class="pill pill-ok">부분 보유</span> <code>.57</code> Docker 운영 중 · 워커 격리 브랜치(<code>#1068</code>)</td>
+      <td><span class="pill pill-warn">핵심 갭</span> <strong>에이전트 실행·검증 전용 일회용 Docker 샌드박스 이미지 부재</strong> — 운영 호스트(<code>.57</code>)와 작업 공간이 섞여 권한 승인 팝업 반복 발생</td>
+    </tr>
+    <tr>
+      <td><strong>③ 린터 · 정적 검사</strong></td>
+      <td><span class="pill pill-ok">보유</span> <code>master/work/pystatic.py</code>(pyflakes·imports·mypy) · <code>test_conventions.py</code></td>
+      <td><span class="pill pill-warn">보강 필요</span> 반복 실수를 린트 규칙으로 자동 후보화·승격하는 루프(<code>#1073</code>) 미연결</td>
+    </tr>
+    <tr>
+      <td><strong>④ 자동 CI 라인 + 오라클</strong></td>
+      <td><span class="pill pill-ok">재료 보유</span> 로컬 Gitea · <code>tests/integration/checks.json</code>(223~232건) · <code>wayfinder_checks.py</code></td>
+      <td><span class="pill pill-warn">핵심 갭</span> <strong>브랜치 push 이벤트 기반 자동 CI 미연결</strong> 및 <strong>Lying Tests(<code>assert</code> 삭제·<code>@skip</code> 추가) <code>git diff</code> 자동 감시(<code>#1073</code>)</strong> 미구축</td>
+    </tr>
+    <tr>
+      <td><strong>⑤ 풀 리퀘스트(PR) 창구</strong></td>
+      <td><span class="pill pill-ok">부분 보유</span> <code>wayfinder_branches.py</code> (브랜치 머지 CLI) · Gitea 쓰기 가드</td>
+      <td><span class="pill pill-warn">핵심 갭</span> <strong>Gitea PR 자동 생성 + 변경 요약·Diff·CI 성적표 자동 부착</strong> 워크플로우 미완성</td>
+    </tr>
+    <tr>
+      <td><strong>⑥ 출구 승인 (Human Seam)</strong></td>
+      <td><span class="pill pill-ok">보유</span> <code>finalize</code> / ⑦ 전진 사람 게이트</td>
+      <td><span class="pill pill-warn">보강 필요</span> <strong><code>#941</code> 디스코드 봇 비동기 원격 승인 연동</strong> (초록불 PR 또는 N회 반복 실패 시에만 호출)</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="cf-steps">4. 중기 코드 팩토리 전환 3단계 실행 청사진 (<code>kind: code</code> 우선)</h2>
+<div class="roadmap-flow">
+  <div class="stage s1">
+    <span class="tag">Step 1 · 권한 팝업 제거</span>
+    <h4>격리 Docker 샌드박스</h4>
+    <p><code>.57</code>에 코드 복사본과 <code>.venv</code>만 담은 일회용 컨테이너 구성. 운영 경로·<code>systemd</code>·DB 마운트 차단 후 내부 100% 자율 실행.</p>
+  </div>
+  <div class="stage s2">
+    <span class="tag">Step 2 · 자동 검사 라인</span>
+    <h4>Gitea PR + CI + #1073 감시</h4>
+    <p>push 시 PR 자동 생성 + <code>pystatic</code>·<code>checks.json</code>·Lying Tests 감시 실행. 실패 시 핑거프린트로 샌드박스 자동 재시도(최대 N회).</p>
+  </div>
+  <div class="stage s3">
+    <span class="tag">Step 3 · 비동기 출구 승인</span>
+    <h4>#941 디스코드 원격 게이트</h4>
+    <p>초록불 PR 준비 또는 N회 반복 실패 시에만 변경 요약·Diff·CI 성적표 원격 알림 → 승인 시 <code>main</code> 머지·재기동·배달.</p>
+  </div>
+</div>
+
+<h2 id="cf-coexist">5. 증강 개발(<code>0.5</code>) vs 코드 팩토리(<code>1.0</code>) 공존 모델</h2>
+<table>
+  <thead>
+    <tr>
+      <th>구분</th>
+      <th>자율성 <code>0.5</code> (기본 · 증강 개발)</th>
+      <th>자율성 <code>1.0</code> (중기 · 선택적 코드 팩토리)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>적용 대상</strong></td>
+      <td>아키텍처 변경, 신규 기능 탐색, 핵심 도메인 수정 등 사람의 포커싱과 설계 판단이 필수인 작업</td>
+      <td>스펙과 완료 오라클이 명확하고 파급이 통제된 정형·반복·격리 가능 작업</td>
+    </tr>
+    <tr>
+      <td><strong>진행 방식</strong></td>
+      <td>인터뷰·디버그·검증·보고의 전 공정을 코드 관문 아래 사람과 호흡하며 진행</td>
+      <td>격리 Docker 샌드박스에서 자율 구현·CI·Lying Tests 감시 통과 후 초록불 PR만 출구 게이트로 제출</td>
+    </tr>
+    <tr>
+      <td><strong>핵심 가치</strong></td>
+      <td>개발 포커싱 유지 · 인지적 부채 및 인지적 포기 방지</td>
+      <td>권한 팝업 제거 · 비동기 병렬 처리로 생산성 레버리지 극대화</td>
+    </tr>
+  </tbody>
+</table>
+</section>
+
+<section id="panel-longterm" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-longterm" hidden>
+<h2 id="lt-arch" style="margin-top:0;border-top:none;padding-top:0;">1. 장기 3계층 아키텍처 — 전 개발실 연결 · 공유 레지스트리 · 통합 매니징</h2>
+<p>단일 프로젝트 인프라(단기)와 에이전트 자율성 고도화(중기)를 넘어, 장기적으로는 <strong>모든 개발실의 인프라 서버가 사내 공유 레지스트리를 매개로 연결</strong>되고 그 위에 <strong>개발실 단위 매니징 통합 레이어</strong>가 놓이는 3계층 확장 구조를 지향한다.</p>
+
+<div class="arch-stack">
+  <div class="arch-tier t-top">
+    <h4>상위 레이어 — 개발실 단위 통합 매니징 서버 (Control Plane)</h4>
+    <p>전 개발실·팀 간 기술 의존성·공용 자산 버전·코드베이스 건강도·일정 조율 · 접근 권한(ACL) 정책 · 보안 감사 및 긴급 회수(Purge)</p>
+  </div>
+  <div class="arch-arrow">▲ 정책 · 감사 · 버전 현황 · 보안 회수 ▼</div>
+  <div class="arch-tier t-mid">
+    <h4>중계 레이어 — 사내 공유 패키지 레지스트리 (Namespace-Scoped Registry)</h4>
+    <p>소유 프로젝트만 자기 구역에 게시·갱신·폐기(<strong>RW</strong>), 타 프로젝트는 읽기 전용(<strong>RO</strong>)으로 실제 소스를 직접 분석·이식</p>
+    <div class="arch-nodes">
+      <div class="arch-node"><strong><code>/proj-a/*</code></strong>A: RW (게시·갱신·폐기)<br>타 프로젝트: RO (분석·이식)</div>
+      <div class="arch-node"><strong><code>/proj-b/*</code></strong>B: RW (게시·갱신·폐기)<br>타 프로젝트: RO (분석·이식)</div>
+      <div class="arch-node"><strong><code>/bootstrap/*</code></strong>신규 프로젝트 즉시 구성용<br>디지털 트윈·스킬·CI 템플릿</div>
+    </div>
+  </div>
+  <div class="arch-arrow">▲ 자기 네임스페이스 RW 게시 · 타 네임스페이스 RO 참조 ▼</div>
+  <div class="arch-tier t-bot">
+    <h4>실행 레이어 — 각 프로젝트·개발실 AX 인프라 서버 (자율 격리 운영)</h4>
+    <div class="arch-nodes">
+      <div class="arch-node"><strong>프로젝트 A 인프라 서버</strong>자체 디지털 트윈 · RAG · CI/CD · PR</div>
+      <div class="arch-node"><strong>프로젝트 B 인프라 서버</strong>자체 디지털 트윈 · RAG · CI/CD · PR</div>
+      <div class="arch-node"><strong>신규 프로젝트 C 서버</strong>공용 자산·템플릿 기반 초고속 구성</div>
+    </div>
+  </div>
+</div>
+
+<h2 id="lt-limits">2. 기술적 한계 및 보안 딜레마 인식</h2>
+<div class="callout">
+  <strong>핵심 문제 인식</strong>: 단순 인프라 서버 간 통신과 RAG 문서 전달만으로는 프로젝트 간 실질적인 기능 이식·엔진 전환이 불가능하며, 그렇다고 원본 소스를 무분별하게 압축 반출하면 심각한 보안 리스크가 발생한다.
+</div>
+<ul>
+  <li><strong>RAG 벡터 색인의 구조적 한계</strong>: 현재 AX 클러스터의 RAG는 각 클래스의 기능·역할을 요약·토크나이징해 벡터 DB에 색인함으로써 <strong>검색(탐색) 효율</strong>을 극대화한다. 따라서 요약 컨텍스트만 주고받아서는 실제 이식·포팅 시 헤더 의존성, 시그니처, 메모리 수명주기, 엔진 특화 매크로를 정확히 재현할 수 없다.</li>
+  <li><strong>원본 소스 압축 반출(FTP 등)의 보안 위험</strong>: 관련 소스 파일을 원본 디렉터리 구조로 압축해 별도 공유 저장소에 올려 내려받는 방식은 <strong>① 프로젝트 간 보안 격리 붕괴 ② 공용 버퍼에 임시 소스가 잔류하는 At-Rest 노출 위험 ③ 의존 파일을 묶는 과정의 과다 반출(Over-export)</strong> 문제를 야기한다.</li>
+</ul>
+
+<h2 id="lt-registry">3. 해결 아키텍처 — 네임스페이스별 RW/RO 권한 분리형 공유 레지스트리</h2>
+<p>모든 주체에게 읽기 전용을 걸면 갱신·제거가 불가능해지는 문제를 해결하기 위해, <strong>소유자(Publisher)와 소비자(Consumer)의 권한을 네임스페이스 단위로 분리</strong>하는 사내 패키지 레지스트리 모델을 채택한다.</p>
+<table>
+  <thead>
+    <tr>
+      <th>주체</th>
+      <th>접근 권한</th>
+      <th>역할 및 보안 통제 방식</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>소유 프로젝트 (Publisher)</strong></td>
+      <td><span class="pill pill-ok">자기 구역 RW</span></td>
+      <td>공유 승인된 공용 모듈만 자기 네임스페이스(<code>/proj-a/*</code>)에 게시·갱신·폐기. 미공개 핵심 코드는 레지스트리에 올리지 않아 원천 격리.</td>
+    </tr>
+    <tr>
+      <td><strong>소비 프로젝트 (Consumer)</strong></td>
+      <td><span class="pill">타 구역 RO</span></td>
+      <td>타 프로젝트 구역에 <strong>읽기 전용</strong>으로 직접 접근해 실제 코드를 분석·이식. 원본 수정·삭제 불가, 별도 FTP 복사본 잔류 제거.</td>
+    </tr>
+    <tr>
+      <td><strong>개발실 매니징 서버 (Admin)</strong></td>
+      <td><span class="pill pill-warn">Control Plane</span></td>
+      <td>프로젝트 간 접근 정책(ACL) 관리, 반출·열람 감사 로그(Audit) 기록, 보안 사고 시 긴급 삭제(Purge) 및 영향 프로젝트 통보.</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="lt-lifecycle">4. 갱신(Update) 및 제거(Remove) 라이프사이클 설계</h2>
+<ul>
+  <li><strong>갱신 = 덮어쓰기가 아닌 불변 버전 발행(Immutable Versioning)</strong>: 소유 프로젝트가 모듈을 개선하면 기존 <code>v1.0.0</code>을 덮어쓰지 않고 <code>v1.1.0</code>을 새로 발행한다. 이미 <code>v1.0.0</code>을 참조·이식한 타 프로젝트가 예고 없이 깨지지 않고 원하는 시점에 안전하게 업그레이드할 수 있다.</li>
+  <li><strong>제거 = 일반 폐기(<code>Deprecate</code>) + 보안 긴급 삭제(<code>Purge</code>) 이원화</strong>:
+    <ul>
+      <li><strong>일반 폐기(<code>Deprecate</code>)</strong>: 신규 이식 검색에서는 제외하되 기존 참조 프로젝트에 마이그레이션 안내 표시.</li>
+      <li><strong>긴급 삭제(<code>Purge</code>)</strong>: 보안·정책상 즉시 제거가 필요하면 소유 프로젝트 또는 개발실 매니징 서버가 레지스트리에서 즉시 파기하고, 접근 감사 로그를 기반으로 해당 버전을 참조한 프로젝트에 회수 알림 발송.</li>
+    </ul>
+  </li>
+</ul>
+
+<h2 id="lt-impact">5. 신규 프로젝트 즉시 구성 &amp; 개발실 통합 매니징 기대 효과</h2>
+<ul>
+  <li><strong>신규 프로젝트 초고속 구성(Zero-to-One Bootstrapping)</strong>: 레지스트리에 축적된 검증 공용 모듈, 디지털 트윈 템플릿, 공용 스킬, CI/CD 파이프라인을 조합해 신규 프로젝트 착수 시 초기 인프라와 베이스 구성을 최소 비용으로 즉시 세팅.</li>
+  <li><strong>개발실 단위 통합 매니징</strong>: 모든 개발실의 인프라 서버가 연결된 상위 레이어에서 팀 간 중복 개발 방지, 공용 자산 버전 일관성, 프로젝트별 코드베이스 건강도 및 보안 감사를 조직 차원에서 통합 조율.</li>
+</ul>
+</section>
+</main>
+</div>
+<script>
+(function () {
+  const tabs = [
+    { btn: document.getElementById("tab-btn-review"), panel: document.getElementById("panel-review"), nav: document.getElementById("nav-review") },
+    { btn: document.getElementById("tab-btn-factory"), panel: document.getElementById("panel-factory"), nav: document.getElementById("nav-factory") },
+    { btn: document.getElementById("tab-btn-longterm"), panel: document.getElementById("panel-longterm"), nav: document.getElementById("nav-longterm") }
+  ];
+  function activate(index) {
+    tabs.forEach((t, i) => {
+      const on = i === index;
+      t.btn.setAttribute("aria-selected", on ? "true" : "false");
+      t.panel.hidden = !on;
+      t.nav.hidden = !on;
+    });
+  }
+  tabs.forEach((t, i) => t.btn.addEventListener("click", () => activate(i)));
+
+  const fltBtns = Array.from(document.querySelectorAll(".flt-btn"));
+  const cards = Array.from(document.querySelectorAll("#gap-cards .gap-card"));
+  fltBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.getAttribute("data-filter");
+      fltBtns.forEach((b) => b.setAttribute("aria-pressed", b === btn ? "true" : "false"));
+      cards.forEach((c) => {
+        c.hidden = mode !== "all" && c.getAttribute("data-status") !== mode;
+      });
+    });
+  });
+})();
+</script>
+</body>
+</html>

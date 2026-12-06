@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#956 후속 상세 리서치 — Addy Osmani interview-me vs AX 클러스터 초반 인터뷰</title>
+<style>
+:root { color-scheme: light; font-family: system-ui, "Noto Sans KR", sans-serif; color: #1d2832; background: #f4f6f7; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: #065d67; text-underline-offset: .18em; }
+a:focus-visible, summary:focus-visible { outline: 3px solid #0e7580; outline-offset: 3px; }
+.layout { margin: 0 auto; max-width: 82rem; padding: clamp(1rem, 4vw, 4rem); display: grid; grid-template-columns: minmax(12rem, 17rem) minmax(0, 1fr); gap: clamp(1rem, 4vw, 4rem); align-items: start; }
+nav { position: sticky; top: 2rem; max-height: calc(100vh - 4rem); overflow: auto; padding: 1rem; border: 1px solid #d5dfe2; border-radius: .6rem; background: #fff; font-size: .88rem; }
+nav strong, nav > a { display: block; margin-bottom: .7rem; }
+nav ol { padding-left: 1.42rem; margin: .4rem 0 .8rem; }
+nav li { margin-block: .45rem; }
+summary { cursor: pointer; }
+main { background: #fff; padding: clamp(1rem, 4vw, 3rem); border-top: .32rem solid #0e7580; min-width: 0; line-height: 1.75; overflow-wrap: anywhere; }
+h1 { font-size: clamp(1.65rem, 3.6vw, 2.5rem); line-height: 1.24; margin-top: 0; }
+.meta { color: #4f6870; font-size: .92rem; border-left: 3px solid #0e7580; padding: .5rem .9rem; background: #f6f9f9; margin-bottom: 1.8rem; }
+.meta p { margin: .25rem 0; }
+h2 { border-top: 1px solid #d5dfe2; padding-top: 1.2rem; margin-top: 2.5rem; }
+h3 { margin-top: 1.85rem; }
+h2, h3 { scroll-margin-top: 1rem; }
+table { border-collapse: collapse; width: 100%; font-size: .89rem; margin-block: 1.2rem; }
+th, td { border: 1px solid #d5dfe2; text-align: left; vertical-align: top; padding: .55rem .65rem; }
+th { background: #e7f2f2; }
+tbody tr:nth-child(even) { background: #f6f9f9; }
+code { background: #eef4f4; padding: .1em .3em; border-radius: .2rem; font-size: .88em; }
+.badge { display: inline-block; padding: .12rem .48rem; border-radius: .3rem; font-size: .78rem; font-weight: 600; vertical-align: middle; margin-right: .3rem; }
+.badge-ax { background: #dff2ef; color: #065d67; }
+.badge-im { background: #fff0d8; color: #8a4b08; }
+.badge-diff { background: #e8eef5; color: #2b4c7e; }
+.badge-p1 { background: #fde8e8; color: #9b1c1c; }
+.badge-p2 { background: #fef3c7; color: #92400e; }
+.badge-p3 { background: #e0f2fe; color: #075985; }
+.callout { border: 1px solid #d5dfe2; border-left: 4px solid #0e7580; background: #f8fbfb; padding: .9rem 1.1rem; border-radius: .35rem; margin: 1.2rem 0; }
+.callout strong { color: #065d67; }
+@media (max-width: 52rem) { .layout { grid-template-columns: minmax(0, 1fr); } nav { position: static; max-height: none; } }
+@media (max-width: 38rem) { table { display: block; overflow-x: auto; } table thead, table tbody { min-width: 28rem; } }
+@media print { :root { background: #fff; } .layout { display: block; padding: 0; } nav { display: none; } main { padding: 0; } tr { break-inside: avoid; } h2, h3 { break-after: avoid; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav aria-label="보고서 목차">
+  <strong>목차</strong>
+  <a href="#background">1. 분석 배경 및 진화 경과</a>
+  <a href="#interview-me">2. Addy Osmani interview-me 핵심</a>
+  <a href="#matrix">3. 정밀 비교 매트릭스</a>
+  <a href="#gaps">4. 잔여 보강 포인트 5건</a>
+  <details open>
+    <summary>보강 항목 상세</summary>
+    <ol>
+      <li><a href="#gap-1">Anti-Rationalization &amp; Want vs. Should Want</a></li>
+      <li><a href="#gap-2">확신도 표기 통일 &amp; 경고 신호</a></li>
+      <li><a href="#gap-3">가설·유보 기본값 &amp; 정체 탈출</a></li>
+      <li><a href="#gap-4">비범위(Out of scope) 실질 경고</a></li>
+      <li><a href="#gap-5">단순 일감 왕복 피로 완화</a></li>
+    </ol>
+  </details>
+  <a href="#roadmap">5. 적용 로드맵 요약</a>
+</nav>
+
+<main>
+<h1>#956 후속 상세 리서치 — Addy Osmani <code>interview-me</code> vs 현재 AX 클러스터 초반 인터뷰</h1>
+
+<div class="meta">
+  <p><strong>작성일 · 작성자</strong>: 2026-12-07 · Antigravity 상세 리서치 보고서 (Markdown 정본: <code>reports/research/2026-12-07-956-interview-me-deep-comparison.md</code>)</p>
+  <p><strong>관련 일감</strong>: Redmine <code>#956</code> (부모 아카이브) · <code>#939</code> (1차 이식) · <code>#960</code> (단계 강제·분류 문서·재료 수집·스펙 영역) · <code>#1040</code>·<code>#1051</code> (대화 장부·입력/Stop 훅)</p>
+  <p><strong>선행 보고서</strong>: <code>reports/research/2026-11-13-939-agent-skills-interview-analysis.md</code></p>
+  <p><strong>대조 대상</strong>: <code>addyosmani/agent-skills</code> (<code>skills/interview-me/SKILL.md</code>) ↔ <code>master/interview*.py</code>, <code>master/spec_block.py</code>, <code>master/skills/ax-plan/SKILL.md</code>, <code>master/skills/ax-plan/reference/category-*.md</code>, <code>docs/issue-spec.md</code>, <code>AXCluster/config.yaml</code></p>
+</div>
+
+<h2 id="background">1. 분석 배경 및 진화 경과</h2>
+<p>2026-11-13 선행 리서치(<code>#939</code>) 이후, AX 클러스터의 착수 전 인터뷰는 단순 프롬프트 지침을 넘어 다음 3단계로 크게 진화했다.</p>
+<ol>
+  <li><strong><code>#939</code> (2026-11-14)</strong>: <code>docs/issue-spec.md</code> §4·§5 및 <code>ax-plan</code> 스킬에 <code>interview-me</code> 6단계 요약·기능 분해 표·3단 경계 이식 (<code>reports/190-939-interview-capability-map.md</code>).</li>
+  <li><strong><code>#960</code>·<code>#969</code>·<code>#982</code>·<code>#1025</code></strong>: <code>master/interview.py</code>·<code>interview_categories.py</code>·<code>interview_materials.py</code>·<code>spec_block.py</code> 도입 — 고정 단계 순서, 분류별 문서 분리, 파이썬 사전 재료 수집, Redmine 노트 기반 중단 복원, <code>ax:spec</code> 6항목 영역 강제.</li>
+  <li><strong><code>#1040</code>·<code>#1051</code> (2026-11-28)</strong>: <code>master/interview_ledger.py</code> 및 입력/Stop 훅 도입 — 질문 선등록(<code>interview_ask</code>), <code>UserPromptSubmit</code> 훅 실제 입력 원문 대조, 모델 의미 판단(<code>confirm</code>/<code>followup</code>/<code>stop</code>), 미처리 답 Stop 차단 (<code>AXCluster/config.yaml</code>에 <code>interview_gate: enforce</code> 활성).</li>
+</ol>
+<div class="callout">
+  <strong>핵심 결론 요약</strong>: 절차 강제·선조회·중단 복원 영역에서는 AX 클러스터가 원본 <code>interview-me</code>를 압도적으로 초월했다. 반면 <strong>대화 품질·수렴 효율·인지 부하 관리</strong> 영역에서는 원본의 강점이 일부 미반영되었거나 후속 개편 과정에서 약화되어, 5가지 구체적 보강 포인트가 도출된다.
+</div>
+
+<h2 id="interview-me">2. Addy Osmani <code>interview-me</code> 핵심 메커니즘 요약</h2>
+<p><code>interview-me</code>는 <code>Define → Plan → Build → Verify → Review → Ship</code> 생명주기의 <code>Define</code> 단계 최전단에 놓이는 요구사항 발굴 스킬로, <strong>“사용자가 말한 것(what they asked)”이 아니라 “진짜 원하는 것(what they actually want)”</strong>을 스펙·코드 작성 전에 추출하는 데 초점을 둔다.</p>
+<ol>
+  <li><strong>Detect before you ask (선조회)</strong>: 코드·문서·설정에서 읽어 알 수 있는 사실은 사람에게 묻지 않는다.</li>
+  <li><strong>Working Hypothesis + 방어 가능한 확신도(0~100%)</strong>: 첫 질문 전 1문장 가설과 확신도를 제시하고, 70% 미만이면 무엇이 비었는지 1줄로 명시한다.</li>
+  <li><strong>1턴 1질문 + 추정 답(<code>GUESS</code>) + 유보 기본값(<code>DEFAULT if unsure</code>)</strong>: 질문을 한 번에 묶지 않고 불확실성이 가장 큰 질문 1개만 던지되, 추정 근거와 유보 시 안전 기본값을 함께 제시한다.</li>
+  <li><strong>“Want vs. Should Want” 탐침</strong>: 사용자가 관성적인 모범답안·유행어(<em>“확장성 있게”</em>, <em>“베스트 프랙티스대로”</em>)로 답하면 <em>“남에게 정당화할 필요가 없다면 지금 실제로 필요한 가장 단순한 동작은 무엇인가?”</em>로 한 번 더 확인한다.</li>
+  <li><strong>~95% 수렴 기준 &amp; 정체(Plateau) 탈출</strong>: <em>“다음 질문 3개에 대한 사용자 반응을 예측할 수 있는가?”</em>를 종료 기준으로 삼고, 여러 라운드에도 확신도가 오르지 않으면 남은 미확정 항목을 <code>Open assumptions</code>로 남기고 종료한다.</li>
+  <li><strong>5~8줄 구조화 요약(<code>Restate</code>) + 명시적 <code>Yes</code> + Terminal Turn</strong>: <code>Outcome · User · Why now · Success · Constraint · Out of scope(생략 불가)</code>로 요약해 명시 승인을 받으며(<em>“알아서 해”</em>는 거절), 승인 직후 같은 턴에서 스펙·플랜·코드로 넘어가지 않고 턴을 완전히 종료한다.</li>
+  <li><strong>Anti-Rationalization 표 + 무인 환경 가드</strong>: <em>“요청이 충분히 명확하다”</em>, <em>“질문을 묶어서 왕복을 줄이자”</em>, <em>“질문이 많으면 시간 낭비다”</em> 같은 모델의 자기합리화 변명을 표로 차단하며, CI·배치·무인 워커에서는 질문 대신 <code>ASSUMPTIONS</code> 블록을 적고 진행한다.</li>
+</ol>
+
+<h2 id="matrix">3. 정밀 비교 매트릭스: <code>interview-me</code> vs 현재 AX 클러스터</h2>
+<table>
+  <thead>
+    <tr>
+      <th>비교 축</th>
+      <th>Addy Osmani <code>interview-me</code></th>
+      <th>현재 AX 클러스터 초반 인터뷰</th>
+      <th>비교 평가</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>강제 메커니즘</strong></td>
+      <td>순수 마크다운 지시문 (LLM 자발 준수 의존)</td>
+      <td><strong>파이썬 상태 머신 + 훅 관문 강제</strong><br><code>master/interview.py</code> (고정 순서·건너뜀·재기록 무효화), <code>master/interview_ledger.py</code> (질문 선등록·<code>UserPromptSubmit</code> 원문 일치·<code>Stop</code> 훅 차단), <code>master/spec_block.py</code> (<code>ax:spec</code> 6항목)</td>
+      <td><span class="badge badge-ax">AX 압도적 우위</span><br>산문 규칙 우회(<code>#1037</code>)를 코드 관문으로 차단</td>
+    </tr>
+    <tr>
+      <td><strong>선조회 방식</strong></td>
+      <td>LLM에게 코드·문서를 먼저 읽으라고 지시</td>
+      <td><code>master/interview_materials.py</code>가 일감·RAG·온톨로지·보고서·최근 완료 일감을 파이썬으로 직접 수집해 <code>plan_start</code>에 주입 (실패 출처는 <code>errors</code>에 노출)</td>
+      <td><span class="badge badge-ax">AX 우위</span><br>조회 누락과 거짓 선조회 보고를 구조적으로 차단</td>
+    </tr>
+    <tr>
+      <td><strong>대화 구조와 초점</strong></td>
+      <td><strong>의도 수렴형 1축 루프</strong><br>고정 단계 없이 ~95% 확신도까지 1질문씩 수렴</td>
+      <td><strong>엔지니어링 고정 5+1 파이프라인</strong><br><code>분류 → 조사 → 명세 → 재현(버그만) → 파급 측정 → 스펙 영역</code> (<code>category-*.md</code>)</td>
+      <td><span class="badge badge-diff">목적 차이</span><br>AX는 실무(재현·파급·웨이파인더)에 강하나 단순 일감에서도 최소 4~6왕복 피로 발생</td>
+    </tr>
+    <tr>
+      <td><strong>질문 포맷 &amp; 인지 부하</strong></td>
+      <td><code>Q</code> 1개 + <code>GUESS</code>(추정 근거 1줄) + <code>DEFAULT if unsure</code>(유보 기본값)</td>
+      <td><code>interview_ask_tool</code>: <code>question</code> · <code>recommended</code>(1번 필수) · <code>alternatives</code>(0~3) · <code>confidence</code>(0~100) · <code>gaps</code></td>
+      <td><span class="badge badge-diff">상호 보완</span><br>AX는 보기 구조화가 우수하나 <code>hypothesis</code>·<code>default_if_unsure</code>가 스키마에 부재</td>
+    </tr>
+    <tr>
+      <td><strong>확신도 역할</strong></td>
+      <td><strong>종료·수렴 판정의 핵심 기준</strong> (~95% + 다음 3반응 예측 + 정체 탈출)</td>
+      <td><code>interview_ledger.py:243-250</code>에서 <code>confidence_after</code>(none:+20, add:-10, revise://2, flip:0)를 계산해 노트에 기록만 함 (진행·경고·종료에 미사용)</td>
+      <td><span class="badge badge-im">interview-me 우위</span><br>점수를 관측만 하고 미활용. <code>docs/issue-spec.md</code>(높음·중간·낮음)와 코드(0~100) 불일치 존재</td>
+    </tr>
+    <tr>
+      <td><strong>질적 탐침 &amp; 변명 차단</strong></td>
+      <td><strong>“Want vs. Should Want”</strong> 탐침 + <strong>Anti-Rationalization 표</strong> 전면 배치</td>
+      <td><code>docs/issue-spec.md:108-110</code>에 1줄만 잔존. 실행 스킬 <code>master/skills/ax-plan/SKILL.md</code>와 <code>category-*.md</code>에는 누락</td>
+      <td><span class="badge badge-im">interview-me 우위</span><br>형식(문답 존재)은 강제하나 질적 꼼수(질문 뭉뚱그리기·관성 수용) 방어가 약함</td>
+    </tr>
+    <tr>
+      <td><strong>산출물 및 중단 복원</strong></td>
+      <td>대화 중 5~8줄 요약 (선택적으로 <code>docs/intent/[topic].md</code> 저장)</td>
+      <td>Redmine 단계 노트(<code>[ax:interview ...]</code>)에서 중단 상태 완전 복원 + 이슈 본문 <code>&lt;!-- ax:spec:begin v=1 --&gt;</code> 6항목 영구 기록</td>
+      <td><span class="badge badge-ax">AX 우위</span><br>세션 교대·중단 재개 및 후속 <code>ax:plan</code> 연계에 최적화</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="gaps">4. AX 클러스터 잔여 보강 포인트 5건</h2>
+<p>현재 AX 클러스터의 <strong>코드·훅 강제 뼈대는 유지</strong>하면서, <code>interview-me</code>의 장점인 <strong>대화 품질·수렴 효율·인지 부하 관리</strong>를 보강하는 5가지 항목이다.</p>
+
+<h3 id="gap-1"><span class="badge badge-p1">1순위 · 문서/스킬</span> 보강 1. <code>ax-plan/SKILL.md</code> 및 <code>category-*.md</code>에 Anti-Rationalization + Want vs. Should Want 보강</h3>
+<ul>
+  <li><strong>근거</strong>: <code>interview_ledger.py</code>는 질문 선등록과 원문 일치를 검증하지만, 모델이 <code>question</code> 문자열 하나에 3~4개 질문을 묶어 던지거나(batching) 사용자의 관성적 과잉 요구를 그대로 명세로 닫는 질적 꼼수는 코드로 막지 못한다. 또한 <code>docs/issue-spec.md:108-110</code>에만 적힌 규칙은 실제 착수 시 매번 로드되는 <code>master/skills/ax-plan/SKILL.md</code>에 빠져 있다.</li>
+  <li><strong>적용안</strong>:
+    <ul>
+      <li><code>master/skills/ax-plan/SKILL.md</code> §2(질문하는 방식)에 4~5줄 <strong>Anti-Rationalization 표</strong> 추가:
+        <ul>
+          <li><em>“한 단계에 확인할 항목이 여러 개니 묶어 묻자”</em> → <em>“사용자는 묶음 질문을 훑어 넘긴다. 가장 갈리는 1개만 묻고 필요하면 같은 단계에서 <code>followup</code>으로 이어간다.”</em></li>
+          <li><em>“일감 본문이 충분히 명확하다”</em> → <em>“지금 1문장 가설과 비범위를 적지 못하면 명확한 것이 아니다.”</em></li>
+          <li><em>“질문이 길어지면 시간 낭비다”</em> → <em>“4~6번의 짧은 질문보다 잘못된 구현의 되돌림 비용이 훨씬 크다.”</em></li>
+        </ul>
+      </li>
+      <li><code>category-feature.md</code>·<code>category-modify.md</code>의 <code>명세(specify)</code>에 <strong>Want vs. Should Want</strong> 탐침 문구 명시.</li>
+    </ul>
+  </li>
+</ul>
+
+<h3 id="gap-2"><span class="badge badge-p1">1순위 · 문서/코드 정렬</span> 보강 2. 확신도 표기 통일 + <code>low_confidence_warning</code> 활용</h3>
+<ul>
+  <li><strong>근거</strong>:
+    <ul>
+      <li><strong>문서-코드 불일치</strong>: <code>docs/issue-spec.md:102</code>는 <code>확신도: 높음·중간·낮음</code>으로 표기되어 있으나, <code>master/skills/ax-plan/SKILL.md:109-110</code>과 <code>master/interview_ledger.py:139</code>는 <code>0~100 정수</code>다.</li>
+      <li><strong>신호 미활용</strong>: <code>interview_ledger.py:243-250</code>에서 <code>revise</code>(절반)나 <code>flip</code>(0점)으로 확신도가 급락해도 모델이 <code>action="confirm"</code>으로 단계를 닫으면 아무 경고 없이 통과된다.</li>
+    </ul>
+  </li>
+  <li><strong>적용안</strong> <em>(기존 결정인 “확신도 점수로 진행을 막지 않는다” 유지)</em>:
+    <ul>
+      <li><code>docs/issue-spec.md</code> §4의 확신도 표기를 <code>0~100</code>으로 통일.</li>
+      <li><code>assess_answer</code> / <code>interview_step</code> 응답에 <code>low_confidence_warning</code> 추가: <code>confidence_after &lt; 70</code>인데 <code>action="confirm"</code>이면 경고 문구와 함께 <em>“다음 질문 3개 반응을 예측할 수 있는지, 미확정 항목을 <code>열린 결정</code>에 남겼는지”</em> 확인 유도.</li>
+    </ul>
+  </li>
+</ul>
+
+<h3 id="gap-3"><span class="badge badge-p2">2순위 · 소규모 코드</span> 보강 3. <code>interview_ask_tool</code> 선택 필드(<code>hypothesis</code>, <code>default_if_unsure</code>) 및 정체(Plateau) 탈출 힌트</h3>
+<ul>
+  <li><strong>근거</strong>:
+    <ul>
+      <li><code>ax-plan/SKILL.md:110</code>은 질문 전에 <code>가설: …</code>을 먼저 보이라고 하지만 <code>interview_ask_tool</code> 스키마에 <code>hypothesis</code> 필드가 없어 자주 누락된다.</li>
+      <li>사용자가 당장 결론을 내리기 어려운 갈림길에서 채택할 안전 기본값(<code>default_if_unsure</code>)이 없어 불필요한 재질문이 길어질 수 있다.</li>
+      <li>같은 단계에서 <code>followup_required</code>가 반복될 때 언제 멈추고 <code>열린 결정</code>으로 넘길지 기준이 없다.</li>
+    </ul>
+  </li>
+  <li><strong>적용안</strong>:
+    <ul>
+      <li><code>interview_ask_tool</code>에 선택 필드 <code>hypothesis</code>(1문장 가설)와 <code>default_if_unsure</code>(유보 시 안전한 기본값) 추가.</li>
+      <li>동일 일감·단계에서 <code>followup_required</code>가 2~3회 연속 발생하거나 확신도가 정체되면 응답에 <code>plateau_hint</code>를 실어, 억지 합의 대신 <strong><code>열린 결정</code>에 질문 형태로 기록하고 다음 단계로 탈출</strong>하도록 유도.</li>
+    </ul>
+  </li>
+</ul>
+
+<h3 id="gap-4"><span class="badge badge-p2">2순위 · 소규모 코드</span> 보강 4. <code>spec_block.py</code>의 <code>비범위(Out of scope)</code> 실질 내용 경고</h3>
+<ul>
+  <li><strong>근거</strong>: <code>master/spec_block.py:60-65</code>의 <code>missing()</code>은 <code>## 범위·비범위</code> 제목 줄의 존재 여부만 확인한다. <code>scope</code> 섹션 안에 범위만 적고 <code>interview-me</code>가 생략 불가로 못 박은 <strong>비범위(이번에 안 하는 것)</strong>를 비워도 경고 없이 통과한다.</li>
+  <li><strong>적용안</strong>: <code>interview_spec_tool</code> 응답에 <code>scope</code> 섹션 본문 내 <code>비범위</code>·<code>안 하는 것</code>·<code>제외</code>·<code>out of scope</code> 키워드 부재 시 경고(<code>out_of_scope_warning</code>)를 싣는다(거절이 아닌 경고).</li>
+</ul>
+
+<h3 id="gap-5"><span class="badge badge-p3">3순위 · 구조 검토</span> 보강 5. 단순 일감의 왕복 피로 완화 (경량 분류 또는 수렴 기반 축약)</h3>
+<ul>
+  <li><strong>근거</strong>: <code>interview-me</code>는 명확한 요청이면 1~2문답 만에 ~95%에 도달해 끝낼 수 있지만, AX 클러스터는 <code>분류 → 조사 → 명세 → 파급 측정 → 스펙 영역</code>이 모두 별도 단계와 문답을 요구해 단순 수정(문서 정비·1파일 오타 등)에서도 최소 5번의 왕복이 발생한다.</li>
+  <li><strong>적용안</strong>: <code>master/interview_categories.py</code>의 분류 문서 확장 구조를 활용해, 코드 동작 변경이 없거나 범위가 단일 파일로 명백한 작업용 경량 분류(<code>category-*.md</code>, <code>steps: [specify]</code> 또는 <code>[investigate, specify]</code>) 도입 여부를 검토한다.</li>
+</ul>
+
+<h2 id="roadmap">5. 적용 로드맵 요약</h2>
+<table>
+  <thead>
+    <tr>
+      <th>단계</th>
+      <th>대상 파일</th>
+      <th>성격</th>
+      <th>기대 효과</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>1단계</strong></td>
+      <td><code>docs/issue-spec.md</code><br><code>master/skills/ax-plan/SKILL.md</code><br><code>category-{feature,modify}.md</code></td>
+      <td>문서·스킬 보강 (코드 무변경)</td>
+      <td>확신도 표기 불일치 해소, 질문 뭉뚱그리기·관성 수용 방어</td>
+    </tr>
+    <tr>
+      <td><strong>2단계</strong></td>
+      <td><code>master/interview_ledger.py</code><br><code>master/interview.py</code><br><code>master/spec_block.py</code></td>
+      <td>소규모 코드 개선 (경고·선택 필드)</td>
+      <td>확신도 급락·정체 탈출 가시화, 가설·유보 기본값 구조화, 비범위 누락 방지</td>
+    </tr>
+    <tr>
+      <td><strong>3단계</strong></td>
+      <td><code>master/skills/ax-plan/reference/category-*.md</code></td>
+      <td>운영 정책 검토</td>
+      <td>단순 일감의 인터뷰 왕복 피로 완화</td>
+    </tr>
+  </tbody>
+</table>
+</main>
+</div>
+</body>
+</html>
