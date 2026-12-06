@@ -324,10 +324,49 @@ def t_history_cap(tmp):
     check("최근 것이 남음", f"R{IT.HISTORY_CAP + 4}" in h[-1]["msg"], h[-1]["msg"])
 
 
+def t_fixes_1169(tmp):
+    """`#1169` T2 — 라운드 fixes: 옛 라운드 호환 · 항목 단위 덮어쓰기 · pending 목록 · 범위 읽기 실패."""
+    reg(tmp, hashes=(1, 2))
+    rnd = IT.current(tmp, 7)
+    check("옛 라운드(fixes 없음) — 할 일 없음", "fixes" not in rnd and IT.pending_fixes(rnd) == []
+          and not IT.fixes_need_scan(rnd))
+    r = IT.set_fixes(tmp, 7, results=[], scan_error="git log 실패(rc=128)")
+    check("범위 읽기 실패 기록", r["ok"] and IT.fixes_need_scan(IT.current(tmp, 7)), str(r))
+    res = [{"item": "R1-1", "commit": sha(1).upper(), "result": "applied", "why": ""},
+           {"item": "R1-2", "commit": sha(2), "result": "pending", "why": "OSError: 잠금"},
+           {"item": "R2-1", "commit": sha(2), "result": "conflict", "why": "dismissed"}]
+    logs = []
+    r = IT.set_fixes(tmp, 7, results=res, bad=[{"commit": sha(2), "token": "R3"}], logf=logs.append)
+    rnd = IT.current(tmp, 7)
+    check("결과 기록 · 해시 정규화 · scan_error 지움",
+          r["ok"] and len(rnd["fixes"]["items"]) == 3 and rnd["fixes"]["items"][0]["commit"] == sha(1)
+          and rnd["fixes"]["scan_error"] == "" and not IT.fixes_need_scan(rnd), str(rnd.get("fixes")))
+    check("pending 목록", IT.pending_fixes(rnd) == [{"item": "R1-2", "commit": sha(2)}], str(IT.pending_fixes(rnd)))
+    check("bad 토큰 보존", rnd["fixes"]["bad"] == [{"commit": sha(2), "token": "R3"}])
+    check("로그·이력", logs and "fixes" in logs[0] and rnd["history"][-1]["op"] == "fixes", str(logs))
+    r = IT.set_fixes(tmp, 7, results=[{"item": "R1-2", "commit": sha(2), "result": "applied"}])
+    rnd = IT.current(tmp, 7)
+    check("같은 항목은 최신 결과로 덮고 다른 항목은 유지",
+          r["ok"] and IT.pending_fixes(rnd) == [] and len(rnd["fixes"]["items"]) == 3
+          and rnd["fixes"]["bad"] == [{"commit": sha(2), "token": "R3"}], str(rnd["fixes"]))
+    r = IT.set_fixes(tmp, 7, results=[{"item": "R1-1", "commit": sha(1), "result": "bogus"}])
+    check("모르는 결과 거절", not r["ok"] and r["reason"] == "bad_result", str(r))
+    r = IT.set_fixes(tmp, 99, results=[])
+    check("등록 안 된 일감 거절", not r["ok"] and r["reason"] == "not_registered", str(r))
+    data = json.loads(IT.state_path(tmp).read_text(encoding="utf-8"))
+    data["records"]["7"][-1]["fixes"]["items"][0]["result"] = "nope"
+    IT.state_path(tmp).write_text(json.dumps(data), encoding="utf-8")
+    try:
+        IT.current(tmp, 7)
+        check("깨진 fixes 는 믿지 않는다", False, "예외 없음")
+    except IT.IssueTrackError:
+        check("깨진 fixes 는 믿지 않는다", True)
+
+
 def main() -> int:
     for fn in (t_register_validation, t_idempotent, t_new_round_and_cap, t_transitions, t_terminal_pure,
                t_issue_of_hash, t_round_of_hash_any_950, t_noted, t_summary, t_missing_notice, t_corrupt_not_overwritten,
-               t_concurrent_processes, t_history_cap):
+               t_concurrent_processes, t_history_cap, t_fixes_1169):
         run(fn)
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_track: {PASS}/{total} 통과")

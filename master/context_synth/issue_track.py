@@ -17,6 +17,8 @@
     set_hash_missing(root, N, sha, why=…) / clear_hash_missing(root, N, sha)
     set_summary(root, N, state=…)
     all_hashes_terminal(round) / pending_hashes(round)   순수 함수
+    set_fixes(root, N, results=, bad=, scan_error=)      리뷰 지적 처리 결과(`#1169`)
+    pending_fixes(round) / fixes_need_scan(round)        재시도할 것 — 순수 함수
 
 상태 파일은 `<트윈 루트>/issue_track.json`(schema 1) — 프로젝트 트윈마다 하나다(AXCluster 와
 `.33` 요청자의 언리얼 프로젝트가 같은 흐름을 쓴다).
@@ -123,6 +125,7 @@ def _check_round(p: Path, key: str, rnd) -> None:
         raise _bad(p, f"{where} summary 형식이 아니다")
     if not isinstance(rnd.get("history"), list):
         raise _bad(p, f"{where} history 가 목록이 아니다")
+    _check_fixes(p, where, rnd.get("fixes"))
 
 
 def _load(root) -> dict:
@@ -552,3 +555,74 @@ def set_summary(root, issue_id, *, state: str, item_id: str = "", serial: str = 
         _save(root, data)
         line = _emit(logf, n, "summary", msg)
     return {"ok": True, "issue_id": n, "round": rnd["round"], "summary": dict(sm), "log": [line]}
+
+
+# ── 리뷰 지적 처리 결과 (`#1169` T2) ─────────────────────────────────────────
+# 라운드의 `fixes` — 마감 범위 커밋 트레일러(`Fixes-Review:`)로 원본 R 항목을 applied 로 기록한 결과.
+#     {"items": [{"item", "commit", "result", "why", "at"}], "bad": [{"commit", "token"}],
+#      "scan_error": "", "updated": ts}
+# result 는 `review_fixes.RESULTS` 와 같다. pending 만 주기 동기화(`issue_progress`)가 다시 시도하고,
+# scan_error 가 있으면(범위를 못 읽었다) 다시 읽는다. 옛 라운드에는 이 키가 없다 — 없으면 할 일 없음.
+
+FIX_RESULTS = ("applied", "already", "conflict", "rejected", "pending")
+
+
+def _check_fixes(p: Path, where: str, fx) -> None:
+    if fx is None:
+        return
+    if not isinstance(fx, dict) or not isinstance(fx.get("items"), list) or not isinstance(fx.get("bad", []), list):
+        raise _bad(p, f"{where} fixes 형식이 아니다")
+    for it in fx["items"]:
+        if (not isinstance(it, dict) or not isinstance(it.get("item"), str) or not isinstance(it.get("commit"), str)
+                or it.get("result") not in FIX_RESULTS):
+            raise _bad(p, f"{where} fixes 항목 형식이 아니다")
+
+
+def pending_fixes(rnd: dict) -> list:
+    """다시 시도할 (항목, 커밋) — result 가 pending 인 것. 순수 함수."""
+    fx = (rnd or {}).get("fixes") or {}
+    return [{"item": it["item"], "commit": it["commit"]} for it in fx.get("items") or ()
+            if it.get("result") == "pending"]
+
+
+def fixes_need_scan(rnd: dict) -> bool:
+    """마감 때 범위를 못 읽어(`scan_error`) 항목을 아직 모른다 — 주기 동기화가 다시 읽는다."""
+    fx = (rnd or {}).get("fixes") or {}
+    return bool(fx.get("scan_error")) and not fx.get("items")
+
+
+def set_fixes(root, issue_id, *, results, bad=None, scan_error: str = "", round=None,  # noqa: A002
+              logf=None) -> dict:
+    """라운드의 처리 결과를 항목 단위로 덮어 쓴다(같은 항목은 최신 결과). 거절: not_registered · no_round · bad_result."""
+    n = int(issue_id)
+    rows = []
+    for r in results or ():
+        if not isinstance(r, dict) or r.get("result") not in FIX_RESULTS or not r.get("item"):
+            return _refuse(logf, n, "fixes", "bad_result", f"결과 형식이 아니다 — {r!r}"[:200])
+        rows.append({"item": str(r["item"]), "commit": norm_sha(r.get("commit")),
+                     "result": r["result"], "why": str(r.get("why") or "")[:300], "at": _now()})
+    with _locked(root):
+        data = _load(root)
+        rnd, err = _pick_round(data, n, round)
+        if err:
+            return _refuse(logf, n, "fixes", *err)
+        fx = rnd.get("fixes") or {"items": [], "bad": [], "scan_error": ""}
+        by_item = {it["item"]: it for it in fx["items"]}
+        for row in rows:
+            by_item[row["item"]] = row
+        fx["items"] = list(by_item.values())
+        if bad is not None:
+            fx["bad"] = [{"commit": norm_sha(b.get("commit")), "token": str(b.get("token", ""))[:80]}
+                         for b in bad if isinstance(b, dict)]
+        fx["scan_error"] = str(scan_error or "")[:300] if not rows else ""
+        fx["updated"] = _now()
+        rnd["fixes"] = fx
+        counts = {k: sum(1 for it in fx["items"] if it["result"] == k) for k in FIX_RESULTS}
+        msg = (f"라운드 {rnd['round']} 리뷰 지적 " + " · ".join(f"{k} {v}" for k, v in counts.items() if v)
+               if fx["items"] else f"라운드 {rnd['round']} 리뷰 지적 없음") \
+            + (f" · 범위 읽기 실패 {fx['scan_error'][:80]}" if fx["scan_error"] else "")
+        _hist(rnd, "fixes", msg)
+        _save(root, data)
+        line = _emit(logf, n, "fixes", msg)
+    return {"ok": True, "issue_id": n, "round": rnd["round"], "fixes": json.loads(json.dumps(fx)),
+            "pending": pending_fixes(rnd), "log": [line]}
