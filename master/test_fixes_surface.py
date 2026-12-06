@@ -721,6 +721,47 @@ def test_dismiss_endpoint_live():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_fixes_filter_live():
+    """#1180 — 실물 앱 GET /fixes 쿼리 필터: 형식 오류 거절 · 필터 회신 · 인자 없음은 filter 키 없음."""
+    import os
+    import tempfile
+    from master.test_tagging import _live_queue
+    tmp = Path(tempfile.mkdtemp(prefix="ax-1180-"))
+    old = os.environ.get("AX_PROJECTS_ROOT")
+    try:
+        proots = tmp / "projects"
+        (proots / "AXCluster").mkdir(parents=True)
+        (proots / "AXCluster" / "reviews" / "SimSeoWon").mkdir(parents=True)
+        from master.test_fix_index import review_text
+        (proots / "AXCluster" / "reviews" / "SimSeoWon" / "2026-12-01_1000_aaaaaaaa.md").write_text(
+            review_text("a" * 40, "SimSeoWon"), encoding="utf-8")
+        (proots / "projects.yaml").write_text(
+            "version: 1\nactive: AXCluster\nprojects:\n- AXCluster\n", encoding="utf-8")
+        os.environ["AX_PROJECTS_ROOT"] = str(proots)
+        c, _m, req_t, _w = _live_queue(tmp)
+        H = {"Authorization": f"Bearer {req_t}"}
+        j = c.get("/fixes", params={"project": "AXCluster"}, headers=H).json()
+        check("⑪ #1180 인자 없음 — 전체 · filter 키 없음", j.get("ok") and "filter" not in j
+              and [d["serial"] for d in j["docs"]] == ["R1"], str(j)[:200])
+        j = c.get("/fixes", params={"project": "AXCluster", "serial": "R1", "open_only": "true",
+                                    "since": "2026-09-13", "until": "2026-09-13"}, headers=H).json()
+        check("⑪ #1180 필터 회신 · 통과 문서", j.get("ok") and j.get("filter", {}).get("serial") == "R1"
+              and j["filter"].get("open_only") is True and [d["serial"] for d in j["docs"]] == ["R1"], str(j)[:300])
+        j = c.get("/fixes", params={"project": "AXCluster", "since": "2026-09-14"}, headers=H).json()
+        check("⑪ #1180 기간 밖 → 빈 목록", j.get("ok") and j["docs"] == [], str(j)[:200])
+        j = c.get("/fixes", params={"project": "AXCluster", "since": "12/01"}, headers=H).json()
+        check("⑪ #1180 날짜 형식 오류 → bad_filter", j.get("ok") is False and j.get("status") == "bad_filter",
+              str(j)[:200])
+        j = c.get("/fixes", params={"project": "AXCluster", "issue": 1}, headers=H).json()
+        check("⑪ #1180 마감 추적 없는 일감 → 빈 목록", j.get("ok") and j["docs"] == [], str(j)[:200])
+    finally:
+        if old is None:
+            os.environ.pop("AX_PROJECTS_ROOT", None)
+        else:
+            os.environ["AX_PROJECTS_ROOT"] = old
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_review_tickets_endpoint_live():
     """#1177 — 실물 앱에서 리뷰 대응 일감 엔드포인트의 거절 경로·미리보기 기본·불리언 판정을 본다.
 
@@ -848,7 +889,7 @@ if __name__ == "__main__":
                test_flow_prepare_inplace_is_the_default,
                test_flow_worktree_leaves_checkout_alone, test_flow_diff_and_commit,
                test_flow_fetch_and_status_with_fake_api,
-               test_delivery, test_dismiss_endpoint_live, test_review_tickets_endpoint_live,
+               test_delivery, test_dismiss_endpoint_live, test_fixes_filter_live, test_review_tickets_endpoint_live,
                test_health_review_endpoint_live):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")

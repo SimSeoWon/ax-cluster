@@ -1526,8 +1526,12 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     #    [중요] 경로가 `/api/v1` 밖이다 — 본문·수정 행이 실린다(`auth.REQUESTER_SCOPE` 주석).
     #    [중요] 거부는 다른 대행과 같이 **200 + `ok:false` + 사유**다(§12.5-c).
     @app.get("/fixes")
-    def fixes_list_ep(project: str = ""):
-        """번호 붙은 리뷰·플랜과 건강도 요약을 돌려준다."""
+    def fixes_list_ep(project: str = "", issue: int = 0, serial: str = "", since: str = "",
+                      until: str = "", open_only: bool = False):
+        """번호 붙은 리뷰·플랜과 건강도 요약을 돌려준다.
+
+        `#1180` — 쿼리 필터(일감·번호·기간·미결만)는 `fix_index.filter_docs` 하나가 건다. 없으면 전체다.
+        """
         from .. import health_check
         from ..context_synth import fix_index as FX
         from ..projects.config import ConfigError
@@ -1554,6 +1558,17 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
             except Exception as e:                           # noqa: BLE001 — 리뷰·플랜 목록은 내보낸다
                 _tq_log(f"[fix] 건강도 목록 실패 — {e} ({paths.name})", root)
                 out["health_error"] = "건강도 목록을 읽지 못했다. 마스터 로그를 확인한다."
+        flt = {k: v for k, v in (("issue", issue), ("serial", serial), ("since", since),
+                                 ("until", until), ("open_only", open_only)) if v}
+        if flt:
+            total = len(out["docs"])
+            try:
+                out["docs"] = FX.filter_docs(paths.root, out["docs"], **flt)
+            except ValueError as e:
+                _tq_log(f"[fix] 목록 필터 거부 — {e} ({paths.name})", root)
+                return {"ok": False, "status": "bad_filter", "reason": str(e), "project": paths.name}
+            out["filter"] = flt
+            _tq_log(f"[fix] 목록 필터 {flt} — {total}건 중 {len(out['docs'])}건 ({paths.name})", root)
         _tq_log(f"[fix] 목록 {len(out['docs'])}건 ({paths.name})", root)
         return {"ok": True, **out, "project": paths.name}
 

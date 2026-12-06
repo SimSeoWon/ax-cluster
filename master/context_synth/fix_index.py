@@ -399,6 +399,63 @@ def list_docs(root, *, do_sweep: bool = True, logf=None, candidate_details=False
             "dismissal_candidates": read_results(root, details=candidate_details)}
 
 
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _issue_serials(root, issue: int) -> set:
+    """일감 마감 추적(라운드 해시·종합 리뷰)에 붙은 리뷰 번호 — `#1180` 일감 필터의 재료."""
+    from . import issue_track
+    out = set()
+    for rnd in issue_track.rounds(root, issue):
+        for h in rnd.get("hashes") or []:
+            if h.get("serial"):
+                out.add(h["serial"])
+        s = (rnd.get("summary") or {}).get("serial")
+        if s:
+            out.add(s)
+    return out
+
+
+def filter_docs(root, docs: list, *, issue: int = 0, serial: str = "", since: str = "",
+                until: str = "", open_only: bool = False) -> list:
+    """목록 요약을 거른다 (`#1180`) — 인자가 모두 비면 `docs` 를 그대로 돌려준다.
+
+    - `serial`: 번호 목록(`"R12, R13"` · 행 번호는 문서 번호로 접는다).
+    - `issue`: 그 일감의 마감 추적에 붙은 리뷰 번호 + 범위 리뷰의 `issue_id` 가 같은 문서.
+    - `since`·`until`: `YYYY-MM-DD`(양 끝 포함) — 리뷰의 `created` 날짜로 본다. 날짜 없는 문서는 뺀다.
+    - `open_only`: 미결(open) 항목이 하나라도 있는 문서만.
+    날짜 형식이 틀리면 `ValueError`.
+    """
+    for v in (since, until):
+        if v and not _DATE.fullmatch(v):
+            raise ValueError(f"날짜는 YYYY-MM-DD 다 (받은 값 {v!r})")
+    serials = set()
+    for raw in re.split(r"[,\s]+", serial or ""):
+        pid = parse_id(raw) if raw else None
+        if pid:
+            serials.add(f"{pid[0]}{pid[1]}")
+        elif raw:
+            raise ValueError(f"번호 형식이 아니다: {raw!r} (예: R12 · P3 · H12)")
+    if not (serials or issue or since or until or open_only):
+        return docs
+    mine = _issue_serials(root, issue) if issue else set()
+    out = []
+    for d in docs:
+        if serials and d.get("serial") not in serials:
+            continue
+        if issue and d.get("serial") not in mine and d.get("issue_id") != issue:
+            continue
+        day = str(d.get("created") or "")[:10]
+        if (since or until) and not _DATE.fullmatch(day):
+            continue
+        if (since and day < since) or (until and day > until):
+            continue
+        if open_only and not (d.get("states") or {}).get("open"):
+            continue
+        out.append(d)
+    return out
+
+
 def get_doc(root, serial: str) -> dict:
     """문서 하나 — 항목·본문 포함. [중요] **토큰이 필요한 8101 로만 내보낸다.**"""
     root = Path(root)

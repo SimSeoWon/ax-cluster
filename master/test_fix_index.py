@@ -316,12 +316,50 @@ def test_intent_rows_are_items():
     shutil.rmtree(root)
 
 
+def test_filter_docs():
+    """#1180 — 목록 필터: 번호·일감(마감 추적)·기간·미결만 · 인자 없으면 그대로 · 형식 오류는 ValueError."""
+    from master.context_synth import issue_track as IT
+    root = make_root()
+    F.sweep(root)
+    docs = F.list_docs(root, do_sweep=False)["docs"]
+    check("⑫ 인자 없음 → 같은 목록 객체", F.filter_docs(root, docs) is docs)
+    got = [d["serial"] for d in F.filter_docs(root, docs, serial="R1, R3-2")]
+    check("⑫ 번호 필터 — 행 번호는 문서로 접힌다", got == ["R3", "R1"] or sorted(got) == ["R1", "R3"], str(got))
+    sha = "b" * 40
+    reg = IT.register(root, 1177, project="AX", base="1" * 40, end=sha, hashes=[sha])
+    check("⑫ (준비) 마감 추적 등록", reg.get("ok") is not False, str(reg))
+    IT.set_hash(root, 1177, sha, state="queued")
+    mark = IT.set_hash(root, 1177, sha, state="done", serial="R2")
+    check("⑫ (준비) 해시에 리뷰 번호", mark.get("ok") is not False, str(mark))
+    got = [d["serial"] for d in F.filter_docs(root, docs, issue=1177)]
+    check("⑫ 일감 필터 — 마감 추적 해시의 리뷰 번호", got == ["R2"], str(got))
+    check("⑫ 없는 일감 → 빈 목록", F.filter_docs(root, docs, issue=99999) == [])
+    days = {d["serial"]: str(d.get("created") or "")[:10] for d in docs}
+    day = days["R1"]
+    got = [d["serial"] for d in F.filter_docs(root, docs, since=day, until=day)]
+    check("⑫ 기간 필터 — 양 끝 포함 · 날짜 없는 플랜은 빠진다",
+          "P1" not in got and set(got) == {s for s, v in days.items() if v == day}, f"{got} {days}")
+    check("⑫ 기간 밖 → 빈 목록", F.filter_docs(root, docs, since="2099-01-01") == [])
+    for item in ("R2-1", "R2-2"):
+        F.set_status(root, item, "dismissed", note="테스트")
+    docs2 = F.list_docs(root, do_sweep=False)["docs"]
+    got = [d["serial"] for d in F.filter_docs(root, docs2, open_only=True)]
+    check("⑫ 미결만 — 항목이 모두 결정된 R2 는 빠진다", "R2" not in got and "R1" in got, str(got))
+    for bad in ({"since": "2026/12/01"}, {"serial": "#12"}):
+        try:
+            F.filter_docs(root, docs, **bad)
+            check(f"⑫ 형식 오류 거절 {bad}", False)
+        except ValueError:
+            check(f"⑫ 형식 오류 거절 {bad}", True)
+    shutil.rmtree(root)
+
+
 if __name__ == "__main__":
     for fn in (test_serials_and_idempotent, test_archive_move_keeps_serial,
                test_header_less_review_binds_by_prefix, test_missing_then_revived,
                test_summary_has_no_body, test_status_validation, test_plan_status_frontmatter,
                test_review_issue_link, test_broken_index_is_not_overwritten, test_concurrent_sweeps,
-               test_intent_rows_are_items):
+               test_intent_rows_are_items, test_filter_docs):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)
