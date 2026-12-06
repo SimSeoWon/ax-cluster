@@ -670,6 +670,27 @@ def t_infra_fixes_1171(tmp):
                          register=lambda root, n, **kw: {"ok": False, "reason": "x", "why": "대역"})
     check("#1171 등록 실패 → 훅 안 부름 · R 상태 그대로", r["fixes"] is None and state(lk3, "R1-1")["state"] == "open")
 
+    # `#1176` — .33 경로: 본문 Review-Items 대비 트레일러 누락 경고(경고만)
+    lk4, iss4 = setup("twin4")
+    iss4.body += "\nReview-Items: R1-1, R1-2, R2\n"
+    r = INF.infra_finish(P, 7, end=end, git=git, noter=iss4.note, getter=iss4.get, lock_root=lk4, fixes_hook=hook)
+    last = iss4.notes[-1][0].splitlines()[-1]
+    check("#1176 .33 — 누락 R1-2 · 형식 아닌 토큰 R2 를 마감 노트 끝 줄에", "리뷰 항목 누락" in last and "R1-2" in last
+          and "형식 아닌 토큰 R2" in last, last)
+    check("#1176 .33 — 경고는 problems 에 없다 · R1-2 상태 그대로", "리뷰 항목 누락" not in r["why"]
+          and state(lk4, "R1-2")["state"] == "open", r["why"][:300])
+
+    lk5, iss5 = setup("twin5")
+    bad_get = lambda i: {"error": "읽기 실패 대역"}                                 # noqa: E731
+    calls = {"n": 0}
+
+    def flaky_get(i):                       # 관문(체크리스트·판정표) 읽기는 통과, 그 뒤 본문 읽기만 실패
+        calls["n"] += 1
+        return iss5.get(i) if calls["n"] <= 2 else bad_get(i)
+    r = INF.infra_finish(P, 7, end=end, git=git, noter=iss5.note, getter=flaky_get, lock_root=lk5, fixes_hook=hook)
+    check("#1176 .33 — 본문 못 읽음 → [주의] 한 줄 · 마감은 그대로", r["closed"] is True
+          and "본문을 못 읽어 Review-Items 대조" in iss5.notes[-1][0], iss5.notes[-1][0][-300:])
+
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,

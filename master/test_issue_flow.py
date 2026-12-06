@@ -289,6 +289,44 @@ def t_finish_no_trailer_1169(tmp):
           and "fixes" not in IT.current(twin(tmp), 7), str(r)[:300])
 
 
+def t_finish_review_items_1176(tmp):
+    """`#1176` — 마스터 마감: 본문 Review-Items 중 트레일러 없는 항목을 노트 한 줄로 알린다 · 경고만(ok·problems 불변)."""
+    from functools import partial
+    from master.context_synth import fix_index as FX
+    from master.context_synth import review_fixes as RF
+    repo, iss, base, _ = started(tmp)
+    _seed_review(twin(tmp))
+    iss.body += "\nReview-Items: R1-1, R1-2\n"
+    (repo / "d.txt").write_text("d")
+    sh(repo, "add", "d.txt")
+    sh(repo, "commit", "-q", "-m", "fix d\n\nFixes-Review: R1-1")
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp),
+                  fixes_hook=partial(RF.on_finish, repo=repo))
+    last = iss.notes[-1][0].splitlines()[-1]
+    check("#1176 마스터 — 누락 R1-2 한 줄 · 고친 R1-1 은 빠짐", "리뷰 항목 누락" in last and "R1-2" in last
+          and "R1-1, " not in last.split("누락")[-1], last)
+    check("#1176 마스터 — 경고만: ok · problems 에 없음 · R1-2 상태 그대로", r["ok"] and "리뷰 항목 누락" not in (r.get("why") or "")
+          and "R1-2" not in FX.load(twin(tmp))["status"], str(r)[:300])
+    check("#1176 마스터 — 반환 fixes.review_items", "R1-2" in (r.get("fixes") or {}).get("review_items", ""))
+
+
+def t_finish_review_items_absent_1176(tmp):
+    """`#1176` — Review-Items 줄이 없거나 모두 트레일러에 있으면 노트 변화 0."""
+    from functools import partial
+    from master.context_synth import review_fixes as RF
+    repo, iss, base, _ = started(tmp)
+    _seed_review(twin(tmp))
+    iss.body += "\nReview-Items: R1-1\n"
+    (repo / "d.txt").write_text("d")
+    sh(repo, "add", "d.txt")
+    sh(repo, "commit", "-q", "-m", "fix d\n\nFixes-Review: R1-1")
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp),
+                  fixes_hook=partial(RF.on_finish, repo=repo))
+    note = iss.notes[-1][0]
+    check("#1176 모두 있음 → 누락 줄 없음 · ok", r["ok"] and "리뷰 항목 누락" not in note
+          and "review_items" not in (r.get("fixes") or {}), note[-200:])
+
+
 def t_finish_preview_writes_nothing(tmp):
     repo, iss, base, end = started(tmp)
     n0 = len(iss.notes)
@@ -1315,7 +1353,8 @@ def main() -> int:
                t_ahead_of_origin_refuses, t_existing_branch_elsewhere_refuses,
                t_redmine_failure_rolls_back, t_read_failure,
                t_finish_preview_writes_nothing, t_finish_checklist, t_finish_confirm, t_finish_map_hook, t_finish_refusals,
-               t_finish_fixes_1169, t_finish_no_trailer_1169,
+               t_finish_fixes_1169, t_finish_no_trailer_1169, t_finish_review_items_1176,
+               t_finish_review_items_absent_1176,
                t_finish_tree_never_reverts, t_old_finish_sequence_rewrites_tree,
                t_finish_main_in_other_worktree, t_finish_worktree_query_failure,
                t_finish_switch_failure_preserves_branch,

@@ -124,6 +124,23 @@ def default_getter(issue_id):
     return redmine.get_issue(issue_id)
 
 
+def body_reader(getter, injected: bool):
+    """`#1176` — 마감 때 일감 본문을 읽는 함수(`Review-Items` 대조용). 대역 실행이 getter 를 안 주면 None(건너뜀).
+
+    돌려준 함수는 본문 글을 돌려주고, 읽기 실패면 예외를 던진다(호출자가 `[주의]` 한 줄로 바꾼다).
+    """
+    if getter is None and injected:
+        return None
+    get = getter or default_getter
+
+    def read(issue_id) -> str:
+        iss = get(issue_id)
+        if not isinstance(iss, dict) or iss.get("error"):
+            raise RuntimeError(str(iss.get("error") if isinstance(iss, dict) else iss)[:200])
+        return iss.get("description") or ""
+    return read
+
+
 def checklist_gate(issue_id, *, getter, injected: bool, log: Log, **extra) -> dict | None:
     """`#963` T4 — 개발 완료 체크리스트에 「미확인」이 남았으면 거절(사람에게 묻는다). 두 마감 경로 공용.
 
@@ -428,7 +445,8 @@ def default_link(root, issue_id, **kw) -> dict:
 
 def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bool, base: str, end: str,
                   commits: list, branch: str, deleted: str, register, link, noter, log: Log,
-                  done: list, problems: list, by: str, map_hook=None, health_hook=None, fixes_hook=None) -> dict:
+                  done: list, problems: list, by: str, map_hook=None, health_hook=None, fixes_hook=None,
+                  body_get=None) -> dict:
     """종료의 기록 쪽 — 마감 추적 등록 → 리뷰 연결 → 잠금 해제(등록 성공 시만) → 「리뷰 요청」 노트 + 닫기.
 
     `#982` T5 — `map_hook(issue_id, logf=)` 를 주면 **닫기가 성공한 뒤에만** 부른다(웨이파인더 노드면 그
@@ -456,7 +474,7 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
                         problems=problems)
         if fixes_hook is not None:
             fixes = _run_fixes(fixes_hook, root, n, base=base, end=end, branch=branch, round=track_round,
-                               log=log, problems=problems)
+                               log=log, problems=problems, body_get=body_get)
     lock_text = _finish_lock_text(lroot, n, lock_held=lock_held, registered=registered, round=track_round,
                                   log=log, done=done, problems=problems, by=by)
     note = partial(_finish_note, base=base, end=end, commits=commits, branch=branch, deleted=deleted,
@@ -623,7 +641,8 @@ def _run_map(map_hook, n: int, *, log: Log, done: list, unchanged: bool = False)
     return got
 
 
-def _run_fixes(hook, root, n: int, *, base: str, end: str, branch: str, round, log, problems: list):  # noqa: A002
+def _run_fixes(hook, root, n: int, *, base: str, end: str, branch: str, round, log, problems: list,  # noqa: A002
+               body_get=None):
     """`#1169` — 마감 범위 트레일러(`Fixes-Review:`)로 고친 원본 R 항목을 applied 로. 마감은 되돌리지 않는다.
 
     훅은 `review_fixes.on_finish` 계약(`line`·`ok`)을 따른다. 충돌·거절·재시도 대기·기록 실패는 `problems`
@@ -639,7 +658,24 @@ def _run_fixes(hook, root, n: int, *, base: str, end: str, branch: str, round, l
         log("fixes", got["line"])
     if not got.get("ok", True):
         problems.append((got.get("line") or "리뷰 지적 처리: 실패")[:400])
+    warn = _review_items_warning(body_get, n, got)
+    if warn:                                            # `#1176` — 경고만: problems·ok 를 바꾸지 않는다
+        log("fixes", warn)
+        got["review_items"] = warn
+        got["line"] = f"{got['line']} · {warn}" if got.get("line") else f"리뷰 지적 처리: {warn}"
     return got
+
+
+def _review_items_warning(body_get, n: int, got: dict) -> str:
+    """`#1176` — 본문 `Review-Items` 중 범위 트레일러에 없는 항목 한 줄. 대조할 것이 없으면 ""."""
+    if body_get is None:
+        return ""
+    from master.context_synth import review_fixes as RF
+    try:
+        body = body_get(n)
+    except Exception as e:                              # noqa: BLE001 — 경고 경로가 마감을 막지 않는다
+        return f"[주의] 본문을 못 읽어 {RF.REVIEW_ITEMS} 대조를 하지 못했다 — {type(e).__name__}: {e}"[:300]
+    return RF.missing_line(body, got)
 
 
 NO_CODE_NOTE = ("코드 무변경 마감(분류 {category}, #1123): `{branch}` 에 main 이후 커밋 0 — push·main 전진·"
@@ -888,7 +924,7 @@ def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=Non
                         register=register or default_register, link=link or default_link,
                         noter=noter or default_noter, log=log, done=done, problems=problems,
                         by="issue_infra.finish", health_hook=default_health_hook if register is None else None,
-                        fixes_hook=fixes_hook)
+                        fixes_hook=fixes_hook, body_get=body_reader(getter, injected))
     return {"ok": not problems, "issue_id": n, "project": project, "branch": branch, "base": b, "end": e,
             "commits": commits, "done": done, **got, "why": " · ".join(problems), "log": log.lines}
 

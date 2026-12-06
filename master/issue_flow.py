@@ -807,7 +807,8 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                             noter=noter, log=log, done=done, problems=problems, by="issue_flow.finish",
                             map_hook=map_hook if (map_hook is not None or injected) else _default_map_hook,
                             health_hook=None if injected else INF.default_health_hook,
-                            fixes_hook=fixes_hook if (fixes_hook is not None or injected) else _default_fixes_hook(repo))
+                            fixes_hook=fixes_hook if (fixes_hook is not None or injected) else _default_fixes_hook(repo),
+                            body_get=INF.body_reader(getter, injected))
     # `#921` — 마감 뒤 단계(신선도 판정·재기동·인수인계 확인·배달·기록)는 이 명령이 집행한다(§1.9)
     wrap_repo = Path(repo).resolve() if repo is not None else REPO
     next_cmd = f"AX_PROJECTS_ROOT={wrap_repo} {wrap_repo}/.venv/bin/python -m master.issue_wrapup {issue_id} --project {project}"
