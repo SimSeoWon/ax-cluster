@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -116,6 +117,38 @@ def test_config_json_still_honored() -> None:
               str(cfg))
 
 
+def test_queue_writes_use_resolved_redmine_settings() -> None:
+    print("\n[7] 생성·노트는 큐에서 해석한 설정으로 공용 모듈에 위임한다")
+    cfg = {"url": "http://from-config", "api_key": "cfg-key", "project": "cfgproj"}
+    skipped = {"id": 777, "skipped": ["마일스톤 없음"]}
+    with patch.object(RM, "create_issue", return_value=skipped) as create, \
+            patch.object(RM, "update_issue", return_value="레드마인 #777 갱신 (notes)") as update, \
+            patch.object(RM.urllib.request, "urlopen", side_effect=AssertionError("직접 REST 호출")):
+        check("생성은 URL·키·프로젝트·마일스톤을 위임하고 발급 번호를 돌려준다",
+              LC._redmine_post_issue(cfg, "제목", "본문", " 마일스톤 7 ") == 777 and
+              create.call_args == call("제목", "본문", project="cfgproj", fixed_version="마일스톤 7",
+                                       key="cfg-key", url="http://from-config"))
+        check("노트는 URL·키·노트·선택 상태를 위임하고 성공 여부를 돌려준다",
+              LC._redmine_add_note(cfg, 777, "노트", "해결") and
+              update.call_args == call(777, notes="노트", status_name="해결",
+                                       key="cfg-key", url="http://from-config"))
+        create.return_value = {"error": "HTTP 401"}
+        update.return_value = "[주의] 레드마인 #777 갱신 실패 — HTTP 401"
+        check("공용 모듈의 실패 응답을 큐의 실패값으로 돌려준다",
+              LC._redmine_post_issue(cfg, "제목", "본문") is None and
+              not LC._redmine_add_note(cfg, 777, "노트"))
+        create.side_effect = ValueError("잘못된 이슈 번호")
+        check("생성 응답의 이슈 번호를 읽을 수 없어도 큐의 실패값을 돌려준다",
+              LC._redmine_post_issue(cfg, "제목", "본문") is None)
+        create.reset_mock()
+        update.reset_mock()
+        no_key = {**cfg, "api_key": ""}
+        check("설정이 부족하면 공용 모듈 호출 전에 거절한다",
+              LC._redmine_post_issue(no_key, "제목", "본문") is None and
+              not LC._redmine_add_note(no_key, 777, "노트") and
+              not create.called and not update.called)
+
+
 def _wait_posts(fakes, want: int, sec: float = 2.0) -> None:
     end = time.monotonic() + sec
     while time.monotonic() < end and len(fakes.posts) < want:
@@ -189,7 +222,7 @@ def test_liveness_is_pinned_at_scheduling() -> None:
 def main() -> int:
     for fn in (test_live_root_judgement, test_temp_root_does_not_fall_back,
                test_config_json_still_honored, test_register_work_on_temp_root_posts_nothing,
-               test_liveness_is_pinned_at_scheduling):
+               test_liveness_is_pinned_at_scheduling, test_queue_writes_use_resolved_redmine_settings):
         fn()
     total = _pass + _fail
     print(f"\n{'OK' if not _fail else 'FAIL'} test_redmine_live_guard: {_pass}/{total} 통과")

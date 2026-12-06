@@ -5,8 +5,6 @@ lifecycle → cleanup 단방향 의존 — 이 모듈은 logic_lifecycle 을 imp
 # [DOC] import 는 이 모듈이 실제로 쓰는 이름만 둔다 (#815 pyflakes 정리).
 import json
 import threading
-import urllib.request
-import urllib.error
 from pathlib import Path
 from typing import Optional
 from .persistence import (
@@ -180,47 +178,18 @@ def _unset_reason_line(prof: dict) -> str:
 
 def _redmine_post_issue(rm_cfg: dict, subject: str, description: str,
                         fixed_version: str = "") -> Optional[int]:
-    """Redmine 이슈 생성 — 성공 시 issue_id, 실패 시 None.
-    redmine_tracker MCP 와 같은 REST 호출 패턴, 단 stdio MCP 우회해 직접 호출.
-
-    🔴 [중요] **`fixed_version` 이 없어서 등재 이슈는 구조적으로 무버전이었다** (`#652`,
-    사용자 지적 2026-09-20). `redmine.create_issue` 는 `#303` 에서 마일스톤을 받게 됐는데
-    이 경로는 **그 함수를 안 쓴다**(stdio MCP 우회 · 직접 REST) — 그래서 한쪽만 고쳐졌고,
-    파이프라인이 만드는 `[분산 작업]` 이슈는 **붙일 방법 자체가 없었다.** 실측: `ns` 이슈
-    24건 중 마일스톤이 붙은 것 0건.
-    [주의] **이름→id 해석은 `redmine.resolve_version_id` 하나를 쓴다** — 여기에 두 번째
-    해석기를 두면 부분 일치 규칙이 조용히 갈린다(`_stamp_fields` 주석과 같은 판단).
-    """
+    """큐에서 해석한 접속 설정으로 이슈를 만들고, 성공하면 이슈 번호를 반환한다."""
     if not (rm_cfg.get("url") and rm_cfg.get("api_key") and rm_cfg.get("project")):
         return None
-    url = f"{rm_cfg['url']}/issues.json"
-    issue = {
-        "project_id": rm_cfg["project"],
-        "subject": subject,
-        "description": description,
-    }
-    if (fixed_version or "").strip():
-        from ..redmine import resolve_version_id
-        vid = resolve_version_id(fixed_version.strip(), project=rm_cfg["project"],
-                                 key=rm_cfg["api_key"], url=rm_cfg["url"])
-        if vid:
-            issue["fixed_version_id"] = vid
-        # [주의] 못 찾아도 **이슈 생성을 막지 않는다** — 사유는 호출자가 찍는다
-        #    (`create_work_issue_async`). 조용한 생략은 안 되지만, 기록 하나 때문에
-        #    등재를 죽이지도 않는다(큐가 정본이라는 이 모듈의 관례).
-    payload = {"issue": issue}
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=body, method="POST",
-        headers={"X-Redmine-API-Key": rm_cfg["api_key"], "Content-Type": "application/json"},
-    )
+    from ..redmine import create_issue
+
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        iss = data.get("issue") or {}
-        return int(iss.get("id")) if iss.get("id") else None
-    except Exception:
+        result = create_issue(subject, description, project=rm_cfg["project"],
+                              fixed_version=(fixed_version or "").strip(),
+                              key=rm_cfg["api_key"], url=rm_cfg["url"])
+    except (AttributeError, TypeError, ValueError):    # 구문은 맞지만 생성 응답의 형태가 잘못됨
         return None
+    return result.get("id")
 
 
 def _redmine_add_note(rm_cfg: dict, issue_id: int, notes: str,
@@ -232,19 +201,11 @@ def _redmine_add_note(rm_cfg: dict, issue_id: int, notes: str,
     """
     if not (rm_cfg.get("url") and rm_cfg.get("api_key") and issue_id):
         return False
-    issue: dict = {"notes": notes}
-    if status_name:
-        issue["status_name"] = status_name
-    body = json.dumps({"issue": issue}).encode("utf-8")
-    req = urllib.request.Request(
-        f"{rm_cfg['url']}/issues/{int(issue_id)}.json", data=body, method="PUT",
-        headers={"X-Redmine-API-Key": rm_cfg["api_key"], "Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return 200 <= resp.status < 300
-    except Exception:                                        # noqa: BLE001
-        return False
+    from ..redmine import update_issue
+
+    result = update_issue(issue_id, notes=notes, status_name=status_name,
+                          key=rm_cfg["api_key"], url=rm_cfg["url"])
+    return result.startswith("레드마인 #")
 
 
 def create_work_issue_async(idx: TaskIndex, work_id: str):
