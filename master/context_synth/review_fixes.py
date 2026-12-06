@@ -12,6 +12,7 @@
     plan_entries(scanned) -> [{"item", "commit"}]     같은 항목이 여러 커밋에 있으면 **마지막 커밋**
     apply(root, entries, ...) -> {"results", "counts", "pending"}
     summary_line(result) -> str                        마감 노트·진행 노트 한 줄
+    parse_review_items(body) · missing_line(body, out) `#1176` 본문 Review-Items 줄 대비 트레일러 누락 경고(경고만)
     on_finish(root, N, repo=, base=, end=, ...)        마감 훅 — 읽기·적용·마감 추적 라운드 기록(`issue_track.set_fixes`)
     retry(root, round, ...)                            주기 동기화 — pending 다시 적용 · 못 읽은 범위 다시 읽기
 
@@ -39,6 +40,8 @@ from . import fix_index as FX
 TRAILER = "Fixes-Review"
 _LINE = re.compile(r"^[ \t]*Fixes-Review[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
 _ITEM = re.compile(r"^[Rr](\d+)-(\d+)$")
+REVIEW_ITEMS = "Review-Items"
+_ITEMS_LINE = re.compile(r"^[ \t]*Review-Items[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
 RESULTS = ("applied", "already", "conflict", "rejected", "pending")
 RETRY = ("pending",)
 FINAL = ("applied", "already", "conflict", "rejected")
@@ -48,10 +51,10 @@ class ReviewFixesError(RuntimeError):
     """범위 커밋을 읽지 못했다. [주의] 메시지에 절대 경로를 싣지 않는다."""
 
 
-def parse_trailers(message: str) -> tuple[list, list]:
+def parse_trailers(message: str, *, line=_LINE) -> tuple[list, list]:
     """`Fixes-Review:` 줄의 항목(`R12-3` 정규형, 등장 순·중복 제거)과 형식이 아닌 토큰."""
     items, bad = [], []
-    for m in _LINE.finditer(message or ""):
+    for m in line.finditer(message or ""):
         for tok in re.split(r"[,\s]+", m.group(1)):
             if not tok:
                 continue
@@ -196,6 +199,33 @@ def scan_and_apply(root, repo, base: str, end: str, *, issue_id=None, branch: st
     if bad:
         out["ok"] = False
     return out
+
+
+def parse_review_items(body: str) -> tuple[list, list]:
+    """`#1176` — 일감 본문의 `Review-Items:` 줄(여러 줄이면 합침) 항목과 형식 아닌 토큰. 트레일러와 같은 문법.
+
+    [중요] 그 줄만 읽는다 — 본문의 다른 R 번호는 추론하지 않는다(`#1169` 원칙).
+    """
+    return parse_trailers(body, line=_ITEMS_LINE)
+
+
+def missing_line(body: str, out: dict) -> str:
+    """`#1176` — 본문 `Review-Items` 중 범위 트레일러에 없는 항목을 알리는 마감 노트 한 줄. 없으면 "".
+
+    경고만 한다 — 적용·결과·`ok` 를 바꾸지 않는다. 트레일러에만 있는 항목은 알리지 않는다. 범위를 못 읽었으면
+    (`scan_error`) 대조하지 않는다(그 사실은 `note_line` 이 이미 알린다).
+    """
+    declared, bad = parse_review_items(body)
+    if not (declared or bad) or out.get("scan_error"):
+        return ""
+    fixed = {e["item"] for e in out.get("entries") or ()}
+    missing = [x for x in declared if x not in fixed]
+    parts = []
+    if missing:
+        parts.append(f"리뷰 항목 누락 — {REVIEW_ITEMS} 에 있고 트레일러에 없다: " + ", ".join(missing))
+    if bad:
+        parts.append(f"{REVIEW_ITEMS} 형식 아닌 토큰 " + ", ".join(bad[:5]))
+    return " · ".join(parts)
 
 
 def note_line(out: dict) -> str:

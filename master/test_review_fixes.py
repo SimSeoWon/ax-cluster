@@ -156,8 +156,26 @@ def t_git_range():
         shutil.rmtree(repo, ignore_errors=True)
 
 
+def t_review_items_1176():
+    body = ("설명 R9-9 는 본문 언급이라 무시\nReview-Items: R1-1, R1-2\n  review-items: R2-1 R1\n"
+            "Fixes-Review: R7-7\n")
+    items, bad = R.parse_review_items(body)
+    check("#1176 Review-Items 여러 줄 합침·대소문자", items == ["R1-1", "R1-2", "R2-1"] and bad == ["R1"], f"{items} {bad}")
+    check("#1176 본문 다른 R 번호·Fixes-Review 줄은 안 읽음", "R9-9" not in items and "R7-7" not in items)
+    out = {"entries": [{"item": "R1-1", "commit": "c"}, {"item": "R5-5", "commit": "c"}]}
+    line = R.missing_line(body, out)
+    check("#1176 누락 줄", line.startswith("리뷰 항목 누락") and "R1-2, R2-1" in line and "R1-1" not in line
+          and "R5-5" not in line and "형식 아닌 토큰 R1" in line, line)
+    check("#1176 줄 없음 → 빈 줄", R.missing_line("그냥 본문 R1-1", out) == "")
+    full = {"entries": [{"item": x, "commit": "c"} for x in ("R1-1", "R1-2", "R2-1")]}
+    check("#1176 모두 있음 → 빈 줄", R.missing_line("Review-Items: R1-1, R1-2, R2-1", full) == "")
+    check("#1176 트레일러 없음 → 전부 누락", R.missing_line("Review-Items: R3-1", {"entries": []}).endswith("R3-1"))
+    check("#1176 범위 못 읽음 → 대조 안 함", R.missing_line("Review-Items: R3-1", {"scan_error": "x", "entries": []}) == "")
+    check("#1176 None 본문", R.missing_line(None, out) == "")
+
+
 if __name__ == "__main__":
-    for t in (t_parse, t_plan_entries, t_rules, t_failures, t_git_range):
+    for t in (t_parse, t_plan_entries, t_rules, t_failures, t_git_range, t_review_items_1176):
         t()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)
