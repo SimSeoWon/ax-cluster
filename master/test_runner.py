@@ -2151,7 +2151,7 @@ def test_health_marks_mismatch_blocks_1167() -> None:
 
 
 def main() -> int:
-    for fn in (test_health_note_1133, test_health_marks_mismatch_blocks_1167,test_master_windows_direct_refused, test_parse, test_pick, test_command, test_codex_windows_sandbox,
+    for fn in (test_health_note_1133, test_health_marks_mismatch_blocks_1167, test_master_windows_direct_refused, test_parse, test_pick, test_command, test_codex_windows_sandbox,
                test_codex_linux_agy_writable_root,
                test_agent_report, test_codex_error_report, test_beater, test_run_task,
                test_queue_calls, test_run_once_happy, test_run_once_returns_the_task,
