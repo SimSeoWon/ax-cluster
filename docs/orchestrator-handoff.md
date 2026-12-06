@@ -1,20 +1,17 @@
 # 현재 AX 작업 인수인계
 
-> 세션 체크포인트(Claude, 2026-12-06 22:20 KST). #1180 마감 직후. 운영 `main=origin/main=7a33f37` 위에 이 문서 커밋 하나를 얹고
-> 그 직후 `master.issue_wrapup 1180` 재실행으로 배달·마스터 정렬한다(배달 결과는 #1180 Redmine 노트). 활성 일감 잠금 없음.
+> 세션 체크포인트(Claude, 2026-12-06 22:35 KST). #1181 마감 직후. 운영 `main=origin/main=c5c139a` 위에 이 문서 커밋 하나를 얹고
+> 그 직후 `master.issue_wrapup 1181` 재실행으로 배달·마스터 정렬한다(배달 결과는 #1181 Redmine 노트). 활성 일감 잠금 없음.
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
-## 방금 끝낸 일감 — #1180 (그 앞 #1177)
+## 방금 끝낸 일감 — #1181 (그 앞 #1180·#1177)
 
-- [#1180](http://192.168.0.57:8080/issues/1180) ax-fix 마스터 확장 + `GET /fixes` 서버 필터(#1170 F5 졸업 노드). 범위 `de1ca86..7a33f37`(5커밋) · 리포트 283.
-  - 필터 `issue`(마감 추적 R 번호 + 범위 리뷰 issue_id)·`serial`·`since`/`until`(리뷰 생성일)·`open_only` — 서버 `fix_index.filter_docs`,
-    ax-client `list_fixes` 인자, `fix_flow list --issue … --open-only`. 인자 없으면 종전 응답 그대로. 재기동 뒤 실측: --issue 1177 → 7건 · 형식 오류 거절.
-  - 마스터 사용: `fix_flow.py --config-root ~/.local/share/ax-client fetch|check R…` — 설정 루트가 체크아웃과 다르면 prepare·commit·release 거절
-    (마스터의 수정은 「일감으로」 → ax-plan). ax-fix ④ 에 「일감으로」(create_review_tickets 미리보기 → 승인) 갈래.
-  - kind:code 요청자 배달에 ax-fix(#695 P6 결정 갱신) · 마스터 `~/.claude/skills/ax-fix` 는 `master-local --apply` 가 `MASTER_CLIENT_SKILLS` 로 연결·대조.
-  - C4·C5(마스터 링크·배달 check)는 사용자 결정으로 마감 전 범위 제외 — 결과는 wrapup 이 마감 노트에 남긴다.
-  - 재기동: ax-task-queue·ax-projects 22:17(broker 최신).
-- #1177 R 항목 → Redmine 일감 생성(리포트 282) — 생성된 [#1179](http://192.168.0.57:8080/issues/1179)(R443-1) 는 마일스톤이 비어 있다(필요하면 별건).
+- [#1181](http://192.168.0.57:8080/issues/1181) 리뷰 목록 작성자 필터(#1170 F1 졸업). 리포트 284.
+  `GET /fixes?author=` · `list_fixes` author · `fix_flow list --author` — 쉼표 목록 · 대소문자 무시 완전 일치 · H 문서 제외 · 별칭 없음
+  (「내 리뷰」 = `SimSeoWon,Simkung`). 재기동(22:34) 뒤 실측: `--author Simkung` 11건 · 이름 없는 값 거절.
+- [#1180](http://192.168.0.57:8080/issues/1180) ax-fix 마스터 확장 + 일감·번호·기간·미결 필터(리포트 283). 마스터 사용은
+  `fix_flow.py --config-root ~/.local/share/ax-client fetch|check R…` · 적용 단계는 거절 → 「일감으로」 → ax-plan.
+- #1177 R 항목 → Redmine 일감(리포트 282) — 생성된 [#1179](http://192.168.0.57:8080/issues/1179)(R443-1) 는 마일스톤이 비어 있다.
 
 ## 리뷰 대응 흐름 — 웨이파인더 Root #1170 (진행 중)
 
@@ -22,10 +19,9 @@
   Redmine 일감 → 트레일러 마감을 한 플로우로.
 - 완료 노드: #1172(P1 골 분석 — 결과는 노트) · #1173(P2 현재 상태 판정표 — 맞음 4·틀림 1·모름 5) · #1176(트레일러 누락 경고).
 - 완료 노드 #1177(P1 R→일감 생성). F3 해소: 리뷰 문서당 일감 하나 · 선택 행 `accepted`+`issue=#N`.
-- 완료 노드 #1180(F5 졸업 — ax-fix 확장 + 서버 필터). 작성자(「내 리뷰」) 필터는 아직 없다 — F1 에 달렸다.
-- 지금 맵 `next`: decide — 열린 노드 없음. 목적지 도달이면 `wayfinder_close_tool` 미리보기, 아직이면 다음 노드 제안(사용자 동의 뒤).
-- 남은 안개: F1 「내 이름」 기준 · F2 유효성 판정 주체·기각 후보 재사용 ·
-  F4 관리자 판별 기준. 결정은 사용자 몫(fog_resolve 또는 노드로 졸업).
+- 완료 노드 #1180(F5 졸업 — ax-fix 확장 + 서버 필터) · #1181(F1 졸업 — 작성자 필터).
+- F2 는 「기존 것으로 충분」(fix_flow 사실 단서 + 사람 판단)으로 걷었고 F4(관리자 판별)는 범위 밖(사용자 2026-12-06).
+- 지금 맵 `next`: decide — 열린 노드 0 · 안개 0. 다음은 사용자와 Root 마감 미리보기(`wayfinder_close_tool`) 또는 새 노드.
 
 ## 착수 전 확인
 
