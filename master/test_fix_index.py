@@ -345,7 +345,18 @@ def test_filter_docs():
     docs2 = F.list_docs(root, do_sweep=False)["docs"]
     got = [d["serial"] for d in F.filter_docs(root, docs2, open_only=True)]
     check("⑫ 미결만 — 항목이 모두 결정된 R2 는 빠진다", "R2" not in got and "R1" in got, str(got))
-    for bad in ({"since": "2026/12/01"}, {"serial": "#12"}):
+    # #1181 — 작성자: 쉼표 목록 · 대소문자 무시 완전 일치 · 작성자 없는 문서 제외
+    got = sorted(d["serial"] for d in F.filter_docs(root, docs, author="simseowon"))
+    check("⑫ #1181 작성자 — 대소문자 무시", got == ["R2"], f"{got} {[(d['serial'], d['author']) for d in docs]}")
+    got = sorted(d["serial"] for d in F.filter_docs(root, docs, author=" Simkung , SimSeoWon "))
+    check("⑫ #1181 작성자 목록 — 둘 다", got == ["P1", "R1", "R2", "R3"], str(got))
+    check("⑫ #1181 부분 일치는 안 된다", F.filter_docs(root, docs, author="Sim") == [])
+    nodoc = docs + [{"serial": "H1", "kind": "health", "states": {"open": 1}}]
+    check("⑫ #1181 작성자 없는 건강도 문서는 빠진다",
+          "H1" not in [d["serial"] for d in F.filter_docs(root, nodoc, author="Simkung")])
+    got = [d["serial"] for d in F.filter_docs(root, docs, author="Simkung", serial="R1")]
+    check("⑫ #1181 다른 필터와 AND", got == ["R1"], str(got))
+    for bad in ({"since": "2026/12/01"}, {"serial": "#12"}, {"author": " , "}):
         try:
             F.filter_docs(root, docs, **bad)
             check(f"⑫ 형식 오류 거절 {bad}", False)

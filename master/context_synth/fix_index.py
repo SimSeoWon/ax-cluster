@@ -417,14 +417,15 @@ def _issue_serials(root, issue: int) -> set:
 
 
 def filter_docs(root, docs: list, *, issue: int = 0, serial: str = "", since: str = "",
-                until: str = "", open_only: bool = False) -> list:
+                until: str = "", open_only: bool = False, author: str = "") -> list:
     """목록 요약을 거른다 (`#1180`) — 인자가 모두 비면 `docs` 를 그대로 돌려준다.
 
     - `serial`: 번호 목록(`"R12, R13"` · 행 번호는 문서 번호로 접는다).
     - `issue`: 그 일감의 마감 추적에 붙은 리뷰 번호 + 범위 리뷰의 `issue_id` 가 같은 문서.
     - `since`·`until`: `YYYY-MM-DD`(양 끝 포함) — 리뷰의 `created` 날짜로 본다. 날짜 없는 문서는 뺀다.
     - `open_only`: 미결(open) 항목이 하나라도 있는 문서만.
-    날짜 형식이 틀리면 `ValueError`.
+    - `author`: 작성자 쉼표 목록(`#1181`) — 대소문자 무시 완전 일치 · 별칭 없음 · 작성자 없는 문서(건강도)는 빠진다.
+    날짜 형식이 틀리거나 `author` 에 이름이 하나도 없으면 `ValueError`.
     """
     for v in (since, until):
         if v and not _DATE.fullmatch(v):
@@ -436,7 +437,12 @@ def filter_docs(root, docs: list, *, issue: int = 0, serial: str = "", since: st
             serials.add(f"{pid[0]}{pid[1]}")
         elif raw:
             raise ValueError(f"번호 형식이 아니다: {raw!r} (예: R12 · P3 · H12)")
-    if not (serials or issue or since or until or open_only):
+    authors = set()
+    if author:
+        authors = {a.strip().lower() for a in str(author).split(",") if a.strip()}
+        if not authors:
+            raise ValueError(f"작성자 이름이 없다 (받은 값 {author!r}) — 예: SimSeoWon,Simkung")
+    if not (serials or issue or since or until or open_only or authors):
         return docs
     mine = _issue_serials(root, issue) if issue else set()
     out = []
@@ -451,6 +457,8 @@ def filter_docs(root, docs: list, *, issue: int = 0, serial: str = "", since: st
         if (since and day < since) or (until and day > until):
             continue
         if open_only and not (d.get("states") or {}).get("open"):
+            continue
+        if authors and str(d.get("author") or "").strip().lower() not in authors:
             continue
         out.append(d)
     return out

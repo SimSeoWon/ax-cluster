@@ -807,6 +807,15 @@ def test_fixes_filter_live():
         j = c.get("/fixes", params={"project": "AXCluster", "since": "12/01"}, headers=H).json()
         check("⑪ #1180 날짜 형식 오류 → bad_filter", j.get("ok") is False and j.get("status") == "bad_filter",
               str(j)[:200])
+        j = c.get("/fixes", params={"project": "AXCluster", "author": "simseowon"}, headers=H).json()
+        check("⑪ #1181 작성자 필터(대소문자 무시) · filter 회신",
+              j.get("ok") and j.get("filter", {}).get("author") == "simseowon"
+              and [d["serial"] for d in j["docs"]] == ["R1"], str(j)[:200])
+        j = c.get("/fixes", params={"project": "AXCluster", "author": "Simkung"}, headers=H).json()
+        check("⑪ #1181 다른 작성자 → 빈 목록", j.get("ok") and j["docs"] == [], str(j)[:200])
+        j = c.get("/fixes", params={"project": "AXCluster", "author": " , "}, headers=H).json()
+        check("⑪ #1181 이름 없는 작성자 → bad_filter", j.get("ok") is False and j.get("status") == "bad_filter",
+              str(j)[:200])
         j = c.get("/fixes", params={"project": "AXCluster", "issue": 1}, headers=H).json()
         check("⑪ #1180 마감 추적 없는 일감 → 빈 목록", j.get("ok") and j["docs"] == [], str(j)[:200])
     finally:
