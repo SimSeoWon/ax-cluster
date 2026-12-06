@@ -10,6 +10,7 @@
                                                               안개·범위 밖·목적지 편집 제안(쓰기 0) → 동의 뒤 적용 (`#1000` T2)
                                                               노드 → 범위 밖(`node_out`)도 같은 쌍이다 (`#1000` T3)
     claim / mark_verified / close_root                        선점 · 재검증 완료 · Root 마감(사람 게이트)
+    write_verdict(node_id, rows)                              바닥 쪽 프리필 노드 본문의 판정표 쓰기 (`#1174`)
 
 [중요] **지도 영역이 기록이고 Redmine 부모·관계는 그 보이는 사본이다.** 둘이 어긋나면 고쳐 쓰지
 않고 차이 목록과 함께 거절한다(`check`). 쓰는 경로(`sync`·`register_node`)는 먼저 대조한다.
@@ -486,6 +487,66 @@ def verdict_gate(issue_id, *, get=None, logf=None) -> dict | None:
     counts = {v: sum(1 for x in items if x.verdict == v) for v in VB.VERDICTS}
     log(f"#{iid} 판정표 통과 — " + " · ".join(f"{k} {n}" for k, n in counts.items()))
     return None
+
+
+def write_verdict(node_id, rows, *, rm=None, logf=None) -> dict:
+    """🔴 `#1174` — 바닥 쪽 프리필 노드 일감 본문의 판정표(`verdict_block`) 영역을 통째로 쓴다.
+
+    `rows` 는 `[{"target", "verdict", "evidence"}]`. `verdict_gate` 와 같은 기준으로 대상을 가린다 — 노드 표지가
+    있고 프리필이며 바닥 쪽(부모 사슬이 「목적지」에 닿지 않음)이어야 한다. 지도·Redmine 둘 중 하나라도 「완료」면
+    거절한다(마감 뒤 판정을 바꾸지 않는다). 형식은 `verdict_block.render` 가 보고 판정 내용은 보지 않는다(`#1091`).
+    사람 게이트는 없다. 거절·읽기 실패면 쓰기 0. 영역 밖 본문은 그대로 둔다.
+    """
+    from master import verdict_block as VB
+    log, rm = _log_of(logf), _port(rm)
+    nid = _issue_id(node_id, "노드")
+    if not isinstance(rows, list) or not rows:
+        return _refuse(log, f"#{nid} 판정 행(rows)이 없다 — 골 기준으로 판정한 대상을 하나 이상 싣는다")
+    try:
+        items = [VB.Verdict(str(r["target"]).strip(), str(r["verdict"]).strip(), str(r["evidence"]).strip())
+                 for r in rows]
+    except (TypeError, KeyError) as e:
+        return _refuse(log, f"#{nid} 판정 행은 target·verdict·evidence 를 가진 객체다 — {e!r}")
+    iss = rm.get_issue(nid)
+    if not isinstance(iss, dict) or iss.get("error"):
+        return _refuse(log, f"#{nid} 를 읽지 못해 판정표를 쓰지 않는다 — "
+                            f"{iss.get('error') if isinstance(iss, dict) else iss}")
+    body = iss.get("description") or ""
+    try:
+        marker = MB.parse_node(body)
+    except MB.MapError as e:
+        return _refuse(log, f"#{nid} 노드 표지가 깨졌다 — {e}")
+    if marker is None:
+        return _refuse(log, f"#{nid} 는 웨이파인더 노드가 아니다(노드 표지 없음) — 판정표는 바닥 쪽 프리필 노드에만 쓴다")
+    if marker.type != PREFILL:
+        return _refuse(log, f"#{nid} 는 {marker.type} 노드다 — 판정표는 바닥 쪽 프리필 노드에만 쓴다")
+    root = rm.get_issue(marker.root)
+    if not isinstance(root, dict) or root.get("error"):
+        return _refuse(log, f"Root #{marker.root} 를 읽지 못해 판정표를 쓰지 않는다")
+    try:
+        block = _parse_map(root.get("description") or "", marker.root)
+    except WayfinderError as e:
+        return _refuse(log, str(e))
+    node = block.node(nid)
+    if node is None:
+        return _refuse(log, f"#{nid} 는 Root #{marker.root} 지도의 노드가 아니다")
+    if side_of(block, nid) == "goal":
+        return _refuse(log, f"#{nid} 는 골 쪽 프리필이다 — 판정표는 바닥 쪽(골 기준 상태 체크) 노드에만 쓴다")
+    if node.state == DONE or iss.get("status") == DONE:
+        return _refuse(log, f"#{nid} 는 이미 완료다 — 마감된 판정표는 바꾸지 않는다")
+    try:
+        new_body = VB.put(body, items)
+    except VB.VerdictError as e:
+        return _refuse(log, f"#{nid} 판정표 형식 오류 — {e}")
+    counts = {v: sum(1 for x in items if x.verdict == v) for v in VB.VERDICTS}
+    summary = " · ".join(f"{k} {n}" for k, n in counts.items())
+    replaced = VB.parse(body) is not None
+    out = rm.update_issue(nid, description=new_body,
+                          notes=f"판정표 {'교체' if replaced else '기록'} — {summary} (맵 Root #{marker.root})")
+    if isinstance(out, str) and out.startswith("[주의]"):
+        return _stopped(log, "노드 본문", out, [])
+    log(f"쓰기 — #{nid} 판정표 {'교체' if replaced else '기록'} ({summary})")
+    return {"ok": True, "id": nid, "root": marker.root, "replaced": replaced, "counts": counts, "log": log.lines}
 
 
 def map_verdicts(block: MB.MapBlock, *, get=None) -> dict:

@@ -2059,8 +2059,56 @@ def test_recommend_candidates_1091():
           len(rm.writes()) - before == 1 and _map(rm).fog == [], str(rm.writes()[before:]))
 
 
+def test_write_verdict_1174():
+    """🔴 `#1174` — 바닥 쪽 프리필 판정표 쓰기: 쓴 뒤 마감 관문 통과 · 거절은 쓰기 0."""
+    rm = _fresh()
+    lg = _quiet()[1]
+    first = [{"key": "goal", "title": "골 리서치", "type": "프리필", "parent": "목적지", "deps": [], "summary": ""},
+             {"key": "floor", "title": "현재 상태 체크", "type": "프리필", "parent": "Root", "deps": [], "summary": ""},
+             {"key": "w", "title": "작업 하나", "type": "작업", "parent": "Root", "deps": [], "summary": "",
+              "basis": {"material": "설계서", "question": "무엇을 만들까"}}]
+    WF.create_map(ROOT, "목적", first, confirm=True, user_answer="응", rm=rm, logf=lg)
+    goal = WF.claim(ROOT, "P1", "claude", rm=rm, logf=lg)["id"]
+    floor = WF.claim(ROOT, "P2", "claude", rm=rm, logf=lg)["id"]
+    work = WF.claim(ROOT, "P3", "claude", rm=rm, logf=lg)["id"]
+    rows = [{"target": "master/ok.py", "verdict": "맞음", "evidence": "rag:r1"},
+            {"target": "저장 형식", "verdict": "모름", "evidence": "온톨로지:Save"}]
+    before_body = rm.issues[floor]["description"]
+    check("#1174 쓰기 전 관문 거절", WF.verdict_gate(floor, get=rm.get_issue, logf=lg) is not None)
+    out = WF.write_verdict(floor, rows, rm=rm, logf=lg)
+    check("#1174 쓰기 성공", out.get("ok") and not out["replaced"] and out["counts"]["모름"] == 1, str(out))
+    check("#1174 쓴 뒤 마감 관문 통과", WF.verdict_gate(floor, get=rm.get_issue, logf=lg) is None)
+    body = rm.issues[floor]["description"]
+    check("#1174 영역 밖 본문 보존", body.startswith(before_body.rstrip("\n")), body[:200])
+    check("#1174 노트 한 줄", any("판정표 기록" in j["notes"] for j in rm.issues[floor]["journals"]))
+    out = WF.write_verdict(floor, rows[:1], rm=rm, logf=lg)
+    check("#1174 다시 쓰면 교체", out.get("replaced") and
+          rm.issues[floor]["description"].count("ax:verdict:begin") == 1, str(out))
+
+    def refused_no_write(name, node, rws, needle):
+        n0 = len(rm.writes())
+        got = WF.write_verdict(node, rws, rm=rm, logf=lg)
+        check(f"#1174 거절 — {name}", got.get("refused") and needle in got["why"], str(got))
+        check(f"#1174 거절 쓰기 0 — {name}", len(rm.writes()) == n0, str(rm.writes()[n0:]))
+    refused_no_write("형식 오류", floor, [{"target": "a", "verdict": "아마", "evidence": "rag:x"}], "형식 오류")
+    refused_no_write("근거 형식", floor, [{"target": "a", "verdict": "맞음", "evidence": "그냥"}], "근거")
+    refused_no_write("빈 행", floor, [], "없다")
+    refused_no_write("행 모양", floor, [{"target": "a"}], "target")
+    refused_no_write("골 쪽", goal, rows, "골 쪽")
+    refused_no_write("작업 노드", work, rows, "작업 노드")
+    rm.add(77, description="그냥 일감")
+    refused_no_write("표지 없음", 77, rows, "노드 표지 없음")
+    refused_no_write("읽기 실패", 9999, rows, "읽지 못해")
+    rm.issues[floor]["status"] = "완료"
+    refused_no_write("완료 노드", floor, rows, "이미 완료")
+    rm.issues[floor]["status"] = "작업중"
+    rm.fail["update_issue"] = rm.counts.get("update_issue", 0) + 1
+    got = WF.write_verdict(floor, rows, rm=rm, logf=lg)
+    check("#1174 쓰기 실패는 step 으로", got.get("step") == "노드 본문" and not got.get("ok"), str(got))
+
+
 def main() -> int:
-    for fn in (test_close_tracks_previous_cycles_1092,
+    for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
                test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
