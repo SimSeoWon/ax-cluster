@@ -1,20 +1,20 @@
 # 현재 AX 작업 인수인계
 
-> 세션 체크포인트(Claude, 2026-12-06 21:40 KST). #1177 마감 직후. 운영 `main=origin/main=8dcb263` 위에 이 문서 커밋 하나를 얹고
-> 그 직후 `master.issue_wrapup 1177` 재실행으로 배달·마스터 정렬한다(배달 결과는 #1177 Redmine 노트). 활성 일감 잠금 없음.
+> 세션 체크포인트(Claude, 2026-12-06 22:20 KST). #1180 마감 직후. 운영 `main=origin/main=7a33f37` 위에 이 문서 커밋 하나를 얹고
+> 그 직후 `master.issue_wrapup 1180` 재실행으로 배달·마스터 정렬한다(배달 결과는 #1180 Redmine 노트). 활성 일감 잠금 없음.
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
-## 방금 끝낸 일감 — #1177 (그 앞 #1176)
+## 방금 끝낸 일감 — #1180 (그 앞 #1177)
 
-- [#1177](http://192.168.0.57:8080/issues/1177) R 항목 → Redmine 일감 생성 경로 + Redmine 단일 모듈. 범위 `3e760dc..8dcb263`(7커밋) · 리포트 282.
-  Codex 가 T1~T5, Claude 가 토큰 소진 인계 뒤 T6·T7(작성 계열 codex·claude).
-  - 8101 `POST /fixes/review-tickets` + ax-client `create_review_tickets` — 기본 미리보기, JSON 불리언 `true` 만 생성. 리뷰 문서당 일감 1개(본문 끝 `Review-Items:`), 항목 accepted + `issue=#N`, 이미 연결된 문서는 `existing`.
-  - Redmine REST 직접 호출은 `master/redmine.py` 밖에서 금지 — `master/test_redmine_single_module.py` 가 막는다.
-  - 운영 확인: [#1179](http://192.168.0.57:8080/issues/1179)(R443-1) 생성 — **마일스톤이 비어 있다**(스펙 밖, 필요하면 별건).
-  - C6(배달 check) 는 사용자 결정으로 마감 전 범위 제외 — 결과는 wrapup 이 마감 노트에 남긴다.
-  - 재기동: ax-task-queue·ax-projects 21:19~20, ax-broker 21:37(첫 wrapup 이 색인 oneshot 900초 상한으로 rc 1 → 색인 종료 뒤 재실행).
-    그보다 앞선 첫 wrapup 호출 하나는 출력 없이 rc 1 로 끝났다 — 원인 미조사.
-- #1176 트레일러 누락 경고(리포트 281) — `Review-Items` 를 쓰는 첫 일감이 #1179 다.
+- [#1180](http://192.168.0.57:8080/issues/1180) ax-fix 마스터 확장 + `GET /fixes` 서버 필터(#1170 F5 졸업 노드). 범위 `de1ca86..7a33f37`(5커밋) · 리포트 283.
+  - 필터 `issue`(마감 추적 R 번호 + 범위 리뷰 issue_id)·`serial`·`since`/`until`(리뷰 생성일)·`open_only` — 서버 `fix_index.filter_docs`,
+    ax-client `list_fixes` 인자, `fix_flow list --issue … --open-only`. 인자 없으면 종전 응답 그대로. 재기동 뒤 실측: --issue 1177 → 7건 · 형식 오류 거절.
+  - 마스터 사용: `fix_flow.py --config-root ~/.local/share/ax-client fetch|check R…` — 설정 루트가 체크아웃과 다르면 prepare·commit·release 거절
+    (마스터의 수정은 「일감으로」 → ax-plan). ax-fix ④ 에 「일감으로」(create_review_tickets 미리보기 → 승인) 갈래.
+  - kind:code 요청자 배달에 ax-fix(#695 P6 결정 갱신) · 마스터 `~/.claude/skills/ax-fix` 는 `master-local --apply` 가 `MASTER_CLIENT_SKILLS` 로 연결·대조.
+  - C4·C5(마스터 링크·배달 check)는 사용자 결정으로 마감 전 범위 제외 — 결과는 wrapup 이 마감 노트에 남긴다.
+  - 재기동: ax-task-queue·ax-projects 22:17(broker 최신).
+- #1177 R 항목 → Redmine 일감 생성(리포트 282) — 생성된 [#1179](http://192.168.0.57:8080/issues/1179)(R443-1) 는 마일스톤이 비어 있다(필요하면 별건).
 
 ## 리뷰 대응 흐름 — 웨이파인더 Root #1170 (진행 중)
 
@@ -22,9 +22,10 @@
   Redmine 일감 → 트레일러 마감을 한 플로우로.
 - 완료 노드: #1172(P1 골 분석 — 결과는 노트) · #1173(P2 현재 상태 판정표 — 맞음 4·틀림 1·모름 5) · #1176(트레일러 누락 경고).
 - 완료 노드 #1177(P1 R→일감 생성). F3 해소: 리뷰 문서당 일감 하나 · 선택 행 `accepted`+`issue=#N`.
+- 완료 노드 #1180(F5 졸업 — ax-fix 확장 + 서버 필터). 작성자(「내 리뷰」) 필터는 아직 없다 — F1 에 달렸다.
 - 지금 맵 `next`: decide — 열린 노드 없음. 목적지 도달이면 `wayfinder_close_tool` 미리보기, 아직이면 다음 노드 제안(사용자 동의 뒤).
 - 남은 안개: F1 「내 이름」 기준 · F2 유효성 판정 주체·기각 후보 재사용 ·
-  F4 관리자 판별 기준 · F5 새 스킬 vs ax-fix 확장·필터 위치. 결정은 사용자 몫(fog_resolve 또는 노드로 졸업).
+  F4 관리자 판별 기준. 결정은 사용자 몫(fog_resolve 또는 노드로 졸업).
 
 ## 착수 전 확인
 
@@ -34,7 +35,7 @@
 
 ## 운영 상태 (말하기 전에 재조회)
 
-- 작업 잠금 없음. 마스터 마지막 담당 `claude`(2026-12-06 21:14 기록 — #1177 인수) · 워커 전역 지휘자 `claude`(state, 2026-12-01). `get_orchestration_tool` 로 재조회.
+- 작업 잠금 없음. 마스터 마지막 담당 `claude`(2026-12-06 21:14 기록 — #1177 인수, #1180 도 같은 세션) · 워커 전역 지휘자 `claude`(state, 2026-12-01). `get_orchestration_tool` 로 재조회.
 - 코드모드(`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`)가 네 대(.57·.2·.33·.43) `~/.claude/settings.json` env 에 상시(사용자 2026-12-05) ·
   백업 `settings.json.bak-20261205-codemode` · 근거 리포트 265 · Root #1121.
 - 주말 건강도 검사는 꺼져 있다(`batch.weekly_health: true` 인 프로젝트만). 사용자가 켜라고 할 때만 · 검증 전 전체(약 300개) 검사 금지 ·
