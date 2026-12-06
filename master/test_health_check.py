@@ -296,6 +296,23 @@ class CppTests(Base):
         self.assertEqual(hc.siblings_of(self.paths, {"UEngineMine"}), {"UEngineExact": []})
         self.assertNotIn("UIfaceOnly", hc.siblings_of(self.paths, {"UMine"}))
 
+    def test_sibling_graph_mismatch_stops_that_class_1167(self):
+        """#1167 R671-2 — 첫 부모가 비었거나 목록과 다르면 그 클래스 형제 비교를 멈추고 알린다. 다른 클래스는 그대로."""
+        rows = (("UMine", "", ["UBase"]), ("UOdd", "UOther", ["UBase"]), ("UOrphanA", "", []), ("UOrphanB", "", ["X"]),
+                ("UOk", "UBase", ["UBase", "IA"]), ("UOkKin", "UBase", ["UBase", "IB"]))
+        with closing(graph_db.connect(self.paths)) as conn, conn:
+            for n, p, ps in rows:
+                conn.execute("INSERT INTO classes(name, parent, parents_json) VALUES (?, ?, ?)", (n, p, json.dumps(ps)))
+        bad: list = []
+        self.assertEqual(hc.siblings_of(self.paths, {"UMine", "UOdd"}, bad), {})
+        self.assertEqual(bad, ["UMine", "UOdd"])
+        bad = []
+        self.assertEqual(hc.siblings_of(self.paths, {"UOk", "UMine"}, bad), {"UOkKin": []})
+        self.assertEqual(bad, ["UMine"])
+        self.assertEqual(hc.siblings_of(self.paths, {"UOk"}), {"UOkKin": []})
+        res = hc.Result("r", "abc", "v", hc.Scope("abc", "", [], {}, [], "t"), graph_mismatch={"Source/G/X": ["UMine"]})
+        self.assertIn("[그래프 불일치] Source/G/X — UMine", hc.report(res))
+
     def test_either_file_makes_the_record_stale(self):
         self.scan("Source/G/Public/AccountManager.h")
         target = ["Source/G/Private/AccountManager.cpp 의 Init"]
@@ -486,6 +503,15 @@ class SearchWarningTests(Base):
         self.assertIn("a 는 여러 일을 섞는다", w["reason"])
         self.assertIn("망가졌다", w["say"])
         self.assertEqual(w["note"], hc.SEARCH_WARNING_NOTE)
+
+    def test_input_mismatch_stops_warnings_1167(self):
+        """#1167 R662-1 — 반복자는 정상 처리, 문자열 아닌·빈 원소는 경고 계산을 멈추고 원인을 싣는다."""
+        self.assertEqual(len(self.warn(iter(["pkg/a.md"]))["health_warnings"]), 1)
+        self.assertEqual(len(self.warn((f for f in ["pkg/a.md"]))["health_warnings"]), 1)
+        for bad, n in ((["pkg/a.md", None], 1), (["pkg/a.md", "", 3], 2)):
+            got = self.warn(bad)
+            self.assertEqual(got["health_warnings"], [])
+            self.assertEqual(got["health_warnings_error"], f"입력 불일치: 문자열 아닌 히트 {n}건 — 경고 계산을 멈췄다")
 
     def test_no_accepted_hit_reads_no_git(self):
         def boom(*a):

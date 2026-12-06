@@ -393,21 +393,33 @@ def class_names(files: dict) -> set:
 ENGINE_BASES = ("UObject", "AActor", "UActorComponent", "UUserWidget")
 
 
-def siblings_of(paths: ProjectPaths, names: set) -> dict:
+def siblings_of(paths: ProjectPaths, names: set, mismatched: list | None = None) -> dict:
     """같은 부모를 둔 C++ 클래스 → 선언한 함수. 클래스 지도(`graph`)가 없으면 빈 것이다.
 
     형제 = 부모 목록이 완전히 같은 클래스 ∪ 첫 부모(기반 클래스)가 같고 그 부모가 `ENGINE_BASES` 가 아닌 클래스
     (`#1136`). 인터페이스만 공유하는 것은 형제로 보지 않는다.
+    `#1167` R671-2 — 부모 목록이 있는데 첫 부모(`parent`)가 비었거나 목록 첫 원소와 다른 클래스는 지도가 어긋난 것이다.
+    그 클래스의 형제 비교는 멈추고(무관한 클래스를 형제로 묶지 않는다) 이름을 `mismatched` 에 담는다. 다른 클래스는 계속한다.
     """
     if not names or not graph_db.exists(paths):
         return {}
     conn = graph_db.connect(paths)
     try:
+        bad = sorted(n for n, parent, pj in conn.execute(
+            "SELECT name, parent, parents_json FROM classes WHERE name IN (SELECT value FROM json_each(?))"
+            " AND parents_json != '[]'", (json.dumps(sorted(names)),)).fetchall()
+            if not parent or (json.loads(pj or "[]") or [None])[0] != parent)
+        if mismatched is not None:
+            mismatched.extend(bad)
+        names = set(names) - set(bad)
+        if not names:
+            return {}
         rows = conn.execute(
             """SELECT DISTINCT c.name, m.method_name FROM classes mine
                  JOIN classes c ON c.name != mine.name AND (
                       c.parents_json = mine.parents_json
-                      OR (c.parent = mine.parent AND mine.parent NOT IN (SELECT value FROM json_each(?))))
+                      OR (mine.parent != '' AND c.parent = mine.parent
+                          AND mine.parent NOT IN (SELECT value FROM json_each(?))))
                  LEFT JOIN methods m ON m.class_name = c.name
                 WHERE mine.name IN (SELECT value FROM json_each(?)) AND mine.parents_json != '[]'
                 ORDER BY c.name, m.method_name""", (json.dumps(ENGINE_BASES), json.dumps(sorted(names)))).fetchall()
@@ -531,6 +543,7 @@ class Result:
     checked: dict = field(default_factory=dict)
     failed: dict = field(default_factory=dict)
     deferred: dict = field(default_factory=dict)
+    graph_mismatch: dict = field(default_factory=dict)    # `#1167` 대상 → 지도가 어긋나 형제 비교를 멈춘 클래스
     calls: list = field(default_factory=list)
     status: str = ""
     seconds: float = 0.0
@@ -610,7 +623,11 @@ def run_scope(paths: ProjectPaths, scope: Scope, *, dry_run: bool = False, calle
                 save({}, {path: "파싱 실패"})
                 continue
             files = _texts(paths.repo, scope.revision, list(tree[path]))
-            siblings = {} if path.endswith(".py") else siblings_of(paths, class_names(files))
+            mismatched: list = []
+            siblings = {} if path.endswith(".py") else siblings_of(paths, class_names(files), mismatched)
+            if mismatched:                               # `#1167` — 어긋난 지도로 형제를 묶지 않고 알린다
+                res.graph_mismatch[path] = mismatched
+                log(f"[주의] 그래프 불일치: {', '.join(mismatched)} — {path} 의 그 클래스 형제 비교를 멈췄다")
             found, why, attempts = judge(path, files, measured[path], callers, siblings=siblings, budget=budget)
             res.calls.extend({"path": path, **a} for a in attempts)
             if found is None:
@@ -645,6 +662,8 @@ def report(res: Result, *, dry_run: bool = False) -> str:
                          f"{f['unit'] or '파일 전체'} · {f['family']} — {f['detail']}")
     for path, why in sorted(res.failed.items()):
         lines.append(f"[실패] {path} — {why}")
+    for path, names in sorted(res.graph_mismatch.items()):   # `#1167`
+        lines.append(f"[그래프 불일치] {path} — {', '.join(names)} 의 형제 비교를 멈췄다(클래스 지도 parent·parents_json 어긋남)")
     for path, why in sorted(s.excluded.items()):
         lines.append(f"[제외] {path} — {why}")
     fam: dict = {}
@@ -771,10 +790,16 @@ def search_warnings(paths: ProjectPaths, files, *, git=_git) -> dict:
     사람이 확정한 대상이 없으면 git 을 읽지 않는다 — 검색마다 드는 비용은 진단 DB 읽기 하나다.
     [중요] 실패는 검색을 막지 않는다 — `health_warnings_error` 로 사유만 싣는다(절대경로 없음, 전문은 로그).
     """
+    items = list(files or ())                                 # `#1167` 반복자도 한 번만 읽고 목록으로 쓴다
+    bad = [f for f in items if not isinstance(f, str) or not f]
+    if bad:                                                  # `#1167` R662-1 — 오입력은 경고 계산을 멈추고 알린다
+        log(f"[주의] 검색 경고 입력 불일치 {paths.name} — 문자열 아닌·빈 히트 {len(bad)}건 · 경고 계산을 멈췄다")
+        return {"health_warnings": [],
+                "health_warnings_error": f"입력 불일치: 문자열 아닌 히트 {len(bad)}건 — 경고 계산을 멈췄다"}
     try:
         accepted = {path for (path, _), m in store.marks(paths).items() if m["state"] == "accepted"}
         want: dict[str, list[str]] = {}
-        for f in dict.fromkeys(files or ()):
+        for f in dict.fromkeys(items):
             stem = str(PurePosixPath(f).with_suffix(""))
             for t in {stem + ".py", target_of(stem + ".h")} & accepted:
                 want.setdefault(t, []).append(f)
@@ -786,7 +811,7 @@ def search_warnings(paths: ProjectPaths, files, *, git=_git) -> dict:
                 "note": SEARCH_WARNING_NOTE}
                for target, record in sorted(got.items()) for x in record["findings"]
                if x["status"] == "accepted" for f in want[target]]
-        log(f"검색 경고 {paths.name} · 히트 {len(files or ())} · 확정 대상 {len(want)} · 경고 {len(out)}")
+        log(f"검색 경고 {paths.name} · 히트 {len(items)} · 확정 대상 {len(want)} · 경고 {len(out)}")
         return {"health_warnings": out}
     except Exception as e:                                   # noqa: BLE001
         log(f"검색 경고 조회 실패 {paths.name} — {type(e).__name__}: {e}")
