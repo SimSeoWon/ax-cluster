@@ -592,7 +592,9 @@ def t_finish_fixes_hook_1169(tmp):
     got, problems, note, _ = record(ok, None)
     check("#1169 훅 없음 → fixes None · 노트 형식 종전과 같다", got["fixes"] is None
           and note.rstrip().splitlines()[-1].startswith("일감 상태:"), note[-120:])
-    check("#1169 .33 infra_finish 는 훅을 넘기지 않는다(#1171)", "fixes_hook" not in inspect.getsource(INF.infra_finish))
+    src = inspect.getsource(INF.infra_finish)
+    check("#1171 infra_finish 는 운영 경로에서 범위 저장소 훅을 넘긴다", "infra_fixes_hook(src)" in src
+          and "not injected" in src and "fixes_hook=fixes_hook" in src)
 
 
 def t_imperative_free():
@@ -603,9 +605,75 @@ def t_imperative_free():
         check(f"명령형 없음: {t[:20]}", not any(x in t for x in ("하라", "하세요", "해라", "하십시오", "해 주세요")))
 
 
+
+def t_infra_fixes_1171(tmp):
+    """`#1171` — .33 마감(infra_finish)도 범위를 확인한 Gitea 저장소의 트레일러로 R 항목을 처리한다. 실제 bare 저장소."""
+    import os
+    from master.context_synth import fix_index as FX
+    from master.test_issue_flow import _seed_review
+    work, bare = tmp / "work", tmp / "bare.git"
+    work.mkdir()
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+
+    def g(*a, cwd=work):
+        return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, env=env,
+                              check=True).stdout.strip()
+    g("init", "-q", "-b", "main")
+    (work / "a.txt").write_text("a")
+    g("add", "a.txt")
+    g("commit", "-q", "-m", "기준")
+    base = g("rev-parse", "HEAD")
+    (work / "a.txt").write_text("b")
+    g("add", "a.txt")
+    g("commit", "-q", "-m", "fix a\n\n본문 언급 R1-2\n\nFixes-Review: R1-1, R1-3, R9-1")
+    end = g("rev-parse", "HEAD")
+    subprocess.run(["git", "clone", "-q", "--bare", str(work), str(bare)], check=True, env=env,
+                   capture_output=True)
+    git = lambda *a: INF._run_git(bare, *a)                                        # noqa: E731
+
+    def setup(name):
+        lk = tmp / name
+        _seed_review(lk)
+        FX.set_status(lk, "R1-3", "dismissed", note="오탐")
+        iss = Issue(SPEC + PLAN)
+        INF.infra_start(P, 7, branch="issue/7", start_rev=base, getter=iss.get, noter=iss.note, lock_root=lk)
+        return lk, iss
+
+    def state(lk, item):
+        return (FX.load(lk)["status"].get(item) or {"state": "open"})
+
+    hook = INF.infra_fixes_hook(bare)
+    lk, iss = setup("twin")
+    r = INF.infra_finish(P, 7, end=end, git=git, check_only=True, noter=iss.note, lock_root=lk, fixes_hook=hook)
+    check("#1171 check_only → R 상태 쓰기 0", r["ok"] and state(lk, "R1-1")["state"] == "open", str(r)[:200])
+    r = INF.infra_finish(P, 7, end=end, git=git, noter=iss.note, lock_root=lk, fixes_hook=hook)
+    s1 = state(lk, "R1-1")
+    check("#1171 마감 → R1-1 applied · 수정 커밋 · 브랜치 issue/7", s1["state"] == "applied"
+          and s1.get("commit") == end and s1.get("branch") == "issue/7", str(s1))
+    check("#1171 본문 언급 R1-2 무시 · dismissed R1-3 유지", state(lk, "R1-2")["state"] == "open"
+          and state(lk, "R1-3")["state"] == "dismissed")
+    note = iss.notes[-1][0]
+    check("#1171 마감 노트 끝 줄 · 충돌·거절은 problems · 마감은 그대로",
+          "리뷰 지적 처리(Fixes-Review)" in note.splitlines()[-1] and r["closed"] is True and r["ok"] is False
+          and any("리뷰 지적 처리" in p for p in r["why"].split(" · ")), note[-200:] + " / " + r["why"][:200])
+    items = {x["item"]: x["result"] for x in IT.current(lk, 7)["fixes"]["items"]}
+    check("#1171 라운드 fixes 기록", items == {"R1-1": "applied", "R1-3": "conflict", "R9-1": "rejected"}, str(items))
+
+    lk2, iss2 = setup("twin2")
+    r = INF.infra_finish(P, 7, end=end, git=git, noter=iss2.note, lock_root=lk2)
+    check("#1171 대역 주입 · 훅 미지정 → 기본 훅 없음 · R 상태 그대로", r["fixes"] is None
+          and state(lk2, "R1-1")["state"] == "open", str(r.get("fixes")))
+
+    lk3, iss3 = setup("twin3")
+    r = INF.infra_finish(P, 7, end=end, git=git, noter=iss3.note, lock_root=lk3, fixes_hook=hook,
+                         register=lambda root, n, **kw: {"ok": False, "reason": "x", "why": "대역"})
+    check("#1171 등록 실패 → 훅 안 부름 · R 상태 그대로", r["fixes"] is None and state(lk3, "R1-1")["state"] == "open")
+
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_verify, t_requester, t_cancel,
-               t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169):
+               t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
+               t_infra_fixes_1171):
         run(fn)
     t_span_source()
     t_shared_with_local()

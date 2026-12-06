@@ -771,15 +771,25 @@ def verify_span(git, *, base: str, end: str, hashes=None, branch: str = "main") 
     return {"hashes": got, "subjects": subs}
 
 
+def infra_fixes_hook(repo):
+    """`#1171` — `.33` 마감의 리뷰 지적 처리 훅. `repo` 는 범위를 확인한 프로젝트 Gitea 저장소(`track.bare_path`)."""
+    from master.context_synth import review_fixes
+    return partial(review_fixes.on_finish, repo=repo, by="issue_infra.finish")
+
+
 def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=None, subjects=None,
                  check_only: bool = False, git=None, branch_ref: str = "", noter=None, getter=None,
                  register=None, link=None, lock_root=None, events_path=None, logf=None,
-                 requester_check=None) -> dict:
+                 requester_check=None, fixes_hook=None) -> dict:
     """요청자의 일감 종료 기록 — 요청자가 `push origin issue/<N>:main` 을 마친 **뒤에** 부른다.
 
     `end` 만 필수다. `base` 를 비우면 잠금의 시작 리비전, `hashes`·`subjects` 를 비우면 git 에서 구한 값을
     쓴다(`#933` — 모듈 머리말). 보고된 `hashes` 는 git 과 대조만 한다. `check_only` 는 검증·도출까지만 하고
     잠금·추적·Redmine 을 바꾸지 않는다. `git` 은 검증용 읽기 실행기(시험 주입) — 운영은 `span_source` 다.
+
+    `#1171` — 운영 경로는 범위를 확인한 그 Gitea 저장소에서 `Fixes-Review:` 트레일러를 읽어 원본 R 항목을
+    처리한다(`#1169` 와 같은 계약 — 마감 추적 등록 성공 뒤, 실패는 노트·`problems`, 마감은 되돌리지 않음).
+    대역 주입 실행은 `fixes_hook` 을 직접 주지 않으면 훅이 없다.
     """
     injected = any(x is not None for x in (noter, register, link))
     log, lroot, refused = _remote_setup("finish", project, issue_id, noter=noter, injected=injected,
@@ -871,11 +881,14 @@ def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=Non
             raise RuntimeError("대역 주입 실행에 lock_root 가 없다 — 운영 트윈을 건드리지 않는다")
         return rootp
 
+    if fixes_hook is None and not injected and src:     # `#1171` — 범위를 확인한 그 저장소에서 트레일러를 읽는다
+        fixes_hook = infra_fixes_hook(src)
     got = finish_record(issue_id, project=project, track_root_fn=track_root, lroot=lroot, lock_held=held,
                         base=b, end=e, commits=commits, branch=branch, deleted=REMOTE_DELETED,
                         register=register or default_register, link=link or default_link,
                         noter=noter or default_noter, log=log, done=done, problems=problems,
-                        by="issue_infra.finish", health_hook=default_health_hook if register is None else None)
+                        by="issue_infra.finish", health_hook=default_health_hook if register is None else None,
+                        fixes_hook=fixes_hook)
     return {"ok": not problems, "issue_id": n, "project": project, "branch": branch, "base": b, "end": e,
             "commits": commits, "done": done, **got, "why": " · ".join(problems), "log": log.lines}
 
