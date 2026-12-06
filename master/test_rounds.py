@@ -16,9 +16,12 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
+import threading
 import time
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -30,6 +33,11 @@ from master.task_queue.logic import (claim_task, register_task,      # noqa: E40
                                      register_work, reopen_work)   # noqa: E402
 from master.task_queue.persistence import TaskIndex                            # noqa: E402
 from master.work import autodispatch as AD                                     # noqa: E402
+import master.work.twin_base as TB                                             # noqa: E402
+from master.projects.config import ProjectConfig                               # noqa: E402
+from master.task_queue import logic_cleanup as LC                              # noqa: E402
+from master.task_queue.logic_persist import completed_work_status              # noqa: E402
+from master.work.branch_names import durable_branch                            # noqa: E402
 
 _fail = 0
 
@@ -50,15 +58,12 @@ _BLOCKED: list = []
 
 
 def _block_real_redmine():
-    from master.task_queue import logic_cleanup as LC
     LC._redmine_post_issue = lambda cfg, subj, desc, fv="": (_BLOCKED.append(("post", subj)) or 0)
     LC._redmine_add_note = lambda cfg, iid, n, status_name="": (_BLOCKED.append(("note", iid)) or False)
 
 
 def _drain_redmine_jobs(sec: float = 30.0) -> bool:
     """이 프로세스의 레드마인 작업 스레드가 모두 끝날 때까지 기다린다 — 다음 검사로 새지 않게."""
-    import threading
-    from master.task_queue import logic_cleanup as LC
     end = time.monotonic() + sec
     while any(t.name == LC.REDMINE_JOB_THREAD and t.is_alive() for t in threading.enumerate()):
         if time.monotonic() > end:
@@ -176,7 +181,6 @@ def test_dispatch_gate_agrees() -> None:
     class _Base:                       # 골조 커밋은 이 테스트의 관심사가 아니다
         checked, exists, commit, branch, error = True, True, "abc1234def", "task/W/base", ""
 
-    import master.work.twin_base as TB
     saved = TB.resolve
     TB.resolve = lambda paths, w: _Base()
     try:
@@ -194,7 +198,6 @@ def test_dispatch_gate_agrees() -> None:
 
 def test_issue_is_created_at_registration() -> None:
     """🔴 **등재 시점에** 이슈가 난다 — 완료를 기다리지 않는다 (사용자 2026-09-04)."""
-    from master.task_queue import logic_cleanup as LC
     made: list = []
     s_cfg, s_new = LC._read_redmine_config, LC._redmine_post_issue
     LC._read_redmine_config = lambda root, project="": {"url": "http://x", "api_key": "k",
@@ -229,7 +232,6 @@ def test_completion_is_a_note_not_a_new_issue() -> None:
     레드마인에 내용이 기입되어야 할 꺼같은데 지금은 모든 분산 작업이 완료된 후 처리하니까
     이것도 타이밍이 안맞고"*.
     """
-    from master.task_queue import logic_cleanup as LC
     made: list = []
     notes: list = []
     s_cfg, s_new, s_note = (LC._read_redmine_config, LC._redmine_post_issue,
@@ -302,9 +304,6 @@ def _twin_root(kind: str) -> Path:
 
 def _texts_for(kind: str, target_branch: str = "task/W/base") -> tuple:
     """(등재 이슈 본문, 라운드 완료 노트, work_id, 큐 로그) — 레드마인은 가짜, 트윈은 임시 루트."""
-    import os
-    from unittest.mock import patch
-    from master.task_queue import logic_cleanup as LC
     made: list = []
     notes: list = []
     logs: list = []     # `_tq_log` 은 하루 한 파일(첫 루트)에 쓰므로 파일이 아니라 호출을 본다
@@ -381,9 +380,6 @@ def test_requester_text_follows_twin_config() -> None:
 
 def test_unreadable_twin_is_neutral_and_logged() -> None:
     """설정을 못 읽으면(`AX_PROJECTS_ROOT` 없음) 미지정 문구 · 사유는 로그로 (침묵하지 않는다)."""
-    import os
-    from unittest.mock import patch
-    from master.task_queue import logic_cleanup as LC
     root = Path(tempfile.mkdtemp(prefix="ax-rounds-"))
     env = {k: v for k, v in os.environ.items() if k != "AX_PROJECTS_ROOT"}
     logs: list = []
@@ -412,7 +408,6 @@ def test_work_branch_is_derived_when_unstored() -> None:
 
 def test_requester_key_round_trips() -> None:
     """`requester:` 는 `ProjectConfig` 왕복에서 살아남는다 — 모르는 값도 지우지 않는다."""
-    from master.projects.config import ProjectConfig
     for kind, want, is_master in (("master", "master", True), ("unknown", "Master57", False),
                                   ("workshop", "", False)):
         p = _twin_root(kind) / "NS" / "config.yaml"
@@ -439,8 +434,6 @@ def test_registration_itself_triggers_dispatch() -> None:
     (`~/ax-spool/dispatch`)에 가짜 신호를 썼고, 파견 유닛이 15초에 다섯 번 깨어나
     `start-limit-hit` 으로 죽었다(2026-09-05). `#345` 와 같은 뿌리다.
     """
-    import os as _os
-    from master.work import autodispatch as AD
     calls: list = []
     saved = AD.note_trigger
     AD.note_trigger = lambda wid, project, ref="": calls.append((wid, project, ref))
@@ -457,17 +450,17 @@ def test_registration_itself_triggers_dispatch() -> None:
         idx, wid = _work()
         calls.clear()
         _drain_redmine_jobs()
-        prev = _os.environ.get("AX_TASK_QUEUE_ROOT")
-        _os.environ["AX_TASK_QUEUE_ROOT"] = str(idx.root)
+        prev = os.environ.get("AX_TASK_QUEUE_ROOT")
+        os.environ["AX_TASK_QUEUE_ROOT"] = str(idx.root)
         try:
             register_task(idx, work_id=wid, type="code", task_data={},
                           target_file="Source/A/U.cpp", stem="u")
             _drain_redmine_jobs()
         finally:
             if prev is None:
-                _os.environ.pop("AX_TASK_QUEUE_ROOT", None)
+                os.environ.pop("AX_TASK_QUEUE_ROOT", None)
             else:
-                _os.environ["AX_TASK_QUEUE_ROOT"] = prev
+                os.environ["AX_TASK_QUEUE_ROOT"] = prev
         check("🔴 라이브 큐면 등재가 신호를 남긴다", [c[0] for c in calls] == [wid], str(calls))
         check("  프로젝트 스탬프를 싣는다", calls and calls[0][1] == "NS", str(calls))
         check("  출처를 적는다 (push 와 구분된다)", calls and calls[0][2] == "register",
@@ -484,10 +477,7 @@ def test_bad_trigger_is_quarantined_not_left_to_thrash() -> None:
     유닛을 `start-limit-hit` 으로 죽였다 — 그 뒤로는 push 트리거가 **아예** 안 걸린다.
     지우지 않고 이름만 바꾼다: 증거는 남고 glob 에서는 빠진다.
     """
-    import tempfile as _tf
-    from pathlib import Path as _P
-    from master.work import autodispatch as AD
-    d = _P(_tf.mkdtemp(prefix="ax-trig-"))
+    d = Path(tempfile.mkdtemp(prefix="ax-trig-"))
     saved = AD.TRIGGER_DIR
     AD.TRIGGER_DIR = d
     try:
@@ -511,7 +501,6 @@ def test_round_is_in_the_branch_name() -> None:
     *"이미 전진했는데 그냥 다 머지하는게 말이 안되는거니까. 이름 자체에 라운드 번호를
     넣는건 좋은 아이디어"*.
     """
-    from master.work.branch_names import durable_branch
     check("라운드 1 → task/W/r1/T", durable_branch("W", "T", 1) == "task/W/r1/T",
           durable_branch("W", "T", 1))
     check("라운드 2 → task/W/r2/T", durable_branch("W", "T", 2) == "task/W/r2/T",
@@ -557,7 +546,6 @@ def test_finished_work_is_not_revived() -> None:
 
 
 def test_skeleton_rework_reopens_only_with_advance_evidence():
-    from master.task_queue.logic_persist import completed_work_status
     idx, wid = _work()
     registered = register_task(idx, work_id=wid, type="code", task_data={},
                                target_file="Source/A/Failed.cpp", stem="failed")
