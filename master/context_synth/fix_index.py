@@ -370,10 +370,16 @@ def _summary(root: Path, data: dict, serial: str, cache: dict) -> tuple:
     for it in items:
         sev_count[it["severity"]] = sev_count.get(it["severity"], 0) + 1
     states = {}
+    issues = {}
     for k in keys:
-        st = (status.get(k) or {}).get("state", "open")
+        entry = status.get(k) or {}
+        st = entry.get("state", "open")
         states[st] = states.get(st, 0) + 1
+        if d.get("kind") == "review" and entry.get("issue"):
+            issues[k] = entry["issue"]
     s.update(items=len(keys), severity=sev_count, states=states)
+    if issues:
+        s["issues"] = issues
     return s, items
 
 
@@ -428,12 +434,25 @@ def get_doc(root, serial: str) -> dict:
 
 # ── 쓰기 ─────────────────────────────────────────────────────────────────────
 
+def _status_entry(state: str, *, note: str = "", by: str = "", branch: str = "",
+                  commit: str = "", issue: int | None = None, now: datetime | None = None) -> dict:
+    entry = {"state": state}
+    if state != "open":
+        entry.update(at=(now or datetime.now()).isoformat(timespec="seconds"),
+                     by=(by or "")[:80], note=(note or "")[:NOTE_MAX],
+                     branch=(branch or "")[:200], commit=(commit or "")[:40])
+    if issue is not None:
+        entry["issue"] = issue
+    return entry
+
+
 def set_status(root, item_id: str, state: str, *, note: str = "", by: str = "",
-               branch: str = "", commit: str = "", now: datetime | None = None,
-               logf=None) -> dict:
+               branch: str = "", commit: str = "", issue: int | None = None,
+               now: datetime | None = None, logf=None) -> dict:
     """항목 하나의 결정을 기록한다. 거절은 예외가 아니라 `ok:false` + 사유다.
 
     리뷰는 행 번호까지(`R12-3`), 플랜은 문서 번호(`P3`)로 부른다.
+    리뷰를 accepted로 기록할 때 Redmine 일감 번호를 붙일 수 있으며 이후 상태 변경에도 보존한다.
     플랜이 applied/dismissed/open 이 되면 그 MD 의 `status` 도 acted/dismissed/pending 으로 맞춘다.
     """
     log = logf or (lambda m: None)
@@ -449,6 +468,8 @@ def set_status(root, item_id: str, state: str, *, note: str = "", by: str = "",
         log(f"[fix] 기각 거절 {item_id} — 사유(note) 없음")
         return {"ok": False, "reason": "dismissed 는 사유(note)가 필요하다 — 왜 고치지 않는지 적는다"}
     kind, num, row = pid
+    if issue is not None and (kind != "R" or state != "accepted" or type(issue) is not int or issue <= 0):
+        return {"ok": False, "reason": "issue는 accepted 리뷰 항목의 양의 정수 일감 번호여야 한다"}
     serial = f"{kind}{num}"
     sweep(root, logf=log)
     with _locked(root):
@@ -465,17 +486,21 @@ def set_status(root, item_id: str, state: str, *, note: str = "", by: str = "",
             key = f"{serial}-{row}"
         else:
             key = serial
-        if state == "open":
-            data["status"].pop(key, None)
+        statuses = data["status"]
+        previous_issue = (statuses.get(key) or {}).get("issue")
+        if issue is not None and previous_issue is not None and issue != previous_issue:
+            return {"ok": False, "reason": f"{key}에 이미 일감 #{previous_issue}가 연결되어 있다"}
+        linked_issue = issue if issue is not None else previous_issue
+        if state == "open" and linked_issue is None:
+            statuses.pop(key, None)
         else:
-            data["status"][key] = {
-                "state": state,
-                "at": (now or datetime.now()).isoformat(timespec="seconds"),
-                "by": (by or "")[:80], "note": (note or "")[:NOTE_MAX],
-                "branch": (branch or "")[:200], "commit": (commit or "")[:40]}
+            statuses[key] = _status_entry(state, note=note, by=by, branch=branch,
+                                          commit=commit, issue=linked_issue, now=now)
         _save(root, data)
 
     out = {"ok": True, "id": key, "state": state}
+    if linked_issue is not None:
+        out["issue"] = linked_issue
     if kind == "P" and state in PLAN_STATUS_FOR:
         out["plan_status"] = _write_plan_status(root / d.get("file", ""),
                                                 PLAN_STATUS_FOR[state])

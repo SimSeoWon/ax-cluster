@@ -203,6 +203,33 @@ def test_plan_status_frontmatter():
     shutil.rmtree(root)
 
 
+def test_review_issue_link():
+    root = make_root()
+    try:
+        for invalid in (0, -1, True, "1177"):
+            result = F.set_status(root, "R1-2", "accepted", issue=invalid)
+            check("⑪ 잘못된 일감 번호 거절", not result["ok"], str(result))
+        result = F.set_status(root, "P1", "accepted", issue=1177)
+        check("⑪ 플랜 항목에 새 일감 연결을 거절", not result["ok"], str(result))
+
+        result = F.set_status(root, "R1-2", "accepted", issue=1177)
+        check("⑪ 리뷰 항목 수용과 일감 연결을 함께 기록", result.get("issue") == 1177, str(result))
+        docs = {row["serial"]: row for row in F.list_docs(root)["docs"]}
+        check("⑪ 목록은 연결된 항목과 일감 번호를 표시",
+              docs["R1"].get("issues") == {"R1-2": 1177}, str(docs["R1"]))
+        check("⑪ 연결 없는 리뷰의 목록 형식을 유지", "issues" not in docs["R2"])
+
+        result = F.set_status(root, "R1-2", "accepted", issue=1188)
+        check("⑪ 기존 일감 번호 덮어쓰기를 거절", not result["ok"], str(result))
+        for state in ("applied", "open"):
+            F.set_status(root, "R1-2", state)
+            status = F.get_doc(root, "R1")["items_detail"][1]["status"]
+            check(f"⑪ {state} 뒤 상세 조회에도 기존 연결 유지",
+                  status["state"] == state and status.get("issue") == 1177, str(status))
+    finally:
+        shutil.rmtree(root)
+
+
 def test_broken_index_is_not_overwritten():
     root = make_root()
     F.sweep(root)
@@ -293,7 +320,7 @@ if __name__ == "__main__":
     for fn in (test_serials_and_idempotent, test_archive_move_keeps_serial,
                test_header_less_review_binds_by_prefix, test_missing_then_revived,
                test_summary_has_no_body, test_status_validation, test_plan_status_frontmatter,
-               test_broken_index_is_not_overwritten, test_concurrent_sweeps,
+               test_review_issue_link, test_broken_index_is_not_overwritten, test_concurrent_sweeps,
                test_intent_rows_are_items):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")
