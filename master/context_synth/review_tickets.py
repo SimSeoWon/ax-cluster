@@ -112,7 +112,23 @@ def _preview(paths, data, serial, items, rejected, commit_title):
             "description": _body([rows_by_id[item] for item in valid_ids])}
 
 
-def _create_group(paths, data, group: dict, *, project: str, by: str, create) -> dict:
+def _open_milestones(project: str, versions) -> list:
+    """그 Redmine 프로젝트의 열린 버전 이름 (`#1183`). 조회 실패는 빈 목록이다."""
+    try:
+        got = (versions or (lambda p: redmine.list_versions(project=p)))(project) or []
+    except Exception:                                    # noqa: BLE001 — 조회 실패 = 후보 없음
+        got = []
+    return [str(v.get("name")) for v in got
+            if isinstance(v, dict) and v.get("name") and v.get("status", "open") == "open"]
+
+
+def _recommend(names: list) -> str:
+    """추천 = 이름에 「버그」가 든 열린 버전 중 마지막(Redmine 목록 순서상 최신). 없으면 빈 값 (`#1183`)."""
+    hits = [n for n in names if "버그" in n]
+    return hits[-1] if hits else ""
+
+
+def _create_group(paths, data, group: dict, *, project: str, by: str, create, milestone: str = "") -> dict:
     serial = group["review"]
     pending = data.setdefault(_PENDING, {})
     pending[serial] = {"items": group["items"], "project": project, "subject": group["subject"]}
@@ -122,7 +138,7 @@ def _create_group(paths, data, group: dict, *, project: str, by: str, create) ->
         return {**group, "status": "failed", "reason": "일감 생성 시도를 색인에 기록하지 못했다"}
 
     try:
-        created = create(group["subject"], group["description"], project=project)
+        created = create(group["subject"], group["description"], project=project, fixed_version=milestone)
     except Exception:                                    # POST가 서버에 도달했는지 알 수 없다.
         created = {}
     result = created if isinstance(created, dict) else {}
@@ -151,9 +167,14 @@ def _create_group(paths, data, group: dict, *, project: str, by: str, create) ->
     return {**group, "status": "failed", "reason": f"Redmine 생성 거절: {error}"}
 
 
-def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "",
-                          create=None, project_lookup=None, commit_title=None) -> dict:
-    """선택 항목의 미리보기를 돌려주고, 확인된 요청에서만 일감을 만들고 색인을 갱신한다."""
+def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "", milestone: str = "",
+                          create=None, project_lookup=None, commit_title=None, versions=None) -> dict:
+    """선택 항목의 미리보기를 돌려주고, 확인된 요청에서만 일감을 만들고 색인을 갱신한다.
+
+    `#1183` — 일감은 사람이 고른 마일스톤에 속한다. 미리보기는 그 Redmine 프로젝트의 열린 버전
+    (`milestones`)과 추천(`milestone_recommended`, 이름에 「버그」)을 싣는다. 생성은 `milestone` 이
+    비었거나 열린 버전이 아니면 쓰기 0 으로 거절한다 — 묻지 않고 만드는 것을 코드가 막는다.
+    """
     preview = confirm is not True
     out = {"ok": False, "preview": preview, "redmine_project": "", "groups": [], "rejected": []}
     if not isinstance(items, (list, tuple)) or not items:
@@ -162,6 +183,15 @@ def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "",
     if not project:
         return {**out, "reason": "대상 프로젝트의 Redmine 매핑이 없다"}
     out["redmine_project"] = project
+    names = _open_milestones(project, versions)
+    out["milestones"], out["milestone_recommended"] = names, _recommend(names)
+    milestone = str(milestone or "").strip()
+    if not preview:
+        if not milestone:
+            return {**out, "reason": "마일스톤이 없다 — 미리보기의 milestones 중 하나를 사람에게 물어 milestone 으로 싣는다"}
+        if milestone not in names:
+            return {**out, "reason": f"열린 버전이 아니다: {milestone!r} — 후보 {names or '없음(조회 실패 또는 열린 버전 없음)'}"}
+        out["milestone"] = milestone
     groups, out["rejected"] = _selection(items)
     title = commit_title or _commit_title
     if preview:
@@ -175,7 +205,7 @@ def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "",
                 group = _preview(paths, data, serial, list(ids), out["rejected"], title)
                 if group["status"] == "preview":
                     group = _create_group(paths, data, group, project=project, by=by,
-                                          create=create or redmine.create_issue)
+                                          create=create or redmine.create_issue, milestone=milestone)
             out["groups"].append(group)
     out["ok"] = not out["rejected"] and all(group["status"] not in ("failed", "pending")
                                             for group in out["groups"])

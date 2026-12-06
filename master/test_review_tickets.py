@@ -32,11 +32,44 @@ class ReviewTicketsTest(unittest.TestCase):
         self.project = Mock(return_value="ax-tests")
         self.title = Mock(side_effect=lambda _repo, commit: f"제목 {commit[0]}")
         self.create = Mock(return_value={"id": 20})
+        self.versions = Mock(return_value=[{"name": "마일스톤 9 — 개선·확장", "status": "open"},
+                                           {"name": "마일스톤 8 - 버그/개선", "status": "closed"},
+                                           {"name": "마일스톤 9 - 버그/개선", "status": "open"}])
 
-    def run_tickets(self, items, *, confirm=False):
+    def run_tickets(self, items, *, confirm=False, milestone="마일스톤 9 - 버그/개선"):
         return RT.create_review_tickets(self.paths, items, confirm=confirm, by="tester",
-                                        project_lookup=self.project, commit_title=self.title,
-                                        create=self.create)
+                                        milestone=milestone, project_lookup=self.project,
+                                        commit_title=self.title, create=self.create,
+                                        versions=self.versions)
+
+    def test_milestone_required_and_passed(self):
+        """#1183 — 미리보기는 열린 버전·추천, 생성은 마일스톤 없음/열린 버전 아님 → 쓰기 0, 통과면 fixed_version."""
+        before = FX.index_path(self.root).read_bytes()
+        got = self.run_tickets(["R1-2"], milestone="")
+        self.assertEqual(got["milestones"], ["마일스톤 9 — 개선·확장", "마일스톤 9 - 버그/개선"])
+        self.assertEqual(got["milestone_recommended"], "마일스톤 9 - 버그/개선")
+        self.versions.assert_called_with("ax-tests")
+        for bad in ("", "  ", "마일스톤 8 - 버그/개선", "없는 버전"):
+            got = self.run_tickets(["R1-2"], confirm=True, milestone=bad)
+            self.assertFalse(got["ok"], bad)
+            self.assertIn("reason", got)
+            self.assertEqual(got["groups"], [])
+        self.create.assert_not_called()
+        self.assertEqual(FX.index_path(self.root).read_bytes(), before)
+        self.versions.return_value = []
+        got = self.run_tickets(["R1-2"], confirm=True)
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["milestone_recommended"], "")
+        self.create.assert_not_called()
+        self.versions.side_effect = RuntimeError("down")
+        self.assertFalse(self.run_tickets(["R1-2"], confirm=True)["ok"])
+        self.create.assert_not_called()
+        self.versions.side_effect = None
+        self.versions.return_value = [{"name": "마일스톤 9 - 버그/개선", "status": "open"}]
+        got = self.run_tickets(["R1-2"], confirm=True)
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(got["milestone"], "마일스톤 9 - 버그/개선")
+        self.assertEqual(self.create.call_args.kwargs.get("fixed_version"), "마일스톤 9 - 버그/개선")
 
     def test_preview_groups_and_does_not_write(self):
         before = FX.index_path(self.root).read_bytes()
@@ -90,7 +123,7 @@ class ReviewTicketsTest(unittest.TestCase):
         first = self.run_tickets(["R1-1", "R1-2"], confirm=True)
         self.assertTrue(first["ok"])
         self.assertEqual(first["groups"][0]["issue"], 20)
-        self.assertEqual(self.create.call_args.kwargs, {"project": "ax-tests"})
+        self.assertEqual(self.create.call_args.kwargs, {"project": "ax-tests", "fixed_version": "마일스톤 9 - 버그/개선"})
         state = FX.load(self.root)["status"]
         self.assertEqual({item: entry["issue"] for item, entry in state.items()}, {"R1-1": 20, "R1-2": 20})
         self.assertTrue(all(entry["state"] == "accepted" for entry in state.values()))
