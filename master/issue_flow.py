@@ -570,7 +570,7 @@ def _default_review_root(project: str = REVIEW_PROJECT) -> Path:
 
 
 def _default_fixes_hook(repo):
-    """`#1169` — 마스터 로컬 마감만 넘긴다(`.33` `infra_finish` 는 `#1171`). 운영 main 이 끝 커밋을 가진 뒤 부른다."""
+    """`#1169` — 마스터 로컬 마감의 훅(`.33` `infra_finish` 는 `#1171` `issue_infra.infra_fixes_hook`). 운영 main 이 끝 커밋을 가진 뒤 부른다."""
     from functools import partial
     from master.context_synth import review_fixes
     return partial(review_fixes.on_finish, repo=repo)
