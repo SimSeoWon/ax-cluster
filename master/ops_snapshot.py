@@ -18,12 +18,10 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import subprocess
 import sys
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -91,9 +89,8 @@ def _query(project: str) -> str:
 
 def _fetch_page_public(project: str, offset: int) -> dict:
     """공개 읽기 API 한 쪽. 실패는 예외로 올린다(`collect_redmine` 이 사유로 바꾼다)."""
-    url = f"{_redmine_base()}{_query(project)}&offset={int(offset)}"
-    with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT) as resp:
-        return json.load(resp)
+    from master.redmine import public_json
+    return public_json(f"{_query(project)}&offset={int(offset)}", timeout=FETCH_TIMEOUT)
 
 
 def _run(argv) -> tuple:

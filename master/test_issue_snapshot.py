@@ -1,7 +1,10 @@
 """#979 T1 — 일감 스냅샷: 제목·「문제·맥락」·작업중 태스크·실패·캐시."""
+import os
 import sys
 import unittest
+from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import issue_snapshot as S
@@ -109,11 +112,15 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(calls, [10, 10])
 
     def test_default_fetch_uses_public_read_with_timeout(self):
-        import inspect
-        src = inspect.getsource(S._fetch_public)
-        self.assertIn("timeout=TIMEOUT", src)
-        self.assertNotIn("api_key", src)
-        self.assertEqual(S.TIMEOUT, 2.0)
+        from master import redmine
+
+        env = {"AX_REDMINE_URL": "https://redmine.example/", "AX_REDMINE_API_KEY": "test-key"}
+        payload = BytesIO(b'{"issue":{"subject":"title","description":"body"}}')
+        with patch.dict(os.environ, env), patch.object(redmine, "api_key") as read_key, \
+                patch.object(redmine.urllib.request, "urlopen", return_value=payload) as open_url:
+            self.assertEqual(S._fetch_public(1177), {"subject": "title", "description": "body"})
+        read_key.assert_not_called()
+        open_url.assert_called_once_with("https://redmine.example/issues/1177.json", timeout=2.0)
 
 
 if __name__ == "__main__":

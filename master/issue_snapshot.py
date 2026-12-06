@@ -20,11 +20,9 @@
 """
 from __future__ import annotations
 
-import json
 import re
 import threading
 import time
-import urllib.request
 from datetime import datetime
 
 TIMEOUT = 2.0
@@ -42,9 +40,8 @@ _HEADING_RE = re.compile(r"^\s*#{1,6}\s*(.*?)\s*$")
 
 def _fetch_public(issue_id: int) -> dict:
     """읽기 공개 API — 제목·본문. 실패는 예외로 올린다(`snapshot` 이 받아 상태로 바꾼다)."""
-    from master.redmine import base_url
-    with urllib.request.urlopen(f"{base_url()}/issues/{int(issue_id)}.json", timeout=TIMEOUT) as resp:
-        iss = json.load(resp)["issue"]
+    from master.redmine import public_issue
+    iss = public_issue(issue_id, timeout=TIMEOUT)
     return {"subject": iss.get("subject") or "", "description": iss.get("description") or ""}
 
 

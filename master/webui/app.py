@@ -109,10 +109,8 @@ _TITLE_TTL = 600
 
 def _issue_titles(ids) -> dict:
     """`#855` — 일감 번호 → **현재** 제목(읽기 공개 API · 2초 제한 · 10분 캐시). 실패한 번호는 빠진다."""
-    import json as _json
     import time
-    import urllib.request
-    from ..redmine import base_url
+    from ..redmine import public_issue
     out, now = {}, time.monotonic()
     for n in list(ids)[:20]:
         hit = _TITLE_CACHE.get(n)
@@ -120,8 +118,7 @@ def _issue_titles(ids) -> dict:
             out[n] = hit[1]
             continue
         try:
-            with urllib.request.urlopen(f"{base_url()}/issues/{int(n)}.json", timeout=2) as resp:
-                title = str(_json.load(resp)["issue"]["subject"])
+            title = str(public_issue(n, timeout=2)["subject"])
         except Exception:                                    # noqa: BLE001 — 번호만 보인다
             continue
         _TITLE_CACHE[n] = (now, title)

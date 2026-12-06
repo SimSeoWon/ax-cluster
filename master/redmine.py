@@ -63,6 +63,18 @@ def base_url() -> str:
     return (os.environ.get("AX_REDMINE_URL") or DEFAULT_URL).rstrip("/")
 
 
+def public_json(path: str, *, timeout: float = HTTP_TIMEOUT, opener=None) -> dict:
+    """Redmine 공개 API를 익명 GET으로 읽는다. 조회 실패는 호출자에게 전달한다."""
+    open_url = opener if opener is not None else urllib.request.urlopen
+    with open_url(f"{base_url()}{path}", timeout=timeout) as response:
+        return json.load(response)
+
+
+def public_issue(issue_id: int, *, timeout: float = HTTP_TIMEOUT) -> dict:
+    """공개 일감 원본을 읽는다."""
+    return public_json(f"/issues/{int(issue_id)}.json", timeout=timeout)["issue"]
+
+
 def api_key(*, reader=None) -> str:
     """API 키. 환경변수 → 컨테이너 DB 순. [중요] **없으면 빈 문자열** (예외를 던지지 않는다).
 

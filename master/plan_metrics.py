@@ -33,7 +33,6 @@ import sys
 from datetime import datetime, timezone
 from fnmatch import fnmatch
 from pathlib import Path
-from urllib.request import urlopen
 
 from master.commit_scope import SCOPE_RE
 
@@ -76,14 +75,9 @@ def minutes(a: datetime | None, b: datetime | None) -> float | None:
 
 # ── 가져오기 (주입 가능) ─────────────────────────────────────────────────
 
-def _base() -> str:
-    from master import redmine
-    return redmine.base_url()
-
-
-def http_json(path: str, *, opener=urlopen) -> dict:
-    with opener(f"{_base()}{path}", timeout=30) as r:
-        return json.loads(r.read().decode("utf-8"))
+def http_json(path: str, *, opener=None) -> dict:
+    from master.redmine import public_json
+    return public_json(path, timeout=30, opener=opener)
 
 
 def fetch_issue(issue_id, *, get=http_json) -> dict:
