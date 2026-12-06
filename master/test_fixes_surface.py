@@ -380,6 +380,20 @@ def test_client_tools():
             check(f"④ #1177 거절: {bad}", False)
         except M.ClientError:
             check(f"④ #1177 거절: {bad} (요청 없음)", len(calls) == n)
+    M.dispatch_tool("list_fixes", {"issue": "#1177", "serial": "R1, R2", "since": "2026-12-01",
+                                   "until": "", "open_only": True}, api=api)
+    check("④ #1180 list_fixes 필터 → 쿼리(빈 값은 안 싣는다)",
+          calls[-1] == ("GET", "/fixes?issue=1177&serial=R1%2C%20R2&since=2026-12-01&open_only=true", None),
+          str(calls[-1]))
+    M.dispatch_tool("list_fixes", {"open_only": False, "issue": 0}, api=api)
+    check("④ #1180 거짓·0 은 싣지 않는다 → 전체", calls[-1] == ("GET", "/fixes", None), str(calls[-1]))
+    for bad in ({"issue": "abc"}, {"open_only": "yes"}):
+        n = len(calls)
+        try:
+            M.dispatch_tool("list_fixes", bad, api=api)
+            check(f"④ #1180 거절: {bad}", False)
+        except M.ClientError:
+            check(f"④ #1180 거절: {bad} (요청 없음)", len(calls) == n)
     names = {t["name"] for t in M.TOOLS}
     fix_tools = ("list_fixes", "get_fix", "update_fix_status", "dismiss_fix_candidates", "create_review_tickets")
     check("④ 도구 셋이 등록돼 있다", set(fix_tools) <= names)
@@ -721,6 +735,47 @@ def test_dismiss_endpoint_live():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_flow_config_root():
+    """#1180 — fix_flow --config-root: 큐 호출은 설정 루트로 · 체크아웃과 갈리면 적용 단계 거절."""
+    import io
+    from contextlib import redirect_stdout
+    seen = []
+
+    class FakeMcp:
+        def queue_api(self, root):
+            seen.append(Path(root))
+            return lambda *a, **k: {"ok": True, "docs": []}
+
+        def tool_list_fixes(self, api, args):
+            seen.append(("list", dict(args)))
+            return api("GET", "/fixes")
+    old_mcp, old_root = FF._mcp, FF.CONFIG_ROOT
+    tmp = Path(tempfile.mkdtemp(prefix="ax-1180-cfg-"))
+    try:
+        FF._mcp = lambda: FakeMcp()
+        FF.CONFIG_ROOT = tmp
+        FF.cmd_list(Path.cwd(), filters={"issue": "1177", "open_only": True})
+        check("⑥ #1180 큐 호출은 설정 루트로", seen and seen[0] == tmp, str(seen))
+        check("⑥ #1180 list 필터가 도구로 간다", seen[-1] == ("list", {"issue": "1177", "open_only": True}), str(seen))
+        for name, fn in (("prepare", lambda: FF.cmd_prepare(Path.cwd(), "R1")),
+                         ("commit", lambda: FF.cmd_commit(Path.cwd(), "R1", ["R1-1"])),
+                         ("release", lambda: FF.cmd_release(Path.cwd(), "R1"))):
+            try:
+                fn()
+                check(f"⑥ #1180 갈린 루트에서 {name} 거절", False)
+            except FF.FlowError as e:
+                check(f"⑥ #1180 갈린 루트에서 {name} 거절", "거절" in str(e) and "ax-plan" in str(e), str(e))
+        FF.CONFIG_ROOT = None
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = FF.main(["--config-root", str(tmp), "prepare", "R1"])
+        check("⑥ #1180 CLI --config-root prepare → rc 1 · 거절 문장", rc == 1 and "prepare 거절" in buf.getvalue(),
+              buf.getvalue()[-300:])
+    finally:
+        FF._mcp, FF.CONFIG_ROOT = old_mcp, old_root
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_fixes_filter_live():
     """#1180 — 실물 앱 GET /fixes 쿼리 필터: 형식 오류 거절 · 필터 회신 · 인자 없음은 filter 키 없음."""
     import os
@@ -889,7 +944,7 @@ if __name__ == "__main__":
                test_flow_prepare_inplace_is_the_default,
                test_flow_worktree_leaves_checkout_alone, test_flow_diff_and_commit,
                test_flow_fetch_and_status_with_fake_api,
-               test_delivery, test_dismiss_endpoint_live, test_fixes_filter_live, test_review_tickets_endpoint_live,
+               test_delivery, test_flow_config_root, test_dismiss_endpoint_live, test_fixes_filter_live, test_review_tickets_endpoint_live,
                test_health_review_endpoint_live):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")

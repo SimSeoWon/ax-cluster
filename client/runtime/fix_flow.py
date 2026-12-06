@@ -9,6 +9,9 @@
     py .ax/lib/axmaster/clientside/fix_flow.py commit R12 --items R12-1,R12-3 --message "…"   ⑤ fix/R12 에만
     py .ax/lib/axmaster/clientside/fix_flow.py release R12     ⑥ 브랜치 점유를 푼다 (worktree 모드)
     py .ax/lib/axmaster/clientside/fix_flow.py status R12-3 applied --branch fix/R12 --commit <sha> --note "…"
+    py fix_flow.py list --issue 1177 --open-only              #1180 필터(일감·--serial·--since/--until·미결만)
+    py fix_flow.py --config-root ~/.local/share/ax-client fetch R12   #1180 마스터 — 설정 루트만 따로,
+                                                              적용 단계(prepare·commit·release)는 거절한다
 
 [중요] **판단은 여기서 하지 않는다** — 「합당한가」·「고칠까」는 세션과 사람이 한다(`ax-fix` 스킬).
 이 파일은 사실만 모은다: 리뷰한 커밋이 main 에 들어갔나, 지적한 파일이 그 뒤 바뀌었나, 지적한 줄이
@@ -105,8 +108,24 @@ def git(root: Path, *args: str, check: bool = False) -> tuple:
     return p.returncode, out
 
 
+# `#1180` — 설정·토큰 루트(`.ax/config.json`·`.ax/token`). 비면 체크아웃(cwd)이다(종전 그대로).
+#    마스터는 그 둘이 `~/.local/share/ax-client` 에 있고 git 은 운영 저장소라 둘이 갈린다.
+CONFIG_ROOT: Path | None = None
+
+
 def _api(root: Path, api=None):
-    return api or _mcp().queue_api(root)
+    return api or _mcp().queue_api(CONFIG_ROOT or root)
+
+
+def _refuse_apply_on_split_root(root: Path, step: str) -> None:
+    """설정 루트가 체크아웃과 다르면(마스터 운영 저장소) 적용 단계를 거절한다 (`#1180`).
+
+    [중요] 마스터 운영 저장소는 서비스가 실행하는 코드라 늘 `main` 이다 — 그 자리에 `fix/<번호>` 를
+    붙이지 않는다. 마스터의 수정은 일감 흐름(`ax-plan` · `.ax-issues/<N>` worktree)으로 간다.
+    """
+    if CONFIG_ROOT is not None and CONFIG_ROOT.resolve() != root.resolve():
+        raise FlowError(f"{step} 거절 — 설정 루트({CONFIG_ROOT})가 체크아웃과 다르다(마스터 운영 저장소). "
+                        "마스터의 수정은 일감으로 만들어 ax-plan 흐름에서 한다")
 
 
 def _call(fn, *a):
@@ -123,8 +142,11 @@ def _call(fn, *a):
 
 # ── ① 내려받기 ──────────────────────────────────────────────────────────────
 
-def cmd_list(root: Path, *, api=None) -> dict:
-    got = _call(_mcp().tool_list_fixes, _api(root, api))
+def cmd_list(root: Path, *, api=None, filters: dict | None = None) -> dict:
+    got = _call(_mcp().tool_list_fixes, _api(root, api), filters or {})
+    if filters and any(v for v in filters.values()):
+        print(f"[fix] 목록 필터 {({k: v for k, v in filters.items() if v})} — {len(got.get('docs') or [])}건"
+              if isinstance(got, dict) else "[fix] 목록 필터")
     if not isinstance(got, dict) or not got.get("ok"):
         raise FlowError(f"목록을 받지 못했다: {(got or {}).get('reason') if isinstance(got, dict) else got}")
     for d in got.get("docs") or []:
@@ -335,6 +357,7 @@ def cmd_prepare(root: Path, serial: str, *, mode: str = "auto", base: str = BASE
     """
     if mode not in ("auto", "inplace", "worktree"):
         raise FlowError(f"모르는 mode: {mode!r} (auto · inplace · worktree)")
+    _refuse_apply_on_split_root(root, "prepare")
     s = doc_serial(serial)
     if s.startswith("H"):
         got = _call(_mcp().tool_get_fix, _api(root, api), s)
@@ -461,6 +484,7 @@ def cmd_diff(root: Path, serial: str) -> dict:
 
 def cmd_commit(root: Path, serial: str, items: list, message: str = "") -> dict:
     """`fix/<번호>` 에만 커밋한다 — 스킬이 사용자에게 물은 뒤에만 부른다. push 하지 않는다."""
+    _refuse_apply_on_split_root(root, "commit")
     s = doc_serial(serial)
     ids = []
     for it in items:
@@ -503,6 +527,7 @@ def cmd_release(root: Path, serial: str, *, to: str = "") -> dict:
 
     [주의] **커밋하지 않은 변경이 있으면 거절한다** — worktree 를 지우면 그 변경이 사라진다.
     """
+    _refuse_apply_on_split_root(root, "release")
     s = doc_serial(serial)
     path = _worktree_path(root, s)
     branch = f"fix/{s}"
@@ -555,8 +580,15 @@ def main(argv=None) -> int:
         except Exception:                                    # noqa: BLE001
             pass
     ap = argparse.ArgumentParser(prog="fix_flow", description="수정 항목 검토·적용 (#630)")
+    # `#1180` — 설정·토큰 루트. 하위 명령 **앞**에 쓴다: fix_flow.py --config-root <루트> fetch R12
+    ap.add_argument("--config-root", default="", help="설정·토큰 루트 (기본: 체크아웃 = cwd)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("list")
+    sp = sub.add_parser("list")
+    sp.add_argument("--issue", default="", help="개발 일감 번호 (예: 1177)")
+    sp.add_argument("--serial", default="", help="문서 번호 (예: R12,R13)")
+    sp.add_argument("--since", default="", help="YYYY-MM-DD")
+    sp.add_argument("--until", default="", help="YYYY-MM-DD")
+    sp.add_argument("--open-only", action="store_true")
     for name in ("fetch", "check", "diff"):
         sp = sub.add_parser(name)
         sp.add_argument("serial")
@@ -581,9 +613,14 @@ def main(argv=None) -> int:
         sp.add_argument(opt, default="")
     args = ap.parse_args(argv)
     root = Path.cwd().resolve()
+    global CONFIG_ROOT
+    CONFIG_ROOT = Path(args.config_root).expanduser().resolve() if args.config_root else None
+    if CONFIG_ROOT is not None:
+        print(f"[fix] 설정 루트 {CONFIG_ROOT} · 체크아웃 {root}", flush=True)
     try:
         if args.cmd == "list":
-            cmd_list(root)
+            cmd_list(root, filters={"issue": args.issue, "serial": args.serial, "since": args.since,
+                                    "until": args.until, "open_only": args.open_only})
         elif args.cmd == "fetch":
             cmd_fetch(root, args.serial)
         elif args.cmd == "check":
