@@ -548,6 +548,53 @@ def t_finish_health_hook_1137(tmp):
           got["closed"] is True and not problems and any("주간 목록 수집 실패" in x for x in lines), str(lines[-3:]))
 
 
+def t_finish_fixes_hook_1169(tmp):
+    """`#1169` — 리뷰 지적 처리 훅: 등록 성공 때만 · 라운드 번호 전달 · 노트에 한 줄 · 실패는 problems 한 줄(마감 그대로)."""
+    import inspect
+
+    def ok_link(root, n, logf=None):
+        return {"ok": True, "linked": [], "untouched": []}
+
+    def record(reg, hook):
+        log = INF.Log("finish", 7, tag="test")
+        done, problems = [], []
+        iss = Issue(SPEC + PLAN)
+        got = INF.finish_record(7, project=P, track_root_fn=lambda: tmp, lroot=INF.NO_LOCK, lock_held=False,
+                                base=R1, end=R3, commits=[f"{R2} 첫", f"{R3} 둘"], branch="issue/7",
+                                deleted="", register=reg, link=ok_link, noter=iss.note, log=log,
+                                done=done, problems=problems, by="test", fixes_hook=hook)
+        return got, problems, iss.notes[-1][0], log.lines
+
+    ok = lambda root, n, **kw: {"ok": True, "round": 3}
+    seen = []
+
+    def good(root, n, *, base, end, branch, round, logf):  # noqa: A002
+        seen.append((n, base, end, branch, round))
+        logf("대역 적용")
+        return {"ok": True, "line": "리뷰 지적 처리(Fixes-Review): applied 2"}
+    got, problems, note, lines = record(ok, good)
+    check("#1169 훅 인자(일감·범위·브랜치·라운드) · 노트 끝 한 줄 · problems 0",
+          seen == [(7, R1, R3, "issue/7", 3)] and note.endswith("리뷰 지적 처리(Fixes-Review): applied 2")
+          and not problems and got["fixes"]["ok"] is True and got["closed"] is True, str((seen, note[-80:], problems)))
+    check("#1169 훅 로그가 단계 로그에 남는다", any("fixes: 대역 적용" in x for x in lines), str(lines[-3:]))
+    got, problems, note, _ = record(ok, lambda *a, **k: {"ok": False, "line": "리뷰 지적 처리: 충돌 1"})
+    check("#1169 not ok → problems 한 줄 · 마감 그대로", got["closed"] is True
+          and problems == ["리뷰 지적 처리: 리뷰 지적 처리: 충돌 1"], str(problems))
+
+    def boom(*a, **k):
+        raise OSError("디스크")
+    got, problems, note, _ = record(ok, boom)
+    check("#1169 훅 예외 → problems · 노트에 사유 · 마감 그대로", got["closed"] is True
+          and problems and "디스크" in problems[0] and "디스크" in note, str(problems))
+    seen.clear()
+    got, problems, note, _ = record(lambda root, n, **kw: {"ok": False, "reason": "x", "why": "대역"}, good)
+    check("#1169 등록 실패 → 훅 안 부름", seen == [] and got["fixes"] is None)
+    got, problems, note, _ = record(ok, None)
+    check("#1169 훅 없음 → fixes None · 노트 형식 종전과 같다", got["fixes"] is None
+          and note.rstrip().splitlines()[-1].startswith("일감 상태:"), note[-120:])
+    check("#1169 .33 infra_finish 는 훅을 넘기지 않는다(#1171)", "fixes_hook" not in inspect.getsource(INF.infra_finish))
+
+
 def t_imperative_free():
     """자동 경로 노트에 세션을 향한 명령형을 싣지 않는다(CLAUDE.md) — 「…하라·하세요·해라」."""
     texts = [INF.START_NOTE, INF.RESUME_NOTE, INF.PAUSE_NOTE, INF.CANCEL_NOTE, INF.FINISH_NOTE, INF.TRACK_OK,
@@ -558,7 +605,7 @@ def t_imperative_free():
 
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_verify, t_requester, t_cancel,
-               t_finish_map_hook, t_finish_health_hook_1137):
+               t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169):
         run(fn)
     t_span_source()
     t_shared_with_local()

@@ -569,6 +569,13 @@ def _default_review_root(project: str = REVIEW_PROJECT) -> Path:
     return Path(resolve(project).root)
 
 
+def _default_fixes_hook(repo):
+    """`#1169` — 마스터 로컬 마감만 넘긴다(`.33` `infra_finish` 는 `#1171`). 운영 main 이 끝 커밋을 가진 뒤 부른다."""
+    from functools import partial
+    from master.context_synth import review_fixes
+    return partial(review_fixes.on_finish, repo=repo)
+
+
 _default_register = INF.default_register
 _default_link = INF.default_link
 
@@ -582,7 +589,8 @@ def _span(repo: Path, branch: str) -> tuple[str, str, list]:
 
 def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=None, register=None, link=None,
            review_root=None, events_path=None, logf=None, fetch: bool = True,
-           lock_root=None, project: str = REVIEW_PROJECT, worktree_root=None, map_hook=None) -> dict:
+           lock_root=None, project: str = REVIEW_PROJECT, worktree_root=None, map_hook=None,
+           fixes_hook=None) -> dict:
     """일감 작업을 마친다. `confirm=False` 면 보고만 한다(쓰기 0).
 
     `#982` T5 — 닫기가 성공하면 `map_hook`(기본 `wayfinder.on_node_closed`)이 노드 표지 있는 일감의 Root 맵을
@@ -798,14 +806,15 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                             deleted="" if deleted else " 실패", register=register, link=link,
                             noter=noter, log=log, done=done, problems=problems, by="issue_flow.finish",
                             map_hook=map_hook if (map_hook is not None or injected) else _default_map_hook,
-                            health_hook=None if injected else INF.default_health_hook)
+                            health_hook=None if injected else INF.default_health_hook,
+                            fixes_hook=fixes_hook if (fixes_hook is not None or injected) else _default_fixes_hook(repo))
     # `#921` — 마감 뒤 단계(신선도 판정·재기동·인수인계 확인·배달·기록)는 이 명령이 집행한다(§1.9)
     wrap_repo = Path(repo).resolve() if repo is not None else REPO
     next_cmd = f"AX_PROJECTS_ROOT={wrap_repo} {wrap_repo}/.venv/bin/python -m master.issue_wrapup {issue_id} --project {project}"
     return {"ok": not problems, "confirmed": True, **summary, "done": done,
             "registered": got["registered"], "round": got["round"],
             "lock_released": got["lock_released"], "closed": got.get("closed", False),
-            "map": got.get("map"),
+            "map": got.get("map"), "fixes": got.get("fixes"),
             "next": next_cmd,
             "why": " · ".join(problems), "log": log.lines}
 

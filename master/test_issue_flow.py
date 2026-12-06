@@ -224,6 +224,71 @@ def started(tmp: Path):
     return repo, iss, base, sh(repo, "rev-parse", "HEAD")
 
 
+def _seed_review(root: Path) -> None:
+    """`#1169` — 임시 트윈에 리뷰 하나(R1: 항목 3)를 두고 번호를 매긴다."""
+    from master.context_synth import fix_index as FX
+    d = root / "reviews" / "Sim"
+    d.mkdir(parents=True, exist_ok=True)
+    rows = "\n".join(f"| a.txt | high | {i} | 설명{i} | 고친다 |" for i in (1, 2))
+    (d / "2026-12-01_1000_aaaaaaaa.md").write_text(
+        f"# 자동 코드 리뷰\n\n- 커밋: `{'a' * 40}`\n- 작성자: Sim\n- 파일: 1개\n- 생성: 2026-12-01 10:00\n\n"
+        "### root\n\n## 1. 변경분 코딩 컨벤션\n| 파일 | 항목 | 위반 내용 | 라인 | 심각도 |\n|---|---|---|---|---|\n"
+        "| a.txt | 명명 | x | 1 | low |\n\n## 2. 변경분 버그·안전성\n| 파일 | 위험도 | 라인 | 설명 | 권장 수정 |\n"
+        "|---|---|---|---|---|\n" + rows + "\n", encoding="utf-8")
+    FX.sweep(root)
+
+
+def t_finish_fixes_1169(tmp):
+    """`#1169` — 트레일러 커밋을 마감하면 그 R 항목만 applied·커밋 연결 · 미리보기는 쓰기 0 · 노트에 한 줄 · 라운드에 기록."""
+    import inspect
+    from functools import partial
+    from master.context_synth import fix_index as FX
+    from master.context_synth import review_fixes as RF
+    repo, iss, base, _ = started(tmp)
+    _seed_review(twin(tmp))
+    FX.set_status(twin(tmp), "R1-3", "dismissed", note="오탐")
+    (repo / "d.txt").write_text("d")
+    sh(repo, "add", "d.txt")
+    sh(repo, "commit", "-q", "-m", "fix d\n\n본문 언급 R1-2\n\nFixes-Review: R1-1, R1-3")
+    fix = sh(repo, "rev-parse", "HEAD")
+    hook = partial(RF.on_finish, repo=repo)
+    IF.finish(7, repo=repo, noter=iss.note, review_root=twin(tmp), fixes_hook=hook)
+    st = FX.load(twin(tmp))["status"]
+    check("#1169 미리보기 → 원본 상태 쓰기 0", "R1-1" not in st and st["R1-3"]["state"] == "dismissed", str(st))
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, review_root=twin(tmp), fixes_hook=hook)
+    st = FX.load(twin(tmp))["status"]
+    check("#1169 승인 → R1-1 applied · 수정 커밋 연결", (st.get("R1-1") or {}).get("state") == "applied"
+          and st["R1-1"].get("commit") == fix and st["R1-1"].get("branch") == "issue/7", str(st))
+    check("#1169 본문 단순 언급 R1-2 는 그대로", "R1-2" not in st, str(st))
+    check("#1169 dismissed R1-3 은 덮지 않는다(충돌)", st["R1-3"]["state"] == "dismissed", str(st))
+    note = iss.notes[-1][0]
+    check("#1169 마감 노트에 처리 한 줄(applied 1 · 충돌 1)", "리뷰 지적 처리" in note and "applied 1" in note
+          and "충돌 1" in note and "R1-3(" in note, note)
+    check("#1169 충돌은 problems·반환 fixes 에 드러난다 · 마감은 그대로(closed)",
+          r.get("closed") is True and "리뷰 지적 처리" in (r.get("why") or "")
+          and r.get("fixes", {}).get("counts", {}).get("conflict") == 1, str(r)[:400])
+    rnd = IT.current(twin(tmp), 7)
+    check("#1169 라운드 fixes 기록", [(x["item"], x["result"]) for x in rnd["fixes"]["items"]]
+          == [("R1-1", "applied"), ("R1-3", "conflict")], str(rnd.get("fixes")))
+    src = inspect.getsource(IF.finish)
+    check("#1169 대역 주입 실행이면 기본 훅을 넘기지 않는다",
+          "fixes_hook if (fixes_hook is not None or injected) else _default_fixes_hook(repo)" in src)
+
+
+def t_finish_no_trailer_1169(tmp):
+    """`#1169` — 트레일러 없는 일감은 원본 상태·노트 형식을 바꾸지 않는다."""
+    from functools import partial
+    from master.context_synth import fix_index as FX
+    from master.context_synth import review_fixes as RF
+    repo, iss, base, end = started(tmp)
+    _seed_review(twin(tmp))
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, review_root=twin(tmp),
+                  fixes_hook=partial(RF.on_finish, repo=repo))
+    check("#1169 트레일러 없음 → ok · 상태 0 · 노트에 처리 줄 없음 · 라운드 fixes 없음",
+          r["ok"] and FX.load(twin(tmp))["status"] == {} and "리뷰 지적 처리" not in iss.notes[-1][0]
+          and "fixes" not in IT.current(twin(tmp), 7), str(r)[:300])
+
+
 def t_finish_preview_writes_nothing(tmp):
     repo, iss, base, end = started(tmp)
     n0 = len(iss.notes)
@@ -1250,6 +1315,7 @@ def main() -> int:
                t_ahead_of_origin_refuses, t_existing_branch_elsewhere_refuses,
                t_redmine_failure_rolls_back, t_read_failure,
                t_finish_preview_writes_nothing, t_finish_checklist, t_finish_confirm, t_finish_map_hook, t_finish_refusals,
+               t_finish_fixes_1169, t_finish_no_trailer_1169,
                t_finish_tree_never_reverts, t_old_finish_sequence_rewrites_tree,
                t_finish_main_in_other_worktree, t_finish_worktree_query_failure,
                t_finish_switch_failure_preserves_branch,

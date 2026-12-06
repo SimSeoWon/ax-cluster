@@ -12,6 +12,8 @@
     plan_entries(scanned) -> [{"item", "commit"}]     같은 항목이 여러 커밋에 있으면 **마지막 커밋**
     apply(root, entries, ...) -> {"results", "counts", "pending"}
     summary_line(result) -> str                        마감 노트·진행 노트 한 줄
+    on_finish(root, N, repo=, base=, end=, ...)        마감 훅 — 읽기·적용·마감 추적 라운드 기록(`issue_track.set_fixes`)
+    retry(root, round, ...)                            주기 동기화 — pending 다시 적용 · 못 읽은 범위 다시 읽기
 
 [중요] **추론하지 않는다** — 트레일러 줄 밖의 R 번호(본문 언급·제목·일감 본문)는 읽지 않는다.
 행 번호까지 적어야 한다(`R12` 만은 `bad`) — 리뷰 하나의 모든 지적을 한꺼번에 닫지 않는다.
@@ -194,3 +196,71 @@ def scan_and_apply(root, repo, base: str, end: str, *, issue_id=None, branch: st
     if bad:
         out["ok"] = False
     return out
+
+
+def note_line(out: dict) -> str:
+    """마감·진행 노트에 붙일 한 줄. 트레일러도 실패도 없으면 빈 문자열(노트 형식 그대로)."""
+    if out.get("scan_error"):
+        return f"리뷰 지적 처리({TRAILER}): 범위를 못 읽었다 — {out['scan_error'][:200]} · 주기 동기화가 다시 읽는다"
+    if not (out.get("entries") or out.get("bad") or out.get("results")):
+        return ""
+    line = summary_line(out)
+    if out.get("bad"):
+        line += " · 형식 아닌 토큰 " + ", ".join(f"{b['token']}({b['commit'][:12]})" for b in out["bad"][:5])
+    if out.get("pending"):
+        line += " · 재시도 대기 항목은 주기 동기화가 다시 시도한다"
+    if out.get("record_error"):
+        line += f" · [주의] 마감 추적 기록 실패 — {out['record_error'][:200]}"
+    return line
+
+
+def _record(root, issue_id, out: dict, *, round, logf) -> dict:      # noqa: A002
+    from . import issue_track as IT
+    if not (out.get("scan_error") or out.get("entries") or out.get("bad")):
+        return out
+    try:
+        rec = IT.set_fixes(root, issue_id, results=out.get("results") or [], bad=out.get("bad"),
+                           scan_error=out.get("scan_error", ""), round=round, logf=logf)
+    except Exception as e:                              # noqa: BLE001 — IssueTrackError 포함
+        rec = {"ok": False, "why": f"{type(e).__name__}: {e}"}
+    if not rec.get("ok"):
+        out["record_error"] = str(rec.get("why") or rec.get("reason"))[:300]
+        out["ok"] = False
+    return out
+
+
+def on_finish(root, issue_id, *, repo, base: str, end: str, branch: str = "", round=None,  # noqa: A002
+              by: str = "issue_flow.finish", logf=None, **kw) -> dict:
+    """마감 훅 — 범위 트레일러를 적용하고 결과를 마감 추적 라운드에 남긴다. 예외를 올리지 않는다.
+
+    반환: `scan_and_apply` 결과 + `line`(노트 한 줄, 없으면 "") + 실패 시 `record_error`.
+    """
+    out = scan_and_apply(root, repo, base, end, issue_id=issue_id, branch=branch, by=by, logf=logf, **kw)
+    out = _record(root, issue_id, out, round=round, logf=logf)
+    out["line"] = note_line(out)
+    return out
+
+
+def retry(root, rnd: dict, *, repo=None, by: str = "issue_progress.sync", logf=None, **kw) -> dict | None:
+    """열린 라운드의 미처리 항목을 다시 시도한다. 할 일이 없으면 None.
+
+    `pending` 항목은 같은 (항목, 커밋)으로 다시 적용하고, 마감 때 범위를 못 읽었으면(`scan_error`)
+    `repo`(추적 미러)에서 다시 읽는다 — `repo` 가 없으면 그 라운드는 다음 회차로 미룬다.
+    """
+    from . import issue_track as IT
+    n, rnum = rnd["issue_id"], rnd["round"]
+    if IT.fixes_need_scan(rnd):
+        if repo is None:
+            return None
+        out = scan_and_apply(root, repo, rnd["base"], rnd["end"], issue_id=n,
+                             branch=f"issue/{n}", by=by, logf=logf, **kw)
+    else:
+        todo = IT.pending_fixes(rnd)
+        if not todo:
+            return None
+        out = apply(root, todo, issue_id=n, branch=f"issue/{n}", by=by, logf=logf, **kw)
+        out.update(entries=todo, bad=[])
+    out = _record(root, n, out, round=rnum, logf=logf)
+    out["line"] = note_line(out)
+    return out
+

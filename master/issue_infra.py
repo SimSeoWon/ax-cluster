@@ -427,7 +427,7 @@ def default_link(root, issue_id, **kw) -> dict:
 
 def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bool, base: str, end: str,
                   commits: list, branch: str, deleted: str, register, link, noter, log: Log,
-                  done: list, problems: list, by: str, map_hook=None, health_hook=None) -> dict:
+                  done: list, problems: list, by: str, map_hook=None, health_hook=None, fixes_hook=None) -> dict:
     """종료의 기록 쪽 — 마감 추적 등록 → 리뷰 연결 → 잠금 해제(등록 성공 시만) → 「리뷰 요청」 노트 + 닫기.
 
     `#982` T5 — `map_hook(issue_id, logf=)` 를 주면 **닫기가 성공한 뒤에만** 부른다(웨이파인더 노드면 그
@@ -502,6 +502,9 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
             problems.append(f"리뷰 연결: {type(e).__name__}: {e}")
             log("link", f"[주의] 예외 — {type(e).__name__}: {e} · 다음 동기화 회차가 다시 잇는다")
 
+    fixes = _run_fixes(fixes_hook, root, n, base=base, end=end, branch=branch, round=track_round,
+                       log=log, problems=problems) if registered and fixes_hook is not None else None
+
     if lroot is NO_LOCK:
         lock_text = "미사용(대역 실행)"
     elif not lock_held:
@@ -529,7 +532,8 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
 
     def _note(state: str) -> str:
         return FINISH_NOTE.format(base=base, end=end, n=len(commits), end12=end[:12], branch=branch,
-                                  deleted=deleted, commits=lines, track=track_text, lock=lock_text, state=state)
+                                  deleted=deleted, commits=lines, track=track_text, lock=lock_text, state=state) \
+            + (f"\n{fixes['line']}" if fixes and fixes.get("line") else "")
     closed = False
     if registered:
         res = call_redmine(noter, issue_id, notes=_note(STATE_CLOSE),
@@ -569,7 +573,26 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
             log("map", f"[주의] 맵 갱신 실패 — {str(map_result.get('why'))[:300]} · 마감은 그대로 · "
                        "wayfinder_sync_tool 로 다시 맞춘다")
     return {"registered": registered, "round": track_round, "lock_released": "release" in done,
-            "closed": closed, "redmine": res, "map": map_result}
+            "closed": closed, "redmine": res, "map": map_result, "fixes": fixes}
+
+
+def _run_fixes(hook, root, n: int, *, base: str, end: str, branch: str, round, log, problems: list):  # noqa: A002
+    """`#1169` — 마감 범위 트레일러(`Fixes-Review:`)로 고친 원본 R 항목을 applied 로. 마감은 되돌리지 않는다.
+
+    훅은 `review_fixes.on_finish` 계약(`line`·`ok`)을 따른다. 충돌·거절·재시도 대기·기록 실패는 `problems`
+    한 줄로 알리고, 재시도는 주기 동기화(`issue_progress`)가 라운드의 `fixes` 를 보고 한다.
+    """
+    try:
+        got = hook(root, n, base=base, end=end, branch=branch, round=round, logf=lambda line: log("fixes", line))
+    except Exception as e:                              # noqa: BLE001 — 마감을 막지 않는다
+        got = {"ok": False, "line": f"리뷰 지적 처리: [주의] 예외 — {type(e).__name__}: {e}"[:300]}
+    if not isinstance(got, dict):
+        got = {"ok": False, "line": f"리뷰 지적 처리: [주의] 반환 형식 오류 {got!r}"[:300]}
+    if got.get("line"):
+        log("fixes", got["line"])
+    if not got.get("ok", True):
+        problems.append(f"리뷰 지적 처리: {got.get('line') or '실패'}"[:400])
+    return got
 
 
 NO_CODE_NOTE = ("코드 무변경 마감(분류 {category}, #1123): `{branch}` 에 main 이후 커밋 0 — push·main 전진·"
