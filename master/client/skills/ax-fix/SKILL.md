@@ -180,6 +180,10 @@ worktree. 이 체크아웃의 작업 트리는 사람이 고치던 중일 수 �
 
 플랜(`P3`)은 `applied`/`dismissed` 가 플랜 MD 의 status 를 `acted`/`dismissed` 로 맞춘다.
 
+`#1169` — 커밋 메시지 끝에 `Fixes-Review: R12-1, R12-3` 트레일러를 적으면 마스터의 AXCluster 일감 마감
+때 그 항목이 `applied` + 그 커밋으로 자동 기록된다. 게임 프로젝트 마감은 아직 이 경로가
+없다(`#1171`) — 그 전까지는 위 `applied` 기록이 정본이다.
+
 **기각 후보 일괄 기각** (`#967`) — 「기각 후보 보여줘」·「오탐 정리」로 오면 `ax-client:list_fixes` 응답의
 `dismissal_candidates.candidates` 중 `verdict=candidate`·`stale=false` 를 표(번호·판정 사유·근거 파일:줄·원문)로
 보인다. 사용자가 고르고(전부 · 일부 제외) **승인한 뒤에만** `ax-client:dismiss_fix_candidates(items=[…])` 를
