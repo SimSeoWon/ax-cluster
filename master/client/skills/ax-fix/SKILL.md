@@ -88,9 +88,10 @@ description: 자동 리뷰·주간 플랜·코드 건강도를 번호(R12 · P3 
     serial     문서 번호 목록 — R12, R13
     since/until  YYYY-MM-DD (리뷰 생성일, 양 끝 포함)             「이번 주」는 날짜로 바꿔 보여 준다
     open_only  미결 항목이 있는 문서만                           「고칠 것」·「미결」
+    author     작성자 쉼표 목록(대소문자 무시 완전 일치, #1181)   「내 리뷰」 = SimSeoWon,Simkung
 
-스크립트로는 `fix_flow.py list --issue 1177 --open-only`(`--serial`·`--since`·`--until`). 작성자 기준(「내 리뷰」)
-필터는 아직 없다 — 목록의 작성자 칸을 보여 주고 사람이 고른다.
+스크립트로는 `fix_flow.py list --issue 1177 --open-only`(`--serial`·`--since`·`--until`·`--author`).
+작성자 필터가 걸리면 작성자가 없는 건강도(H) 문서는 빠진다.
 웹에서도 같은 목록이 보인다: `http://192.168.0.57:8103/reviews`.
 
 ### ② 내려받기
