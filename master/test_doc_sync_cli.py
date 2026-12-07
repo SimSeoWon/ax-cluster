@@ -36,6 +36,10 @@ class CliTests(unittest.TestCase):
         preflight = patch("master.doc_sync.publish.preflight")
         self.preflight = preflight.start()
         self.addCleanup(preflight.stop)
+        publish = patch("master.doc_sync.publish.publish", return_value={
+            "ok": True, "commit": "c0ffee", "branch": "main", "pushed": True, "push": "", "error": ""})
+        self.publish = publish.start()
+        self.addCleanup(publish.stop)
 
     @staticmethod
     def approve_all(artifact, **kwargs):
@@ -243,6 +247,18 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.preflight.call_args.args[1], ["README.md"])
         self.assertEqual((self.root / "README.md").read_text(), "old\n")
 
+    def test_apply_confirm_publish_failure_is_rc1_1186(self):
+        output_path = self.root / "proposal.json"
+        output_path.write_text(json.dumps(self.artifact()), encoding="utf-8")
+        self.publish.return_value = {"ok": False, "commit": "c0ffee", "branch": "main",
+                                     "pushed": False, "push": "", "error": "push 실패"}
+        rc, output, _ = self.run_cli("apply", "--artifact", str(output_path), "--confirm",
+                                     "--approve", "readme")
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(output)["publish"]["pushed"], False)
+        self.assertEqual(self.publish.call_args.args[1], ["README.md"])
+        self.assertIn("readme: README.md", self.publish.call_args.args[2])
+
     def test_existing_output_is_refused_before_model_call(self):
         output_path = self.root / "README.md"
         with patch("master.context_search.paths.resolve_mounted_only", return_value=SimpleNamespace(
@@ -298,6 +314,7 @@ class InventoryCliTests(CliTests):
     test_draft_parse_failure_saves_raw_response = None
     test_apply_requires_explicit_ids_and_is_repeatable = None
     test_apply_confirm_preflight_refusal_writes_nothing_1186 = None
+    test_apply_confirm_publish_failure_is_rc1_1186 = None
     test_existing_output_is_refused_before_model_call = None
     test_invalid_artifact_does_not_write = None
 

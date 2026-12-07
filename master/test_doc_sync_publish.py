@@ -106,5 +106,67 @@ class PreflightTests(Repo):
         self.assertEqual(calls, [])
 
 
+
+class PublishTests(Repo):
+    def run_cli(self, *args):
+        from unittest.mock import patch
+        from master.doc_sync.__main__ import main
+        out, err = io.StringIO(), io.StringIO()
+        with patch("master.doc_sync.publish._active_lock", return_value=None), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(["apply", "--root", str(self.root), "--registry", str(self.registry), *args])
+        return rc, out.getvalue(), err.getvalue()
+
+    def save(self, after="new\n"):
+        path = self.root.parent / "proposal.json"
+        path.write_text(json.dumps(self.draft(after)), encoding="utf-8")
+        return str(path)
+
+    def test_commits_only_written_paths_and_pushes(self):
+        (self.root / "other.md").write_text("unrelated edit\n", encoding="utf-8")
+        rc, out, err = self.run_cli("--artifact", self.save(), "--confirm", "--approve", "guide")
+        self.assertEqual(rc, 0, err)
+        published = json.loads(out)["publish"]
+        head = git(self.root, "rev-parse", "HEAD")
+        self.assertEqual((published["ok"], published["pushed"], published["commit"],
+                          published["branch"]), (True, True, head, "main"))
+        self.assertEqual(git(self.origin, "rev-parse", "main"), head)
+        self.assertEqual(git(self.root, "show", "--name-only", "--format=", "HEAD"), "guide.md")
+        self.assertIn("근거 대조 agy APPROVE", git(self.root, "log", "-1", "--format=%B"))
+        self.assertIn("M other.md", git(self.root, "status", "--porcelain"))
+        self.assertIn("push 완료", err)
+
+    def test_push_failure_is_rc1_with_local_hash(self):
+        real = P._git
+
+        def fail_push(root, *args, **kwargs):
+            if args[0] == "push":
+                return 1, "rejected: remote hook"
+            return real(root, *args, **kwargs)
+
+        from unittest.mock import patch
+        with patch("master.doc_sync.publish._git", side_effect=fail_push):
+            rc, out, err = self.run_cli("--artifact", self.save(), "--confirm", "--approve", "guide")
+        self.assertEqual(rc, 1)
+        published = json.loads(out)["publish"]
+        head = git(self.root, "rev-parse", "HEAD")
+        self.assertEqual((published["ok"], published["pushed"], published["commit"]),
+                         (False, False, head))
+        self.assertIn(f"로컬 커밋 {head[:10]} 미푸시", published["error"])
+        self.assertEqual(git(self.origin, "rev-parse", "main"), self.base_head)
+
+    def test_nothing_written_means_no_commit(self):
+        rc, out, _ = self.run_cli("--artifact", self.save("old\n"), "--confirm", "--approve", "guide")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("publish", json.loads(out))
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.base_head)
+
+    def test_preview_does_not_commit(self):
+        rc, out, _ = self.run_cli("--artifact", self.save())
+        self.assertEqual(rc, 0)
+        self.assertNotIn("publish", json.loads(out))
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.base_head)
+
+
 if __name__ == "__main__":
     unittest.main()

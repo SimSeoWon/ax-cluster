@@ -31,8 +31,9 @@ def _active_lock(lock_root):
     return issue_lock.current(lock_root if lock_root is not None else issue_lock.default_root())
 
 
-def preflight(root, paths, *, lock_root=None, lock_reader=None, git=_git):
+def preflight(root, paths, *, lock_root=None, lock_reader=None, git=None):
     """쓰기 전 관문. 어긋나면 `DocSyncError` — 이 시점까지 쓴 파일은 없다."""
+    git = git or _git
     active = (lock_reader or _active_lock)(lock_root)
     if active:
         raise DocSyncError(f'일감 #{active.get("issue_id")} 작업 중 — 문서 적용·자동 커밋 거절 '
@@ -53,8 +54,9 @@ def preflight(root, paths, *, lock_root=None, lock_reader=None, git=_git):
     print(f"[doc-sync] 쓰기 전 관문 통과: {BRANCH}={local[:10]} · 대상 {len(paths)}개", file=sys.stderr)
 
 
-def publish(root, paths, message, *, git=_git):
+def publish(root, paths, message, *, git=None):
     """적용 문서 경로만 커밋하고 push 한다. `{ok, commit, branch, pushed, push, error}`."""
+    git = git or _git
     result = {"ok": False, "commit": "", "branch": BRANCH, "pushed": False, "push": "", "error": ""}
     rc, out = git(root, "commit", "--quiet", "-m", message, "--", *paths)
     if rc:

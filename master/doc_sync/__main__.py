@@ -63,6 +63,18 @@ def _save_raw(path, raw):
         print(f"[doc-sync] 응답 원문 저장 실패: {path}: {exc}", file=sys.stderr)
 
 
+def _commit_message(artifact, written):
+    """적용 커밋 메시지 — 문서 ID·경로와 대조 리뷰어를 남긴다."""
+    by_target = {doc.get("target"): doc for doc in artifact.get("documents", [])}
+    lines = [f'docs(doc-sync): 등록 문서 최신화 — {", ".join(written)}', ""]
+    for path in written:
+        doc = by_target.get(path, {})
+        check = doc.get("verification") or {}
+        lines.append(f'- {doc.get("id", "?")}: {path} · 근거 대조 {check.get("reviewer", "?")} '
+                     f'{check.get("verdict", "?")} · 작성 {artifact.get("lane", "?")}')
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -101,6 +113,13 @@ def main(argv=None):
             result = apply_draft(root, registry, artifact, confirm=args.confirm,
                                  approved_ids=args.approved_ids,
                                  allow_protected=args.allow_protected, before_write=hook)
+            if args.confirm and result["written"]:
+                # 🔴 `#1186` — 쓴 문서만 커밋하고 push 한다. 실패면 rc 1(완료 아님)
+                result["publish"] = publish.publish(root, result["written"],
+                                                    _commit_message(artifact, result["written"]))
+                if not result["publish"]["ok"]:
+                    print(json.dumps(result, ensure_ascii=False, indent=2))
+                    return 1
         else:
             plan = collect(root, registry, ids=args.ids, since=args.since, until=args.until)
             if args.command == "plan":
