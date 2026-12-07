@@ -32,6 +32,10 @@ class CliTests(unittest.TestCase):
         verify = patch("master.doc_sync.verify.check", side_effect=self.approve_all)
         self.verify = verify.start()
         self.addCleanup(verify.stop)
+        # 쓰기 전 관문·커밋·푸시는 test_doc_sync_publish 가 실제 git 으로 본다 (#1186)
+        preflight = patch("master.doc_sync.publish.preflight")
+        self.preflight = preflight.start()
+        self.addCleanup(preflight.stop)
 
     @staticmethod
     def approve_all(artifact, **kwargs):
@@ -225,6 +229,20 @@ class CliTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(output)["unchanged"], ["readme"])
 
+    def test_apply_confirm_preflight_refusal_writes_nothing_1186(self):
+        output_path = self.root / "proposal.json"
+        output_path.write_text(json.dumps(self.artifact()), encoding="utf-8")
+        self.run_cli("apply", "--artifact", str(output_path))
+        self.preflight.assert_not_called()
+        from master.doc_sync import DocSyncError
+        self.preflight.side_effect = DocSyncError("일감 #1 작업 중")
+        rc, _, error = self.run_cli("apply", "--artifact", str(output_path), "--confirm",
+                                    "--approve", "readme")
+        self.assertEqual(rc, 1)
+        self.assertIn("일감 #1 작업 중", error)
+        self.assertEqual(self.preflight.call_args.args[1], ["README.md"])
+        self.assertEqual((self.root / "README.md").read_text(), "old\n")
+
     def test_existing_output_is_refused_before_model_call(self):
         output_path = self.root / "README.md"
         with patch("master.context_search.paths.resolve_mounted_only", return_value=SimpleNamespace(
@@ -279,6 +297,7 @@ class InventoryCliTests(CliTests):
     test_draft_verification_rejection_is_a_failure_1186 = None
     test_draft_parse_failure_saves_raw_response = None
     test_apply_requires_explicit_ids_and_is_repeatable = None
+    test_apply_confirm_preflight_refusal_writes_nothing_1186 = None
     test_existing_output_is_refused_before_model_call = None
     test_invalid_artifact_does_not_write = None
 

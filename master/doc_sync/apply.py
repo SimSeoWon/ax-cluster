@@ -133,8 +133,11 @@ def _check_verified(ident, doc):
 
 
 def apply_draft(root, registry_path, artifact, *, confirm=False,
-                approved_ids=None, allow_protected=False):
-    """기본은 쓰기 없는 미리보기이며 승인 ID만 일괄 사전 검증 후 쓴다."""
+                approved_ids=None, allow_protected=False, before_write=None):
+    """기본은 쓰기 없는 미리보기이며 승인 ID만 일괄 사전 검증 후 쓴다.
+
+    `before_write(상대경로 목록)` (#1186) — 쓸 문서가 있을 때 쓰기 직전에 부른다. 예외면 쓰기 0.
+    """
     if type(confirm) is not bool or type(allow_protected) is not bool:
         raise DocSyncError("confirm/allow_protected는 bool이어야 한다")
     if not isinstance(artifact, dict) or artifact.get("schema_version") != 1:
@@ -220,6 +223,9 @@ def apply_draft(root, registry_path, artifact, *, confirm=False,
     if approved - seen:
         raise DocSyncError("승인 ID가 수정안에 없음")
     written = []
+    if confirm and pending and before_write is not None:
+        before_write([str(target.relative_to(Path(current["root"]).resolve()))
+                      for target, *_ in pending])
     if confirm:
         try:
             for target, before, after, mode in pending:
@@ -238,5 +244,7 @@ def apply_draft(root, registry_path, artifact, *, confirm=False,
                 except OSError:
                     failures.append(str(target))
             raise DocSyncError(f"문서 적용 실패: {exc}; 복구 실패={failures}") from exc
+    root_path = Path(current["root"]).resolve()
     return {"ok": True, "changed": changes, "unchanged": unchanged,
-            "skipped": skipped, "confirm": bool(confirm)}
+            "skipped": skipped, "confirm": bool(confirm),
+            "written": [str(target.relative_to(root_path)) for target, *_ in written]}

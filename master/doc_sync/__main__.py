@@ -94,10 +94,13 @@ def main(argv=None):
             registry = root / registry
         if args.command == "apply":
             from .apply import apply_draft
+            from . import publish
             artifact = json.loads(read_text(args.artifact))
+            # 🔴 `#1186` — 쓰기 전 관문(잠금·main·origin/main·대상 미커밋)을 통과해야 쓴다
+            hook = (lambda paths: publish.preflight(root, paths)) if args.confirm else None
             result = apply_draft(root, registry, artifact, confirm=args.confirm,
                                  approved_ids=args.approved_ids,
-                                 allow_protected=args.allow_protected)
+                                 allow_protected=args.allow_protected, before_write=hook)
         else:
             plan = collect(root, registry, ids=args.ids, since=args.since, until=args.until)
             if args.command == "plan":
