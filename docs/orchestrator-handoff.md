@@ -1,10 +1,15 @@
 # 현재 AX 작업 인수인계
 
-> #1188 마감 체크포인트(Claude, 2026-12-08 00:01 KST). 마감·재기동(ax-task-queue·ax-projects) 뒤
-> 이 문서 커밋 하나를 얹고 `issue_wrapup 1188` 재실행으로 배달한다(배달 예정 — 결과는 Redmine #1188 노트). 활성 일감 잠금 없음.
+> #1057 마감 체크포인트(Claude, 2026-12-08 00:41 KST). 마감·재기동(ax-task-queue·ax-broker·ax-projects) 뒤
+> 이 문서 커밋 하나를 얹고 `issue_wrapup 1057` 재실행으로 배달한다(배달 예정 — 결과는 Redmine #1057 노트). 활성 일감 잠금 없음.
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
-## 방금 끝낸 일감 — #1188·#1186·#1187·#1185 (그 앞 #1184·#1167·#1179·#1182·#1183·#1181·#1180·#1177)
+## 방금 끝낸 일감 — #1057·#1188·#1186·#1187·#1185 (그 앞 #1184·#1167·#1179·#1182·#1183·#1181·#1180·#1177)
+
+- [#1057](http://192.168.0.57:8080/issues/1057) decision 질문 답 기록 도구 — `ax-projects:interview_answer_tool` ·
+  8101 `/api/v1/interview/answer` · `ax-client interview_answer`. 장부를 닫고 일감에 `[ax:decision v=1]` 노트.
+  멈춤 관문 GATED 에 decision 추가(답 미기록 턴 종료를 Stop 이 막는다). 리포트 294. [주의] 마스터 MCP 는 세션 stdio 라
+  새 도구는 `/mcp` 재연결 뒤 보인다. 실물 확인(C2)은 마감 노트.
 
 - [#1188](http://192.168.0.57:8080/issues/1188) #1186 후속 — 화면 5파일(commit_flow·fixes_page·nav·onboarding·gate_flow_page)과 docs/17 의
   낡은 서술 정정: 퇴고는 「상용 2차(작성 계열과 다른 Antigravity·Codex, #920·#1072)」, 골조 게이트는 「등재 뒤 커밋·push 전 검사·막히면 파견 안 됨」.
