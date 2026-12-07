@@ -13,12 +13,14 @@
 
 | 커밋 | 내용 |
 |---|---|
-| `b37ccf2` | `interview.record_decision` — assess_answer 로 닫기 + `[ax:decision v=1]` 결정 기록 노트 · GATED 에 decision · decision 중 멈춤 지시는 부분 일치 |
-| `befed05` | 표면 — `ax-projects:interview_answer_tool` · 8101 `POST /api/v1/interview/answer`(MOUNT·필수 태그·요청자 범위) · `ax-client interview_answer` |
-| `d8c233a` | 스킬 ax-plan·ax-issue — 「decision 답은 받은 턴에 기록 · 미기록 턴 종료는 Stop 이 막는다」 |
-| (이 리포트 커밋) | `test_mcp_servers` 도구 수 74 → 75 (사용자 결정으로 범위 추가) |
+| `24cb4f8` | `interview.record_decision` — assess_answer 로 닫기 + `[ax:decision v=1]` 결정 기록 노트 · GATED 에 decision · decision 중 멈춤 지시는 부분 일치 |
+| `cab6daf` | 표면 — `ax-projects:interview_answer_tool` · 8101 `POST /api/v1/interview/answer`(MOUNT·필수 태그·요청자 범위) · `ax-client interview_answer` |
+| `48be6b1` | 스킬 ax-plan·ax-issue — 「decision 답은 받은 턴에 기록 · 미기록 턴 종료는 Stop 이 막는다」 |
+| `3d9d7a6` | `test_mcp_servers` 도구 수 74 → 75 (사용자 결정으로 범위 추가) |
 
 전략: 기존 구조 유지(H3·H4·H5 의심은 이번 변경과 무관, 사용자 선택). 기존 open 22건은 이력으로 둔다(비범위).
+
+마감 전 `0ff5706`(#1189 리서치 커밋) 위로 rebase 했다(사용자 승인) — 해시는 rebase 뒤 값이다.
 
 ## 검사
 
