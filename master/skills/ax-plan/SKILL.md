@@ -38,6 +38,7 @@ description: AX 마스터에서 Redmine 일감을 **시작·재개·진행 마�
 
     ax-projects:plan_start_tool(issue_id)                       시작 판정 + 7단계 표 (읽기)
     ax-projects:interview_ask_tool(issue_id, stage, question, recommended, confidence, alternatives, gaps)   묻기 전 질문 장부 (#1040)
+    ax-projects:interview_answer_tool(issue_id, user_answer, answer_context, divergence, divergence_reason)   decision 답 기록 (#1057)
     ax-projects:interview_step_tool(issue_id, step, result, user_answer, category, divergence, divergence_reason)   착수 전 인터뷰 단계 노트 (#960)
     ax-projects:interview_spec_tool(issue_id, content, user_answer)   인터뷰 끝 — 스펙 영역(ax:spec) 기록 (#960)
     ax-projects:plan_propose_tool(issue_id, tasks, checklist, why, autonomy, strategy)   플랜 제안 노트 — 태스크·완료 체크리스트·자율성·전략 (#963·#1107)
@@ -116,6 +117,8 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
              user_answer는 사용자 원문, divergence는 추천안과의 관계(none·add·revise·flip),
              divergence_reason은 그 해석의 근거다.
              followup_required를 받으면 의견을 반영한 질문을 같은 단계에 등록해 보여 준다.
+             decision 질문의 답은 받은 턴에 ax-projects:interview_answer_tool 로 기록한다(#1057) — 장부를 닫고
+             일감에 결정 기록 노트를 남긴다. 기록하지 않고 턴을 끝내면 Stop 훅이 막는다
              「알아서 해」는 A/B 둘로 좁혀 다시 묻는다
     멈춤     스펙 영역을 쓴 턴은 거기까지 — 플랜 등록·구현은 다음 턴
 
@@ -244,7 +247,7 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 - 막히면 `차단` + 사유, 이번 범위가 아니면 `해당없음` + 사유
 - 응답의 `next` 가 다음 판정이다 — 다음 태스크를 고르는 것은 그 판정이지 내 짐작이 아니다
 - 🔴 `#1040` — 판정이 `resume`·`next` 면 **그 턴에 이어 간다.** 「재개했다」고 말하고 턴을 끝내지 않는다. 멈출 수 있는
-  것은 셋뿐이다: 사용자에게 물을 것이 있을 때(`ax-projects:interview_ask_tool` stage=`decision` 으로 등록하고 묻는다) · 판정이
+  것은 셋뿐이다: 사용자에게 물을 것이 있을 때(`ax-projects:interview_ask_tool` stage=`decision` 으로 등록하고 묻는다 — 답은 `ax-projects:interview_answer_tool` 로 기록) · 판정이
   `stop` 일 때 · 사용자가 멈추라고 했을 때. 관문이 켜진 프로젝트는 `Stop` 훅이 그 밖의 턴 종료를 막는다
 - 🔴 `#1040` — 검사가 실패하면 `ax-projects:check_result_tool(issue_id, check, rc, paths, summary)` 로 적고
   `ax-projects:plan_start_tool` 판정을 다시 본다. `resume`(실패 경로가 이번 일감 변경 안)이면 고치고 같은 검사를

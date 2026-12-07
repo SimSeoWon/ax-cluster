@@ -56,6 +56,7 @@ description: Redmine 일감(`#N`) 하나를 이 기계에서 구현할 때 쓴�
 
     ax-client:plan_start(issue_id)                                 시작 판정 + 7단계 표 (읽기)
     ax-client:interview_ask(issue_id, stage, question, recommended, confidence, alternatives, gaps)   묻기 전 질문 장부 (#1040)
+    ax-client:interview_answer(issue_id, user_answer, answer_context, divergence, divergence_reason)   decision 답 기록 (#1057)
     ax-client:interview_step(issue_id, step, result, user_answer, category, divergence, divergence_reason)   착수 전 인터뷰 단계 노트 (#960)
     ax-client:interview_spec(issue_id, content, user_answer)       인터뷰 끝 — 스펙 영역(ax:spec) 기록 (#960)
     ax-client:plan_propose(issue_id, tasks, checklist, why, autonomy)   플랜 제안 노트 — 태스크·완료 체크리스트·자율성 (#963)
@@ -129,6 +130,8 @@ PowerShell 기준 변수(체크아웃 루트에서):
    `divergence`(none·add·revise·flip)와 `divergence_reason`으로 해석 근거를 남긴다.
    `followup_required`면 의견을 반영한 질문을 같은 단계에 등록해 보여 준다.
    스펙 영역(`ax-client:interview_spec`)과 플랜 등록(`ax-client:plan_set`)도 같은 계약을 따른다.
+   decision 질문의 답은 받은 턴에 `ax-client:interview_answer` 로 기록한다(`#1057`) — 장부를 닫고 일감에 결정
+   기록 노트를 남긴다. 기록하지 않고 턴을 끝내면 `Stop` 훅이 막는다.
    판정이 `resume`·`next` 면 그 턴에 이어 간다 — 멈추는 것은 물을 것이 있을 때(stage `decision` 으로 등록) ·
    사용자가 멈추라고 했을 때 · 검사가 실패했을 때(§8 대로 보고)뿐이다. 관문이 켜지면 `Stop` 훅이 그 밖의 종료를 막는다.
 
