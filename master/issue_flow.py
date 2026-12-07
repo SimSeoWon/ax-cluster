@@ -641,7 +641,8 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     if bad:
         return bad
     # ⓪-1 개발 완료 체크리스트(#963 T4) — 미확인이 남았으면 쓰기 전에 멈춰 사람에게 묻는다
-    bad = INF.checklist_gate(n, getter=getter, injected=injected, log=log)
+    found: dict = {}                                    # #1060 — 실측 대기 목록 → 마감 노트
+    bad = INF.checklist_gate(n, getter=getter, injected=injected, log=log, found=found)
     if bad:
         return bad
     # ⓪-2 웨이파인더 바닥 쪽 프리필 노드의 판정표(#1091 ⓐ)
@@ -808,7 +809,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                             map_hook=map_hook if (map_hook is not None or injected) else _default_map_hook,
                             health_hook=None if injected else INF.default_health_hook,
                             fixes_hook=fixes_hook if (fixes_hook is not None or injected) else _default_fixes_hook(repo),
-                            body_get=INF.body_reader(getter, injected))
+                            body_get=INF.body_reader(getter, injected), live=found.get("live"))
     # `#921` — 마감 뒤 단계(신선도 판정·재기동·인수인계 확인·배달·기록)는 이 명령이 집행한다(§1.9)
     wrap_repo = Path(repo).resolve() if repo is not None else REPO
     next_cmd = f"AX_PROJECTS_ROOT={wrap_repo} {wrap_repo}/.venv/bin/python -m master.issue_wrapup {issue_id} --project {project}"

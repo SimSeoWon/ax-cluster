@@ -235,6 +235,30 @@ def t_finish_checklist(tmp):
     check(".33 표시 뒤 → 진행(check_only ok)", r["ok"], str(r)[:300])
 
 
+def t_finish_pending_live_1060(tmp):
+    """#1060 — 실측 대기는 마감을 막지 않고 로그·「리뷰 요청」 노트에 목록으로 남는다(두 경로 공용 부품)."""
+    ck = checklist_issue(("단위 검사", "실물 확인"))
+    PT.transition(1, "C1", "충족", "커밋 abc1234 · 검사 rc0", getter=ck.get, updater=ck.update)
+    PT.transition(1, "C2", "실측 대기", "대역 통과 · 실측: 마감 뒤", user_answer="1", getter=ck.get, updater=ck.update)
+    lines, found = [], {}
+    bad = INF.checklist_gate(1, getter=ck.get, injected=True, log=lambda s, m: lines.append(f"{s} {m}"), found=found)
+    check("[중요] 실측 대기만 남음 → 관문 통과", bad is None, str(bad))
+    check("관문 로그에 실측 대기 목록", any("실측 대기 1건: C2(마감 뒤)" in x for x in lines), str(lines))
+    check("found 에 목록", [x["id"] for x in found.get("live", [])] == ["C2"], str(found))
+    note = INF._finish_note("상태", base=R1, end=R2, commits=[f"{R2} 수정"], branch="issue/1", deleted="",
+                            track="t", lock="l", fixes=None, live=found["live"])
+    check("[중요] 리뷰 요청 노트 끝에 실측 대기 줄", note.rstrip().endswith(
+        "실측 대기 1건: C2(마감 뒤) — 실측 뒤 plan_transition 으로 충족(실물 근거)"), note[-200:])
+    plain = INF._finish_note("상태", base=R1, end=R2, commits=[f"{R2} 수정"], branch="issue/1", deleted="",
+                             track="t", lock="l", fixes=None)
+    check("목록 없으면 노트에 실측 줄 없음", "실측 대기" not in plain)
+    with tempfile.TemporaryDirectory() as d:          # 마감 뒤 — 다른 일감이 잠금을 잡아도 충족 전이는 된다
+        IL.acquire(Path(d), 9, branch="issue/9", start_rev="r")
+        out = PT.transition(1, "C2", "충족", "마감 뒤 실물 확인 — 장부 answered", getter=ck.get, updater=ck.update,
+                            lock_root=Path(d))
+        check("[중요] 마감 뒤 실측 대기→충족(잠금 무관)", out["ok"] and out["from"] == "실측 대기", str(out))
+
+
 def t_verify(tmp):
     """`#933` — 마감 범위를 git 에서 확인·도출한다. 실제 임시 저장소."""
     git, c1, c2, c3, side = _mkrepo(tmp / "repo")
@@ -692,7 +716,7 @@ def t_infra_fixes_1171(tmp):
           and "본문을 못 읽어 Review-Items 대조" in iss5.notes[-1][0], iss5.notes[-1][0][-300:])
 
 def main() -> int:
-    for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_verify, t_requester, t_cancel,
+    for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
                t_infra_fixes_1171):
         run(fn)

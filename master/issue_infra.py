@@ -141,10 +141,12 @@ def body_reader(getter, injected: bool):
     return read
 
 
-def checklist_gate(issue_id, *, getter, injected: bool, log: Log, **extra) -> dict | None:
+def checklist_gate(issue_id, *, getter, injected: bool, log: Log, found: dict | None = None,
+                   **extra) -> dict | None:
     """`#963` T4 — 개발 완료 체크리스트에 「미확인」이 남았으면 거절(사람에게 묻는다). 두 마감 경로 공용.
 
     대역 주입 실행이 `getter` 를 안 주면 운영 Redmine 을 읽지 않으려고 판정을 건너뛴다(로그로 남긴다).
+    `#1060` — `found` 를 주면 통과 때 실측 대기 목록을 `found["live"]` 에 담는다(마감 노트가 쓴다).
     """
     from master import plan_checklist as PC
     if getter is None and injected:
@@ -155,6 +157,10 @@ def checklist_gate(issue_id, *, getter, injected: bool, log: Log, **extra) -> di
         return refuse(log, "checklist", v.why, checklist=v.as_dict(), **extra)
     log("checklist", "통과 — " + (" · ".join(f"{k} {n}" for k, n in v.counts.items()) if v.counts
                                   else "체크리스트 없음(옛 플랜)"))
+    if v.live:
+        log("checklist", PC.live_line(v.live))
+    if found is not None:
+        found["live"] = list(v.live)
     return None
 
 
@@ -446,7 +452,7 @@ def default_link(root, issue_id, **kw) -> dict:
 def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bool, base: str, end: str,
                   commits: list, branch: str, deleted: str, register, link, noter, log: Log,
                   done: list, problems: list, by: str, map_hook=None, health_hook=None, fixes_hook=None,
-                  body_get=None) -> dict:
+                  body_get=None, live=None) -> dict:
     """종료의 기록 쪽 — 마감 추적 등록 → 리뷰 연결 → 잠금 해제(등록 성공 시만) → 「리뷰 요청」 노트 + 닫기.
 
     `#982` T5 — `map_hook(issue_id, logf=)` 를 주면 **닫기가 성공한 뒤에만** 부른다(웨이파인더 노드면 그
@@ -478,7 +484,7 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
     lock_text = _finish_lock_text(lroot, n, lock_held=lock_held, registered=registered, round=track_round,
                                   log=log, done=done, problems=problems, by=by)
     note = partial(_finish_note, base=base, end=end, commits=commits, branch=branch, deleted=deleted,
-                   track=track_text, lock=lock_text, fixes=fixes)
+                   track=track_text, lock=lock_text, fixes=fixes, live=live)
     closed, res = _close_or_note(noter, issue_id, close=registered, note=note, log=log, done=done,
                                  problems=problems)
     map_result = _run_map(map_hook, n, log=log, done=done, unchanged=True) if closed else None
@@ -579,12 +585,15 @@ def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round
 
 
 def _finish_note(state: str, *, base: str, end: str, commits: list, branch: str, deleted: str, track: str,
-                 lock: str, fixes) -> str:
+                 lock: str, fixes, live=None) -> str:
     """`finish_record` 의 「리뷰 요청」 노트 — `state` 문단만 닫기 결과에 따라 다르다."""
+    from master import plan_checklist as PC
     lines = "\n".join(f"- `{c[:12]}` {c[41:]}" for c in commits)
+    pending = PC.live_line(live or [])
     return FINISH_NOTE.format(base=base, end=end, n=len(commits), end12=end[:12], branch=branch,
                               deleted=deleted, commits=lines, track=track, lock=lock, state=state) \
-        + (f"\n{fixes['line']}" if fixes and fixes.get("line") else "")
+        + (f"\n{fixes['line']}" if fixes and fixes.get("line") else "") \
+        + (f"\n{pending}" if pending else "")
 
 
 def _close_or_note(noter, issue_id, *, close: bool, note, log: Log, done: list, problems: list) -> tuple:
@@ -865,7 +874,8 @@ def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=Non
     bad, held = finish_lock_check(lroot, n, log=log)
     if bad:
         return {**bad, "project": project}
-    bad = checklist_gate(n, getter=getter, injected=injected, log=log, project=project)   # #963 T4
+    found: dict = {}
+    bad = checklist_gate(n, getter=getter, injected=injected, log=log, found=found, project=project)   # #963 T4
     if bad:
         return bad
     bad = verdict_gate(n, getter=getter, injected=injected, log=log, project=project)     # #1091 ⓐ
@@ -924,7 +934,7 @@ def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=Non
                         register=register or default_register, link=link or default_link,
                         noter=noter or default_noter, log=log, done=done, problems=problems,
                         by="issue_infra.finish", health_hook=default_health_hook if register is None else None,
-                        fixes_hook=fixes_hook, body_get=body_reader(getter, injected))
+                        fixes_hook=fixes_hook, body_get=body_reader(getter, injected), live=found.get("live"))
     return {"ok": not problems, "issue_id": n, "project": project, "branch": branch, "base": b, "end": e,
             "commits": commits, "done": done, **got, "why": " · ".join(problems), "log": log.lines}
 
