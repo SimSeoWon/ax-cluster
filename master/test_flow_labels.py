@@ -16,8 +16,6 @@
 """
 from __future__ import annotations
 
-import html
-import re
 import sys
 import unicodedata
 from pathlib import Path
@@ -29,9 +27,6 @@ from master.webui.flow_guide import load                          # noqa: E402
 
 PASS = FAIL = 0
 FLOWS = ("distributed-work", "commit-flow", "wayfinder", "issue-flow", "gate-flow")
-_BOX = re.compile(r'class="flow-box" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"')
-_LABEL = re.compile(r'class="flow-edge-label" x="([\d.-]+)" y="([\d.-]+)" text-anchor="(\w+)">([^<]*)<')
-_SIZE = re.compile(r'width="(\d+)" height="(\d+)"')
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -48,18 +43,8 @@ def text_width(text: str) -> float:
 
 
 def layout(name: str):
-    svg = FS.svg(load(name), name)
-    size = _SIZE.search(svg)
-    assert size is not None, "SVG 크기 속성 없음"
-    width, height = (int(v) for v in size.groups())
-    boxes = [tuple(map(float, m)) for m in _BOX.findall(svg)]
-    labels = []
-    for x, y, anchor, raw in _LABEL.findall(svg):
-        x, y, text = float(x), float(y), html.unescape(raw)
-        w = text_width(text)
-        left = x if anchor == "start" else x - w if anchor == "end" else x - w / 2
-        labels.append((text, (left, y - 15, w, 20)))
-    return width, height, boxes, labels
+    """#1187 — 판정 기준은 `flow_svg.label_layout` 하나다(doc_sync apply 와 공용)."""
+    return FS.label_layout(load(name), name)
 
 
 def overlaps(a, b) -> bool:
@@ -77,10 +62,14 @@ def test_겹침_없음():
         check(f"② {name}: 라벨 × 라벨 겹침 0", not hit_label, " / ".join(hit_label))
         outside = [t for t, (x, y, w, h) in labels if x < 0 or y < 0 or x + w > width or y + h > height]
         check(f"③ {name}: 라벨이 흐름도 안에 있다", not outside, " / ".join(outside))
+        problems = FS.label_problems(load(name))
+        check(f"#1187 {name}: label_problems 가 ①②③ 과 같은 수", len(problems) == len(hit_box) + len(hit_label) + len(outside),
+              " / ".join(problems))
 
 
 def test_간격():
     check("상자 사이 빈칸 56px", FS.ROW_HEIGHT - FS.BOX_HEIGHT == 56, f"{FS.ROW_HEIGHT}-{FS.BOX_HEIGHT}")
+    check("#1187 text_width 는 flow_svg 와 같은 근사", text_width("운영 main") == FS._text_width("운영 main"))
 
 
 if __name__ == "__main__":

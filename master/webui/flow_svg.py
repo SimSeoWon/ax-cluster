@@ -1,5 +1,6 @@
 """Render flow guides as accessible inline SVG with stage details."""
-from html import escape
+import re
+from html import escape, unescape
 from unicodedata import east_asian_width
 
 from .flow_guide import Guide, KINDS
@@ -119,6 +120,43 @@ def _label_box(text, x, y, anchor):
 
 def _overlaps(a, b) -> bool:
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+_BOX = re.compile(r'class="flow-box" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"')
+_LABEL = re.compile(r'class="flow-edge-label" x="([\d.-]+)" y="([\d.-]+)" text-anchor="(\w+)">([^<]*)<')
+_SIZE = re.compile(r'width="(\d+)" height="(\d+)"')
+
+
+def label_layout(guide: Guide, prefix: str = "layout"):
+    """그린 SVG 에서 크기·상자·라벨 칸을 읽는다 (`#1187`).
+
+    `test_flow_labels` 와 `doc_sync.apply` 가 같은 기준으로 판정하도록 여기 둔다.
+    라벨 칸은 `_label_box` 와 같은 근사(전각 13px · 그 밖 7.2px · 높이 20px)다.
+    """
+    out = svg(guide, prefix)
+    size = _SIZE.search(out)
+    if size is None:
+        raise ValueError("SVG 크기 속성 없음")
+    width, height = (int(v) for v in size.groups())
+    boxes = [tuple(map(float, m)) for m in _BOX.findall(out)]
+    labels = []
+    for x, y, anchor, raw in _LABEL.findall(out):
+        text = unescape(raw)
+        labels.append((text, _label_box(text, float(x), float(y), anchor)))
+    return width, height, boxes, labels
+
+
+def label_problems(guide: Guide) -> list[str]:
+    """라벨 배치 위반 문장 목록 — 상자 겹침 · 라벨 겹침 · 흐름도 밖 (`#1187`). 비면 통과."""
+    width, height, boxes, labels = label_layout(guide)
+    problems = [f"상자와 겹침: {text}" for text, box in labels
+                if any(_overlaps(box, other) for other in boxes)]
+    problems += [f"라벨끼리 겹침: {labels[i][0]} | {labels[j][0]}"
+                 for i in range(len(labels)) for j in range(i + 1, len(labels))
+                 if _overlaps(labels[i][1], labels[j][1])]
+    problems += [f"흐름도 밖: {text}" for text, (x, y, w, h) in labels
+                 if x < 0 or y < 0 or x + w > width or y + h > height]
+    return problems
 
 
 def svg(guide: Guide, prefix: str) -> str:
