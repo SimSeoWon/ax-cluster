@@ -12,6 +12,11 @@ from master.doc_sync.apply import apply_draft
 from master.doc_sync.registry import collect
 
 
+def approved(doc):
+    """대조 패스 승인 기록 — 실제 판정은 test_doc_sync_verify 가 본다 (#1186)."""
+    return dict(reviewer='agy', verdict='APPROVE', findings=[], after_sha256=doc['after_sha256'])
+
+
 class ApplyTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -33,10 +38,21 @@ class ApplyTests(unittest.TestCase):
         for doc in plan['documents']:
             doc.update(decision='update', after=after, after_sha256=digest(after),
                        reason='refresh', citations=['source.py:1'], diff='')
+            doc['verification'] = approved(doc)
         return plan
 
     def apply(self, artifact, **kwargs):
         return apply_draft(self.root, self.registry, artifact, **kwargs)
+
+    def test_update_without_verification_rejected_1186(self):
+        for change in (lambda d: d.pop('verification'),
+                       lambda d: d['verification'].update(verdict='REQUEST_CHANGES(1건)'),
+                       lambda d: d['verification'].update(after_sha256=digest('other\n'))):
+            draft = self.artifact()
+            change(draft['documents'][0])
+            with self.assertRaisesRegex(DocSyncError, '근거 대조 승인 없음: guide'):
+                self.apply(draft, confirm=True, approved_ids=['guide'])
+            self.assertEqual(self.doc.read_text(encoding='utf-8'), 'old\n')
 
     def test_preview_and_explicit_selection(self):
         draft = self.artifact()
@@ -192,6 +208,7 @@ class PublicGuideApplyTests(unittest.TestCase):
         for doc in plan['documents']:
             doc.update(decision='update', after=after, after_sha256=digest(after),
                        reason='refresh', citations=['source.py:1'], diff='')
+            doc['verification'] = approved(doc)
         return plan
 
     def assert_rejected(self, ident, path, after, pattern):

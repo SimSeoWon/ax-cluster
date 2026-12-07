@@ -28,6 +28,18 @@ class CliTests(unittest.TestCase):
             {"id": "readme", "path": "README.md", "role": "overview", "protected": False,
              "instructions": "근거만 사용", "evidence": ["source.py"]}]}), encoding="utf-8")
         self.args = ["--root", str(self.root), "--registry", str(self.registry)]
+        # 대조 패스는 test_doc_sync_verify 가 본다 — 여기서는 승인 대역으로 통과시킨다 (#1186)
+        verify = patch("master.doc_sync.verify.check", side_effect=self.approve_all)
+        self.verify = verify.start()
+        self.addCleanup(verify.stop)
+
+    @staticmethod
+    def approve_all(artifact, **kwargs):
+        for doc in artifact["documents"]:
+            if doc.get("decision") == "update":
+                doc["verification"] = {"reviewer": "agy", "verdict": "APPROVE", "findings": [],
+                                       "after_sha256": doc["after_sha256"]}
+        return artifact
 
     def run_cli(self, command, *args):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -40,6 +52,8 @@ class CliTests(unittest.TestCase):
         doc = plan["documents"][0]
         doc.update(decision="update", after="new\n", after_sha256=digest("new\n"),
                    reason="현재 소스 반영", citations=["source.py:1"], diff="old -> new")
+        doc["verification"] = {"reviewer": "agy", "verdict": "APPROVE", "findings": [],
+                               "after_sha256": doc["after_sha256"]}
         return plan
 
     def test_plan_is_read_only_and_summarizes_registered_targets(self):
@@ -98,6 +112,30 @@ class CliTests(unittest.TestCase):
         self.assertEqual(generate.call_args.kwargs["lane"], "codex")
         self.assertEqual(json.loads(output_path.read_text())["documents"][0]["after"], "new\n")
         self.assertEqual((self.root / "README.md").read_text(), "old\n")
+
+    def test_draft_verification_rejection_is_a_failure_1186(self):
+        output_path = self.root / "draft.json"
+
+        def reject(artifact, **kwargs):
+            doc = artifact["documents"].pop()
+            artifact["failures"].append({"id": doc["id"], "reason": "대조 차단 (readme, agy): 충돌: x",
+                                         "raw_response": "- 충돌: x\nVERDICT: REQUEST_CHANGES"})
+            return artifact
+
+        self.verify.side_effect = reject
+        artifact = self.artifact()
+        artifact["failures"] = []
+        with patch("master.context_search.paths.resolve_mounted_only", return_value=SimpleNamespace(
+                usage_log=self.root / "usage.jsonl")), \
+                patch("master.doc_sync.draft.generate", return_value=artifact):
+            rc, output, error = self.run_cli("draft", "--project", "T", "--out", str(output_path))
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.verify.call_args.kwargs["lane"], "codex")
+        self.assertEqual(self.verify.call_args.kwargs["timeout"], 300)
+        result = json.loads(output)
+        self.assertEqual(result["documents"], [])
+        self.assertIn("대조 차단 (readme, agy)", result["failures"][0]["reason"])
+        self.assertTrue(Path(f"{output_path}.readme.raw.txt").exists())
 
     def test_draft_passes_claude_lane(self):
         output_path = self.root / "proposal-claude.json"
@@ -238,6 +276,7 @@ class InventoryCliTests(CliTests):
     test_until_requires_since_before_model_call = None
     test_draft_saves_artifact_but_does_not_apply = None
     test_draft_passes_claude_lane = None
+    test_draft_verification_rejection_is_a_failure_1186 = None
     test_draft_parse_failure_saves_raw_response = None
     test_apply_requires_explicit_ids_and_is_repeatable = None
     test_existing_output_is_refused_before_model_call = None

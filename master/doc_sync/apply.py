@@ -124,6 +124,14 @@ def _replace(target, data, mode):
             os.unlink(name)
 
 
+def _check_verified(ident, doc):
+    """대조 패스(`verify.check`)가 이 본문을 승인했는지 본다 (#1186) — 없거나 본문이 바뀌었으면 거절."""
+    record = doc.get("verification")
+    if (not isinstance(record, dict) or record.get("verdict") != "APPROVE"
+            or record.get("after_sha256") != doc.get("after_sha256")):
+        raise DocSyncError(f"근거 대조 승인 없음: {ident}")
+
+
 def apply_draft(root, registry_path, artifact, *, confirm=False,
                 approved_ids=None, allow_protected=False):
     """기본은 쓰기 없는 미리보기이며 승인 ID만 일괄 사전 검증 후 쓴다."""
@@ -187,6 +195,8 @@ def apply_draft(root, registry_path, artifact, *, confirm=False,
             path, separator, line = citation.rpartition(":")
             if not separator or path not in source_lines or not line.isascii() or not line.isdigit() or not 1 <= int(line) <= source_lines[path]:
                 raise DocSyncError(f"근거 경로 또는 줄번호 불일치: {ident}: {citation}")
+        if doc["decision"] == "update":
+            _check_verified(ident, doc)
         live = read_text(target)
         if live not in (before, after):
             raise DocSyncError(f"문서가 수정안 생성 후 변경됨: {ident}")

@@ -79,6 +79,8 @@ def main(argv=None):
             command.add_argument("--out", type=Path, required=True)
             command.add_argument("--lane", choices=LANES, default="codex")
             command.add_argument("--timeout", type=int, default=180)
+            command.add_argument("--verify-timeout", type=int, default=300,
+                                 help="근거 대조 패스 호출 하나의 제한 시간(초)")
         if name == "apply":
             command.add_argument("--artifact", type=Path, required=True)
             command.add_argument("--confirm", action="store_true")
@@ -109,6 +111,10 @@ def main(argv=None):
                     raise DocSyncError("수정안 출력은 존재하지 않는 파일·존재하는 부모 디렉토리여야 한다")
                 artifact = generate(plan, lane=args.lane, timeout=args.timeout,
                                     usage_log=paths.usage_log)
+                # 🔴 `#1186` — 근거와 어긋난 수정안은 저장 전에 다른 계열 대조로 걸러 failures 로 옮긴다
+                from .verify import check as verify_check
+                artifact = verify_check(artifact, lane=args.lane, timeout=args.verify_timeout,
+                                        usage_log=paths.usage_log)
                 # 🔴 `#1042` — 문서 단위 실패가 있어도 성공분은 저장한다. 실패는 사유와 함께 따로 보이고
                 #    응답 원문은 문서마다 `<out>.<id>.raw.txt` 로 남긴다. 실패가 하나라도 있으면 rc 1.
                 failures = artifact.get("failures") or []
