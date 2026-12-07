@@ -169,6 +169,14 @@ class InterviewStopReq(BaseModel):
     stop_hook_active: bool = False
 
 
+class InterviewAnswerReq(_IssueReq):
+    """`#1057` — 진행 중 결정(decision) 질문의 답 기록."""
+    user_answer: str
+    divergence: str = ""
+    divergence_reason: str = ""
+    answer_context: dict | None = None
+
+
 class InterviewAskReq(_IssueReq):
     """`#1040` — 묻기 전에 질문 장부에 등록한다."""
     stage: str
@@ -1139,6 +1147,14 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
             interview_ledger.default_root(p), req.issue_id, req.stage, req.question, req.recommended,
             req.alternatives, req.confidence, req.gaps, prompt_id=req.prompt_id,
             require_prompt=interview_ledger.gate_enabled(p)))
+
+    @app.post("/api/v1/interview/answer")
+    def interview_answer_ep(req: InterviewAnswerReq):
+        """결정 질문 답 기록(`#1057`) — 그 프로젝트 트윈의 장부를 닫고 일감에 결정 기록 노트."""
+        from .. import interview
+        return _plan_call("interview_answer", req, lambda p: interview.record_decision(
+            req.issue_id, req.user_answer, answer_context=req.answer_context, divergence=req.divergence,
+            divergence_reason=req.divergence_reason, project=p))
 
     @app.post("/api/v1/interview/prompt")
     def interview_prompt_ep(req: InterviewPromptReq):

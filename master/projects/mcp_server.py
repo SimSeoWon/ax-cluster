@@ -1411,6 +1411,27 @@ def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: st
 
 
 @mcp.tool()
+def interview_answer_tool(issue_id: int, user_answer: str, answer_context: dict, divergence: str,
+                          divergence_reason: str) -> str:
+    """진행 중 결정(decision) 질문의 사용자 답을 기록한다 (`#1057`).
+
+    `interview_ask_tool(stage="decision")` 으로 등록하고 물은 질문의 답을 받은 턴에 부른다. 같은 세션의 열린
+    decision 질문을 닫고(answered · followup_required · stopped), 일감에 결정 기록 노트(질문 · 추천 · 대안 ·
+    사용자 원문 · 선택 · 해석 · 확신도)를 남긴다. `user_answer` 는 사용자 원문 그대로, `answer_context` 는
+    현재 입력 훅의 prompt_id · action(confirm/followup/stop) · option(보기 선택이면 1부터)이다.
+    `divergence` 는 추천 1번과의 관계(none · add · revise · flip), `divergence_reason` 은 그 해석 근거다.
+    답을 기록하지 않은 채 턴을 끝내면 관문이 켜진 프로젝트의 Stop 훅이 막는다.
+    """
+    from .. import interview
+    try:
+        return json.dumps(interview.record_decision(issue_id, user_answer, answer_context=answer_context,
+                                                    divergence=divergence, divergence_reason=divergence_reason),
+                          ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
 def check_result_tool(issue_id: int, check: str, rc: int, paths: list[str] | None = None, summary: str = "") -> str:
     """일감 작업 중 돌린 검사 결과를 실패 장부에 적는다 (`#1040` ③).
 

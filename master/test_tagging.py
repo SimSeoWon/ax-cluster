@@ -333,10 +333,19 @@ def test_ledger_routes_live() -> None:
             r = c.post("/api/v1/interview/stop", json={"project": "AXCluster", "session": session}, headers=H)
             check(f"착수 전 Stop — 세션 {session} 의 미처리 답변만 차단",
                   r.json().get("block") is expected, r.text[:200])
+        answer = {"project": "AXCluster", "issue_id": 7, "user_answer": "응 신규 기능이야", "divergence": "none",
+                  "divergence_reason": "r", "answer_context": {"prompt_id": "x", "action": "confirm", "option": 1}}
+        r = c.post("/api/v1/interview/answer", json=answer, headers=H)
+        check("[중요] #1057 decision 답 — requester 200 · 질문 없음 → interview_refused",
+              r.status_code == 200 and r.json().get("ok") is False
+              and r.json().get("status") == "interview_refused", r.text[:200])
+        r = c.post("/api/v1/interview/answer", json={k: v for k, v in answer.items() if k != "project"}, headers=H)
+        check("#1057 decision 답 — 태그 없음 → no_project_tag", r.json().get("status") == "no_project_tag",
+              r.text[:200])
         r = c.post("/api/v1/interview/stop", json={"session": "s"}, headers=H)
         check("멈춤 판정 — 태그 없음 → 거절이지만 block False(fail-open)",
               r.json().get("status") == "no_project_tag" and r.json().get("block") is False, r.text[:200])
-        for path, body in (("/api/v1/interview/ask", ask),
+        for path, body in (("/api/v1/interview/ask", ask), ("/api/v1/interview/answer", answer),
                            ("/api/v1/interview/prompt", {"project": "AXCluster", "text": "x"}),
                            ("/api/v1/interview/stop", {"project": "AXCluster"})):
             r = c.post(path, json=body, headers={"Authorization": f"Bearer {wrk_t}"})

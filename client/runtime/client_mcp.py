@@ -1108,6 +1108,19 @@ def tool_interview_ask(api, args: dict) -> dict:
         **({"prompt_id": args["prompt_id"]} if args.get("prompt_id") else {})})
 
 
+def tool_interview_answer(api, args: dict) -> dict:
+    """`#1057` — decision 질문의 답 기록. 판정은 서버(`interview.record_decision`)가 한다."""
+    answer = str(args.get("user_answer") or "")
+    if not answer.strip():
+        raise ClientError("user_answer 는 비울 수 없다 — 사용자 답 원문")
+    if not isinstance(args.get("answer_context"), dict):
+        raise ClientError("answer_context 는 {prompt_id, action, option} 객체다")
+    if not str(args.get("divergence") or "").strip() or not str(args.get("divergence_reason") or "").strip():
+        raise ClientError("divergence 와 divergence_reason 은 필수다")
+    return api("POST", "/api/v1/interview/answer", _with_divergence(
+        {"issue_id": _issue_id(args.get("issue_id")), "user_answer": answer}, args))
+
+
 def tool_interview_spec(api, args: dict) -> dict:
     content = str(args.get("content") or "")
     answer = str(args.get("user_answer") or "")
@@ -1122,7 +1135,7 @@ ISSUE_TOOLS = {"issue_start": tool_issue_start, "issue_finish": tool_issue_finis
                "plan_start": tool_plan_start, "plan_set": tool_plan_set,
                "plan_transition": tool_plan_transition,
                "interview_step": tool_interview_step, "interview_spec": tool_interview_spec,
-               "interview_ask": tool_interview_ask,
+               "interview_ask": tool_interview_ask, "interview_answer": tool_interview_answer,
                "plan_propose": tool_plan_propose, "plan_autonomy": tool_plan_autonomy}
 
 
@@ -2023,6 +2036,19 @@ TOOLS.extend([
          "alternatives": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
          "confidence": {"type": "integer", "minimum": 0, "maximum": 100},
          "gaps": {"type": "string"}, "prompt_id": {"type": "string", "description": "현재 턴 입력 훅이 발급한 ID"}}}},
+    {"name": "interview_answer",
+     "description": "진행 중 결정(decision) 질문의 사용자 답을 기록한다(#1057). interview_ask(stage=decision)로 "
+                    "등록하고 물은 질문의 답을 받은 턴에 부른다 — 같은 세션의 열린 decision 질문을 닫고 일감에 "
+                    "결정 기록 노트(질문·추천·대안·사용자 원문·선택·해석·확신도)를 남긴다. 기록하지 않은 채 턴을 "
+                    "끝내면 관문이 켜진 프로젝트의 Stop 훅이 막는다.",
+     "inputSchema": {"type": "object",
+                     "required": ["issue_id", "user_answer", "answer_context", "divergence", "divergence_reason"],
+                     "properties": {
+         "issue_id": {"type": "integer"},
+         "user_answer": {"type": "string", "description": "사용자 답 원문 그대로"},
+         "answer_context": {"type": "object", "description": "현재 턴 prompt_id, 문맥 판단 action(confirm/followup/stop), 보기 선택이면 option"},
+         "divergence": {"type": "string", "enum": ["none", "add", "revise", "flip"]},
+         "divergence_reason": {"type": "string"}}}},
     {"name": "interview_spec",
      "description": "착수 전 인터뷰의 마지막 — 확정 스펙(여섯 항목 제목)을 일감 본문의 스펙 영역(ax:spec)에 쓴다. "
                     "모든 단계가 기록돼 있어야 열린다. 영역 밖 본문은 그대로 둔다. user_answer 는 요약에 대한 사용자 "

@@ -326,6 +326,7 @@ REQUESTER_SCOPE: tuple = (
     ("POST", "/api/v1/interview/spec", "", "exact"),
     # `#1040` — 질문 장부(묻기 전 등록).
     ("POST", "/api/v1/interview/ask", "", "exact"),
+    ("POST", "/api/v1/interview/answer", "", "exact"),   # #1057 — decision 답 기록
     ("POST", "/api/v1/interview/prompt", "", "exact"),   # 입력 장부 — UserPromptSubmit 훅
     ("POST", "/api/v1/interview/stop", "", "exact"),     # 멈춤 판정 — Stop 훅
     # `#963` — 플랜 제안·자율성 재제안. 같은 일감 노트에 쓴다.

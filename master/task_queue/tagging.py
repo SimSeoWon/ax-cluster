@@ -171,6 +171,7 @@ POLICY = {
     "POST /api/v1/interview/step":                  MOUNT,     # #960 — 플랜과 같은 축
     "POST /api/v1/interview/spec":                  MOUNT,
     "POST /api/v1/interview/ask":                   MOUNT,     # #1040 — 질문 장부(트윈)
+    "POST /api/v1/interview/answer":                MOUNT,     # #1057 — decision 답 기록(트윈 장부)
     "POST /api/v1/interview/prompt":                MOUNT,     # #1040 — 입력 장부(트윈)
     "POST /api/v1/interview/stop":                  MOUNT,     # #1040 — 멈춤 판정(트윈 잠금·장부)
     "POST /api/v1/plan/propose":                    MOUNT,     # #963
@@ -232,6 +233,7 @@ REQUIRE_TAG = (
     "POST /api/v1/interview/step",              # 착수 전 인터뷰 (#960)
     "POST /api/v1/interview/spec",
     "POST /api/v1/interview/ask",               # 질문·입력 장부 (#1040)
+    "POST /api/v1/interview/answer",            # decision 답 기록 (#1057)
     "POST /api/v1/interview/prompt",
     "POST /api/v1/interview/stop",
     "POST /api/v1/plan/propose",                # 플랜 제안·자율성 (#963)
