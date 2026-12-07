@@ -199,11 +199,62 @@ def test_wayfinder_ask_on_feature_classify_982():
           not any(w in IV.WAYFINDER_ASK["question"] + IV.WAYFINDER_ASK["how"] for w in imperative))
 
 
+def test_record_decision_1057():
+    """#1057 — decision 답이 장부에서 닫히고 결정 기록 노트 한 건이 남는다. 잘못된 답은 노트 0."""
+    import tempfile
+    import time
+    from master import interview_ledger as L
+
+    with tempfile.TemporaryDirectory(prefix="ax-decision-") as d:
+        root = Path(d)
+
+        def ctx(pid, option=1, action=L.CONFIRM):
+            return {"prompt_id": pid, "action": action, "option": option}
+
+        def call(fi, answer, context, divergence=L.NONE):
+            return IV.record_decision(1057, answer, answer_context=context, divergence=divergence,
+                                      divergence_reason="추천 선택", ledger_root=root, noter=fi.note)
+
+        fi = FakeIssue()
+        first = L.record_prompt(root, "진행해", session="s")["id"]
+        none = L.record_prompt(root, "1", session="s")["id"]
+        check("질문 없음 거절 · 노트 0", _raises(lambda: call(fi, "1", ctx(none)), "질문이 없다")
+              and not fi.writes, str(fi.writes))
+        time.sleep(0.01)
+        L.ask(root, 1057, "decision", "C3 를 어떻게?", "제외", ["임시 포트"], 80, prompt_id=none)
+        time.sleep(0.01)
+        reply = L.record_prompt(root, "1", session="s")["id"]
+        check("원문 불일치 거절", _raises(lambda: call(fi, "1번", ctx(reply)), "일치하지 않는다"))
+        check("지난 턴 ID 거절", _raises(lambda: call(fi, "진행해", ctx(first)), "현재 사용자 입력"))
+        check("answer_context 없음 거절", _raises(lambda: call(fi, "1", None), "answer_context"))
+        check("거절 동안 노트 0", not fi.writes, str(fi.writes))
+        out = call(fi, "1", ctx(reply))
+        check("[중요] 장부 answered", out["ok"] and out["status"] == "answered" and out["pick"] == 1, str(out))
+        q = next(x for x in L._load(root)["questions"] if x["id"] == out["question_id"])
+        check("장부 질문 상태·확신도", q["status"] == "answered" and q["confidence_after"] > 80, str(q))
+        note = fi.journals[-1]["notes"] if fi.journals else ""
+        check("[중요] 결정 기록 노트 한 건", len(fi.writes) == 1 and note.startswith(IV.DECISION_MARK)
+              and "C3 를 어떻게?" in note and "추천(1): 제외" in note and "대안(2): 임시 포트" in note
+              and "사용자 답(원문): 1 · 선택 1" in note and "확신도 80 →" in note, note)
+        check("같은 턴 중복 거절", _raises(lambda: call(fi, "1", ctx(reply)), "질문이 없다")
+              and len(fi.writes) == 1)
+        L.ask(root, 1057, "decision", "다음?", "A", [], 80, prompt_id=reply)
+        time.sleep(0.01)
+        bad = L.record_prompt(root, "x", session="s")["id"]
+        fi.answer = "[주의] 레드마인 갱신 실패"
+        try:
+            call(fi, "x", ctx(bad, option=0, action=L.FOLLOWUP), divergence=L.REVISE)
+            ok = False
+        except IV.InterviewTransportError as e:
+            ok = "장부는 followup_required 로 닫혔고" in str(e)
+        check("노트 실패는 전송 오류(장부 상태 명시)", ok)
+
+
 def main() -> int:
     for fn in (test_feature_full_flow_with_skip, test_wayfinder_ask_on_feature_classify_982, test_bug_has_reproduce, test_rejections,
                test_redo_latest_wins_and_invalidates_later, test_resume_after_interrupt,
                test_write_failure_is_transport_error, test_foreign_marks_ignored,
-               test_missing_skip_note_does_not_deadlock):
+               test_missing_skip_note_does_not_deadlock, test_record_decision_1057):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_interview: {PASS}/{total} 통과")

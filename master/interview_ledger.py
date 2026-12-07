@@ -36,7 +36,7 @@ CAP = 300                                   # 질문·입력 각각 최근 N 건
 
 STEPS = ("classify", "investigate", "specify", "reproduce", "impact")
 STAGES = STEPS + ("spec", "plan", "decision")   # decision = 인터뷰 밖 진행 중 결정(멈춤 사유로도 쓴다)
-GATED = STEPS + ("spec", "plan")
+GATED = STEPS + ("spec", "plan", "decision")   # #1057 — decision 답도 기록 전 턴 종료를 막는다
 MAX_ALTERNATIVES = 3
 GAPS_BELOW = 70                             # 이보다 낮으면 「빈 것」을 적어야 한다
 
@@ -235,7 +235,8 @@ def assess_answer(root, issue_id, stage: str, user_answer: str, *, prompt_id: st
         _save(root, data)
     line = f"확신도 {q['confidence']} → {after} · {DIVERGENCE[divergence]} — {reason}"
     return {"ok": True, "status": status, "question_id": q["id"], "user_answer": user_answer,
-            "note_line": line, "pick": option}
+            "note_line": line, "pick": option, "question": q["question"], "recommended": q["recommended"],
+            "alternatives": list(q["alternatives"]), "action": action}
 
 
 # ── 답 판정 ──────────────────────────────────────────────────────────────────
@@ -341,10 +342,14 @@ def stop_check(root, *, active_issue, verdict: dict | None, session: str = "") -
                    and question["status"] in ("open", "followup_required"))
         if pending:
             n = question["issue_id"]
-            if last["text"].strip().casefold() in STOP_WORDS:
+            text = last["text"].strip().casefold()
+            # decision 은 진행 중 결정이라 일감 진행과 같은 부분 일치로 멈춤 지시를 본다(#1057).
+            if (text in STOP_WORDS if question["stage"] != "decision"
+                    else any(w in text for w in STOP_WORDS)):
                 return {"block": False, "reason": f"#{n} 사용자 멈춤 지시"}
             v, tasks = "interview", []
-            reason = f"[AX 멈춤 판정] #{n} {question['stage']} 인터뷰에 같은 세션의 미처리 답변이 있음"
+            where = "결정 질문" if question["stage"] == "decision" else f"{question['stage']} 인터뷰"
+            reason = f"[AX 멈춤 판정] #{n} {where}에 같은 세션의 미처리 답변이 있음"
         else:
             if n is None:
                 return {"block": False, "reason": "활성 일감 없음"}

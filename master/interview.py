@@ -314,6 +314,44 @@ def _ledger(issue_id, stage, user_answer, divergence, divergence_reason, project
         raise InterviewError(str(e)) from e
 
 
+DECISION_MARK = "[ax:decision v=1]"
+
+
+def record_decision(issue_id, user_answer: str, *, answer_context: dict | None, divergence: str,
+                    divergence_reason: str, project: str = "", ledger_root=None, noter=None) -> dict:
+    """진행 중 결정(decision) 질문의 답을 장부에 닫고 일감에 결정 기록 노트를 남긴다 (`#1057`).
+
+    판정은 `interview_ledger.assess_answer` 한 벌이다 — 같은 세션의 열린 decision 질문, 현재 턴의 실제 입력
+    원문, 보기 범위, 중복 처리를 인터뷰 단계와 같은 규칙으로 본다. 장부를 닫은 뒤 노트 쓰기가 실패하면
+    `InterviewTransportError` 로 알린다(장부는 이미 닫혔다).
+    """
+    from master import interview_ledger as L
+    if not (user_answer or "").strip():
+        raise InterviewError("결정: 사용자 답이 비었다 — 질문을 보이고 받은 답 원문을 적는다")
+    if not isinstance(answer_context, dict):
+        raise InterviewError("현재 입력 ID와 답변 해석을 answer_context에 적는다")
+    root = L.default_root(project) if ledger_root is None else ledger_root
+    try:
+        got = L.assess_answer(root, issue_id, "decision", user_answer,
+                              prompt_id=answer_context.get("prompt_id", ""),
+                              action=answer_context.get("action", ""), option=answer_context.get("option", 0),
+                              divergence=divergence, divergence_reason=divergence_reason)
+    except L.LedgerError as e:
+        raise InterviewError(str(e)) from e
+    lines = [DECISION_MARK, f"**결정 기록** — {got['question']}", f"추천(1): {got['recommended']}"]
+    lines += [f"대안({i + 2}): {a}" for i, a in enumerate(got["alternatives"])]
+    pick = f" · 선택 {got['pick']}" if got["pick"] else ""
+    lines += [f"사용자 답(원문): {user_answer}{pick}",
+              f"해석: {got['action']} → {got['status']} · {got['note_line']}"]
+    try:
+        _note(issue_id, "\n".join(lines), noter or _default_noter)
+    except InterviewTransportError as e:
+        raise InterviewTransportError(f"장부는 {got['status']} 로 닫혔고 노트 쓰기만 실패했다 — {e}") from e
+    return {"ok": True, "issue_id": issue_id, "status": got["status"], "question_id": got["question_id"],
+            "pick": got["pick"], "note_line": got["note_line"],
+            "log": [f"[interview] #{issue_id} decision 답 기록 — {got['status']} · {got['note_line']}"]}
+
+
 def _node_skip(body: str) -> str:
     """노드 일감이면 웨이파인더 질문을 생략하는 사유 한 줄, 아니면 빈 문자열 (`#1024`)."""
     from master import map_block as MB

@@ -332,10 +332,33 @@ def t_prestart_stop(root):
     check("명시적 중단 뒤 정상 종료", not got["block"] and "멈춤 지시" in got["reason"], str(got))
 
 
+def t_decision_gate_1057(root):
+    """#1057 — decision 답을 받고 기록하지 않은 채 끝내면 막고, 기록하면 통과한다."""
+    def decision(session):
+        return L.stop_check(root, active_issue=None, verdict=None, session=session)
+
+    start = L.record_prompt(root, "진행해", session="d")
+    L.ask(root, 1057, "decision", "C3 를 어떻게?", "제외", ["임시 포트"], 80, prompt_id=start["id"])
+    check("decision 답 대기 → 정상 종료", not decision("d")["block"])
+    reply = L.record_prompt(root, "1", session="d")
+    got = decision("d")
+    check("[중요] decision 답 미기록 → 차단", got["block"] and "결정 질문" in got["reason"]
+          and got["issue_id"] == 1057, str(got))
+    done = L.assess_answer(root, 1057, "decision", "1", prompt_id=reply["id"], action=L.CONFIRM,
+                           divergence=L.NONE, divergence_reason="추천 선택", option=1)
+    check("답 기록 응답에 질문·추천·대안", done["question"] == "C3 를 어떻게?" and done["recommended"] == "제외"
+          and done["alternatives"] == ["임시 포트"] and done["action"] == L.CONFIRM, str(done))
+    check("decision 기록 뒤 정상 종료", not decision("d")["block"])
+    L.ask(root, 1057, "decision", "다음은?", "A", [], 80, prompt_id=reply["id"])
+    L.record_prompt(root, "오늘은 여기까지 하고 마무리하자", session="d")
+    got = decision("d")
+    check("decision 중 멈춤 지시(부분 일치) → 통과", not got["block"] and "멈춤 지시" in got["reason"], str(got))
+
+
 def main() -> int:
     for fn in (t_ask_rules, t_no_question, t_session_answers, t_fabricated_answer, t_unrelated_answer,
                t_choices_and_confidence, t_open_questions, t_record_gate, t_set_plan_gate, t_failures,
-               t_stop_check, t_prestart_stop):
+               t_stop_check, t_prestart_stop, t_decision_gate_1057):
         with tempfile.TemporaryDirectory(prefix="ax-ledger-") as d:
             try:
                 fn(Path(d))
