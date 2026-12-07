@@ -15,7 +15,8 @@
         "master/wayfinder.py",
         "master/map_block.py",
         "master/map_diagram.py",
-        "master/skills/ax-wayfinder/SKILL.md"
+        "master/skills/ax-wayfinder/SKILL.md",
+        "tests/integration/checks.json"
       ]
     },
     {
@@ -32,7 +33,8 @@
         "master/wayfinder.py",
         "master/map_block.py",
         "master/map_diagram.py",
-        "master/skills/ax-wayfinder/SKILL.md"
+        "master/skills/ax-wayfinder/SKILL.md",
+        "tests/integration/checks.json"
       ]
     },
     {

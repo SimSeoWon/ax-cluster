@@ -12,7 +12,12 @@ draft.generate(plan, lane='codex', timeout=180, generator=None, usage_log=None) 
 apply.apply_draft(root, registry_path, artifact, confirm=False,
                   approved_ids=None, allow_protected=False) -> report
   현재 등록목록·정본·입력 해시와 대조한 뒤 미리보기 또는 명시 승인분만 쓴다.
-LLM은 파일을 쓰지 않는다. 자동 커밋·배포·서비스 재기동은 없다.
+verify.check(artifact, lane, ...) -> artifact  (#1186)
+  update 문서를 작성 레인과 다른 계열이 근거 원문과 대조한다. 승인분에 verification 을 붙이고
+  나머지는 failures 로 옮긴다(fail-closed). apply 는 verification 없는 update 를 거절한다.
+publish.preflight / publish.publish  (#1186)
+  apply --confirm 의 쓰기 전 관문(잠금·main·origin/main·대상 미커밋)과 쓴 문서만의 커밋·push.
+LLM은 파일을 쓰지 않는다. 배포·서비스 재기동은 없다.
 """
 from __future__ import annotations
 

@@ -13,7 +13,7 @@
 
 | 키 | 레인 | 유형 | 제목 | 요약 | 입력 | 출력 |
 | --- | --- | --- | --- | --- | --- | --- |
-| skeleton | requester | system | 골조 게이트 | 등재 전에 골조가 컴파일 계약을 지키는지 본다. 막히면 등재되지 않는다 | 골조 커밋 · unreal {{GATE_SKELETON_UNREAL}} · code {{GATE_SKELETON_CODE}} | 등재된 분산 작업과 조각 파견 |
+| skeleton | requester | system | 골조 게이트 | 등재 뒤 골조를 커밋하고 push 전에 요청자가 컴파일 계약을 본다. code 골조는 마스터가 파견 전에 한 번 더 본다. 막히면 파견되지 않는다 | 골조 커밋 · unreal {{GATE_SKELETON_UNREAL}} · code {{GATE_SKELETON_CODE}} | push 된 골조와 조각 파견 |
 | write | worker | commercial | 본문 작성 | 지휘자가 골조의 PSEUDO 지시를 코드로 바꾼다. 워커는 빌드를 돌리지 않는다 | 조각 브랜치와 골조 지시 | 디스크에 쓴 본문 |
 | layer1 | master | system | 층1 결정적 검사 | 마스터가 디스크에서 되읽은 본문을 본다. 동결 인터페이스 변경·PSEUDO 잔재·피드백 블록·코드 펜스 잔재·정의 안 된 이름이 있으면 커밋하지 않는다 | 되읽은 본문과 골조 기준선 | 통과 또는 위반 목록 |
 | layer2 | master | commercial | 층2 선언 대조 | 상용 모델이 선언부를 근거로 지어낸 멤버·호출을 찾는다. 판정을 못 받으면 승인이 아니다 | 본문과 선언부 · 체인 {{GATE_LAYER2_CHAIN}} | 승인 또는 지적 |
@@ -28,7 +28,7 @@
 
 | 출발 | 도착 | 설명 |
 | --- | --- | --- |
-| skeleton | write | 등재 · 파견 |
+| skeleton | write | push · 파견 |
 | write | layer1 | 되읽기 |
 | layer1 | layer2 | 통과 |
 | layer1 | triage | 위반 |

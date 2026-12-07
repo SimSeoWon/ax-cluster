@@ -224,12 +224,12 @@ class PublicGuideApplyTests(unittest.TestCase):
         self.assert_rejected('flow-gate', self.flow, renamed, 'stages')
         self.assert_rejected('flow-gate', self.flow,
                              text.replace('| advance | skeleton | 개선요청 · 라운드 +1 |\n', ''), 'edges')
-        self.assert_rejected('flow-gate', self.flow, text.replace('등재 · 파견', '등재 · 파견 10.0.0.7'), '공개 제약')
+        self.assert_rejected('flow-gate', self.flow, text.replace('push · 파견', 'push · 파견 10.0.0.7'), '공개 제약')
         self.assert_rejected('flow-gate', self.flow, text.replace('| 키 | 제목 | 설명 |', '| 키 | 이름 | 설명 |', 1),
                              '파서')
 
     def test_flow_sentence_change_applied(self):
-        after = self.flow.read_text(encoding='utf-8').replace('막히면 등재되지 않는다', '막히면 등록되지 않는다')
+        after = self.flow.read_text(encoding='utf-8').replace('막히면 파견되지 않는다', '막히면 보내지 않는다')
         apply_draft(self.root, self.registry, self.draft('flow-gate', after), confirm=True, approved_ids=['flow-gate'])
         self.assertEqual(self.flow.read_text(encoding='utf-8'), after)
 
@@ -247,7 +247,7 @@ class PublicGuideApplyTests(unittest.TestCase):
         base = self.flow.read_text(encoding='utf-8').replace(
             '| advance | finalize | 마감 승인 · 사람 게이트 |', f'| advance | finalize | {long} |')
         self.flow.write_text(base, encoding='utf-8')
-        after = base.replace('막히면 등재되지 않는다', '막히면 등록되지 않는다')
+        after = base.replace('막히면 파견되지 않는다', '막히면 보내지 않는다')
         self.assertNotEqual(after, base)
         apply_draft(self.root, self.registry, self.draft('flow-gate', after), confirm=True, approved_ids=['flow-gate'])
         self.assertEqual(self.flow.read_text(encoding='utf-8'), after)
