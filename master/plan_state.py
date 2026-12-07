@@ -21,6 +21,8 @@
 **체크리스트** (`#963` T3, v3) — 개발 완료 체크리스트 항목(`C<n>`)도 같은 길(`transition`)로만 바뀐다:
 
     미확인 → 충족 (근거 필수) · 제외 (사유 + 사용자 답 필수)
+          · 실측 대기 (대역 근거 + 시점 표지 「실측: 마감 뒤」/「실측: #N」 + 사용자 답 필수, `#1060`)
+    실측 대기 → 충족 (실물 근거) · 미확인 (사유)
     충족·제외 → 미확인 (다시 본다 — 사유 필수)
 
 「제외」는 이번 범위에서 빼는 것이라 사람이 정한다 — 사용자 답이 없으면 거절한다(사용자 결정 2026-11-15).
@@ -28,6 +30,7 @@
 from __future__ import annotations
 
 import copy
+import re
 
 from master.plan_block import CHECK_ID, IssuePlan, PlanError
 
@@ -43,9 +46,18 @@ ALLOWED = {
 NEEDS_NOTE = {DONE: "근거", BLOCKED: "사유", SKIPPED: "사유"}
 SETTLED = (DONE, SKIPPED)
 
-UNCHECKED, MET, EXCLUDED = "미확인", "충족", "제외"
-CHECK_ALLOWED = {UNCHECKED: (MET, EXCLUDED), MET: (UNCHECKED,), EXCLUDED: (UNCHECKED,)}
-CHECK_NEEDS_NOTE = {MET: "근거", EXCLUDED: "사유", UNCHECKED: "사유"}
+UNCHECKED, MET, EXCLUDED, PENDING_LIVE = "미확인", "충족", "제외", "실측 대기"
+CHECK_ALLOWED = {UNCHECKED: (MET, EXCLUDED, PENDING_LIVE), MET: (UNCHECKED,), EXCLUDED: (UNCHECKED,),
+                 PENDING_LIVE: (MET, UNCHECKED)}
+CHECK_NEEDS_NOTE = {MET: "근거", EXCLUDED: "사유", UNCHECKED: "사유", PENDING_LIVE: "대역 근거와 실측 시점"}
+# `#1060` — 실측이 언제·어디서 이뤄지는지. 마감 노트 목록이 이 값을 그대로 보인다.
+LIVE_WHEN = re.compile(r"실측:\s*(마감 뒤|#\d+)")
+
+
+def live_when(evidence: str) -> str:
+    """근거 칸의 실측 시점 표지(「마감 뒤」·「#N」). 없으면 ""."""
+    m = LIVE_WHEN.search(evidence or "")
+    return m.group(1) if m else ""
 
 
 def is_check_id(item_id: str) -> bool:
@@ -66,10 +78,17 @@ def check_transition(plan: IssuePlan, check_id: str, to: str, *, note: str = "",
         raise TransitionError(f"{check_id}: {to} 에는 {CHECK_NEEDS_NOTE[to]}가 필요하다")
     if to == EXCLUDED and not answer:
         raise TransitionError(f"{check_id}: 제외는 사람이 정한다 — 사용자 답(user_answer)이 필요하다")
+    if to == PENDING_LIVE:
+        if not live_when(note):
+            raise TransitionError(f"{check_id}: 실측 대기에는 실측 시점 표지가 필요하다 — 「실측: 마감 뒤」 또는 "
+                                  f"「실측: #N」(후속 일감)")
+        if not answer:
+            raise TransitionError(f"{check_id}: 실측 대기는 사람이 정한다 — 사용자 답(user_answer)이 필요하다")
     out = copy.deepcopy(plan)
     nc = out.check(check_id)
     nc.state = to
-    nc.evidence = f"{note} · 사용자: {answer}" if to == EXCLUDED else ("" if to == UNCHECKED else note)
+    nc.evidence = (f"{note} · 사용자: {answer}" if to in (EXCLUDED, PENDING_LIVE)
+                   else ("" if to == UNCHECKED else note))
     return out
 
 

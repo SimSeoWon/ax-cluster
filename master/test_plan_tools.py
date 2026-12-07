@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from master import plan_block as PB    # noqa: E402
 from master import plan_tools as PT    # noqa: E402
+from master import plan_state as PS    # noqa: E402
 from master import plan_start as ST    # noqa: E402
 from master import spec_block as SB    # noqa: E402
 from master import issue_lock as IL    # noqa: E402
@@ -340,6 +341,33 @@ def test_checklist_transitions():
     check("충족→제외 직행 거절", "허용되지 않는다" in _err(lambda: tr("C1", "제외", "x", "y")))
 
 
+def test_checklist_pending_live_1060():
+    """#1060 — 실측 대기: 시점 표지·사용자 답 필수 · 충족/미확인으로만 나간다."""
+    iss = TK.issue_with_plan(_tasks(), checklist=["실물 확인", "배달 check", "단위 검사"])
+    tr = lambda cid, to, note="", ans="": PT.transition(1, cid, to, note, user_answer=ans,  # noqa: E731
+                                                       getter=iss.get, updater=iss.update)
+    before = len(iss.writes)
+    check("시점 표지 없는 실측 대기 거절", "실측 시점 표지" in _err(lambda: tr("C1", "실측 대기", "대역 통과", "1")))
+    check("엉뚱한 표지 거절", "실측 시점 표지" in _err(lambda: tr("C1", "실측 대기", "실측: 나중에", "1")))
+    check("사용자 답 없는 실측 대기 거절", "사용자 답" in _err(lambda: tr("C1", "실측 대기", "대역 통과 · 실측: 마감 뒤")))
+    check("거절은 안 쓴다", len(iss.writes) == before)
+    out = tr("C1", "실측 대기", "대역 단위 검사 통과 · 실측: 마감 뒤", "1")
+    plan = PB.parse(iss.body)
+    check("[중요] 실측 대기 기록", out["ok"] and plan.check("C1").state == "실측 대기"
+          and "실측: 마감 뒤" in plan.check("C1").evidence and "사용자: 1" in plan.check("C1").evidence,
+          plan.check("C1").evidence)
+    check("노트 줄", iss.writes[-1][1].startswith("체크리스트 C1: 미확인 → 실측 대기"), iss.writes[-1][1])
+    check("후속 일감 표지 허용", tr("C2", "실측 대기", "대역 확인 · 실측: #1008", "2")["ok"])
+    check("표지 판독", PS.live_when(PB.parse(iss.body).check("C2").evidence) == "#1008")
+    check("실측 대기→제외 직행 거절", "허용되지 않는다" in _err(lambda: tr("C1", "제외", "x", "y")))
+    out = tr("C1", "충족", "마감 뒤 8101 실물 — 장부 answered · 노트 확인")
+    plan = PB.parse(iss.body)
+    check("[중요] 실측 대기→충족(실물 근거)", out["ok"] and out["from"] == "실측 대기"
+          and plan.check("C1").state == "충족" and "8101 실물" in plan.check("C1").evidence, str(out))
+    check("실측 대기→미확인(사유)", tr("C2", "미확인", "후속 취소 — 다시 본다")["ok"]
+          and PB.parse(iss.body).check("C2").evidence == "")
+
+
 def test_transition_lock_gate():
     """`#883` — 다른 일감이 활성이면 작업중 전이를 거절한다(lock_root 는 늘 임시)."""
     with tempfile.TemporaryDirectory() as d:
@@ -391,7 +419,7 @@ def test_transition_lock_gate():
 
 
 def main() -> int:
-    for fn in (test_checklist_transitions, test_set_requires_spec_area, test_start_interview_hands_materials,
+    for fn in (test_checklist_transitions, test_checklist_pending_live_1060, test_set_requires_spec_area, test_start_interview_hands_materials,
                test_start_materials_failure_is_reported,
                test_evidence_warning_judgement,
                test_transition_evidence_warning_is_warning_only,
