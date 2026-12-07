@@ -204,6 +204,8 @@ failure to edit source; compare paths and retain the evidence ([report 89](repor
   → [`docs/settled-decisions.md`](docs/settled-decisions.md)
 
 There is no linter or CI config — **don't invent tooling commands.**
+Python style (#1185): write new or changed lines in PEP 8 and new docstrings in PEP 257; never
+reformat existing code, keep each file's line length. No linter enforces this — it is a writing rule.
 
 ## Work flow — three places, three jobs (user-confirmed 2026-08-09)
 
