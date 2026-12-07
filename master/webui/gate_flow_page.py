@@ -75,8 +75,8 @@ def render() -> str:
 
 <h2>조각마다 — 커밋 전에 막는 자리</h2>
 <div class="note"><ul class="blocks">
-  <li><b>골조 게이트</b> — 등재 전에 골조를 본다. unreal 은 <code>{c["GATE_SKELETON_UNREAL"]}</code>,
-      code 는 <code>{c["GATE_SKELETON_CODE"]}</code>. 막히면 등재되지 않는다.</li>
+  <li><b>골조 게이트</b> — 등재 뒤 골조를 커밋하고 <b>push 전에</b> 요청자가 본다. unreal 은 <code>{c["GATE_SKELETON_UNREAL"]}</code>,
+      code 는 <code>{c["GATE_SKELETON_CODE"]}</code>. code 골조는 마스터가 파견 전에 한 번 더 본다. 막히면 파견되지 않는다.</li>
   <li><b>층1</b> — 마스터가 워커 디스크에서 <b>되읽은 본문</b>을 본다. LLM 없이 즉시 판정하고, 위반이면 커밋하지 않는다.</li>
   <li><b>층2</b> — 상용 모델이 <b>선언부를 근거로</b> 지어낸 멤버·호출을 찾는다. 체인은 <code>{c["GATE_LAYER2_CHAIN"]}</code>.
       판정을 받지 못한 것은 승인이 아니다.</li>

@@ -61,11 +61,12 @@ def render() -> str:
 <title>AX 클러스터 — 커밋 흐름</title><style>{_CSS}{_EXTRA}{FLOW_CSS}</style></head><body>
 <div class="shell">{nav_html("/commit-flow")}<main>
 <h1>손으로 커밋하면 무슨 일이 벌어지나</h1>
-<div class="sub">컨텍스트 문서 · 로컬 1차 초고 · Antigravity 2차 퇴고 · 최종 리뷰</div>
+<div class="sub">컨텍스트 문서 · 로컬 1차 초고 · 상용 2차 퇴고 · 최종 리뷰</div>
 
 <p class="lede"><code>.33</code> 에서 코드를 고쳐 커밋하면, 마스터가 그것을 집어
 <b>클래스별 컨텍스트 문서</b>와 <b>로컬 리뷰 초고</b>를 만든다. 이어 마스터의
-<b>Antigravity가 원본 diff와 초고를 대조</b>해 표가 있는 최종 리뷰로 퇴고한다.
+<b>상용 리뷰어가 원본 diff와 초고를 대조</b>해 표가 있는 최종 리뷰로 퇴고한다. 리뷰어는 작성 계열과 다른 계열이다 —
+기본은 Antigravity, 작성에 Antigravity 가 있으면 Codex(<code>#920</code>). 리뷰어 인증이 만료됐을 때만 남은 후보로 한 번 넘긴다(<code>#1072</code>).
 사람이 번호로 부르는 단계는 리뷰 생성이 아니라 <b>지금 main에 적용할지 판단</b>하는 자리다.</p>
 
 <div class="note"><b><a href="/distributed-work">분산 작업</a>과 커밋 흐름</b>
@@ -78,7 +79,7 @@ def render() -> str:
 <div class="legend">
   <span><b class="ok">■</b> 로컬 LLM — 무료</span>
   <span><b>■</b> 사람이 정하는 자리</span>
-  <span>자동 구간: 로컬 1차 → Antigravity 2차 · Claude 자동 폴백 없음</span>
+  <span>자동 구간: 로컬 1차 → 상용 2차(Antigravity 또는 Codex) · Claude 자동 폴백 없음</span>
 </div>
 
 <h2>로컬 모델은 어느 기계가 받나 — 브로커가 모델로 고른다</h2>
@@ -106,15 +107,15 @@ def render() -> str:
 합성·리뷰됐으므로 건너뛴다(리뷰 큐에는 「스킵: 머지 — 조각 커밋이 리뷰했다」). 충돌을 손으로
 해소했거나 머지 안에서 고친 부분이 있으면 <b>그 부분만</b> 리뷰한다.</div>
 
-<h2>왜 로컬 1차와 Antigravity 2차로 나누나</h2>
+<h2>왜 로컬 1차와 상용 2차로 나누나</h2>
 <div class="note warn"><b>로컬 모델이 표까지 만드는 길은 실측 뒤 접었다.</b>
 형식은 스키마 강제로 지켜지지만
 칸이 밀리고 <b>과생성이 2~6배</b>라 유령 항목이 진짜 지적의 4배가 된다 — 그 비용은
-사람이 훑으며 치른다. 그래서 로컬 출력은 <b>중간 초고</b>로만 두고, Antigravity가
+사람이 훑으며 치른다. 그래서 로컬 출력은 <b>중간 초고</b>로만 두고, 상용 리뷰어(Antigravity 또는 Codex)가
 원본 diff·선언부를 다시 확인해 정형 리뷰를 만든다. <b>Claude 자동 폴백은 없다.</b></div>
 
 <h2>초고는 게시하지 않고 최종 리뷰만 번호를 받는다</h2>
-<div class="note"><b>초고에는 표도 R번호도 없다.</b> Antigravity 퇴고가 성공하면
+<div class="note"><b>초고에는 표도 R번호도 없다.</b> 상용 퇴고가 성공하면
 최종 리뷰만 게시판에 올라가고 초고는 제거된다. 사람이 <code>R33</code>을 부르면 새 리뷰를
 만드는 것이 아니라, 그 지적이 <b>현재 main에도 합당한가 / 이미 반영됐나 / 의도된 동작인가</b>를
 검토해 수락분만 적용한다.</div>
