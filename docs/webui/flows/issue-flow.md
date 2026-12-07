@@ -38,5 +38,5 @@
 | mark | work | 다음 태스크 |
 | mark | checklist | 태스크 모두 완료 |
 | checklist | finish | 마감 승인 · 사람 게이트 |
-| finish | wrapup | 운영 main 반영 시 · 코드 무변경 마감은 재기동·배달 생략 |
-| finish | review | 반영한 커밋이 있을 때 리뷰 큐 연결 |
+| finish | wrapup | 운영 main 반영 시 |
+| finish | review | 커밋 반영 시 리뷰 큐 |
