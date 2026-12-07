@@ -2069,9 +2069,10 @@ TOOLS.extend([
      "inputSchema": {"type": "object", "required": ["issue_id", "task_id", "to"], "properties": {
          "issue_id": {"type": "integer"},
          "task_id": {"type": "string"},
-         "to": {"type": "string", "enum": ["작업중", "완료", "차단", "해당없음", "대기", "충족", "제외", "미확인"]},
+         "to": {"type": "string", "enum": ["작업중", "완료", "차단", "해당없음", "대기", "충족", "제외", "미확인",
+                                             "실측 대기"]},
          "note": {"type": "string"},
-         "user_answer": {"type": "string", "description": "체크리스트 「제외」의 사용자 답(필수)"}}}},
+         "user_answer": {"type": "string", "description": "체크리스트 「제외」·「실측 대기」의 사용자 답(필수)"}}}},
     {"name": "issue_start",
      "description": "일감 작업 시작을 마스터에 기록한다 — 플랜 판정(ok 가 아니면 거절) · 프로젝트 트윈의 일감 "
                     "잠금(다른 일감이 활성이면 거절) · Redmine 시작 리비전 노트(신규 일감은 「진행」으로). "

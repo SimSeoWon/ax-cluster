@@ -92,6 +92,7 @@ def test_게이트와_갈래():
         check(f"④ 사람 게이트 「{gate}」", f"<b>{gate}</b>" in h)
     check("④ 웨이파인더 갈래 링크", '<a href="/wayfinder-flow">웨이파인더</a>' in h)
     check("④ 코드가 막는 자리 절", "<h2>코드가 막는 자리</h2>" in h)
+    check("④ 실측 대기 갈래(#1060)", "<b>실측 대기</b>" in h and "마감 노트에 목록" in h)
 
 
 def test_민감정보_없음():

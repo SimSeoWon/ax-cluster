@@ -166,7 +166,8 @@ PowerShell 기준 변수(체크아웃 루트에서):
 - 손대기 **전에** `작업중`, 끝나면 `완료` + `note` 에 근거(커밋 해시·검사 결과). 근거 없는 완료는 거절된다.
 - 막히면 `차단` + 사유, 범위 밖이면 `해당없음` + 사유. 응답의 `next` 가 다음 판정이다.
 - 개발 완료 체크리스트(`C<n>`)도 `ax-client:plan_transition` 으로 작업 중에 표시한다 — `충족` + 근거 ·
-  `제외` + 사유 + `user_answer`(사용자 답 필수). `ax-client:issue_finish` 는 「미확인」이 남으면 `step: checklist` 로
+  `제외` + 사유 + `user_answer`(사용자 답 필수) · `실측 대기` + 대역 근거와 「실측: 마감 뒤」/「실측: #N」 +
+  `user_answer`(`#1060` — 마감을 막지 않고 노트에 목록, 실측 뒤 `충족`). `ax-client:issue_finish` 는 「미확인」이 남으면 `step: checklist` 로
   멈춘다 — 사용자에게 항목별로 묻고 답을 기록한 뒤 다시 부른다.
 - 커밋은 `$wt` 의 `$br` 에 쌓는다(`git -C $wt add …` · `git -C $wt commit …` — 사용자에게 묻고).
 
