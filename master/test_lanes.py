@@ -209,6 +209,10 @@ def test_python_pieces_get_the_python_instruction():
     for rule in ("raise NotImplementedError", "frozen contract", "Do NOT start servers",
                  "third-party imports"):
         check(f"  층1 이 재는 계약 · 금지를 말한다: {rule}", rule in LN.INSTRUCTION_PY)
+    # #1185 — 작성 단계 규범 스타일: Python 판에만, 새로 쓰는 줄에만
+    for rule in ("PEP 8", "PEP 257", "do not reformat existing code"):
+        check(f"  #1185 Python 지시문이 규범 스타일을 말한다: {rule}", rule in LN.INSTRUCTION_PY)
+        check(f"  #1185 UE 지시문엔 없다: {rule}", rule not in LN.INSTRUCTION)
     ue = LN.build_prompt({"Source/A/Foo.h": "x", "Source/A/Foo.cpp": "y"})
     check("[중요] UE 조각은 종전 지시문 그대로", ue.startswith(LN.INSTRUCTION))
     try:
