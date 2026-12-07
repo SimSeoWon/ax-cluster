@@ -216,6 +216,25 @@ class PublicGuideApplyTests(unittest.TestCase):
         apply_draft(self.root, self.registry, self.draft('flow-gate', after), confirm=True, approved_ids=['flow-gate'])
         self.assertEqual(self.flow.read_text(encoding='utf-8'), after)
 
+    def test_flow_new_label_overflow_rejected_1187(self):
+        """#1187 — 라벨이 흐름도 밖으로 나가는 수정안은 거절·쓰기 0."""
+        text = self.flow.read_text(encoding='utf-8')
+        long = '마감 승인 · 사람 게이트 · ' + '아주 긴 설명 ' * 12
+        self.assert_rejected('flow-gate', self.flow,
+                             text.replace('| advance | finalize | 마감 승인 · 사람 게이트 |',
+                                          f'| advance | finalize | {long} |'), '라벨 배치 위반')
+
+    def test_flow_existing_label_problem_not_blocking_1187(self):
+        """#1187 — 원본에 이미 있던 라벨 위반은 막지 않는다: 설명 문장 수정은 적용된다."""
+        long = '마감 승인 · 사람 게이트 · ' + '아주 긴 설명 ' * 12
+        base = self.flow.read_text(encoding='utf-8').replace(
+            '| advance | finalize | 마감 승인 · 사람 게이트 |', f'| advance | finalize | {long} |')
+        self.flow.write_text(base, encoding='utf-8')
+        after = base.replace('막히면 등재되지 않는다', '막히면 등록되지 않는다')
+        self.assertNotEqual(after, base)
+        apply_draft(self.root, self.registry, self.draft('flow-gate', after), confirm=True, approved_ids=['flow-gate'])
+        self.assertEqual(self.flow.read_text(encoding='utf-8'), after)
+
     def test_onboarding_contract(self):
         text = self.guide.read_text(encoding='utf-8')
         self.assert_rejected('flow-onboarding', self.guide, text.replace('| /gate-flow |', '| /gate-x |'), '파서')

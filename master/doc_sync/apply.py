@@ -91,6 +91,21 @@ def _check_public_guide(relative, before, after):
     changed = [key for key in was if was[key] != now[key]]
     if changed:
         raise DocSyncError(f"공개 흐름 문서 계약 위반 — 바뀐 항목 {changed}: {relative}")
+    if shape is _flow_shape:
+        _check_flow_labels(relative, before, after)
+
+
+def _check_flow_labels(relative, before, after):
+    """흐름 문서 수정안이 새로 만든 라벨 배치 위반을 거절한다 (`#1187`).
+
+    판정은 `flow_svg.label_problems`(상자 겹침 · 라벨 겹침 · 흐름도 밖)다. 원본에 이미 있던
+    위반은 구분해 막지 않는다 — 설명 문장만 고치는 수정안까지 막지 않기 위해서다.
+    """
+    from master.webui import flow_guide, flow_svg
+    was = set(flow_svg.label_problems(flow_guide.parse(before)))
+    new = [p for p in flow_svg.label_problems(flow_guide.parse(after)) if p not in was]
+    if new:
+        raise DocSyncError(f"공개 흐름 문서 라벨 배치 위반 — 새로 생긴 {new}: {relative}")
 
 
 def _replace(target, data, mode):
