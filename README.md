@@ -405,14 +405,19 @@ Root 마감은 모든 노드가 완료되고 안개가 모두 해소된 뒤 사�
 
 등록한 README·CLAUDE·AGENTS·온보딩·인수인계 문서는 `master.doc_sync`의
 **계획 → LLM 수정안 → 검증·승인 적용**으로 갱신한다. 원문·근거·등록 목록을 대조하며
-보호 문서에는 별도 승인이 필요하다. 수정안 생성(`draft`)은 `--project`로 지정한 마운트 프로젝트에
-LLM 사용량을 기록하며, `--out`에는 이미 존재하는 디렉터리 아래의 새 파일 경로를 지정한다. 문서별 실패가
+보호 문서에는 별도 승인이 필요하다. `plan`은 inventory 문서에 미언급 운영 모듈 목록
+(`undocumented_count`·`undocumented`)을 함께 요약한다. 수정안 생성(`draft`)은 `--project`로 지정한 마운트 프로젝트에
+LLM 사용량을 기록하며, `--out`에는 이미 존재하는 디렉터리 아래의 새 파일 경로를 지정한다.
+저장 전에 다른 계열 LLM의 근거 대조 패스(`verify`, 제한 시간 `--verify-timeout` 기본 300초)로
+근거와 어긋난 수정안을 걸러 `failures`로 옮긴다(`#1186`). 문서별 실패가
 있어도 성공한 수정안은 `--out`에 저장한다. 실패한 문서 ID와 사유를 출력하고 종료 코드 `1`을 반환한다.
 실패한 문서의 LLM 응답 원문이 있으면 `<출력 경로>.<문서 ID>.raw.txt`에 저장을 시도한다(`#1042`).
 문서별 결과로 처리되기 전에 `draft`가 예외로 끝나고 예외에 응답 원문이 있으면 `<출력 경로>.raw.txt`에
 저장을 시도한다. 출력 파일과 응답 원문 파일은 기존 파일을 덮지 않는다.
 `plan`·`draft`는 `--id`를 반복 지정해 문서를 선택하거나, `--since`·`--until`로 영향 문서 탐지의
 커밋 범위를 지정할 수 있다(`--since` 지정 시 `--until` 기본값은 HEAD).
+`apply --confirm`은 쓰기 전 관문(잠금·`main`·`origin/main`·대상 미커밋)을 통과해야 쓰며,
+쓴 문서만 커밋·푸시(`publish`)하고 실패하면 종료 코드 `1`을 반환한다(`#1186`).
 [등록 목록과 사용법](docs/document-sync.md)을 참고한다.
 
 ## MCP 도구 (Claude·Codex가 쓰는 창구)
@@ -441,6 +446,7 @@ LLM 사용량을 기록하며, `--out`에는 이미 존재하는 디렉터리 �
 | `wayfinder_dispatch_preview` · `wayfinder_dispatch` | 웨이파인더 분산 사이클의 발주 미리보기와 사용자 승인 발주 |
 | `wayfinder_review` · `wayfinder_cycle` | 분산 노드의 요청자 검수·Root 반영 및 다음 사이클·main 반영 판정 |
 | `rag_label` · `rag_labels` | RAG 검색 유용성 평가 라벨 기록·조회(`#855`·`#980`) |
+| `health_suspects` · `health_get` · `health_set_state` · `health_dismiss` · `health_record_review` | 코드베이스 건강도 의심 항목·진단 조회·검토(`ax-health`, `/health-check`) |
 
 **규약**: `[대괄호]`는 **클래스에만** 쓴다. 미등록이면 마스터가 후보를 돌려주고, 작업장
 Claude 가 사용자에게 물어 등록한다 — 다음 검색부터 자동 확장된다.
