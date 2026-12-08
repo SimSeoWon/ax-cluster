@@ -25,8 +25,9 @@ import hashlib
 from pathlib import Path
 
 
-# 읽기 전용 격리 실행(임시 workdir)을 지원하는 생성 레인. 자동 폴백은 없다.
-LANES = ("codex", "claude")
+# 생성 레인. codex·claude 는 읽기 전용 격리 실행(임시 workdir), agy 는 격리 사본에서 허용 파일
+# 1개만 고치고 작업 뒤 변경을 대조한다(#1178, `agy_lane`). 자동 폴백은 없다.
+LANES = ("codex", "claude", "agy")
 
 
 class DocSyncError(RuntimeError):

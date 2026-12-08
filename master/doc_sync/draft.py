@@ -10,11 +10,13 @@ import tempfile
 import time
 
 from . import LANES, DocSyncError, digest
+from . import agy_lane
 from ..work import usage
 from .. import layer2_verify as L2
 
 
-def _prompt(document):
+def _evidence(document):
+    """번호 붙은 근거 원문(+ inventory 미언급 구획)과 허용 인용 집합."""
     evidence = []
     allowed = set()
     for item in document["evidence"]:
@@ -25,6 +27,11 @@ def _prompt(document):
             allowed.add(reference)
             numbered.append(f"{reference} {line}")
         evidence.append("\n".join(numbered))
+    return "\n\n".join(evidence) + _undocumented_section(document), allowed
+
+
+def _prompt(document):
+    evidence_text, allowed = _evidence(document)
     payload = {key: document.get(key) for key in
                ("id", "path", "role", "protected", "instructions", "before")}
     prompt = (
@@ -38,8 +45,7 @@ def _prompt(document):
         "한 번만 있어야 하며 edits를 순서대로 적용한다. 변경 없는 역사와 지침은 보존하라. "
         "update는 비어 있지 않은 최종 본문과 최소 하나의 제공 근거 인용이 필요하다. "
         "unchanged는 content를 생략하고 사유를 설명하라. 인용은 아래 실제 식별자만 사용하라.\n"
-        + json.dumps(payload, ensure_ascii=False) + "\n근거:\n" + "\n\n".join(evidence)
-        + _undocumented_section(document)
+        + json.dumps(payload, ensure_ascii=False) + "\n근거:\n" + evidence_text
     )
     return prompt, allowed
 
@@ -111,19 +117,19 @@ def _parse(text, before, allowed):
     return data["decision"], after, reason, citations
 
 
-def _call_claude(prompt, timeout, workdir):
-    """`(본문, 사유, meta)`. claude 는 사용량을 공용 진입(`emit_cli`)으로만 내므로 임시 구간에
-    받아 meta 로 되돌린다 — 실제 기록은 호출자가 문서당 한 줄로 남긴다(codex 와 같은 계약)."""
+def _metered(lane, call):
+    """`call()` 의 결과와 meta. claude·agy 는 사용량을 공용 진입(`emit_cli`)으로만 내므로 임시
+    구간에 받아 meta 로 되돌린다 — 실제 기록은 호출자가 문서당 한 줄로 남긴다(codex 와 같은 계약)."""
     with tempfile.TemporaryDirectory(prefix="ax-doc-sync-usage-") as metered:
         probe = Path(metered) / "usage.jsonl"
         with usage.sink(probe, source="doc-sync"):
-            response, why = L2.call_claude_why(prompt, timeout=timeout, workdir=workdir)
+            result = call()
         lines = probe.read_text(encoding="utf-8").splitlines() if probe.exists() else []
     meta = {"cost_unknown": True}
     if lines:
         rec = json.loads(lines[-1])
         if rec.get("measured"):
-            meta = {"source": "claude", "usage": {
+            meta = {"source": lane, "usage": {
                 "input_tokens": rec["input_tokens"], "output_tokens": rec["output_tokens"],
                 "cache_read_input_tokens": rec["cache_read"],
                 "cache_creation_input_tokens": rec["cache_create"]}}
@@ -133,8 +139,27 @@ def _call_claude(prompt, timeout, workdir):
                 meta["cost_unknown"] = True
         if rec.get("model"):
             meta["actual_model"] = rec["model"]
-    print(f"[doc-sync] claude 계측: {'측정' if 'usage' in meta else '미측정'}", file=sys.stderr)
+    print(f"[doc-sync] {lane} 계측: {'측정' if 'usage' in meta else '미측정'}", file=sys.stderr)
+    return result, meta
+
+
+def _call_claude(prompt, timeout, workdir):
+    """`(본문, 사유, meta)`."""
+    (response, why), meta = _metered(
+        "claude", lambda: L2.call_claude_why(prompt, timeout=timeout, workdir=workdir))
     return response, why, meta
+
+
+def _call_agy(document, root, timeout):
+    """`(파서용 응답, 사유, meta)` — 사본에서 허용 파일 1개만 고치게 하고 대조한다 (#1178)."""
+    evidence_text, _allowed = _evidence(document)
+    allowed_path = agy_lane.target_path(root, document["target"])
+    prompt = agy_lane.build_prompt(document, allowed_path, evidence_text)
+    (response, after, why), meta = _metered(
+        "agy", lambda: agy_lane.run(document, prompt, root=root, timeout=timeout))
+    if why or response is None:
+        return None, why or "LLM 응답 본문이 없다", meta
+    return agy_lane.merge_response(response, document["before"], after), "", meta
 
 
 def generate(plan, *, lane="codex", timeout=180, generator=None, usage_log=None):
@@ -143,7 +168,7 @@ def generate(plan, *, lane="codex", timeout=180, generator=None, usage_log=None)
     문서 단위 실패는 raise 하지 않고 `artifact["failures"]` 에 적는다(`#1042`) — `documents` 는 성공분만.
     """
     if lane not in LANES:
-        raise DocSyncError(f"읽기 전용 격리 실행 계약을 지원하는 레인은 {', '.join(LANES)}뿐이다: {lane}")
+        raise DocSyncError(f"지원하는 생성 레인은 {', '.join(LANES)}뿐이다: {lane}")
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
         raise DocSyncError("timeout은 양수여야 한다")
     if generator is None and not usage_log:
@@ -174,6 +199,8 @@ def generate(plan, *, lane="codex", timeout=180, generator=None, usage_log=None)
                             prompt, timeout=timeout, workdir=workdir)
                         meta = usage.meta_from_usage(
                             usage.usage_from_codex_events(events, response or ""))
+                    elif lane == "agy":
+                        response, why, meta = _call_agy(document, artifact.get("root"), timeout)
                     else:
                         response, why, meta = _call_claude(prompt, timeout, workdir)
                 if why or response is None:
