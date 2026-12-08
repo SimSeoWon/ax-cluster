@@ -155,6 +155,17 @@ class CliTests(unittest.TestCase):
         self.assertEqual((rc, error), (0, ""))
         self.assertEqual(generate.call_args.kwargs["lane"], "claude")
 
+    def test_draft_passes_agy_lane_1178(self):
+        output_path = self.root / "proposal-agy.json"
+        with patch("master.context_search.paths.resolve_mounted_only", return_value=SimpleNamespace(
+                usage_log=self.root / "usage.jsonl")), \
+                patch("master.doc_sync.draft.generate", return_value=self.artifact()) as generate:
+            rc, _, error = self.run_cli("draft", "--project", "T", "--lane", "agy",
+                                        "--out", str(output_path))
+        self.assertEqual((rc, error), (0, ""))
+        self.assertEqual(generate.call_args.kwargs["lane"], "agy")
+        self.assertEqual(self.verify.call_args.kwargs["lane"], "agy")
+
     def test_draft_parse_failure_saves_raw_response(self):
         from master.doc_sync import DocSyncError
         output_path = self.root / "proposal-bad.json"
@@ -310,6 +321,7 @@ class InventoryCliTests(CliTests):
     test_until_requires_since_before_model_call = None
     test_draft_saves_artifact_but_does_not_apply = None
     test_draft_passes_claude_lane = None
+    test_draft_passes_agy_lane_1178 = None
     test_draft_verification_rejection_is_a_failure_1186 = None
     test_draft_parse_failure_saves_raw_response = None
     test_apply_requires_explicit_ids_and_is_repeatable = None

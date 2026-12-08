@@ -166,8 +166,8 @@ class DraftTests(unittest.TestCase):
                 generate(plan())
             with self.assertRaises(DocSyncError):
                 generate(plan(), lane="unknown", generator=lambda *args: response())
-            with self.assertRaisesRegex(DocSyncError, "읽기 전용"):
-                generate(plan(), lane="agy", generator=lambda *args: response())
+            with self.assertRaisesRegex(DocSyncError, "codex, claude, agy"):
+                generate(plan(), lane="gemini", generator=lambda *args: response())
             call.assert_not_called()
 
     def test_claude_lane_isolated_and_metered_once(self):
