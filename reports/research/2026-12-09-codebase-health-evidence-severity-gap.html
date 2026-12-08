@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>코드베이스 건강도 검사 보강 리서치 및 현행 대조 리포트</title>
+<style>
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, "Noto Sans KR", "Malgun Gothic", sans-serif;
+  color: #1d2832;
+  background: #f4f6f7;
+  --accent: #0e7580;
+  --accent-soft: #e7f2f2;
+  --border: #d5dfe2;
+  --muted: #4f6870;
+  --t1: #b42318; --t1-bg: #fef3f2; --t1-bd: #fecdca;
+  --t2: #b54708; --t2-bg: #fffaeb; --t2-bd: #fedf89;
+  --t3: #175cd3; --t3-bg: #eff8ff; --t3-bd: #b2ddff;
+  --t4: #6941c6; --t4-bg: #f9f5ff; --t4-bd: #d6bbfb;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: #065d67; text-underline-offset: .18em; }
+a:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.layout {
+  margin: 0 auto;
+  max-width: 84rem;
+  padding: clamp(1rem, 3.5vw, 3.5rem);
+  display: grid;
+  grid-template-columns: minmax(13rem, 17rem) minmax(0, 1fr);
+  gap: clamp(1rem, 3.5vw, 3rem);
+  align-items: start;
+}
+nav {
+  position: sticky;
+  top: 2rem;
+  max-height: calc(100vh - 4rem);
+  overflow: auto;
+  padding: 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: .7rem;
+  background: #fff;
+  font-size: .88rem;
+}
+nav strong { display: block; margin-bottom: .75rem; font-size: .92rem; color: #102027; }
+nav a { display: block; margin-block: .42rem; text-decoration: none; color: #27444c; }
+nav a:hover { color: var(--accent); text-decoration: underline; }
+nav .sub { padding-left: .9rem; font-size: .84rem; color: var(--muted); }
+nav .meta-box {
+  margin-top: 1rem;
+  padding-top: .85rem;
+  border-top: 1px solid var(--border);
+  font-size: .8rem;
+  color: var(--muted);
+  line-height: 1.55;
+}
+main {
+  background: #fff;
+  padding: clamp(1.25rem, 3.8vw, 3rem);
+  border: 1px solid var(--border);
+  border-top: .34rem solid var(--accent);
+  border-radius: .6rem;
+  min-width: 0;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+h1 { font-size: clamp(1.65rem, 3.2vw, 2.35rem); line-height: 1.25; margin: 0 0 .5rem; }
+.subtitle { color: var(--muted); margin: 0 0 1.4rem; font-size: .94rem; }
+.meta-pills { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: 1.8rem; }
+.pill {
+  display: inline-block;
+  font-size: .8rem;
+  padding: .2rem .6rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: #0b525a;
+  border: 1px solid #c5dfe2;
+}
+h2 { border-top: 1px solid var(--border); padding-top: 1.3rem; margin-top: 2.5rem; font-size: 1.35rem; }
+h3 { margin-top: 1.8rem; font-size: 1.08rem; color: #12333b; }
+h2, h3 { scroll-margin-top: 1.2rem; }
+code { background: #eef4f4; padding: .12em .32em; border-radius: .25rem; font-size: .88em; }
+pre {
+  background: #f6f9f9;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  padding: .9rem 1.05rem;
+  overflow-x: auto;
+  font-size: .85rem;
+  line-height: 1.55;
+}
+pre code { background: none; padding: 0; }
+.callout {
+  padding: 1rem 1.2rem;
+  border-left: .28rem solid var(--accent);
+  background: #f5fafa;
+  border-radius: 0 .5rem .5rem 0;
+  margin-block: 1.2rem;
+}
+.callout strong { color: #0b525a; }
+.tier-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: .9rem;
+  margin-block: 1.2rem;
+}
+.tier-card {
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+  padding: .95rem 1.05rem;
+  background: #fff;
+}
+.tier-card.t1 { border-color: var(--t1-bd); background: var(--t1-bg); }
+.tier-card.t2 { border-color: var(--t2-bd); background: var(--t2-bg); }
+.tier-card.t3 { border-color: var(--t3-bd); background: var(--t3-bg); }
+.tier-card.t4 { border-color: var(--t4-bd); background: var(--t4-bg); }
+.tier-card h4 { margin: 0 0 .45rem; font-size: .96rem; display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+.tier-card p { margin: .35rem 0; font-size: .88rem; line-height: 1.55; }
+.badge {
+  display: inline-block;
+  font-size: .74rem;
+  font-weight: 700;
+  padding: .12rem .48rem;
+  border-radius: .35rem;
+  letter-spacing: .01em;
+}
+.badge.t1 { background: var(--t1); color: #fff; }
+.badge.t2 { background: var(--t2); color: #fff; }
+.badge.t3 { background: var(--t3); color: #fff; }
+.badge.t4 { background: var(--t4); color: #fff; }
+.badge.gap { background: #fde8e8; color: #9b1c1c; border: 1px solid #f8b4b4; }
+table { border-collapse: collapse; width: 100%; font-size: .89rem; margin-block: 1.2rem; }
+th, td { border: 1px solid var(--border); text-align: left; vertical-align: top; padding: .58rem .7rem; }
+th { background: var(--accent-soft); font-weight: 600; }
+tbody tr:nth-child(even) { background: #f8fbfb; }
+.phase-list { display: grid; gap: .8rem; margin-block: 1.2rem; }
+.phase-item {
+  border: 1px solid var(--border);
+  border-radius: .55rem;
+  padding: .85rem 1.05rem;
+  background: #fbfdfd;
+}
+.phase-item strong { color: var(--accent); }
+footer {
+  margin-top: 2.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  font-size: .84rem;
+  color: var(--muted);
+}
+@media (max-width: 56rem) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  nav { position: static; max-height: none; }
+}
+@media (max-width: 40rem) {
+  table { display: block; overflow-x: auto; }
+  table thead, table tbody { min-width: 30rem; }
+}
+@media print {
+  :root { background: #fff; }
+  .layout { display: block; padding: 0; }
+  nav { display: none; }
+  main { border: none; padding: 0; }
+  tr, .tier-card, .phase-item { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav aria-label="보고서 목차">
+  <strong>목차</strong>
+  <a href="#problem">1. 문제 의식</a>
+  <a href="#research">2. 이론·실증 리서치 요약</a>
+  <a href="#comparison">3. 현행 건강도 검사(hc2) 대조</a>
+  <a class="sub" href="#current-state">3.1 현행 구성 요약</a>
+  <a class="sub" href="#gap-table">3.2 항목별 정밀 비교표</a>
+  <a href="#proposal">4. 보강 방향 제안</a>
+  <a class="sub" href="#tiers">4.1 증거 계층·조치 분리</a>
+  <a class="sub" href="#signals">4.2 LLM-0 정적 신호 보강</a>
+  <a class="sub" href="#schema">4.3 출력 스키마 정교화</a>
+  <a class="sub" href="#feedback">4.4 오탐 피드백 루프</a>
+  <a href="#roadmap">5. 단계적 구현 후보</a>
+  <div class="meta-box">
+    <div><strong>작성일:</strong> 2026-12-09</div>
+    <div><strong>레드마인:</strong> <a href="http://192.168.0.57:8080/issues/1192">#1192</a> (아이디어)</div>
+    <div><strong>원본 MD:</strong> <code>2026-12-09-codebase-health-evidence-severity-gap.md</code></div>
+  </div>
+</nav>
+
+<main>
+  <h1>코드베이스 건강도 검사 보강 리서치 및 현행 대조 리포트</h1>
+  <p class="subtitle">증거 유형별 경중 계층화(의심 · 청소 · 제거 · 분할)와 정적·행동 신호 보강을 위한 이론·실증 근거 및 현행 <code>hc2</code> 갭 분석</p>
+  <div class="meta-pills">
+    <span class="pill">2026-12-09</span>
+    <span class="pill">AXCluster #1192 (아이디어)</span>
+    <span class="pill">대조: master/health_check.py</span>
+    <span class="pill">대조: master/batch/health.py</span>
+  </div>
+
+  <h2 id="problem">1. 문제 의식</h2>
+  <p>현행 건강도 검사(<code>master/health_check.py</code>)는 크기·복잡도·주석 비율·중복·로그 수치를 모아 상용 LLM에 넘기고, <strong>단일 스칼라 점수(<code>0.0~1.0</code>)</strong>와 <strong>단일 판정(<code>의심</code>, <code>&gt;= 0.6</code>)</strong>으로 귀결시킨다.</p>
+  <div class="callout">
+    <strong>핵심 통찰:</strong> 코드베이스가 망가졌다는 증거는 다양하며, 각 증거의 <strong>확신도(오탐률)</strong>와 <strong>방치 비용(폭발 반경·활성도)</strong>에 따라 경중과 권장 조치가 완전히 달라야 한다.
+  </div>
+
+  <div class="tier-grid">
+    <div class="tier-card t3">
+      <h4><span class="badge t3">의심 · inspect</span> 라인 수 과다</h4>
+      <p>데이터 테이블·프로토콜 정의 등 정당한 예외가 많아 단독 결함이 아닌 <strong>조사 트리거</strong>로 다룬다.</p>
+    </div>
+    <div class="tier-card t2">
+      <h4><span class="badge t2">청소 · clean</span> 불필요·낡은 주석</h4>
+      <p>로직을 가리거나 코드와 어긋난 주석, 과도한 디버그 로그는 컨텍스트를 흐리는 <strong>위생 정리 대상</strong>이다.</p>
+    </div>
+    <div class="tier-card t1">
+      <h4><span class="badge t1">제거 · remove</span> 연결 끊긴 레거시</h4>
+      <p>참조가 끊긴 Dead Code와 주석 처리된 옛 코드는 오탐이 적고 혼선만 남기는 <strong>확정 제거 대상</strong>이다.</p>
+    </div>
+    <div class="tier-card t4">
+      <h4><span class="badge t4">분할 · refactor</span> 구조·아키텍처 침식</h4>
+      <p>순환 의존·허브 병목·책임 혼재(Hotspot)는 단순 청소로 안 끝나며 <strong>설계 리뷰·분할 대상</strong>이다.</p>
+    </div>
+  </div>
+
+  <h2 id="research">2. 이론 및 실증 리서치 요약</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:20%">분야 / 출처</th>
+        <th style="width:36%">핵심 개념</th>
+        <th>건강도 검사 설계 시사점</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Robert C. Martin</strong><br><em>Clean Code</em> Ch. 17</td>
+        <td><code>C1~C5</code>(부적절·낡은·중복·주석 처리된 코드), <code>G4</code>(안전장치 무력화), <code>G5</code>(중복), <code>G6</code>(추상화 수준 혼재), <code>G9</code>(Dead Code), <code>G12</code>(Clutter)</td>
+        <td>주석은 단순 비율이 아니라 <strong>낡은 주석(C2)·주석 처리된 코드(C5)</strong> 여부가 핵심. Dead Code(G9)는 즉시 제거 대상.</td>
+      </tr>
+      <tr>
+        <td><strong>Martin Fowler &amp; Kent Beck</strong><br><em>Refactoring</em></td>
+        <td>5대 코드 스멜: Bloaters / OO Abusers / Change Preventers(Divergent Change, Shotgun Surgery) / Dispensables(Dead Code, Comments) / Couplers</td>
+        <td>원전에는 수치 심각도가 없으며, 업계·학계는 <strong>변경 비용(인지 부하)</strong>과 <strong>폭발 반경(Blast Radius)</strong>으로 경중을 구분.</td>
+      </tr>
+      <tr>
+        <td><strong>El Emam 외</strong><br>실증 소프트웨어 공학</td>
+        <td>LOC의 <strong>크기 교란(Size Confounder)</strong> 효과 및 <strong>스멜 복합 발생(Co-occurrence)</strong></td>
+        <td>파일 크기(LOC)를 통제하면 단일 스멜의 결함 예측력은 약해짐. 반대로 <strong>여러 스멜이 같은 파일에 겹칠 때</strong> 유지보수 비용·결함률이 급증.</td>
+      </tr>
+      <tr>
+        <td><strong>G. Ann Campbell (SonarSource)</strong><br>Cognitive Complexity</td>
+        <td>순환 복잡도(테스트 가능성) vs <strong>인지 복잡도</strong>(흐름 단절 + 중첩 깊이 페널티)</td>
+        <td>평탄한 Guard Clause와 깊은 중첩을 구분. 개발자 이해 시간(<code>r ≈ 0.65</code>)과 강한 상관.</td>
+      </tr>
+      <tr>
+        <td><strong>Adam Tornhill &amp; Markus Borg</strong><br>CodeScene <em>Code Red</em> (39개 DB)</td>
+        <td><strong>Hotspot = Complexity × Git Churn</strong>, Code Health(1~10) 복합 점수</td>
+        <td>안 건드리는 복잡한 코드보다 <strong>복잡하면서 자주 바뀌는 파일</strong>이 실제 비용·결함(최대 15배)·속도 저하(43~100%+)의 주원인. AI 에이전트 정확도에도 영향.</td>
+      </tr>
+      <tr>
+        <td><strong>아키텍처 스멜 연구</strong><br>Arcan · Designite 등</td>
+        <td>미시 Code Smells vs 거시 <strong>Architectural Smells</strong> (Cyclic Dependency, Hub-like Dependency, God Component)</td>
+        <td>파일 단위 린팅과 의존성 그래프 기반 아키텍처 검사는 범위·심각도·수정 비용이 완전히 다름.</td>
+      </tr>
+      <tr>
+        <td><strong>주석·데드 코드 실증 연구</strong></td>
+        <td>코드-주석 공진화 단절, <em>"거짓말하는 주석은 없는 것보다 나쁘다"</em></td>
+        <td>유지보수 시간의 50~58%가 코드 이해에 쓰임. 주석 처리된 옛 코드는 컴파일 검증에서 빠져 빠르게 부패하고 모호성을 유발.</td>
+      </tr>
+      <tr>
+        <td><strong>SonarQube Clean Code</strong><br>MQR Taxonomy</td>
+        <td>3대 품질 축(Security / Reliability / Maintainability) × 5단계 심각도(Blocker~Info)</td>
+        <td>1차원 점수 대신 <strong>품질 축별·맥락별 심각도</strong>를 분리 매핑.</td>
+      </tr>
+      <tr>
+        <td><strong>Caitlin Sadowski 외</strong><br><em>Google Tricorder</em> (ICSE '15 / CACM '18)</td>
+        <td><strong>실효 오탐(Effective FP)</strong> 정의, <strong>10% 미만 규칙</strong>(플랫폼 5% 이하), Actionable Fix, <code>"NOT USEFUL"</code> 피드백 루프</td>
+        <td>문법적으로 맞아도 개발자가 보고 싶지 않으면 오탐. 실행 가능한 조치와 규칙별 오탐 피드백이 없으면 검사 신뢰가 붕괴.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2 id="comparison">3. 현행 AXCluster 건강도 검사(<code>hc2</code>)와 리서치 대조</h2>
+
+  <h3 id="current-state">3.1 현행 구성 요약</h3>
+  <ul>
+    <li><strong>LLM-0 정적 수치 (<code>signals</code>, <code>LIMITS</code>) — 8종:</strong>
+      크기(<code>file_lines &gt; 800</code>, <code>class_lines &gt; 400</code>, <code>class_methods &gt; 30</code>, <code>function_lines &gt; 120</code>),
+      복잡도(<code>function_complexity &gt; 40</code> — <strong>McCabe 순환 복잡도</strong>),
+      잡음(<code>function_logs &gt; 10</code>, <code>comment_ratio &gt; 0.5</code> — <strong>주석+docstring 단순 비율</strong>),
+      복제(<code>duplicate_block</code> — 정규화 연속 8줄, 120자 이상),
+      C++ 보조(<code>siblings_of</code> — 동일 부모 형제 클래스 메서드 목록).</li>
+    <li><strong>우선순위 (<code>severity()</code>):</strong> <code>sum(value / limit)</code> — 모든 지표를 <strong>동일 가중치로 단순 합산</strong>. Git 이력(Churn) 미반영.</li>
+    <li><strong>LLM 판정 (<code>judge</code>, <code>CRITERIA</code>):</strong> 단일 <code>score (0.0~1.0)</code> + <code>reason</code> 1~2문장. <code>&gt;= 0.6</code>이면 모두 <code>의심</code>으로 단일 분류.</li>
+    <li><strong>심각도 (<code>REVIEW_SEVERITIES</code>):</strong> 자동 검사에는 없고, 사후 검토자 진위 검토(<code>record_review</code>)에만 존재.</li>
+    <li><strong>오판 기록 (<code>set_state(dismissed)</code>):</strong> 코드 변경 전까지 숨김 용도로만 사용되며, 신호별 오탐률 집계·보정과 미연결.</li>
+  </ul>
+
+  <h3 id="gap-table">3.2 항목별 정밀 비교표</h3>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:17%">비교 축</th>
+        <th style="width:27%">리서치 권장 기준</th>
+        <th style="width:26%">현행 <code>master/health_check.py</code></th>
+        <th>갭 / 한계</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>증거별 경중·조치 분리</strong></td>
+        <td>확신도 × 폭발 반경 × 활성도로 나누고, 조치(의심/청소/제거/분할)를 구조화</td>
+        <td>단일 <code>score (0~1)</code> + 단일 상태 <code>의심</code>으로 평탄화</td>
+        <td><span class="badge gap">평탄화</span> "800줄 넘음(의심)"과 "레거시 데드 코드(제거)"가 같은 버킷에 섞임. 실측(<code>260-1111</code>)에서 상위 5개 모두 <code>0.8</code>로 변별력 부족.</td>
+      </tr>
+      <tr>
+        <td><strong>연결 끊긴 레거시 / Dead Code</strong></td>
+        <td>저장소 참조 그래프·AST로 참조 0 심볼·도달 불가 분기를 LLM-0으로 확정 탐지</td>
+        <td><code>CRITERIA</code> 문구에만 언급, LLM-0 정적 신호 <strong>0건</strong></td>
+        <td><span class="badge gap">탐지 부재</span> 단일 파일 본문만 받는 LLM은 프로젝트 전체에서 호출부가 끊긴 레거시인지 판단 불가.</td>
+      </tr>
+      <tr>
+        <td><strong>주석 품질 검사</strong></td>
+        <td><strong>주석 처리된 코드(C5)</strong>, <strong>낡은/모순 주석(C2)</strong>, 방치된 TODO를 정상 문서 주석과 구분</td>
+        <td><code>comment_ratio &gt; 0.5</code> (일반 주석 + docstring 합산 비율)</td>
+        <td><span class="badge gap">오탐·누락</span> 정상 docstring이 충실한 파일이 오탐되고, 정작 위험한 주석 처리 코드 덩어리(10~30줄)는 비율이 낮으면 누락됨.</td>
+      </tr>
+      <tr>
+        <td><strong>복잡도 지표</strong></td>
+        <td><strong>인지 복잡도(Cognitive Complexity)</strong> — 중첩 깊이 페널티 반영</td>
+        <td>McCabe 순환 복잡도(<code>_complexity</code>, <code>_CPP_BRANCHES</code>)</td>
+        <td><span class="badge gap">중첩 미반영</span> 평탄한 분기(Guard Clause)와 4중 중첩 스파게티 코드를 동일 취급. (12-03 리서치 <code>#1097</code> 지적 미반영)</td>
+      </tr>
+      <tr>
+        <td><strong>크기(LOC) 해석</strong></td>
+        <td>단독 판정 금지, <strong>복합 발생(Co-occurrence)</strong> 가중치로만 활용</td>
+        <td><code>severity()</code>에서 <code>file_lines / 800</code>을 다른 지표와 동등 합산</td>
+        <td><span class="badge gap">가중치 부재</span> 단순 장문 파일이 중복·복잡도·데드 코드가 겹친 파일보다 높은 순위를 차지할 수 있음.</td>
+      </tr>
+      <tr>
+        <td><strong>변경 활성도 (Hotspot)</strong></td>
+        <td><strong>Complexity × Git Churn</strong>, 최근 급증 추세(Delta), 공동 변경(Co-change)</td>
+        <td>미반영 (<code>batch/health.py</code>는 일감 마감 순서대로 FIFO 처리)</td>
+        <td><span class="badge gap">활성도 부재</span> 매주 수정되며 고장나는 Hotspot과 건드리지 않는 안정된 대형 파일을 구분 못 함.</td>
+      </tr>
+      <tr>
+        <td><strong>아키텍처 / 결합 스멜</strong></td>
+        <td>순환 의존(Cyclic), 허브형 의존(Hub-like), import 팬인/팬아웃 급증</td>
+        <td>미반영 (C++ <code>siblings_of</code>만 존재)</td>
+        <td><span class="badge gap">거시 신호 부재</span> 모듈 간 순환 의존이나 중앙 허브 비대화 같은 고심각도 구조 침식을 포착 못 함.</td>
+      </tr>
+      <tr>
+        <td><strong>오탐 피드백 루프</strong></td>
+        <td>Google Tricorder: 신호별 실효 오탐률(&lt;10%) 추적 및 규칙 보정</td>
+        <td><code>dismissed</code> 사유가 DB에 쌓이나 신호별 오탐 통계·보정 없음</td>
+        <td><span class="badge gap">피드백 단절</span> 어떤 신호(<code>comment_ratio</code>, <code>file_lines</code> 등)가 오판을 유발하는지 정량화 불가.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2 id="proposal">4. 보강 방향 제안 (Evidence-Tiered Health Model)</h2>
+  <p>현행 <code>hc2</code>의 핵심 장점(<strong>컨텍스트 오염 방지 목적, LLM-0 근거 + 상용 LLM 보조, 사람 확정 원칙</strong>)을 유지하면서 아래 4개 축으로 보강한다.</p>
+
+  <h3 id="tiers">4.1 증거 계층(Tier)과 조치 유형(Action) 분리</h3>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:18%">계층 (Tier)</th>
+        <th style="width:36%">대표 증거 (LLM-0 + LLM)</th>
+        <th style="width:11%">오탐률</th>
+        <th style="width:17%">권장 조치</th>
+        <th>예시</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><span class="badge t1">T1. 확정 잔재</span></td>
+        <td>참조 0 내부 함수·클래스·모듈(고아 레거시), 미사용 import, 도달 불가 분기, 주석 처리된 옛 코드 블록(C5), 안전장치 무력화(G4)</td>
+        <td>낮음</td>
+        <td><strong>제거 / 즉시 수정</strong><br><code>remove</code></td>
+        <td>연결 끊긴 레거시 함수, 주석 처리된 20줄 옛 구현</td>
+      </tr>
+      <tr>
+        <td><span class="badge t2">T2. 위생·잡음</span></td>
+        <td>코드와 모순되는 낡은 주석(C2), 자명한 중복 주석(C3), 방치된 임시 우회·TODO, 과도한 디버그 로그, 국소 중복 블록</td>
+        <td>중간</td>
+        <td><strong>청소 / 정리</strong><br><code>clean</code></td>
+        <td>로직을 가리는 로그·불필요 주석, 복붙 블록</td>
+      </tr>
+      <tr>
+        <td><span class="badge t3">T3. 의심 트리거</span></td>
+        <td>파일/클래스/함수 길이 과다, 인지 복잡도 과다, 파라미터 과다, 형제 클래스 책임 중복</td>
+        <td>높음 (단독)</td>
+        <td><strong>의심·관찰</strong><br><code>inspect</code> (복합 시 승격)</td>
+        <td>900줄 파일(단독은 참고, 복잡도+Churn 겹치면 승격)</td>
+      </tr>
+      <tr>
+        <td><span class="badge t4">T4. 구조 침식</span></td>
+        <td>순환 의존성(Cyclic), 허브형 의존(Hub-like), 이질적 책임 혼재(Divergent Change), Hotspot 악화 추세</td>
+        <td>낮음~중간</td>
+        <td><strong>설계 리뷰·분할</strong><br><code>refactor</code></td>
+        <td>3개 모듈 순환 참조, 매주 수정되는 거대 서버 파일</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3 id="signals">4.2 LLM-0 정적 신호 보강 (우선순위 순)</h3>
+  <ol>
+    <li><strong>Dead Code / 연결 끊긴 레거시 탐지 (Python·C++):</strong>
+      Python은 AST + 저장소 심볼 참조 그래프(엔트리포인트·<code>__all__</code>·동적 디스패치 예외 반영)로, C++은 기존 <code>class_graph.db</code>의 클래스·메서드·include 그래프로 미참조 내부 심볼·고아 파일 후보를 추출한다.</li>
+    <li><strong>주석 신호 정밀화 (<code>comment_ratio</code> 교체/보완):</strong>
+      정상 docstring을 분리하고, <strong>주석 처리된 코드 패턴(C5)</strong>, <strong>장기 방치 TODO/FIXME</strong>, <strong>인라인 주석 밀도</strong>를 별도 신호로 분리한다.</li>
+    <li><strong>인지 복잡도(Cognitive Complexity) 도입:</strong>
+      <code>_complexity</code> 및 <code>_CPP_BRANCHES</code>에 중첩 깊이(<code>nesting</code>) 페널티를 추가해 순환 복잡도를 인지 복잡도로 교체하거나 병기한다.</li>
+    <li><strong>Hotspot(Churn) &amp; 가중치 <code>severity()</code>:</strong>
+      <code>git log</code> 기반 최근 N일 변경 횟수(상대 변경량)를 수집해 <code>severity()</code>에 <strong>신호별 가중치 × Churn</strong>을 반영한다.</li>
+    <li><strong>의존성 그래프 기반 아키텍처 신호:</strong>
+      Python <code>import</code> 그래프 / C++ <code>include</code> 그래프에서 <strong>순환 의존(SCC)</strong>과 <strong>팬인·팬아웃 상위 허브</strong>를 자동 추출한다.</li>
+  </ol>
+
+  <h3 id="schema">4.3 LLM 출력 스키마 및 판정 정교화</h3>
+  <p>기존 <code>score</code>(하위 호환)를 유지하되, 증거별 티어와 심각도를 구조화해 상위 파일들이 모두 <code>0.8</code>로 몰리는 변별력 부족을 해소한다.</p>
+  <pre><code>{
+  "units": [{
+    "name": "",
+    "score": 0.75,
+    "line": 120,
+    "reason": "요약 사유",
+    "findings": [
+      {
+        "kind": "dead_code | comment_noise | duplication | responsibility_mix | ...",
+        "tier": "remove | clean | inspect | refactor",
+        "severity": "high | mid | low",
+        "line": 142,
+        "reason": "구체적 코드 근거"
+      }
+    ]
+  }]
+}</code></pre>
+
+  <h3 id="feedback">4.4 오탐 피드백 루프 (Google Tricorder 원칙)</h3>
+  <ul>
+    <li><code>diagnostic_store</code>의 <code>marks(state='dismissed')</code> 기록에 <strong>발동된 LLM-0 신호 목록</strong>을 연계해 신호별 실효 오탐률을 집계한다.</li>
+    <li>실효 오탐률이 높은(예: <code>&gt; 10%</code>) 신호는 임계값 상향·예외 조건 추가·비활성화 근거로 삼는다.</li>
+  </ul>
+
+  <h2 id="roadmap">5. 단계적 구현 후보 (후속 일감 분해용)</h2>
+  <div class="phase-list">
+    <div class="phase-item"><strong>Phase 1 — LLM-0 신호 정밀화:</strong> 인지 복잡도 도입, docstring 분리 및 주석 처리 코드(C5) 탐지, 연결 끊긴 레거시/Dead Code 정적 탐지 추가.</div>
+    <div class="phase-item"><strong>Phase 2 — 증거 티어·경중 체계 (<code>RULE_VERSION</code> 업그레이드):</strong> <code>remove / clean / inspect / refactor</code> + <code>high / mid / low</code> 구조화 출력 및 <code>severity()</code> 가중치·복합 신호(Co-occurrence) 반영.</div>
+    <div class="phase-item"><strong>Phase 3 — 행동·구조 신호 (Hotspot &amp; Dependency):</strong> Git Churn 기반 Hotspot 우선순위, import/include 순환 의존·허브 탐지.</div>
+    <div class="phase-item"><strong>Phase 4 — 오탐률 계측 루프:</strong> <code>dismissed</code>와 발동 신호 연계 집계, 신호별 실효 오탐률 리포트.</div>
+  </div>
+
+  <footer>
+    연관 이슈: <a href="http://192.168.0.57:8080/issues/1192">Redmine #1192 — [AX] 건강도 검사 증거 유형·경중 계층화 및 정적·행동 신호 보강</a> ·
+    원본 Markdown: <code>reports/research/2026-12-09-codebase-health-evidence-severity-gap.md</code>
+  </footer>
+</main>
+</div>
+</body>
+</html>
