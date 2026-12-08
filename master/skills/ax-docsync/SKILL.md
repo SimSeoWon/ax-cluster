@@ -51,18 +51,20 @@ LLM 0). rc 1 이면 `닿지 않았다` 줄을 그대로 보이고 커밋 여부�
 ## 2. 수정안 작성 (LLM 호출 · 원본 불변)
 
     AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -B -m master.doc_sync draft \
-      --project <마운트된 프로젝트> --lane <codex|claude> --id <id> [--id <id> ...] \
+      --project <마운트된 프로젝트> --lane <codex|claude|agy> --id <id> [--id <id> ...] \
       --out <스크래치패드>/doc-sync-<YYYYMMDD-HHMM>.json
 
 - **레인은 사용자가 고른다** — 기본 `codex`. Codex 한도가 바닥이면 `claude` 를 제안한다(자동 폴백 없음).
   `claude` 레인이면 작성자와 검토 세션이 같은 계열일 수 있다 — 사람의 diff 검토가 실제 게이트다.
+  `agy`(Gemini 정본 Neon, `#1178`)는 사용자가 고를 때만 — 임시 사본에서 **대상 문서 1개만** 직접 고치고, 그 밖 변경·
+  커밋·push·운영 저장소 변경이 있으면 그 문서는 실패(「agy 범위 밖 변경 …」)다. 대조 리뷰어는 Codex 하나다.
 
 - 상용 호출이다 — 문서 수만큼 공용 쿼터를 쓴다는 것을 실행 전에 한 줄로 말한다.
 - `--out` 은 **존재하지 않는 새 파일**이어야 한다(덮지 않는다). 프로젝트는 마운트된 것만 받는다.
 - 문서마다 수 분이 걸릴 수 있다 — 실행 중에는 단계마다 한 줄씩 진행을 알린다.
 - 사용량은 마운트 프로젝트 로그에 `source=doc-sync` 로 남는다. 자동 폴백·재시도는 없다.
 - 근거 대조 패스(`#1186`)가 문서마다 상용 호출을 한 번 더 쓴다(`codex` 작성이면 Antigravity, `claude` 작성이면 Antigravity
-  → 인증 만료 때만 Codex). 대조 차단 문서는 `failures` 에 「대조 차단 (id, 리뷰어): 충돌·근거 없음 …」으로 남는다.
+  → 인증 만료 때만 Codex, `agy` 작성이면 Codex). 대조 차단 문서는 `failures` 에 「대조 차단 (id, 리뷰어): 충돌·근거 없음 …」으로 남는다.
 - rc 1 이어도 결과 파일이 있으면 성공 문서는 살아 있다(`#1042`) — 출력의 `failures`(id·사유)를 그대로 보이고
   `<out>.<id>.raw.txt` 원문 위치를 알린다. 실패 문서를 다시 만들지는 사용자에게 묻는다(자동 재시도 없음).
 

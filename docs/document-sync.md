@@ -58,7 +58,7 @@ CLAUDE.md·AGENTS.md 및 홈 진입 문서 정본은 `protected=true`가 필요�
 # 선택한 문서의 수정안 작성. 원본은 바꾸지 않는다
 AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -B -m master.doc_sync draft \
   --id readme --project AXCluster --lane codex --out /tmp/ax-doc-proposal.json
-# Codex 한도가 없을 때: --lane claude
+# Codex 한도가 없을 때: --lane claude · Gemini(agy) 에게 맡길 때: --lane agy
 
 # 현재 등록·원문·근거와 대조하는 읽기 전용 적용 미리보기
 .venv/bin/python -B -m master.doc_sync apply --artifact /tmp/ax-doc-proposal.json
@@ -74,6 +74,13 @@ AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -B -m master.doc_sync dra
 `call_claude_why`(도구 `Read,Grep,Glob`)의 임시 작업 디렉토리·읽기 전용 실행과 기존 사용량 파서를 재사용한다.
 레인은 사람이 고르며 암묵적 폴백이나 재시도는 하지 않는다. claude 레인이면 쓰는 쪽과 검토하는 세션이
 같은 계열일 수 있으므로 사람의 diff 검토가 실제 게이트다.
+`agy` 레인(`#1178`, `master/doc_sync/agy_lane.py`)은 agy 에 읽기 전용 강제가 없으므로 방식이 다르다 — 운영 저장소
+HEAD 의 임시 detached worktree 사본에서 **수정 허용 파일을 그 문서의 등록 정본 1개로 고정**해 agy 가 직접 고치게 하고,
+호출 전후로 사본 변경 경로·사본 HEAD·운영 저장소 HEAD/ref/status·원격 `origin` ref 를 대조한다. 허용 파일 밖 변경,
+커밋, push, 운영 저장소 변경 중 하나라도 있으면 그 문서는 실패다(fail-closed). 허용 파일의 바뀐 본문이 수정안이고
+agy 응답 JSON 은 `decision`·`reason`·`citations` 만 싣는다(인용 검증은 다른 레인과 같다). 정본이 저장소 밖이면 거절한다.
+명령 모양은 공용 `agy_cmd`, 모델은 `agy_models` 정본 Neon 정책 그대로이고 `-p` 지시만 이 레인용이다.
+근거 대조 리뷰어는 Codex 하나다. 운영 반영은 다른 레인과 같이 `apply` 의 사람 승인 뒤다.
 마운트된 프로젝트의 사용량 로그에 `source=doc-sync`로 성공·실패를 기록한다.
 `plan`·`apply`는 프로젝트 마운트를 바꾸지 않는다.
 
