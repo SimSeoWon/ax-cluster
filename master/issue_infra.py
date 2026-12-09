@@ -600,6 +600,44 @@ def _release_lock(lroot, n: int, *, why: str, log: Log, done: list, problems: li
     return False, rel.get("why")
 
 
+def pass_handover(lroot, n: int, *, live, log: Log, problems: list, by: str) -> list[str]:
+    """`#1195` — 마감 잠금 단계 뒤 「실측: #N」 넘기기. 노트에 붙일 줄 목록을 돌려준다.
+
+    ① N 의 「실측: #K」 항목을 K 마감 때 넘겨받도록 적는다(점유 0) ② N 이 넘겨받은 다른 일감 M 의 항목을
+    꺼내 M 의 실측 점유로 옮긴다 — N 마감이 그 실측의 차례다. 실패는 `problems` 에 적고 마감은 그대로다.
+    """
+    from master import issue_lock as IL
+    if lroot is NO_LOCK:
+        return []
+    lines: list[str] = []
+    later: dict[int, list] = {}
+    for i in live or []:
+        when = str(i.get("when") or "")
+        if when.startswith("#") and when[1:].isdigit():
+            later.setdefault(int(when[1:]), []).append(i)
+    try:
+        for k, items in sorted(later.items()):
+            IL.note_handover(lroot, k, n, items, by=by, logf=lock_logf(log))
+            lines.append(f"실측 넘김: {', '.join(i['id'] for i in items)} → #{k} 마감 때 실측 차례")
+        got = IL.take_handover(lroot, n, by=by, logf=lock_logf(log))
+        for m in sorted({i["issue_id"] for i in got}):
+            items = [i for i in got if i["issue_id"] == m]
+            held = IL.hold_verify(lroot, m, items, by=by, why=f"#{n} 마감 — 넘겨받은 실측 차례",
+                                  logf=lock_logf(log))
+            ids = ", ".join(i["id"] for i in items)
+            if held.get("ok"):
+                lines.append(f"#{m} {ids} 실측 차례 — #{m} 가 실측 점유를 쥔다(실측 뒤 충족·실패로 정리)")
+            else:
+                problems.append(f"넘겨받은 실측 #{m}: {held.get('why')}")
+                lines.append(f"[주의] #{m} {ids} 실측 점유 실패 — {held.get('why')}")
+    except Exception as e:                              # noqa: BLE001
+        problems.append(f"실측 넘김: {type(e).__name__}: {e}")
+        lines.append(f"[주의] 실측 넘김 실패 — {type(e).__name__}: {e}")
+    for line in lines:
+        log("handover", line)
+    return lines
+
+
 def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round, log: Log,  # noqa: A002
                       done: list, problems: list, by: str, live=None) -> str:
     """`finish_record` 의 잠금 단계 — 등록이 성공했을 때만 푼다. 노트의 잠금 문구를 돌려준다."""
@@ -613,9 +651,12 @@ def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round
         return "유지 — 마감 추적 등록이 실패해 풀지 않았다(리뷰가 이어지지 않은 채 다음으로 가지 않게)"
     ok, why = _release_lock(lroot, n, why=f"마감 추적 라운드 {round} 등록", log=log, done=done,
                             problems=problems, by=by, live=live)
-    if ok and "verify" in done:
-        return VERIFY_LOCK_TEXT.format(ids=", ".join(i["id"] for i in verify_items(live)))
-    return "해제(finish) — 다음 일감을 시작할 수 있다" if ok else f"해제 실패 — {why}"
+    if not ok:
+        return f"해제 실패 — {why}"
+    text = (VERIFY_LOCK_TEXT.format(ids=", ".join(i["id"] for i in verify_items(live))) if "verify" in done
+            else "해제(finish) — 다음 일감을 시작할 수 있다")
+    extra = pass_handover(lroot, n, live=live, log=log, problems=problems, by=by)
+    return text + "".join(f"\n- {x}" for x in extra)
 
 
 def _finish_note(state: str, *, base: str, end: str, commits: list, branch: str, deleted: str, track: str,
@@ -743,6 +784,9 @@ def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool
         lock_text = ("해제(finish)" if "verify" not in done
                      else VERIFY_LOCK_TEXT.format(ids=", ".join(i["id"] for i in verify_items(live)))) \
             if released else f"해제 실패 — {why}"
+        if released:
+            lock_text += "".join(f"\n- {x}" for x in pass_handover(lroot, n, live=live, log=log, problems=problems,
+                                                                  by=by))
 
     note = NO_CODE_NOTE.format(category=category, branch=branch, deleted="" if deleted else " 실패", lock=lock_text)
     closed = False

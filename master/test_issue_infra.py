@@ -755,6 +755,25 @@ def t_finish_verify_hold_1195(tmp):
                                 done=done2, problems=[], by="t", live=[{"id": "C1", "when": "#1300"}])
     check("#1195 「실측: #N」 만 남음 → 점유 없이 해제(종전)", "release" in done2 and IL.verifying(tmp) == {}
           and txt.startswith("해제(finish)"), str((done2, txt)))
+    check("#1195 T4 노트에 넘김 줄 · 장부에 넘겨받기", "C1 → #1300 마감 때 실측 차례" in txt
+          and acq_ok(tmp, 1300), txt)
+    done3: list = []
+    txt3 = INF._finish_lock_text(tmp, 1300, lock_held=True, registered=True, round=1, log=INF.Log("f", 1300),
+                                 done=done3, problems=[], by="t", live=[])
+    held = IL.verifying(tmp)
+    check("[중요] #1195 T4 #1300 마감 → #1200 실측 점유 · 노트 「실측 차례」", "release" in done3
+          and [i["id"] for i in held.get(1200, {}).get("items", [])] == ["C1"]
+          and "#1200 C1 실측 차례" in txt3 and IL.take_handover(tmp, 1300) == [], str((held, txt3)))
+    b = IL.acquire(tmp, 1301, branch="issue/1301", start_rev=R1)
+    check("#1195 T4 넘겨받은 실측도 다른 일감 시작을 막는다 — #1193 C5(#1300 뒤)도 같은 차례",
+          not b["ok"] and b["reason"] == "verify_pending" and b["holder"] == 1193
+          and [i["id"] for i in held[1193]["items"]] == ["C5"], str((b, held)))
+
+
+def acq_ok(root, n) -> bool:
+    """활성으로 잡았다가 바로 푼다 — 자리가 비어 있는지 본다."""
+    got = IL.acquire(root, n, branch=f"issue/{n}", start_rev=R1)
+    return bool(got.get("ok"))
 
 
 def main() -> int:
