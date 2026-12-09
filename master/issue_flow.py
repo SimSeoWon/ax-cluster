@@ -709,7 +709,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
         return _finish_no_code(issue_id, confirm=confirm, repo=repo, wt=wt, branch=branch, base=base, end=end,
                                category=cat, lroot=lroot, lock_held=lock_held, noter=noter,
                                map_hook=map_hook if (map_hook is not None or injected) else _default_map_hook,
-                               log=log)
+                               log=log, live=found.get("live"))
     if local_main != remote:
         return _refuse(log, "base", f"로컬 {MAIN} {local_main[:12]} ≠ {REMOTE}/{MAIN} {remote[:12]} — "
                                     "동기화는 사람이 정한다")
@@ -815,8 +815,8 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     next_cmd = f"AX_PROJECTS_ROOT={wrap_repo} {wrap_repo}/.venv/bin/python -m master.issue_wrapup {issue_id} --project {project}"
     return {"ok": not problems, "confirmed": True, **summary, "done": done,
             "registered": got["registered"], "round": got["round"],
-            "lock_released": got["lock_released"], "closed": got.get("closed", False),
-            "map": got.get("map"), "fixes": got.get("fixes"),
+            "lock_released": got["lock_released"], "verify_held": got.get("verify_held", False),
+            "closed": got.get("closed", False), "map": got.get("map"), "fixes": got.get("fixes"),
             "next": next_cmd,
             "why": " · ".join(problems), "log": log.lines}
 
@@ -842,7 +842,7 @@ def _category_of(issue_id, getter, injected: bool, log: _Log) -> str:
 
 
 def _finish_no_code(issue_id, *, confirm: bool, repo: Path, wt, branch: str, base: str, end: str, category: str,
-                    lroot, lock_held: bool, noter, map_hook, log: _Log) -> dict:
+                    lroot, lock_held: bool, noter, map_hook, log: _Log, live=None) -> dict:
     """`#1123` — 커밋 0 인 verify 일감의 마감. 관문(잠금·체크리스트·판정표)은 호출 전에 통과했다.
 
     push·ff·마감 추적 등록·리뷰 연결은 대상이 없어 건너뛴다(로그). 승인 시 worktree 제거(또는 main 전환) →
@@ -886,9 +886,10 @@ def _finish_no_code(issue_id, *, confirm: bool, repo: Path, wt, branch: str, bas
 
     got = INF.finish_no_code_record(issue_id, category=category, branch=branch, deleted=deleted, lroot=lroot,
                                     lock_held=lock_held, noter=noter, log=log, done=done, problems=problems,
-                                    by="issue_flow.finish", map_hook=map_hook)
+                                    by="issue_flow.finish", map_hook=map_hook, live=live)
     return {"ok": not problems, "confirmed": True, **summary, "done": done, "registered": False, "round": None,
-            "lock_released": got["lock_released"], "closed": got["closed"], "map": got["map"],
+            "lock_released": got["lock_released"], "verify_held": got.get("verify_held", False),
+            "closed": got["closed"], "map": got["map"],
             "next": "코드 무변경 — 재기동·배달 대상 없음", "why": " · ".join(problems), "log": log.lines}
 
 

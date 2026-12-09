@@ -715,10 +715,52 @@ def t_infra_fixes_1171(tmp):
     check("#1176 .33 — 본문 못 읽음 → [주의] 한 줄 · 마감은 그대로", r["closed"] is True
           and "본문을 못 읽어 Review-Items 대조" in iss5.notes[-1][0], iss5.notes[-1][0][-300:])
 
+def t_finish_verify_hold_1195(tmp):
+    """`#1195` — 마감 뒤 실측이 남으면 잠금을 풀지 않고 실측 점유로 옮기고, 시작·작업중 전이가 거절된다."""
+    def ok_reg(root, n, **kw):
+        return {"ok": True, "round": 1}
+
+    def ok_link(root, n, logf=None):
+        return {"ok": True, "linked": [], "untouched": []}
+
+    live = [{"id": "C4", "item": "새 세션 실측", "when": "마감 뒤"}, {"id": "C5", "item": "다른 일감 뒤", "when": "#1300"}]
+    IL.acquire(tmp, 1193, branch="issue/1193", start_rev=R1)
+    log = INF.Log("finish", 1193, tag="test")
+    done, problems = [], []
+    iss = Issue(SPEC + PLAN)
+    got = INF.finish_record(1193, project=P, track_root_fn=lambda: tmp, lroot=tmp, lock_held=True,
+                            base=R1, end=R3, commits=[f"{R2} 첫", f"{R3} 둘"], branch="issue/1193",
+                            deleted="", register=ok_reg, link=ok_link, noter=iss.note, log=log,
+                            done=done, problems=problems, by="test", live=live)
+    held = IL.verifying(tmp)
+    check("#1195 마감 → 실측 점유(마감 뒤 항목만) · 활성 비움 · 닫힘", got["closed"] and "verify" in done
+          and "release" not in done and IL.current(tmp) is None
+          and [i["id"] for i in held.get(1193, {}).get("items", [])] == ["C4"], str((done, held, problems)))
+    check("#1195 노트 잠금 문구 = 실측 점유", any("실측 점유(C4)" in n for n, _s in iss.notes), str(iss.notes[-1:]))
+    bad, _a, _p = INF.lock_gate(tmp, 1194, log=INF.Log("start", 1194, tag="test"))
+    check("#1195 [중요] 다른 일감 시작 관문 거절 — 실측 대기 사유", bad is not None and "실측 대기" in bad["why"]
+          and bad.get("holder") == 1193, str(bad))
+    check("#1195 같은 일감은 시작 관문 통과(실측 실패 재개)", INF.lock_gate(tmp, 1193, log=INF.Log("start", 1193, tag="test"))[0] is None)
+    try:
+        PT._lock_gate(1194, tmp)
+        check("#1195 다른 일감 작업중 전이 거절", False)
+    except PT.PlanToolError as e:
+        check("#1195 다른 일감 작업중 전이 거절", "실측 대기" in str(e), str(e))
+    IL.clear_verify(tmp, 1193, done=["C4"])
+    check("#1195 충족 뒤 시작 관문 통과", INF.lock_gate(tmp, 1194, log=INF.Log("start", 1194, tag="test"))[0] is None)
+
+    IL.acquire(tmp, 1200, branch="issue/1200", start_rev=R1)
+    done2: list = []
+    txt = INF._finish_lock_text(tmp, 1200, lock_held=True, registered=True, round=1, log=INF.Log("f", 1200),
+                                done=done2, problems=[], by="t", live=[{"id": "C1", "when": "#1300"}])
+    check("#1195 「실측: #N」 만 남음 → 점유 없이 해제(종전)", "release" in done2 and IL.verifying(tmp) == {}
+          and txt.startswith("해제(finish)"), str((done2, txt)))
+
+
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171):
+               t_infra_fixes_1171, t_finish_verify_hold_1195):
         run(fn)
     t_span_source()
     t_shared_with_local()

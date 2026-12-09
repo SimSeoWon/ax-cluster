@@ -62,6 +62,9 @@ FINISH_NOTE = ("리뷰 요청: `{base}..{end}` (커밋 {n}건) · main 적용 `{
                "일감 상태: {state}")
 # `#889` (사용자 결정 2026-11-06·11-07) — main 적용 = 「완료」. 마감 추적 등록이 성공해야 닫는다(잠금 해제와 같은 조건).
 CLOSE_STATUS, CLOSE_RATIO = "완료", 100
+# `#1195` — 마감 뒤 실측이 남아 잠금을 실측 점유로 옮겼을 때의 노트 문구
+VERIFY_LOCK_TEXT = ("실측 점유({ids}) — 실측이 끝날 때까지 다른 일감 시작이 거절된다. 실측 뒤 plan_transition "
+                    "충족이면 풀리고, 실패면 「실측 실패」로 같은 일감에 태스크를 더한다")
 STATE_CLOSE = "「완료」·100 — main 적용으로 마감(#889). 리뷰는 끝나는 대로 이 일감에 노트로만 붙는다"
 STATE_OPEN = "열어 둔다 — 마감 추적 등록이 실패해 닫지 않았다(리뷰가 이어지지 않은 채 닫히지 않게)"
 STATE_CLOSE_FAIL = "닫기 실패 — {why}. 사람이 확인한다(main 적용은 끝났다)"
@@ -281,6 +284,10 @@ def lock_gate(lroot, n: int, *, log: Log) -> tuple[dict | None, dict | None, dic
             if n in IL.node_assignments(lroot):
                 return refuse(log, "lock", f"#{n} 는 분산 노드 배정으로 관리 중이다"), None, {}
             active, prec = lock_state(lroot, n)
+            held = {k: v for k, v in IL.verifying(lroot).items() if k != n}
+            if held:                                    # #1195 — 실측 점유가 자리를 쥔다
+                h = min(held)
+                return refuse(log, "lock", IL.verify_why(held[h]), holder=h, state="verify"), active, prec
     except Exception as e:                              # noqa: BLE001 — IssueLockError·경로 해석
         return refuse(log, "lock", f"잠금 상태를 못 읽었다 — {type(e).__name__}: {e}"), None, {}
     if active and active["issue_id"] != n:
@@ -482,13 +489,14 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
             fixes = _run_fixes(fixes_hook, root, n, base=base, end=end, branch=branch, round=track_round,
                                log=log, problems=problems, body_get=body_get)
     lock_text = _finish_lock_text(lroot, n, lock_held=lock_held, registered=registered, round=track_round,
-                                  log=log, done=done, problems=problems, by=by)
+                                  log=log, done=done, problems=problems, by=by, live=live)
     note = partial(_finish_note, base=base, end=end, commits=commits, branch=branch, deleted=deleted,
                    track=track_text, lock=lock_text, fixes=fixes, live=live)
     closed, res = _close_or_note(noter, issue_id, close=registered, note=note, log=log, done=done,
                                  problems=problems)
     map_result = _run_map(map_hook, n, log=log, done=done, unchanged=True) if closed else None
     return {"registered": registered, "round": track_round, "lock_released": "release" in done,
+            "verify_held": "verify" in done,
             "closed": closed, "redmine": res, "map": map_result, "fixes": fixes}
 
 
@@ -552,9 +560,33 @@ def _after_register(root, n: int, *, base: str, end: str, health_hook, link, log
         log("link", f"[주의] 예외 — {type(e).__name__}: {e} · 다음 동기화 회차가 다시 잇는다")
 
 
-def _release_lock(lroot, n: int, *, why: str, log: Log, done: list, problems: list, by: str) -> tuple:
-    """일감 잠금 해제(op=finish) — `(ok, 실패 사유)`. `finish_record`·`finish_no_code_record` 공용."""
+def verify_items(live) -> list[dict]:
+    """`#1195` — 실측 대기 중 자리를 쥘 항목(「실측: 마감 뒤」·표지 없음). 「실측: #N」 은 넘겨받기로 간다."""
+    return [dict(i) for i in (live or []) if not str(i.get("when") or "").startswith("#")]
+
+
+def _release_lock(lroot, n: int, *, why: str, log: Log, done: list, problems: list, by: str,
+                  live=None) -> tuple:
+    """일감 잠금 해제(op=finish) — `(ok, 실패 사유)`. `finish_record`·`finish_no_code_record` 공용.
+
+    🔴 `#1195` — 마감 뒤 실측이 남았으면(`live`) 풀지 않고 실측 점유로 옮긴다(`done` 에 `verify`).
+    실측이 끝날 때까지 다른 일감 시작이 거절된다 — 세션이 바뀌어도 그 일감이 자리를 쥔다.
+    """
     from master import issue_lock as IL
+    hold = verify_items(live)
+    if hold:
+        try:
+            got = IL.hold_verify(lroot, n, hold, by=by, why=why, logf=lock_logf(log))
+        except Exception as e:                          # noqa: BLE001
+            got = {"ok": False, "why": f"{type(e).__name__}: {e}"}
+        if got.get("ok"):
+            done.append("verify")
+            log("release", f"실측 점유로 전환 — {', '.join(i['id'] for i in hold)} · "
+                           "실측 뒤 충족이면 풀리고, 실패면 같은 일감에 태스크를 더한다")
+            return True, ""
+        problems.append(f"실측 점유: {got.get('why')}")
+        log("release", f"[주의] 실측 점유 실패 — {got.get('why')}")
+        return False, got.get("why")
     try:
         rel = IL.release(lroot, n, op="finish", by=by, why=why, logf=lock_logf(log))
     except Exception as e:                              # noqa: BLE001
@@ -569,7 +601,7 @@ def _release_lock(lroot, n: int, *, why: str, log: Log, done: list, problems: li
 
 
 def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round, log: Log,  # noqa: A002
-                      done: list, problems: list, by: str) -> str:
+                      done: list, problems: list, by: str, live=None) -> str:
     """`finish_record` 의 잠금 단계 — 등록이 성공했을 때만 푼다. 노트의 잠금 문구를 돌려준다."""
     if lroot is NO_LOCK:
         return "미사용(대역 실행)"
@@ -580,7 +612,9 @@ def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round
         log("release", "[중요] 등록 실패 — 잠금 유지")
         return "유지 — 마감 추적 등록이 실패해 풀지 않았다(리뷰가 이어지지 않은 채 다음으로 가지 않게)"
     ok, why = _release_lock(lroot, n, why=f"마감 추적 라운드 {round} 등록", log=log, done=done,
-                            problems=problems, by=by)
+                            problems=problems, by=by, live=live)
+    if ok and "verify" in done:
+        return VERIFY_LOCK_TEXT.format(ids=", ".join(i["id"] for i in verify_items(live)))
     return "해제(finish) — 다음 일감을 시작할 수 있다" if ok else f"해제 실패 — {why}"
 
 
@@ -693,7 +727,7 @@ NO_CODE_NOTE = ("코드 무변경 마감(분류 {category}, #1123): `{branch}` �
 
 
 def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool, lroot, lock_held: bool, noter,
-                          log: Log, done: list, problems: list, by: str, map_hook=None) -> dict:
+                          log: Log, done: list, problems: list, by: str, map_hook=None, live=None) -> dict:
     """`#1123` — 커밋 0 인 코드 무변경(verify) 일감 종료의 기록 쪽: 잠금 해제 → 「완료」·100 노트 → `map_hook`.
 
     등록할 커밋 범위가 없으므로 `finish_record` 의 추적 등록·리뷰 연결은 없다. 잠금 해제가 실패하면 닫지 않는다
@@ -705,8 +739,10 @@ def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool
     lock_text = "미사용(대역 실행)" if lroot is NO_LOCK else ("기록 없음" if not lock_held else "")
     if lock_held and lroot is not NO_LOCK:
         released, why = _release_lock(lroot, n, why=f"코드 무변경 마감(분류 {category})", log=log, done=done,
-                                      problems=problems, by=by)
-        lock_text = "해제(finish)" if released else f"해제 실패 — {why}"
+                                      problems=problems, by=by, live=live)
+        lock_text = ("해제(finish)" if "verify" not in done
+                     else VERIFY_LOCK_TEXT.format(ids=", ".join(i["id"] for i in verify_items(live)))) \
+            if released else f"해제 실패 — {why}"
 
     note = NO_CODE_NOTE.format(category=category, branch=branch, deleted="" if deleted else " 실패", lock=lock_text)
     closed = False
@@ -726,7 +762,8 @@ def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool
             problems.append(f"Redmine: {res}")
 
     map_result = _run_map(map_hook, n, log=log, done=done) if closed else None
-    return {"lock_released": "release" in done, "closed": closed, "redmine": res, "map": map_result}
+    return {"lock_released": "release" in done, "verify_held": "verify" in done, "closed": closed, "redmine": res,
+            "map": map_result}
 
 
 # ── 마감 범위 검증 (`#933`) ────────────────────────────────────────────────────
