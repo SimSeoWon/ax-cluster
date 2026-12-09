@@ -198,10 +198,23 @@ def _handoff_commits(repo, start_rev, branch, run=None):
     return [{"sha": sha[:12], "subject": subject} for sha, subject in rows]
 
 
+def verify_holds(root) -> list[dict]:
+    """`#1195` — 실측 점유 일감 `[{"issue_id", "since", "items": [{"id", "item", "when"}]}]`(번호순).
+
+    세션 시작 보고 제안 ①의 재료다 — 이 일감의 실측이 끝나기 전에는 다른 일감 시작이 거절된다.
+    """
+    from .. import issue_lock
+    out = []
+    for n, rec in sorted(issue_lock.verifying(root).items()):
+        items = [{k: i[k] for k in ("id", "item", "when", "from_issue") if k in i} for i in rec.get("items", [])]
+        out.append({"issue_id": n, "since": rec.get("since", ""), "items": items})
+    return out
+
+
 def issue_handoff(*, lock_root=None, workspace=None, run=None):
     """활성 일감의 인계 위치 (`#1055`) — 일감 도중 인계서가 작업 브랜치에만 커밋된 경우를 알린다.
 
-    잠금이 없으면 `{"active": None}`. 있으면 일감·브랜치·시작 리비전·worktree 와
+    잠금이 없으면 `{"active": None, "verify": [...]}`. 있으면 일감·브랜치·시작 리비전·worktree 와
     `handoff_commits`(start_rev..branch 중 `docs/orchestrator-handoff.md` 변경 커밋) · `newer_handoff`.
     [주의] 읽기 실패는 이 조회를 죽이지 않는다 — `error` 에 **고정 문구**만(경로·예외 문자열 없음).
     주입점: lock_root(잠금 장부 위치) · workspace(`() -> (repo, worktree_root|None, why)`) · run(git).
@@ -209,9 +222,11 @@ def issue_handoff(*, lock_root=None, workspace=None, run=None):
     import sys
     try:
         from .. import issue_lock
-        cur = issue_lock.current(lock_root if lock_root is not None else issue_lock.default_root())
+        root = lock_root if lock_root is not None else issue_lock.default_root()
+        verify = verify_holds(root)
+        cur = issue_lock.current(root)
         if not cur:
-            return {"active": None}
+            return {"active": None, "verify": verify}
         if workspace is None:
             from .. import issue_flow
             workspace = issue_flow._workspace
@@ -226,7 +241,8 @@ def issue_handoff(*, lock_root=None, workspace=None, run=None):
             worktree = None
         commits = _handoff_commits(repo, start_rev, branch, run=run) if start_rev else []
         return {"active": n, "branch": branch, "start_rev": start_rev[:12], "worktree": worktree,
-                "handoff_path": HANDOFF_PATH, "handoff_commits": commits, "newer_handoff": bool(commits)}
+                "handoff_path": HANDOFF_PATH, "handoff_commits": commits, "newer_handoff": bool(commits),
+                "verify": verify}
     except Exception as exc:                                  # noqa: BLE001 — 조회 표면은 살아 있어야 한다
         print(f"[conductor] 활성 일감 인계 조회 실패 — {type(exc).__name__}: {exc}", file=sys.stderr)
         return {"error": ISSUE_READ_FAILED}

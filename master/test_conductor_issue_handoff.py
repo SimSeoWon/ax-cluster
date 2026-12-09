@@ -62,7 +62,17 @@ class IssueHandoffTests(unittest.TestCase):
         self.assertTrue(result.get("ok"), result)
 
     def test_no_lock(self):
-        self.assertEqual(C.issue_handoff(lock_root=self.lock, workspace=self.workspace), {"active": None})
+        self.assertEqual(C.issue_handoff(lock_root=self.lock, workspace=self.workspace),
+                         {"active": None, "verify": []})
+
+    def test_verify_hold_1195(self):
+        """`#1195` — 실측 점유는 활성 잠금이 없어도 issue.verify 에 남은 항목과 함께 뜬다."""
+        self.lock_issue()
+        issue_lock.hold_verify(self.lock, 77, [{"id": "C4", "item": "새 세션 실측", "when": "마감 뒤"}], by="test")
+        got = C.issue_handoff(lock_root=self.lock, workspace=self.workspace)
+        self.assertIsNone(got["active"])
+        self.assertEqual([(v["issue_id"], [i["id"] for i in v["items"]]) for v in got["verify"]], [(77, ["C4"])])
+        self.assertEqual(got["verify"][0]["items"][0]["item"], "새 세션 실측")
 
     def test_handoff_changed_on_branch(self):
         self.commit("master/x.py", "X = 1\n", "code")
