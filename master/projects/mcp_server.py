@@ -1357,6 +1357,9 @@ def plan_transition_tool(issue_id: int, task_id: str, to: str, note: str = "", u
     `#963` — `task_id` 가 `C<n>` 이면 개발 완료 체크리스트: `to` 충족(근거) · 제외(사유 + `user_answer`) · 미확인.
     `#1060` — 실측 대기(대역 근거 + 「실측: 마감 뒤」/「실측: #N」 + `user_answer`): 마감을 막지 않고 마감 노트에
     목록이 남는다. 실측 뒤 충족(실물 근거)으로 옮긴다 — 닫힌 일감에서도 된다.
+    `#1195` — 「실측: 마감 뒤」가 남은 마감은 실측 점유(다른 일감 시작 거절)가 된다. 충족이면 그 항목이 점유에서 빠지고
+    남은 것이 없으면 풀린다(응답 `verify`). 실측 실패(「원인:」「태스크:」 + `user_answer`)는 일감을 「진행」으로 다시
+    연다(응답 `reopen`) — 새 일감을 만들지 않고 plan_propose → plan_set 으로 태스크를 더한다.
     """
     from .. import plan_tools
     try:
