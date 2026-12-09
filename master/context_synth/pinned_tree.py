@@ -2,7 +2,7 @@
 
 상용 CLI(codex·agy·claude)는 파일을 읽는 에이전트다 — 소스를 프롬프트에 싣지 않고 이 트리를
 작업 디렉터리로 준다. 원전 `master_orchestrator/common.py:418` `call_cli_llm(prompt, cwd=...)` 은
-저장소 경로를 그대로 줬다. 여기는 더 좁다 — **저장소 밖 임시 디렉터리의 detached worktree** 라
+저장소 경로를 그대로 줬다. 여기는 더 좁다 — **임시 디렉터리(`.ax-worktrees/`, #1194)의 detached worktree** 라
 판정 중에 `main` 이 움직여도 읽는 내용이 SHA 에 고정된다.
 
 [주의] 쓰기를 막지는 못한다(agy 는 강제 수단이 없다). 판정 근거는 본 저장소의 `git show sha:file`
@@ -13,9 +13,10 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+
+from .. import temp_worktree
 
 
 def _log(msg: str, logf=None) -> None:
@@ -55,13 +56,13 @@ def check_writes(tree, *, logf=None) -> list[str]:
 
 @contextmanager
 def pinned_worktree(repo, sha: str, *, logf=None, writes: list | None = None):
-    """`repo` 의 `sha` 를 저장소 밖 임시 디렉터리에 detached worktree 로 만들어 그 `Path` 를 준다.
+    """`repo` 의 `sha` 를 `temp_worktree.mkdtemp` 임시 디렉터리에 detached worktree 로 만들어 그 `Path` 를 준다.
 
     나올 때 **항상** `worktree remove --force` + `worktree prune` 을 하고 임시 디렉터리를 지운다.
     그 직전에 `check_writes` 로 쓰기를 검사하고, `writes` 리스트를 주면 그 줄들을 덧붙인다.
     생성 실패는 `RuntimeError` 다.
     """
-    base = Path(tempfile.mkdtemp(prefix="ax-pinned-"))
+    base = temp_worktree.mkdtemp("ax-pinned-")                  # #1194 — /tmp 가 아니다(격리 유닛 prune)
     tree = base / "tree"
     try:
         p = _git("-C", str(repo), "worktree", "add", "--detach", str(tree), sha)

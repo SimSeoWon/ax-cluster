@@ -23,9 +23,10 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from . import temp_worktree
 
 PREFIX = "wayfinder"
 DEFAULT_REMOTE = "origin"
@@ -184,7 +185,7 @@ def _merge(repo, target: str, child: str, *, remote: str, check, push: bool, mes
         t.already = True
         _log(f"{child} 는 이미 {target} 에 들어 있다")
         return t
-    tree = Path(tempfile.mkdtemp(prefix="ax-wayfinder-merge-"))
+    tree = temp_worktree.mkdtemp("ax-wayfinder-merge-")         # #1194 — /tmp 가 아니다(격리 유닛 prune)
     try:
         _git(repo, "worktree", "add", "--quiet", "--detach", str(tree), t.target_tip)
         rc, out = _git(tree, "-c", "user.name=AX Master", "-c", "user.email=ax-master@localhost",

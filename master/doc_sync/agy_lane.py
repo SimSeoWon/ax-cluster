@@ -23,6 +23,7 @@ import tempfile
 
 from . import DocSyncError
 from .. import layer2_verify as L2
+from .. import temp_worktree
 
 GIT_TIMEOUT = 60
 
@@ -150,7 +151,8 @@ def run(document, prompt, *, root, timeout, caller=None):
     allowed = target_path(root, target)
     relative = allowed.relative_to(root).as_posix()
     before_ops = snapshot(root)
-    with tempfile.TemporaryDirectory(prefix="ax-doc-sync-agy-") as parent:
+    # #1194 — /tmp 가 아니라 모든 유닛이 같은 경로로 보는 곳(격리 유닛의 prune 이 사용 중 등록을 지운다)
+    with tempfile.TemporaryDirectory(prefix="ax-doc-sync-agy-", dir=temp_worktree.base_dir()) as parent:
         copy = Path(parent) / "copy"
         _git(root, "worktree", "add", "--detach", str(copy), before_ops["head"])
         try:
