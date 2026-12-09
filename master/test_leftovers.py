@@ -176,8 +176,8 @@ class LeftoversTests(unittest.TestCase):
 
     def test_collect_partial_and_total_failure(self):
         logs = []
-        got = L.collect(scans=[], repo=self.repo / "absent", home=self.home, active_issue=0,
-                        log=logs.append)
+        got = L.collect(scans=[], repo=self.repo / "absent", home=self.home, active_issue=0, paused=set(),
+                        log=logs.append)                           # #1195 T0 — 운영 잠금 장부를 읽지 않는다
         self.assertEqual(got["items"], [])
         self.assertEqual(len(got["errors"]), 2, got)                       # stash · 원격 — 임시 폴더는 빈 홈
         self.assertTrue(logs and logs[-1].startswith("[leftovers]"))
