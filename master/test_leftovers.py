@@ -8,6 +8,10 @@
     ④ 기계 단위 열거(RepoScan) 매핑 — 활성 일감 행 제외 · 병합된 로컬 issue/* 는 SAFE 로 승격
     ⑤ 전체 실패 → 고정 문구 error · 부분 실패 → errors 에 남기고 나머지는 연다
     ⑥ snapshot(leftovers=True) 만 leftovers 를 싣고 기본 호출은 기존 키 그대로
+    ⑦ #1193 C4 — 마스터 /tmp 아래 「죽은 등록」(PrivateTmp 로 안 보임)은 CANDIDATE 가 아니라 REVIEW
+       · 진짜 /tmp 의 worktree 를 가려 git 이 실제로 prunable 을 붙이는지까지 본다
+    ⑧ #1193 C4 — 보류 일감의 로컬 issue/N 은 main 에 닿아도 승격하지 않는다 · 보류 목록 조회 실패면 승격 0
+    ⑨ #1193 C4 — proposal: SAFE → CANDIDATE → REVIEW 순서 제안(번호·이유·대상)
 
 `.venv/bin/python master/test_leftovers.py`
 """
@@ -108,6 +112,67 @@ class LeftoversTests(unittest.TestCase):
         self.assertEqual(self.by_target(rows, "worktree /x")["verdict"], L.CANDIDATE)
         L.promote_merged_issue_branches(rows, self.repo)
         self.assertEqual(self.by_target(rows, "issue/8")["verdict"], L.SAFE)
+
+    def test_unseen_temp_worktree_is_review(self):
+        from master.work import cleanup
+        base = Path(tempfile.mkdtemp(prefix="ax-pinned-", dir="/tmp"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(base), str(base) + ".hidden"]))
+        tree = base / "tree"
+        git(self.repo, "worktree", "add", "-q", "--detach", str(tree), "origin/main")
+        base.rename(str(base) + ".hidden")                                  # 서비스의 격리 /tmp 처럼 안 보이게
+        try:
+            porcelain = git(self.repo, "worktree", "list", "--porcelain")
+            self.assertIn("prunable gitdir file points to non-existent location", porcelain)
+            row = [w for w in cleanup.parse_worktrees(porcelain) if w["path"] == str(tree)][0]
+            why = f"죽은 등록({row['prunable']}) · HEAD 가 origin/main 에 도달"
+        finally:
+            Path(str(base) + ".hidden").rename(base)
+        scan = RepoScan(machine=L.MASTER, repo=str(self.repo), label="트윈 미러")
+        scan.candidates = [(f"worktree {tree} @ 1234abcd", why),
+                           ("worktree /home/x/gone @ 1", "죽은 등록(gitdir file points to non-existent location)")]
+        rows, _ = L.from_scans([scan])
+        hit = self.by_target(rows, str(tree))
+        self.assertEqual(hit["verdict"], L.REVIEW)
+        self.assertIn("경로 확인 불가", hit["reason"])
+        self.assertEqual(self.by_target(rows, "/home/x/gone")["verdict"], L.CANDIDATE)   # /tmp 밖은 그대로
+        worker = RepoScan(machine="워커(.43)", repo="/r", label="")
+        worker.candidates = [(f"worktree {tree} @ 1", why)]
+        self.assertEqual(L.from_scans([worker])[0][0]["verdict"], L.CANDIDATE)          # SSH 열거는 실제 파일시스템
+
+    def test_paused_issue_branch_not_promoted(self):
+        merged = git(self.repo, "rev-parse", "HEAD")
+        rows = [{"kind": "branch", "machine": L.MASTER, "target": f"로컬 브랜치 issue/{n} @ {merged[:8]}",
+                 "reason": "일감 브랜치", "verdict": L.REVIEW} for n in (11, 12)]
+        L.promote_merged_issue_branches(rows, self.repo, paused={12})
+        self.assertEqual(self.by_target(rows, "issue/11")["verdict"], L.SAFE)
+        held = self.by_target(rows, "issue/12")
+        self.assertEqual(held["verdict"], L.REVIEW)
+        self.assertIn("보류 중", held["reason"])
+        scan = RepoScan(machine=L.MASTER, repo=str(self.repo), label="")
+        scan.review = [(f"로컬 브랜치 issue/13 @ {merged[:8]}", "일감 브랜치")]
+        got = L.collect(scans=[scan], repo=self.repo, home=self.home, active_issue=0, paused=set(),
+                        log=lambda m: None)
+        self.assertEqual(self.by_target(got["items"], "issue/13")["verdict"], L.SAFE)
+        L._paused_issues, saved = (lambda: None), L._paused_issues
+        try:
+            got = L.collect(scans=[scan], repo=self.repo, home=self.home, active_issue=0, log=lambda m: None)
+        finally:
+            L._paused_issues = saved
+        self.assertEqual(self.by_target(got["items"], "issue/13")["verdict"], L.REVIEW)
+        self.assertIn("보류 목록 조회 실패", " ".join(got["errors"]))
+
+    def test_proposal_order(self):
+        items = [{"target": "r1", "verdict": L.REVIEW}, {"target": "s1", "verdict": L.SAFE},
+                 {"target": "c1", "verdict": L.CANDIDATE}, {"target": "s2", "verdict": L.SAFE}]
+        got = L.proposal(items)
+        self.assertEqual([p["step"] for p in got], [1, 2, 3])
+        self.assertEqual(got[0]["targets"], ["s1", "s2"])
+        self.assertTrue(got[0]["do"].startswith(L.SAFE) and got[0]["why"])
+        self.assertEqual([p["targets"] for p in got[1:]], [["c1"], ["r1"]])
+        self.assertEqual(L.proposal([]), [])
+        full = L.collect(scans=[], repo=self.repo, home=self.home, active_issue=0, paused=set(),
+                         log=lambda m: None)
+        self.assertIn("proposal", full)
 
     def test_collect_partial_and_total_failure(self):
         logs = []

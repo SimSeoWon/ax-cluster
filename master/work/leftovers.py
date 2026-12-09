@@ -10,7 +10,14 @@
     SAFE      main 에 도달 — 지워도 잃는 것 없음
     CANDIDATE cleanup 의 「지울 것 후보」(사유를 읽고 판단)
     REVIEW    사람이 볼 것(고유 내용이 있거나 판정 못 함)
-진입점: `collect()` — `conductor.snapshot(leftovers=True)` 가 부른다.
+진입점: `collect()` — `conductor.snapshot(leftovers=True)` 가 부른다. 응답의 `proposal` 은 정리 순서 제안이다.
+
+[DOC] #1193 C4 실측(12-09)에서 고친 두 오판:
+      ① `get_orchestration_tool` 은 `ax-projects.service`(`PrivateTmp=true`) 안에서 돈다 — 진짜 /tmp 의
+         worktree(예: ax-indexer 의 pinned 트리)가 이 프로세스엔 안 보여 git 이 `prunable` 을 붙인다.
+         마스터의 /tmp·/var/tmp 아래 「죽은 등록」은 「지울 것 후보」가 아니라 「사람이 볼 것」(경로 확인 불가)이다.
+      ② 로컬 `issue/N` 승격은 잠금 장부의 **보류** 일감을 건너뛴다 — #333 이 「보류 중일 수 있다」로 둔 보호.
+         보류 브랜치를 지우면 재개가 「보류 기록이 있는데 issue/N 이 없다」로 거절된다.
 """
 from __future__ import annotations
 
@@ -27,6 +34,10 @@ FAILED = "잔재 열거 실패 — `python -m master.work.cleanup machines` 와 
 MASTER = "마스터(.57)"
 GIT_TIMEOUT = 20
 _MKTEMP_RE = re.compile(r"^[A-Za-z0-9][\w-]*\.[A-Za-z0-9]{8}$")
+_WORKTREE_RE = re.compile(r"^worktree (\S+) @ ")
+_ISOLATED_PREFIXES = ("/tmp/", "/var/tmp/")             # systemd PrivateTmp 가 가리는 자리
+UNSEEN = ("이 프로세스에서 경로 확인 불가 — 서비스(PrivateTmp)는 진짜 /tmp 를 못 본다 · 다른 실행이 쓰는 중일 수 있다 · "
+          "지우기 전에 셸에서 `git worktree list -v` 로 prunable 인지 본다")
 
 
 def _git(repo, *args):
@@ -54,8 +65,19 @@ def from_scans(scans, *, active_issue=None):
                 if mark and (mark in what or mark in why):
                     continue
                 kind = "worktree" if what.startswith("worktree") else "branch"
-                rows.append(_row(kind, r.machine, what, f"{where} — {why}", verdict))
+                reason = f"{where} — {why}"
+                if verdict == CANDIDATE and r.machine == MASTER and _unseen_temp_worktree(what, why):
+                    verdict_now, reason = REVIEW, f"{reason} · {UNSEEN}"
+                else:
+                    verdict_now = verdict
+                rows.append(_row(kind, r.machine, what, reason, verdict_now))
     return rows, errors
+
+
+def _unseen_temp_worktree(what: str, why: str) -> bool:
+    """마스터 /tmp·/var/tmp 아래 worktree 가 「죽은 등록(gitdir … non-existent)」으로 나왔나 — PrivateTmp 로 안 보일 수 있다."""
+    m = _WORKTREE_RE.match(what)
+    return bool(m and m.group(1).startswith(_ISOLATED_PREFIXES) and "non-existent" in why)
 
 
 def stashes(repo, *, git=_git):
@@ -123,11 +145,18 @@ def remote_issue_branches(repo, *, active_issue=None, base="origin/main", git=_g
 _LOCAL_ISSUE_RE = re.compile(r"^로컬 브랜치 issue/(\d+) @ ([0-9a-f]+)$")
 
 
-def promote_merged_issue_branches(rows, repo, *, base="origin/main", git=_git):
-    """마스터의 로컬 `issue/N` 이 base 에 닿으면 SAFE 로 올린다 — 활성 일감은 이미 빠져 있다."""
+def promote_merged_issue_branches(rows, repo, *, base="origin/main", paused=(), git=_git):
+    """마스터의 로컬 `issue/N` 이 base 에 닿으면 SAFE 로 올린다 — 활성 일감은 이미 빠져 있다.
+
+    `paused` 는 잠금 장부의 보류 일감 번호 — 그 브랜치는 재개에 쓰이므로 올리지 않는다(#333 보호).
+    """
+    held = {int(n) for n in paused}
     for row in rows:
         m = _LOCAL_ISSUE_RE.match(row["target"]) if row["machine"] == MASTER else None
         if m and row["verdict"] == REVIEW:
+            if int(m.group(1)) in held:
+                row["reason"] += " · 보류 중인 일감 — 재개에 쓰는 브랜치라 지우지 않는다"
+                continue
             if git(repo, "merge-base", "--is-ancestor", m.group(2), base)[0] == 0:
                 row["verdict"] = SAFE
                 row["reason"] += f" · 끝 커밋이 {base} 에 도달"
@@ -143,10 +172,33 @@ def _active_issue():
         return None
 
 
-def collect(*, scans=None, repo=None, home=None, active_issue=None, git=_git, log=None):
-    """잔재 목록 `{"items", "errors", "counts"}`. 부분 실패는 errors 에 남기고 나머지는 계속 연다.
+def _paused_issues():
+    """잠금 장부의 보류 일감 번호. 못 읽으면 None — 그때는 승격을 하지 않는다(모르면 「볼 것」)."""
+    try:
+        from .. import issue_lock
+        return {int(n) for n in issue_lock.paused(issue_lock.default_root())}
+    except Exception:                                         # noqa: BLE001
+        return None
 
-    주입점: scans(`survey_machines` 결과) · repo(마스터 저장소) · home · active_issue · git.
+
+def proposal(items):
+    """정리 순서 제안 — `[{"step", "do", "why", "targets"}]`. 사람이 1·2·3 순서로 결정하게 한다."""
+    groups = ((SAFE, "일괄 삭제 승인", "main 에 도달·고유 내용 없음 — 승인 한 번이면 끝나고 다음 보고의 소음이 준다"),
+              (CANDIDATE, "사유를 읽고 하나씩 삭제 여부 결정", "cleanup 이 지울 것으로 본 것 — 사유를 확인해야 한다"),
+              (REVIEW, "하나씩 보관·삭제 결정", "고유 내용이 있거나 판정 못 함 — 사람이 내용을 봐야 한다"))
+    out = []
+    for verdict, do, why in groups:
+        targets = [i["target"] for i in items if i["verdict"] == verdict]
+        if targets:
+            out.append({"step": len(out) + 1, "do": f"{verdict} {len(targets)}건 — {do}",
+                        "why": why, "targets": targets})
+    return out
+
+
+def collect(*, scans=None, repo=None, home=None, active_issue=None, paused=None, git=_git, log=None):
+    """잔재 목록 `{"items", "errors", "counts", "proposal"}`. 부분 실패는 errors 에 남기고 나머지는 계속 연다.
+
+    주입점: scans(`survey_machines` 결과) · repo(마스터 저장소) · home · active_issue · paused(보류 번호) · git.
     전체가 죽으면 `{"error": FAILED}` — 스냅샷은 그래도 성공이다.
     """
     log = log or (lambda m: print(m, file=sys.stderr))
@@ -156,13 +208,19 @@ def collect(*, scans=None, repo=None, home=None, active_issue=None, git=_git, lo
         home = Path(home) if home else Path.home()
         if active_issue is None:
             active_issue = _active_issue()
+        if paused is None:
+            paused = _paused_issues()
         items, errors = [], []
         try:
             if scans is None:
                 from .cleanup import survey_machines
                 scans = survey_machines()
             rows, errs = from_scans(scans, active_issue=active_issue)
-            items += promote_merged_issue_branches(rows, repo, git=git)
+            if paused is None:
+                errors.append("잠금 장부 보류 목록 조회 실패 — 로컬 issue/* 를 승격하지 않았다")
+                items += rows
+            else:
+                items += promote_merged_issue_branches(rows, repo, paused=paused, git=git)
             errors += errs
         except Exception as exc:                              # noqa: BLE001
             errors.append(f"기계 단위 열거 실패 — {type(exc).__name__}")
@@ -176,7 +234,7 @@ def collect(*, scans=None, repo=None, home=None, active_issue=None, git=_git, lo
         counts = {v: sum(1 for i in items if i["verdict"] == v) for v in (SAFE, CANDIDATE, REVIEW)}
         log(f"[leftovers] 항목 {len(items)} (" + " · ".join(f"{k} {n}" for k, n in counts.items())
             + f") · 오류 {len(errors)} · {time.monotonic() - t0:.1f}초")
-        return {"items": items, "errors": errors, "counts": counts}
+        return {"items": items, "errors": errors, "counts": counts, "proposal": proposal(items)}
     except Exception as exc:                                  # noqa: BLE001 — 조회 표면은 살아 있어야 한다
         log(f"[leftovers] 열거 실패 — {type(exc).__name__}: {exc}")
         return {"error": FAILED}
