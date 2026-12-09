@@ -138,6 +138,9 @@ def test_합성_궤적():
     check("⑤ 하트비트 한 줄", hb == "[agy 하트비트] 경과 42초 · 턴 3 · 도구 2 · 마지막 "
           "read_file master/x.py:780-815", hb)
     check("⑤ 미발견 하트비트", T.heartbeat_line(20, None) == "[agy 하트비트] 경과 20초 · 대화 기록 미발견")
+    check("#1194 공유 경로 고정 트리도 줄인다",
+          T.short_path("/home/sim/ax-cluster/.ax-worktrees/ax-pinned-q/tree/master/x.py") == "master/x.py"
+          and T.short_path("/tmp/ax-pinned-q/tree/master/x.py") == "master/x.py")
     sm = T.summary_line(tr, note="diff 잘림")
     check("⑤ 요약에 id·턴 초·도구 파일별", "대화 11111111-aaaa" in sm and "턴 3 (4,30,5초)" in sm
           and "read_file BRIEF.md×1" in sm and "read_file master/x.py×1" in sm

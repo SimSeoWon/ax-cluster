@@ -42,7 +42,7 @@ _MAX_DEPTH = 6
 _MARKER_STEPS = 8
 
 _TOOL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-_PINNED = re.compile(r"^/tmp/ax-pinned-[^/]+/tree/")
+_PINNED = re.compile(r"^(?:/tmp|.*/\.ax-worktrees)/ax-pinned-[^/]+/tree/")   # #1194 공유 경로
 _BRIEF = re.compile(r"^/tmp/ax-agy-[^/]+/")
 
 
@@ -300,7 +300,7 @@ def read_trace(db_path) -> Trace:
 # ── 표시 ────────────────────────────────────────────────────────────────
 
 def short_path(path: str) -> str:
-    """`/tmp/ax-pinned-*/tree/x` → `x` · `/tmp/ax-agy-*/BRIEF.md` → `BRIEF.md`."""
+    """`/tmp/ax-pinned-*/tree/x`·`…/.ax-worktrees/ax-pinned-*/tree/x` → `x` · `/tmp/ax-agy-*/BRIEF.md` → `BRIEF.md`."""
     if not path:
         return ""
     return _BRIEF.sub("", _PINNED.sub("", path))

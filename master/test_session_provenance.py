@@ -167,6 +167,8 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual(c("/x/.ax-issues/abc", "local", SHOPS, HOME), ("other", None))
         self.assertEqual(c("/tmp/ax-733-live", "local", SHOPS, HOME), ("tmp_ax", None))
         self.assertEqual(c("/tmp/other", "local", SHOPS, HOME), ("tmp_other", None))
+        self.assertEqual(c("/home/sim/ax-cluster/.ax-worktrees/ax-pinned-q/tree", "local", SHOPS, HOME),
+                         ("tmp_ax", None))                                     # #1194
         self.assertEqual(c(None, "local", SHOPS, HOME), ("empty_cwd", None))
 
     # ⑤

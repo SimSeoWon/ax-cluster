@@ -21,7 +21,7 @@
     3 windows_double_slash  윈도우 호스트(`HOSTS`)이고 cwd 에 구분자가 연달아 있으며, 연속 구분자를
                             하나로 접으면 `attribute` 가 등록 체크아웃에 잇는다 — `_norm` 결함(`#1020`)
     4 ax_issues             정규화한 cwd 에 `/.ax-issues/<숫자>` 구간이 있다 (이슈 번호를 센다)
-    5 tmp_ax                POSIX cwd 가 `/tmp/ax-` 로 시작한다
+    5 tmp_ax                POSIX cwd 가 `/tmp/ax-` 로 시작하거나 `/.ax-worktrees/ax-` 아래다(#1194 임시 worktree)
     6 tmp_other             그 밖의 `/tmp/` 아래
     7 other                 나머지
 
@@ -107,7 +107,7 @@ def classify(cwd: str, host: str, shops: dict, home: str) -> tuple[str, int | No
     if m:
         return "ax_issues", int(m.group(1))
     if not windows:
-        if cwd.startswith("/tmp/ax-"):
+        if cwd.startswith("/tmp/ax-") or "/.ax-worktrees/ax-" in cwd:
             return "tmp_ax", None
         if cwd.startswith("/tmp/"):
             return "tmp_other", None

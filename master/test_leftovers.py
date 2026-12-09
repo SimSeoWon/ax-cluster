@@ -141,6 +141,20 @@ class LeftoversTests(unittest.TestCase):
         worker.candidates = [(f"worktree {tree} @ 1", why)]
         self.assertEqual(L.from_scans([worker])[0][0]["verdict"], L.CANDIDATE)          # SSH 열거는 실제 파일시스템
 
+    def test_live_temp_worktree_is_review_1194(self):
+        scan = RepoScan(machine=L.MASTER, repo=str(self.repo), label="")
+        tmp_tree = "/home/sim/ax-cluster/.ax-worktrees/ax-pinned-abc/tree"
+        scan.candidates = [(f"worktree {tmp_tree} @ 1234abcd", "미추적 0 · 수정 0 · HEAD 가 origin/main 에 도달"),
+                           ("worktree /home/sim/ax-cluster/.ax-issues/7 @ 1", "미추적 0 · 수정 0")]
+        rows, _ = L.from_scans([scan])
+        hit = self.by_target(rows, tmp_tree)
+        self.assertEqual(hit["verdict"], L.REVIEW)
+        self.assertIn("자동 제거되는 임시 트리", hit["reason"])
+        self.assertEqual(self.by_target(rows, ".ax-issues/7")["verdict"], L.CANDIDATE)
+        worker = RepoScan(machine="워커(.43)", repo="/r", label="")
+        worker.candidates = [(f"worktree {tmp_tree} @ 1", "미추적 0")]
+        self.assertEqual(L.from_scans([worker])[0][0]["verdict"], L.CANDIDATE)
+
     def test_paused_issue_branch_not_promoted(self):
         merged = git(self.repo, "rev-parse", "HEAD")
         rows = [{"kind": "branch", "machine": L.MASTER, "target": f"로컬 브랜치 issue/{n} @ {merged[:8]}",

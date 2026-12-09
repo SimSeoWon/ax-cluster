@@ -28,6 +28,8 @@ import subprocess
 import sys
 import time
 
+from .. import temp_worktree
+
 SAFE = "지워도 잃는 것 없음"
 CANDIDATE = "지울 것 후보"
 REVIEW = "사람이 볼 것"
@@ -39,6 +41,8 @@ _WORKTREE_RE = re.compile(r"^worktree (\S+) @ ")
 _ISOLATED_PREFIXES = ("/tmp/", "/var/tmp/")             # systemd PrivateTmp 가 가리는 자리
 UNSEEN = ("이 프로세스에서 경로 확인 불가 — 서비스(PrivateTmp)는 진짜 /tmp 를 못 본다 · 다른 실행이 쓰는 중일 수 있다 · "
           "지우기 전에 셸에서 `git worktree list -v` 로 prunable 인지 본다")
+TEMP_TREE = ("자동 제거되는 임시 트리(`.ax-worktrees/`, #1194) — 다른 실행이 쓰는 중일 수 있다 · "
+             "오래 남았으면 셸에서 `git worktree list -v` 로 본다")
 
 
 def _git(repo, *args):
@@ -69,6 +73,8 @@ def from_scans(scans, *, active_issue=None):
                 reason = f"{where} — {why}"
                 if verdict == CANDIDATE and r.machine == MASTER and _unseen_temp_worktree(what, why):
                     verdict_now, reason = REVIEW, f"{reason} · {UNSEEN}"
+                elif verdict == CANDIDATE and r.machine == MASTER and _live_temp_worktree(what):
+                    verdict_now, reason = REVIEW, f"{reason} · {TEMP_TREE}"
                 else:
                     verdict_now = verdict
                 rows.append(_row(kind, r.machine, what, reason, verdict_now))
@@ -79,6 +85,12 @@ def _unseen_temp_worktree(what: str, why: str) -> bool:
     """마스터 /tmp·/var/tmp 아래 worktree 가 「죽은 등록(gitdir … non-existent)」으로 나왔나 — PrivateTmp 로 안 보일 수 있다."""
     m = _WORKTREE_RE.match(what)
     return bool(m and m.group(1).startswith(_ISOLATED_PREFIXES) and "non-existent" in why)
+
+
+def _live_temp_worktree(what: str) -> bool:
+    """마스터 `.ax-worktrees/` 아래 worktree 인가 — 고정 트리 등은 쓰는 동안만 있고 스스로 지워진다(#1194)."""
+    m = _WORKTREE_RE.match(what)
+    return bool(m and temp_worktree.is_temp_worktree(m.group(1)))
 
 
 def stashes(repo, *, git=_git):
