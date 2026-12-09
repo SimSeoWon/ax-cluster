@@ -12,6 +12,8 @@
        · 진짜 /tmp 의 worktree 를 가려 git 이 실제로 prunable 을 붙이는지까지 본다
     ⑧ #1193 C4 — 보류 일감의 로컬 issue/N 은 main 에 닿아도 승격하지 않는다 · 보류 목록 조회 실패면 승격 0
     ⑨ #1193 C4 — proposal: SAFE → CANDIDATE → REVIEW 순서 제안(번호·이유·대상)
+    ⑩ #1196 — recheck: 스냅샷 뒤 사라진 worktree → 「이미 없음」 · 남은 것 → 「있음」+현재 판정(sha 가 바뀌어도 경로로 대조)
+       · 그 기계 열거가 실패했으면 「확인 불가」 · 전체 실패는 error
 
 `.venv/bin/python master/test_leftovers.py`
 """
@@ -186,6 +188,42 @@ class LeftoversTests(unittest.TestCase):
         self.assertIn("임시 폴더 열거 실패", " ".join(dead["errors"]))
         boom = L.collect(scans=[], repo=object(), home=self.home, active_issue=0, log=logs.append)
         self.assertEqual(boom, {"error": L.FAILED})
+
+    def test_recheck_1196(self):
+        """23:52 재현 — 고정 트리가 스냅샷에 「지울 것 후보」로 잡힌 뒤 지워졌다."""
+        gone = self.repo.parent / "ax-pinned-demo" / "tree"
+        stay = self.repo.parent / "ax-pinned-stay" / "tree"
+        for t in (gone, stay):
+            git(self.repo, "worktree", "add", "-q", "--detach", str(t), "HEAD")
+
+        def run(path, args):
+            p = subprocess.run(["git", "-C", path, *args.split()], capture_output=True, text=True)
+            return p.returncode, p.stdout + p.stderr
+
+        scan = lambda: L.from_scans([__import__("master.work.cleanup", fromlist=["scan_repo"])  # noqa: E731
+                                     .scan_repo(run, str(self.repo), machine=L.MASTER)])[0]
+        snap = scan()
+        targets = [r["target"] for r in snap]
+        self.assertEqual(len(targets), 2, snap)
+        git(self.repo, "worktree", "remove", "--force", str(gone))
+        sha = self.commit("b.txt", "b\n", "move")
+        git(self.repo, "push", "-q", "origin", "HEAD:main")
+        git(self.repo, "fetch", "-q", "origin")
+        git(stay, "checkout", "-q", "--detach", sha)
+        cur = {"items": scan(), "errors": []}
+        got = {r["target"]: r for r in L.recheck(targets, current=cur)["items"]}
+        g = got[[t for t in targets if str(gone) in t][0]]
+        s = got[[t for t in targets if str(stay) in t][0]]
+        self.assertEqual(g["now"], L.GONE)
+        self.assertEqual((s["now"], s["verdict"]), (L.PRESENT, L.CANDIDATE))
+        self.assertIn(sha[:8], s["current"])
+        blind = L.recheck([{"target": targets[0], "machine": L.MASTER}],
+                          current={"items": [], "errors": [f"{L.MASTER} x: worktree 목록 실패"]})
+        self.assertEqual(blind["items"][0]["now"], L.UNKNOWN)
+        other = L.recheck([{"target": targets[0], "machine": L.MASTER}],
+                          current={"items": [], "errors": ["BC-250(.43) y: 실패"]})
+        self.assertEqual(other["items"][0]["now"], L.GONE)
+        self.assertEqual(L.recheck(targets, current={"error": L.FAILED}), {"error": L.FAILED})
 
     def test_snapshot_flag(self):
         plain = C.snapshot(issue=lambda: {"active": None})

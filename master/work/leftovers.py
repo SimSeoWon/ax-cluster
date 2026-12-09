@@ -11,6 +11,7 @@
     CANDIDATE cleanup 의 「지울 것 후보」(사유를 읽고 판단)
     REVIEW    사람이 볼 것(고유 내용이 있거나 판정 못 함)
 진입점: `collect()` — `conductor.snapshot(leftovers=True)` 가 부른다. 응답의 `proposal` 은 정리 순서 제안이다.
+`recheck(targets)`(`#1196`) — 스냅샷은 한 순간이다. 정리하려는 시점에 대상마다 지금 있는지 다시 본다.
 
 [DOC] #1193 C4 실측(12-09)에서 고친 두 오판:
       ① `get_orchestration_tool` 은 `ax-projects.service`(`PrivateTmp=true`) 안에서 돈다 — 진짜 /tmp 의
@@ -193,6 +194,47 @@ def proposal(items):
             out.append({"step": len(out) + 1, "do": f"{verdict} {len(targets)}건 — {do}",
                         "why": why, "targets": targets})
     return out
+
+
+GONE = "이미 없음"
+PRESENT = "있음"
+UNKNOWN = "확인 불가"
+
+
+def _key(target: str) -> str:
+    """대조 열쇠 — worktree 는 경로(`@ <sha>` 는 바뀔 수 있다), 나머지는 target 문자열 그대로."""
+    m = _WORKTREE_RE.match(target or "")
+    return f"worktree {m.group(1)}" if m else (target or "")
+
+
+def recheck(targets, *, current=None, **collect_kw):
+    """`#1196` — 정리 시점 재확인. 스냅샷 대상들을 지금의 `collect()` 와 대조한다.
+
+    `targets`: 스냅샷의 target 문자열 또는 항목 dict(`target`·`machine`). `current` 는 검사 주입점(없으면 `collect()`).
+    항목마다 `{"target", "now"}` — `now` 가 「있음」이면 지금의 `verdict`·`reason` 을 싣고, 「이미 없음」이면 목록에서
+    뺄지 사람에게 묻는 자리다. 그 기계 열거가 실패했으면 「이미 없음」 대신 「확인 불가」(`errors`) — 없다고 단정하지 않는다.
+    """
+    cur = collect(**collect_kw) if current is None else current
+    if "error" in cur:
+        return {"error": cur["error"]}
+    errors = list(cur.get("errors") or [])
+    now = {}
+    for i in cur.get("items") or []:
+        now.setdefault(_key(i["target"]), i)
+    out = []
+    for t in targets:
+        target, machine = (t.get("target", ""), t.get("machine", "")) if isinstance(t, dict) else (str(t), "")
+        hit = now.get(_key(target))
+        if hit:
+            out.append({"target": target, "now": PRESENT, "current": hit["target"], "machine": hit["machine"],
+                        "verdict": hit["verdict"], "reason": hit["reason"]})
+            continue
+        blind = [e for e in errors if not machine or e.startswith(machine)]
+        if blind:
+            out.append({"target": target, "now": UNKNOWN, "errors": blind})
+        else:
+            out.append({"target": target, "now": GONE})
+    return {"items": out, "errors": errors}
 
 
 def collect(*, scans=None, repo=None, home=None, active_issue=None, paused=None, git=_git, log=None):
