@@ -6,6 +6,9 @@ MCP(`ax-projects:get_orchestration_tool` · `record_master_conductor_tool`)가 �
 
     .venv/bin/python master/skills/ax-handoff/scripts/conductor.py snapshot
     .venv/bin/python master/skills/ax-handoff/scripts/conductor.py record-master codex --why "사유" --by codex
+    .venv/bin/python master/skills/ax-handoff/scripts/conductor.py recheck "<스냅샷 leftovers.items[].target>" …
+
+`recheck`(`#1196`)는 정리하려는 시점에 스냅샷 대상이 지금도 있는지 다시 본다 — 「이미 없음」이면 목록에서 뺄지 묻는다.
 """
 import argparse
 import json
@@ -26,10 +29,18 @@ def main(argv=None) -> int:
     rec.add_argument("agent", choices=("claude", "codex"))
     rec.add_argument("--why", required=True)
     rec.add_argument("--by", default="")
+    chk = sub.add_parser("recheck", help="정리 시점 재확인 — 스냅샷 target 이 지금도 있나 (읽기, #1196)")
+    chk.add_argument("targets", nargs="+")
     a = ap.parse_args(argv)
     from master.work import conductor as c
     try:
-        out = c.snapshot(leftovers=True) if a.cmd == "snapshot" else c.record_master(a.agent, why=a.why, by=a.by)
+        if a.cmd == "snapshot":
+            out = c.snapshot(leftovers=True)
+        elif a.cmd == "recheck":
+            from master.work import leftovers
+            out = leftovers.recheck(a.targets)
+        else:
+            out = c.record_master(a.agent, why=a.why, by=a.by)
     except Exception as e:                       # noqa: BLE001 — `#969` 16: 결과는 언제나 JSON 한 줄
         out = {"ok": False, "error": f"{type(e).__name__}: {e}"}
     print(json.dumps(out, ensure_ascii=False))
