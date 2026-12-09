@@ -32,7 +32,10 @@ def _body(*states):
 def main() -> int:
     v = PC.judge(_body("미확인", "충족", "미확인"))
     check("미확인 목록", not v.ok and [p["id"] for p in v.pending] == ["C1", "C3"]
-          and v.counts == {"미확인": 2, "충족": 1, "제외": 0, "실측 대기": 0}, str(v))
+          and v.counts == {"미확인": 2, "충족": 1, "제외": 0, "실측 대기": 0, "실측 실패": 0}, str(v))
+    f = PC.judge(_body("충족", "실측 실패"))
+    check("#1195 실측 실패는 정리 전까지 마감을 막는다", not f.ok and [p["id"] for p in f.pending] == ["C2"]
+          and f.counts["실측 실패"] == 1, str(f))
     check("사람에게 묻는 문장", "사용자에게 항목별로 묻는다" in v.why and "C1, C3" in v.why)
     check("모두 표시 → 통과", PC.judge(_body("충족", "제외")).ok)
     check("옛 플랜 → 통과", PC.judge(PB.append("본문\n", [PB.IssuePlanTask("T1", "대기", "x")])).ok)

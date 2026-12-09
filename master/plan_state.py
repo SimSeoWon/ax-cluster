@@ -47,9 +47,12 @@ NEEDS_NOTE = {DONE: "근거", BLOCKED: "사유", SKIPPED: "사유"}
 SETTLED = (DONE, SKIPPED)
 
 UNCHECKED, MET, EXCLUDED, PENDING_LIVE = "미확인", "충족", "제외", "실측 대기"
+LIVE_FAILED = "실측 실패"   # `#1195` — 실측이 실패했다: 원인과 같은 일감에 더할 태스크를 사람에게 묻고 동의를 받는다
 CHECK_ALLOWED = {UNCHECKED: (MET, EXCLUDED, PENDING_LIVE), MET: (UNCHECKED,), EXCLUDED: (UNCHECKED,),
-                 PENDING_LIVE: (MET, UNCHECKED)}
-CHECK_NEEDS_NOTE = {MET: "근거", EXCLUDED: "사유", UNCHECKED: "사유", PENDING_LIVE: "대역 근거와 실측 시점"}
+                 PENDING_LIVE: (MET, UNCHECKED, LIVE_FAILED), LIVE_FAILED: (MET, PENDING_LIVE, UNCHECKED)}
+CHECK_NEEDS_NOTE = {MET: "근거", EXCLUDED: "사유", UNCHECKED: "사유", PENDING_LIVE: "대역 근거와 실측 시점",
+                    LIVE_FAILED: "「원인:」과 「태스크:」(같은 일감에 더할 것)"}
+LIVE_FAILED_MARKS = ("원인:", "태스크:")
 # `#1060` — 실측이 언제·어디서 이뤄지는지. 마감 노트 목록이 이 값을 그대로 보인다.
 LIVE_WHEN = re.compile(r"실측:\s*(마감 뒤|#\d+)")
 
@@ -78,6 +81,13 @@ def check_transition(plan: IssuePlan, check_id: str, to: str, *, note: str = "",
         raise TransitionError(f"{check_id}: {to} 에는 {CHECK_NEEDS_NOTE[to]}가 필요하다")
     if to == EXCLUDED and not answer:
         raise TransitionError(f"{check_id}: 제외는 사람이 정한다 — 사용자 답(user_answer)이 필요하다")
+    if to == LIVE_FAILED:
+        missing = [m for m in LIVE_FAILED_MARKS if m not in note]
+        if missing:
+            raise TransitionError(f"{check_id}: 실측 실패에는 {' · '.join(missing)} 가 필요하다 — 무엇이 실패했고 "
+                                  f"원인이 무엇이며 같은 일감에 어떤 태스크를 더할지 적는다(새 일감을 만들지 않는다)")
+        if not answer:
+            raise TransitionError(f"{check_id}: 실측 실패 뒤 태스크 추가는 사람이 정한다 — 사용자 답(user_answer)이 필요하다")
     if to == PENDING_LIVE:
         if not live_when(note):
             raise TransitionError(f"{check_id}: 실측 대기에는 실측 시점 표지가 필요하다 — 「실측: 마감 뒤」 또는 "
@@ -87,7 +97,7 @@ def check_transition(plan: IssuePlan, check_id: str, to: str, *, note: str = "",
     out = copy.deepcopy(plan)
     nc = out.check(check_id)
     nc.state = to
-    nc.evidence = (f"{note} · 사용자: {answer}" if to in (EXCLUDED, PENDING_LIVE)
+    nc.evidence = (f"{note} · 사용자: {answer}" if to in (EXCLUDED, PENDING_LIVE, LIVE_FAILED)
                    else ("" if to == UNCHECKED else note))
     return out
 

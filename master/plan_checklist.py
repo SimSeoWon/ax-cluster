@@ -50,7 +50,8 @@ def judge(body: str) -> Verdict:
     if plan is None or not plan.checklist:
         return Verdict(True)
     counts = {s: sum(1 for c in plan.checklist if c.state == s) for s in PB.CHECK_STATES}
-    pending = [{"id": c.id, "item": c.item} for c in plan.checklist if c.state == PS.UNCHECKED]
+    pending = [{"id": c.id, "item": c.item} for c in plan.checklist
+               if c.state in (PS.UNCHECKED, PS.LIVE_FAILED)]   # #1195 — 실측 실패는 정리 전까지 마감을 막는다
     live = [{"id": c.id, "item": c.item, "when": PS.live_when(c.evidence)}
             for c in plan.checklist if c.state == PS.PENDING_LIVE]
     if pending:

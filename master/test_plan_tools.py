@@ -368,6 +368,40 @@ def test_checklist_pending_live_1060():
           and PB.parse(iss.body).check("C2").evidence == "")
 
 
+def test_live_failed_and_verify_1195():
+    """`#1195` — 실측 실패는 원인·태스크·사용자 답 필수 · Redmine 을 다시 열고, 충족은 실측 점유를 푼다."""
+    iss = TK.issue_with_plan(_tasks(), checklist=["새 세션 실측", "운영 스냅샷"])
+    status: list = []
+
+    def upd(iid, *, description, notes, status_name=""):
+        status.append(status_name)
+        return iss.update(iid, description=description, notes=notes)
+
+    with tempfile.TemporaryDirectory() as d:
+        lk = Path(d)
+        tr = lambda cid, to, note="", ans="": PT.transition(1193, cid, to, note, user_answer=ans,  # noqa: E731
+                                                           getter=iss.get, updater=upd, lock_root=lk)
+        tr("C1", "실측 대기", "대역 통과 · 실측: 마감 뒤", "1")
+        tr("C2", "실측 대기", "대역 통과 · 실측: 마감 뒤", "1")
+        IL.acquire(lk, 1193, branch="issue/1193", start_rev="r")
+        IL.hold_verify(lk, 1193, [{"id": "C1"}, {"id": "C2"}])
+        before = len(iss.writes)
+        check("#1195 원인 없는 실측 실패 거절", "원인:" in _err(lambda: tr("C1", "실측 실패", "태스크: T9 추가", "1")))
+        check("#1195 태스크 없는 실측 실패 거절", "태스크:" in _err(lambda: tr("C1", "실측 실패", "원인: 오판", "1")))
+        check("#1195 사용자 답 없는 실측 실패 거절", "사용자 답" in _err(lambda: tr("C1", "실측 실패", "원인: x · 태스크: T9")))
+        check("#1195 거절은 안 쓴다", len(iss.writes) == before)
+        out = tr("C1", "실측 실패", "새 세션 보고에 안 뜸 · 원인: 스냅샷 미배선 · 태스크: T9 스냅샷 배선", "1")
+        check("[중요] #1195 실측 실패 → 기록 · Redmine 「진행」 · 재개 안내", out["ok"] and status[-1] == "진행"
+              and PB.parse(iss.body).check("C1").state == "실측 실패" and "plan_propose" in out.get("reopen", "")
+              and "같은 일감" in iss.writes[-1][1], str(out))
+        check("#1195 실측 실패는 점유를 그대로 둔다", [i["id"] for i in IL.verifying(lk)[1193]["items"]] == ["C1", "C2"])
+        out = tr("C2", "충족", "운영 8103 실물 — 스냅샷 확인")
+        check("#1195 충족 → 그 항목만 점유에서 뺀다", out["verify"]["left"] == ["C1"] and status[-1] == "", str(out))
+        out = tr("C1", "충족", "재실측 실물 — 보고 첫 절 확인")
+        check("[중요] #1195 실측 실패→충족 · 남은 항목 0 → 점유 해제", out["verify"]["left"] == []
+              and IL.verifying(lk) == {} and "해제" in out["verify"]["say"], str(out))
+
+
 def test_transition_lock_gate():
     """`#883` — 다른 일감이 활성이면 작업중 전이를 거절한다(lock_root 는 늘 임시)."""
     with tempfile.TemporaryDirectory() as d:
@@ -435,7 +469,7 @@ def main() -> int:
                test_write_failure_is_not_success,
                test_read_failure,
                test_start_adds_steps,
-               test_transition_lock_gate):
+               test_transition_lock_gate, test_live_failed_and_verify_1195):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_plan_tools: {PASS}/{total} 통과")

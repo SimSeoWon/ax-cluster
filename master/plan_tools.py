@@ -92,9 +92,9 @@ def _default_getter(issue_id):
     return redmine.get_issue(issue_id)
 
 
-def _default_updater(issue_id, *, description: str, notes: str) -> str:
+def _default_updater(issue_id, *, description: str, notes: str, status_name: str = "") -> str:
     from master import redmine
-    return redmine.update_issue(issue_id, description=description, notes=notes)
+    return redmine.update_issue(issue_id, description=description, notes=notes, status_name=status_name)
 
 
 def _read(issue_id, getter) -> str:
@@ -105,8 +105,8 @@ def _read(issue_id, getter) -> str:
     return got.get("description") or ""
 
 
-def _write(issue_id, body: str, notes: str, updater) -> str:
-    out = updater(issue_id, description=body, notes=notes)
+def _write(issue_id, body: str, notes: str, updater, status: str = "") -> str:
+    out = updater(issue_id, description=body, notes=notes, **({"status_name": status} if status else {}))
     if str(out).startswith("[주의]"):
         raise PlanTransportError(str(out))
     return str(out)
@@ -298,6 +298,35 @@ def set_plan(issue_id, tasks: list, why: str, *, user_answer: str = "", getter=N
                 "redmine": result, "spec_missing": ST.spec_missing(new_body)}
 
 
+def _lock_root(lock_root, project: str = ""):
+    from master import issue_lock as IL
+    if lock_root is not None:
+        return lock_root
+    return IL.default_root(project) if project else IL.default_root()
+
+
+REOPEN_STATUS = "진행"
+LIVE_FAILED_NEXT = ("실측 실패 — 같은 일감을 다시 연다(Redmine 「진행」). 실측 점유는 그대로 둔다: "
+                    "plan_propose → 동의 → plan_set 으로 태스크를 더하고 issue_start 로 다시 잡는다(새 일감 0)")
+
+
+def _verify_after(issue_id, task_id: str, to: str, lock_root, project: str) -> dict:
+    """`#1195` — 체크리스트 전이 뒤 실측 점유를 맞춘다. 충족이면 그 항목을 빼고(남은 것이 없으면 푼다)."""
+    from master import issue_lock as IL
+    if to != PS.MET:
+        return {}
+    try:
+        got = IL.clear_verify(_lock_root(lock_root, project), issue_id, done=[task_id], by="plan_transition",
+                              why=f"{task_id} 충족")
+    except Exception as e:                              # noqa: BLE001 — 기록은 이미 됐다, 사람이 본다
+        return {"ok": False, "why": f"실측 점유 정리 실패 — {type(e).__name__}: {e}"}
+    if not got.get("held"):
+        return {}
+    left = [i["id"] for i in got.get("left", [])]
+    return {"ok": True, "left": left,
+            "say": f"실측 점유 남은 항목 {', '.join(left)}" if left else "실측 점유 해제 — 다음 일감을 시작할 수 있다"}
+
+
 def _lock_gate(issue_id, lock_root, project: str = "") -> str:
     """「작업중」 전이의 잠금 검사(`#883`). 거절이면 `PlanToolError`, 아니면 알릴 문장(없으면 "").
 
@@ -371,7 +400,8 @@ def transition(issue_id, task_id: str, to: str, note: str = "", *, user_answer: 
     lock_note = ""
     with _rejections("transition", issue_id, enabled=events_path is not None or getter is None,
                      events_path=events_path, caller=caller, ctx=ctx):
-        if to == PS.WORKING and (lock_root is not None or not injected):
+        live_lock = lock_root is not None or not injected
+        if to == PS.WORKING and live_lock:
             lock_note = _lock_gate(issue_id, lock_root, project)
         body = _read(issue_id, getter or _default_getter)
         plan = PB.parse(body)
@@ -394,7 +424,12 @@ def transition(issue_id, task_id: str, to: str, note: str = "", *, user_answer: 
             warn = evidence_warning(note) if to == PS.DONE else ""
         if warn:
             line += "\n" + warn
-        result = _write(issue_id, new_body, line, updater or _default_updater)
+        failed = PS.is_check_id(task_id) and to == PS.LIVE_FAILED
+        if failed:
+            line += "\n" + LIVE_FAILED_NEXT
+        result = _write(issue_id, new_body, line, updater or _default_updater,
+                        status=REOPEN_STATUS if failed else "")
+    verify = _verify_after(issue_id, task_id, to, lock_root, project) if PS.is_check_id(task_id) and live_lock else {}
     nxt = ST.assess(new_body)
     out = {"ok": True, "issue_id": issue_id, "task": task_id, "from": before, "to": to,
            "next": nxt.as_dict(), "redmine": result}
@@ -402,4 +437,8 @@ def transition(issue_id, task_id: str, to: str, note: str = "", *, user_answer: 
         out["lock_note"] = lock_note
     if warn:
         out["evidence_warning"] = warn
+    if verify:
+        out["verify"] = verify
+    if failed:
+        out["reopen"] = LIVE_FAILED_NEXT
     return out
