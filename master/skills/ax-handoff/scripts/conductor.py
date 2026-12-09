@@ -21,7 +21,7 @@ os.environ.setdefault("AX_PROJECTS_ROOT", str(REPO))
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="conductor.py", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("snapshot", help="마스터 담당·워커 모드 조회 (읽기)")
+    sub.add_parser("snapshot", help="마스터 담당·워커 모드·잔재 조회 (읽기, #1193)")
     rec = sub.add_parser("record-master", help="마스터 담당 기록 — 사용자 지시로 실제 인수한 뒤에만")
     rec.add_argument("agent", choices=("claude", "codex"))
     rec.add_argument("--why", required=True)
@@ -29,7 +29,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     from master.work import conductor as c
     try:
-        out = c.snapshot() if a.cmd == "snapshot" else c.record_master(a.agent, why=a.why, by=a.by)
+        out = c.snapshot(leftovers=True) if a.cmd == "snapshot" else c.record_master(a.agent, why=a.why, by=a.by)
     except Exception as e:                       # noqa: BLE001 — `#969` 16: 결과는 언제나 JSON 한 줄
         out = {"ok": False, "error": f"{type(e).__name__}: {e}"}
     print(json.dumps(out, ensure_ascii=False))

@@ -232,12 +232,22 @@ def issue_handoff(*, lock_root=None, workspace=None, run=None):
         return {"error": ISSUE_READ_FAILED}
 
 
-def snapshot(*, issue=None):
+def snapshot(*, issue=None, leftovers=False):
+    """지휘 상태. `leftovers`(`#1193`)는 세션 시작 입구만 켠다 — 웹·ax-mode·set_worker 는 기본값.
+
+    True 면 `leftovers.collect()`(워커 SSH 포함 수 초) · 호출 가능한 값이면 그 결과(검사 주입점).
+    """
     selected, source = mode.current()
-    return {"ok": True, "master": master_record(),
-            "worker": {"mode": selected, "source": source, "state": mode.read_state()},
-            "issue": issue() if issue is not None else issue_handoff(),
-            "note": "마스터는 마지막 담당 기록이며 실행 중임을 보증하지 않는다"}
+    out = {"ok": True, "master": master_record(),
+           "worker": {"mode": selected, "source": source, "state": mode.read_state()},
+           "issue": issue() if issue is not None else issue_handoff(),
+           "note": "마스터는 마지막 담당 기록이며 실행 중임을 보증하지 않는다"}
+    if callable(leftovers):
+        out["leftovers"] = leftovers()
+    elif leftovers:
+        from . import leftovers as leftovers_mod
+        out["leftovers"] = leftovers_mod.collect()
+    return out
 
 # [DOC] #392 ② (사용자 결정 2026-10-05 · 2026-10-11 A안) — **이 work 만** 지휘자를 바꾼다.
 #       전역 `set_worker` 와 같은 검사(문자열 · 사유 필수 · 준비 검사)를 거치고, 추가로:

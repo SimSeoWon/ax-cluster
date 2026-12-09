@@ -1146,7 +1146,7 @@ def get_orchestration_tool() -> str:
     """마스터 마지막 담당 기록과 워커 모드를 조회한다. 실행 생존 판정은 아니다."""
     from ..work import conductor
     try:
-        return json.dumps(conductor.snapshot(), ensure_ascii=False)
+        return json.dumps(conductor.snapshot(leftovers=True), ensure_ascii=False)
     except (ValueError, OSError) as exc:
         return _fail(exc)
 
