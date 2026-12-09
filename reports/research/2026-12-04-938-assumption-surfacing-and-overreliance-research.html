@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>암묵적 가정 노출 · 자기 확증 테스트 차단 · HCI 과신 방지 기법 리서치 보고서</title>
+<style>
+:root {
+  color-scheme: light;
+  font-family: system-ui, "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #1d2832;
+  background: #f4f6f7;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: #065d67; text-underline-offset: .18em; }
+a:hover { color: #0b4a52; }
+a:focus-visible, summary:focus-visible { outline: 3px solid #0e7580; outline-offset: 3px; }
+
+.layout {
+  margin: 0 auto;
+  max-width: 84rem;
+  padding: clamp(1rem, 4vw, 3.5rem);
+  display: grid;
+  grid-template-columns: minmax(13rem, 17.5rem) minmax(0, 1fr);
+  gap: clamp(1rem, 4vw, 3.2rem);
+  align-items: start;
+}
+
+nav {
+  position: sticky;
+  top: 2rem;
+  max-height: calc(100vh - 4rem);
+  overflow: auto;
+  padding: 1.1rem 1.15rem;
+  border: 1px solid #d5dfe2;
+  border-radius: .65rem;
+  background: #fff;
+  font-size: .88rem;
+  line-height: 1.5;
+}
+nav strong { display: block; margin-bottom: .75rem; font-size: .95rem; color: #0e7580; }
+nav > a { display: block; margin-bottom: .55rem; text-decoration: none; font-weight: 500; }
+nav > a:hover { text-decoration: underline; }
+nav ol { padding-left: 1.35rem; margin: .4rem 0 .7rem; }
+nav li { margin-block: .4rem; }
+nav li a { text-decoration: none; }
+nav li a:hover { text-decoration: underline; }
+summary { cursor: pointer; font-weight: 500; color: #065d67; margin-bottom: .35rem; }
+
+main {
+  background: #fff;
+  padding: clamp(1.25rem, 4vw, 3rem);
+  border-top: .34rem solid #0e7580;
+  border-radius: 0 0 .65rem .65rem;
+  box-shadow: 0 1px 3px rgba(29, 40, 50, .06);
+  min-width: 0;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+h1 { font-size: clamp(1.55rem, 3.3vw, 2.25rem); line-height: 1.26; margin: 0 0 .85rem; }
+.meta {
+  color: #4f6870;
+  font-size: .9rem;
+  padding: .85rem 1rem;
+  background: #f6f9f9;
+  border: 1px solid #dce6e8;
+  border-radius: .5rem;
+  margin-bottom: 1.6rem;
+}
+.meta div { margin-block: .22rem; }
+
+h2 {
+  border-top: 1px solid #d5dfe2;
+  padding-top: 1.35rem;
+  margin-top: 2.4rem;
+  font-size: 1.32rem;
+  color: #13313a;
+}
+h3 { margin-top: 1.8rem; font-size: 1.08rem; color: #0e5861; }
+h2, h3 { scroll-margin-top: 1.2rem; }
+
+.callout {
+  border: 1px solid #b8d8dc;
+  border-left: .32rem solid #0e7580;
+  border-radius: .55rem;
+  padding: 1rem 1.2rem;
+  background: #f2f9f9;
+  margin: 1rem 0 1.4rem;
+}
+.callout p { margin: 0; }
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+  margin: 1rem 0 1.4rem;
+}
+.card {
+  border: 1px solid #d5dfe2;
+  border-radius: .6rem;
+  padding: 1rem 1.15rem;
+  background: #fafcfc;
+}
+.card.accent { border-left: .28rem solid #0e7580; background: #f2f9f9; }
+.card-title { font-weight: 700; font-size: .95rem; margin-bottom: .45rem; color: #13313a; }
+.card p, .card ul { margin: 0; font-size: .91rem; }
+.card ul { padding-left: 1.2rem; margin-top: .35rem; }
+.card li { margin-block: .25rem; }
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: .89rem;
+  margin-block: 1.1rem;
+}
+th, td {
+  border: 1px solid #d5dfe2;
+  text-align: left;
+  vertical-align: top;
+  padding: .6rem .72rem;
+}
+th { background: #e7f2f2; color: #13313a; font-weight: 700; }
+tbody tr:nth-child(even) { background: #f8fbfb; }
+
+code {
+  background: #eef4f4;
+  padding: .1em .3em;
+  border-radius: .25rem;
+  font-size: .88em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.example {
+  border: 1px solid #dce6e8;
+  border-radius: .55rem;
+  padding: .9rem 1.1rem;
+  background: #fafcfc;
+  font-size: .91rem;
+  margin: .8rem 0 1.2rem;
+}
+.tag-user {
+  display: inline-block;
+  padding: .1rem .45rem;
+  border-radius: .28rem;
+  background: #dff1f2;
+  color: #065d67;
+  font-weight: 700;
+  font-size: .8rem;
+  margin-right: .35rem;
+}
+.tag-agent {
+  display: inline-block;
+  padding: .1rem .45rem;
+  border-radius: .28rem;
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 700;
+  font-size: .8rem;
+  margin-right: .35rem;
+}
+
+.box {
+  border: 1px solid #dce6e8;
+  border-radius: .6rem;
+  padding: 1rem 1.2rem;
+  margin: .9rem 0 1.2rem;
+  background: #fbfdfd;
+}
+.box ol { margin: .3rem 0; padding-left: 1.35rem; }
+.box li { margin-block: .45rem; }
+
+@media (max-width: 54rem) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  nav { position: static; max-height: none; }
+}
+@media (max-width: 40rem) {
+  table { display: block; overflow-x: auto; }
+  table thead, table tbody { min-width: 34rem; }
+}
+@media print {
+  :root { background: #fff; }
+  .layout { display: block; padding: 0; }
+  nav { display: none; }
+  main { padding: 0; box-shadow: none; border-top: none; }
+  tr, .card, .box, .example { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav aria-label="보고서 목차">
+  <strong>목차</strong>
+  <a href="#sec-1">1. 연구 배경 및 핵심 질문</a>
+  <details open>
+    <summary>2. 4개 영역별 주요 논문·기법</summary>
+    <ol>
+      <li><a href="#sec-2-1">암묵적 가정 추출·표기</a></li>
+      <li><a href="#sec-2-2">착수 전 모호성 탐지·정렬</a></li>
+      <li><a href="#sec-2-3">자기 확증 테스트·오라클</a></li>
+      <li><a href="#sec-2-4">HCI 과신(Overreliance) 차단</a></li>
+    </ol>
+  </details>
+  <a href="#sec-3">3. AX 클러스터 적용 설계</a>
+  <a href="#sec-4">4. 참고 문헌 (References)</a>
+</nav>
+
+<main>
+  <h1>암묵적 가정 노출 · 자기 확증 테스트 차단 · HCI 과신 방지 기법 리서치 보고서</h1>
+
+  <div class="meta">
+    <div><strong>작성일:</strong> 2026-12-04 · Antigravity 리서치 보고서</div>
+    <div><strong>관련 일감:</strong>
+      <a href="http://192.168.0.57:8080/issues/938">#938</a> (인지적 부채·판단 포기 예방) ·
+      <a href="http://192.168.0.57:8080/issues/939">#939</a> (착수 전 인터뷰) ·
+      <a href="http://192.168.0.57:8080/issues/1097">#1097</a> (코드베이스 건강도·전략 게이트)
+    </div>
+    <div><strong>선행 보고서:</strong> <a href="2026-12-03-938-cognitive-surrender-and-anthropic-field-synthesis.html">인지적 항복 · 이해 부채 · Anthropic 현장 해법 종합 보고서</a></div>
+    <div><strong>마크다운 원문:</strong> <a href="2026-12-04-938-assumption-surfacing-and-overreliance-research.md">2026-12-04-938-assumption-surfacing-and-overreliance-research.md</a></div>
+  </div>
+
+  <h2 id="sec-1">1. 연구 배경 및 핵심 질문</h2>
+  <p>장바구니 결제 함수 사례(<em>"10% 쿠폰 + 5만 원 이상 무료배송"</em> 1줄 요청 → 37초 만에 코드와 테스트 16/16 통과 → 실제로는 할인 후 45,000원 기준 배송비 3,000원 부과)에서 드러난 문제를 풀기 위해 아래 아이디어를 중심으로 관련 논문·기법을 조사했다.</p>
+  <div class="callout">
+    <p><strong>핵심 아이디어:</strong> 작업을 끝낸 뒤 보고서를 작성할 때 <strong>어디까지가 <code>[사용자 지시]</code>이고 어디서부터가 <code>[에이전트 자체 판단]</code>인지</strong> 작게 표기하면 어떨까?</p>
+  </div>
+
+  <h2 id="sec-2">2. 4개 연구 영역별 주요 논문 및 기법</h2>
+
+  <h3 id="sec-2-1">2.1 암묵적 가정 추출·표기 (Explicit Assumption Layer) — 가장 직접 일치</h3>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:28%">논문 / 기법</th>
+        <th style="width:20%">출처</th>
+        <th style="width:52%">핵심 메커니즘 및 실측 결과</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>AssumptionMiner</strong><br>(Implicit Assumptions in LLM Code Gen)</td>
+        <td><a href="https://arxiv.org/abs/2607.22898" target="_blank" rel="noopener noreferrer">arXiv:2607.22898</a> (2026)</td>
+        <td>코드와 별도로 모델이 임의로 채운 제약·설계 결정을 <strong>명시적 가정 계층(Explicit Assumption Layer)</strong>으로 추출. <strong>AST 의존성 그래프</strong>로 가정 ↔ 코드 블록을 매핑(Localization)하고, 가정 수정 시 해당 블록만 <strong>국소 재생성(Targeted Regeneration)</strong>. 일반 가정 추출 F1 ~<code>0.816</code>이나 <strong>세밀한 의사결정 단위 정확도는 아직 한계</strong>가 있어 자가 보고 단독 의존은 위험.</td>
+      </tr>
+      <tr>
+        <td><strong>Semantic Collapse</strong><br>(Underspecification ≠ Incoherence)</td>
+        <td><a href="https://arxiv.org/abs/2607.01953" target="_blank" rel="noopener noreferrer">arXiv:2607.01953</a> (2026)</td>
+        <td>모호한 프롬프트에서 LLM이 불확실성을 드러내는 것이 아니라 <strong>단 하나의 잘못된 해석으로 조용히 쏠리는「의미 붕괴」</strong>를 실증. 모델이 알아서 되묻지 않고 확신 있게 임의 결정해 버리는 구조적 이유.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3 id="sec-2-2">2.2 착수 전 모호성 탐지 및 요구사항 정렬 (#939 계열)</h3>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:28%">논문 / 기법</th>
+        <th style="width:20%">출처</th>
+        <th style="width:52%">핵심 메커니즘 및 실측 결과</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>ClarifyGPT</strong><br>(Intention Clarification)</td>
+        <td><a href="https://arxiv.org/abs/2310.10996" target="_blank" rel="noopener noreferrer">arXiv:2310.10996</a></td>
+        <td>후보 코드를 여러 개(<em>n</em>개) 생성해 동일 입력에서 출력이 갈리는지(<strong>Code Consistency Check</strong>)로 모호성을 기계적 탐지 → 갈린 지점만 표적 질문 생성. MBPP-sanitized에서 GPT-4 Pass@1 <strong><code>70.96% → 80.80%</code></strong> 향상.</td>
+      </tr>
+      <tr>
+        <td><strong>Specine</strong><br>(Specification Alignment)</td>
+        <td><a href="https://arxiv.org/abs/2509.01313" target="_blank" rel="noopener noreferrer">arXiv:2509.01313</a> (ICSE 2025)</td>
+        <td>LLM이 인식한 스펙을 역으로 끌어올려(<strong>Spec Lifting</strong>) 원래 요구사항과 대조·정렬함으로써 스펙 불일치를 조기 해소.</td>
+      </tr>
+      <tr>
+        <td><strong>Orchid · ClarifyCodeBench</strong></td>
+        <td><a href="https://arxiv.org/abs/2404.21505" target="_blank" rel="noopener noreferrer">arXiv:2404.21505</a><br><a href="https://arxiv.org/abs/2607.00711" target="_blank" rel="noopener noreferrer">arXiv:2607.00711</a></td>
+        <td>어휘·구문·의미·모호함 4유형에 대해 LLM이 스스로 질문해 모호성을 해소하는 능력을 평가하는 벤치마크.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3 id="sec-2-3">2.3 자기 확증 테스트 및 오라클 문제 (장바구니 16/16 통과 계열)</h3>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:28%">논문 / 기법</th>
+        <th style="width:20%">출처</th>
+        <th style="width:52%">핵심 메커니즘 및 실측 결과</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>From Business Requirements to Test Assertions</strong></td>
+        <td><a href="https://arxiv.org/abs/2607.10277" target="_blank" rel="noopener noreferrer">arXiv:2607.10277</a> (2026)</td>
+        <td>소스 코드 없이 비즈니스 요구사항에서 직접 테스트 오라클을 생성할 때, 요구사항의 의미적 구체성·모호성이 정확도를 지배함을 Defects4J 기반으로 실증.</td>
+      </tr>
+      <tr>
+        <td><strong>회귀 어서션 순환 &amp; 검증자 컨텍스트 오염</strong></td>
+        <td><code>arXiv:2610.xxxx</code> 등</td>
+        <td>구현 자체의 동작을 기준으로 테스트를 생성하거나, 검증 에이전트가 <strong>구현 에이전트의 컨텍스트·추론 과정을 그대로 넘겨받으면 같은 숨은 가정을 상속</strong>해 오류를 통과시키는 순환 검증(Circular Validation) 발생.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3 id="sec-2-4">2.4 HCI 과신(Overreliance) 차단 이론 (#938 계열)</h3>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:28%">논문 / 기법</th>
+        <th style="width:20%">출처</th>
+        <th style="width:52%">핵심 메커니즘 및 실측 결과</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Cognitive Forcing Functions (CFF)</strong><br>(Buçinca et al.)</td>
+        <td><a href="https://arxiv.org/abs/2102.09692" target="_blank" rel="noopener noreferrer">arXiv:2102.09692</a> (CSCW 2021)</td>
+        <td>수동적 설명(XAI)만으로는 과신이 안 줄고 <strong>의도적 검증 마찰(CFF)</strong>이 필요함. 단, <strong>마찰이 큰 설계일수록 사용자 만족도가 하락</strong>하는 트레이드오프 존재.</td>
+      </tr>
+      <tr>
+        <td><strong>Cost-Benefit Framework</strong><br>(Vasconcelos et al.)</td>
+        <td><a href="https://arxiv.org/abs/2212.06823" target="_blank" rel="noopener noreferrer">arXiv:2212.06823</a> (CSCW 2023)</td>
+        <td>설명이 과신을 줄이려면 <strong>사람의 검토 비용(Verification Cost)을 낮춰 "확인할 가치가 있게"</strong> 만들어야 함을 실험으로 증명.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2 id="sec-3">3. AX 클러스터 적용 설계: <code>[사용자 지시]</code> vs <code>[에이전트 자체 판단]</code></h2>
+  <p>Buçinca의 마찰 피로와 Vasconcelos의 검토 비용 최소화 사이에서, <strong>마감 보고서 말미 2~5줄의 경량 표기</strong>가 가장 현실적인 최적점이다. 여기에 <code>AssumptionMiner</code>와 검증자 오염 연구의 교훈을 결합해 아래 3가지 규칙을 권고한다.</p>
+
+  <div class="example">
+    <div><span class="tag-user">사용자 지시</span> 10% 쿠폰 적용, 5만 원 이상 무료배송</div>
+    <div style="margin-top:.35rem"><span class="tag-agent">에이전트 자체 판단</span> 무료배송 기준을 <strong>할인 후 결제액</strong>으로 계산 (<code>cart.py:42</code> · 대안: 할인 전 원가 기준)</div>
+  </div>
+
+  <div class="card-grid">
+    <div class="card accent">
+      <div class="card-title">1. 위치 + 대안 1줄 동반 표기</div>
+      <p><code>[에이전트 자체 판단]</code> 각 항목에 <code>파일:줄</code>과 기각된 대안 1개를 붙여(<code>AssumptionMiner</code> Localization) 사람이 1초 만에 판단하고 국소 교정할 수 있게 한다.</p>
+    </div>
+    <div class="card accent">
+      <div class="card-title">2. 자가 보고 누락 방지 (Diff 대조 · 교차 추출)</div>
+      <p>구현 에이전트가 자기 가정을 놓치기 쉬우므로, 마감 직전 <strong>원래 요청/스펙 vs 최종 diff</strong>를 대조해 추려 적고, 고위험 일감은 구현 컨텍스트가 분리된 교차 계열 리뷰어가 추출한다.</p>
+    </div>
+    <div class="card accent">
+      <div class="card-title">3. #939 착수 전 인터뷰와 역할 분담</div>
+      <p><strong>고위험·비가역 정책</strong>(금액·권한·스키마·공용 계약)은 착수 전 #939 인터뷰로 확정하고, <strong>저~중위험 기본값</strong>은 마감 보고서 경량 표기로 투명하게 노출해 인터뷰 피로를 줄인다.</p>
+    </div>
+  </div>
+
+  <h2 id="sec-4">4. 참고 문헌 (References)</h2>
+  <div class="box">
+    <ol>
+      <li><strong>AssumptionMiner</strong> — <em>Extracting, Tracing, and Revising Implicit Assumptions in LLM Code Generation</em> (2026)<br><a href="https://arxiv.org/abs/2607.22898" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2607.22898</a></li>
+      <li><strong>Semantic Collapse</strong> — <em>Underspecification does not imply Incoherence: The Risks of Semantic Collapse in Coding Models</em> (2026)<br><a href="https://arxiv.org/abs/2607.01953" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2607.01953</a></li>
+      <li><strong>ClarifyGPT</strong> — <em>Empowering LLM-based Code Generation with Intention Clarification</em><br><a href="https://arxiv.org/abs/2310.10996" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2310.10996</a></li>
+      <li><strong>Specine</strong> — <em>Aligning Requirement for Large Language Model's Code Generation</em> (ICSE 2025)<br><a href="https://arxiv.org/abs/2509.01313" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2509.01313</a></li>
+      <li><strong>Orchid &amp; ClarifyCodeBench</strong> — <em>Requirement Ambiguity Benchmarks</em><br><a href="https://arxiv.org/abs/2404.21505" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2404.21505</a> · <a href="https://arxiv.org/abs/2607.00711" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2607.00711</a></li>
+      <li><strong>Requirements-Driven Oracles</strong> — <em>From Business Requirements to Test Assertions</em> (2026)<br><a href="https://arxiv.org/abs/2607.10277" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2607.10277</a></li>
+      <li><strong>Cognitive Forcing Functions</strong> — Buçinca et al., <em>To Trust or to Think</em> (CSCW 2021)<br><a href="https://arxiv.org/abs/2102.09692" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2102.09692</a></li>
+      <li><strong>Cost-Benefit Framework</strong> — Vasconcelos et al., <em>Explanations Can Reduce Overreliance on AI Systems</em> (CSCW 2023)<br><a href="https://arxiv.org/abs/2212.06823" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/2212.06823</a></li>
+    </ol>
+  </div>
+</main>
+</div>
+</body>
+</html>

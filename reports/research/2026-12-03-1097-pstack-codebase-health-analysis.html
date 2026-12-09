@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#1097 코드베이스 건강도·드리프트 검증 플로우와 pstack 대조 분석</title>
+<style>
+:root {
+  color-scheme: light;
+  font-family: system-ui, "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #1d2832;
+  background: #f4f6f7;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: #065d67; text-underline-offset: .18em; }
+a:hover { color: #0b4a52; }
+a:focus-visible, summary:focus-visible { outline: 3px solid #0e7580; outline-offset: 3px; }
+
+.layout {
+  margin: 0 auto;
+  max-width: 84rem;
+  padding: clamp(1rem, 4vw, 3.5rem);
+  display: grid;
+  grid-template-columns: minmax(13rem, 17.5rem) minmax(0, 1fr);
+  gap: clamp(1rem, 4vw, 3.2rem);
+  align-items: start;
+}
+
+nav {
+  position: sticky;
+  top: 2rem;
+  max-height: calc(100vh - 4rem);
+  overflow: auto;
+  padding: 1.1rem 1.15rem;
+  border: 1px solid #d5dfe2;
+  border-radius: .65rem;
+  background: #fff;
+  font-size: .88rem;
+  line-height: 1.5;
+}
+nav strong { display: block; margin-bottom: .75rem; font-size: .95rem; color: #0e7580; }
+nav > a { display: block; margin-bottom: .55rem; text-decoration: none; font-weight: 500; }
+nav > a:hover { text-decoration: underline; }
+nav ol { padding-left: 1.35rem; margin: .4rem 0 .7rem; }
+nav li { margin-block: .4rem; }
+nav li a { text-decoration: none; }
+nav li a:hover { text-decoration: underline; }
+summary { cursor: pointer; font-weight: 500; color: #065d67; margin-bottom: .35rem; }
+
+main {
+  background: #fff;
+  padding: clamp(1.25rem, 4vw, 3rem);
+  border-top: .34rem solid #0e7580;
+  border-radius: 0 0 .65rem .65rem;
+  box-shadow: 0 1px 3px rgba(29, 40, 50, .06);
+  min-width: 0;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+h1 { font-size: clamp(1.6rem, 3.4vw, 2.35rem); line-height: 1.25; margin: 0 0 .75rem; }
+.meta {
+  color: #4f6870;
+  font-size: .9rem;
+  padding: .85rem 1rem;
+  background: #f6f9f9;
+  border: 1px solid #dce6e8;
+  border-radius: .5rem;
+  margin-bottom: 1.8rem;
+}
+.meta div { margin-block: .2rem; }
+
+h2 {
+  border-top: 1px solid #d5dfe2;
+  padding-top: 1.35rem;
+  margin-top: 2.5rem;
+  font-size: 1.35rem;
+  color: #13313a;
+}
+h3 {
+  margin-top: 1.9rem;
+  font-size: 1.1rem;
+  color: #0e5861;
+}
+h2, h3 { scroll-margin-top: 1.2rem; }
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1rem;
+  margin: 1.2rem 0 1.6rem;
+}
+.card {
+  border: 1px solid #d5dfe2;
+  border-radius: .6rem;
+  padding: 1rem 1.15rem;
+  background: #fafcfc;
+}
+.card.accent { border-left: .28rem solid #0e7580; background: #f2f9f9; }
+.card.warn { border-left: .28rem solid #c27803; background: #fffbf2; }
+.card-title { font-weight: 700; font-size: .95rem; margin-bottom: .45rem; color: #13313a; }
+.card p { margin: 0; font-size: .92rem; }
+
+.pipeline {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+  gap: .75rem;
+  margin: 1.3rem 0 1.6rem;
+}
+.stage {
+  border: 1px solid #cfe0e3;
+  border-radius: .55rem;
+  padding: .85rem .95rem;
+  background: #fff;
+}
+.stage-step {
+  display: inline-block;
+  font-size: .74rem;
+  font-weight: 700;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  padding: .15rem .45rem;
+  border-radius: .3rem;
+  margin-bottom: .45rem;
+}
+.stage-ax .stage-step { background: #dff1f2; color: #065d67; }
+.stage-pstack .stage-step { background: #ede9fe; color: #5b21b6; }
+.stage-both .stage-step { background: #e0f2fe; color: #075985; }
+.stage strong { display: block; font-size: .93rem; margin-bottom: .35rem; }
+.stage p { margin: 0; font-size: .86rem; color: #3d5159; line-height: 1.55; }
+
+.badge {
+  display: inline-block;
+  font-size: .78rem;
+  font-weight: 600;
+  padding: .12rem .48rem;
+  border-radius: .3rem;
+  background: #e7f2f2;
+  color: #065d67;
+  text-decoration: none;
+  vertical-align: middle;
+}
+.badge.pstack { background: #ede9fe; color: #5b21b6; }
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: .89rem;
+  margin-block: 1.2rem;
+}
+th, td {
+  border: 1px solid #d5dfe2;
+  text-align: left;
+  vertical-align: top;
+  padding: .6rem .72rem;
+}
+th { background: #e7f2f2; color: #13313a; font-weight: 700; }
+tbody tr:nth-child(even) { background: #f8fbfb; }
+
+code {
+  background: #eef4f4;
+  padding: .1em .3em;
+  border-radius: .25rem;
+  font-size: .88em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.mech-box {
+  border: 1px solid #dce6e8;
+  border-radius: .6rem;
+  padding: 1rem 1.2rem;
+  margin-top: .8rem;
+  background: #fbfdfd;
+}
+.mech-box ul { margin: .45rem 0 .2rem; padding-left: 1.25rem; }
+.mech-box li { margin-block: .35rem; }
+
+.note-box {
+  border: 1px solid #d5dfe2;
+  border-left: .28rem solid #4f6870;
+  border-radius: .5rem;
+  padding: .9rem 1.1rem;
+  background: #f6f9f9;
+  font-size: .92rem;
+}
+.note-box ul { margin: .4rem 0 0; padding-left: 1.25rem; }
+.note-box li { margin-block: .3rem; }
+
+@media (max-width: 54rem) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  nav { position: static; max-height: none; }
+}
+@media (max-width: 40rem) {
+  table { display: block; overflow-x: auto; }
+  table thead, table tbody { min-width: 34rem; }
+}
+@media print {
+  :root { background: #fff; }
+  .layout { display: block; padding: 0; }
+  nav { display: none; }
+  main { padding: 0; box-shadow: none; border-top: none; }
+  tr, .card, .mech-box, .stage { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav aria-label="보고서 목차">
+  <strong>목차</strong>
+  <a href="#sec-summary">1. 핵심 결론</a>
+  <a href="#sec-compare">2. AX vs pstack 1:1 대조</a>
+  <details open>
+    <summary>3. pstack 메커니즘별 심층 분석</summary>
+    <ol>
+      <li><a href="#sec-3-1">/correct × health_rules.yaml</a></li>
+      <li><a href="#sec-3-2">/no-comments &amp; /unslop × 정적 지표</a></li>
+      <li><a href="#sec-3-3">principle-fix-root-causes × 3전략 게이트</a></li>
+      <li><a href="#sec-3-4">/blast-radius &amp; /architect × 범위·경계</a></li>
+      <li><a href="#sec-3-5">/figure-it-out × 전후 기준선 대조</a></li>
+    </ol>
+  </details>
+  <a href="#sec-roadmap">4. #1097 잔여 노드 연계 매트릭스</a>
+  <a href="#sec-telemetry">5. 비용·오판 계측 및 기록 설계</a>
+  <a href="#sec-scope">6. 비범위 및 주의사항</a>
+</nav>
+
+<main>
+  <h1>#1097 코드베이스 건강도·드리프트 검증 플로우와 <code>pstack</code> 대조 분석</h1>
+
+  <div class="meta">
+    <div><strong>작성일:</strong> 2026-12-03 · Antigravity 리서치 보고서</div>
+    <div><strong>관련 일감:</strong>
+      Root <a href="http://192.168.0.57:8080/issues/1097">#1097</a> (완료 노드 #1098~#1103) ·
+      <code>pstack</code> 아카이브 <a href="http://192.168.0.57:8080/issues/952">#952</a>
+      (<a href="http://192.168.0.57:8080/issues/953">#953</a> ·
+      <a href="http://192.168.0.57:8080/issues/954">#954</a> ·
+      <a href="http://192.168.0.57:8080/issues/955">#955</a>) ·
+      선행 스펙 <a href="http://192.168.0.57:8080/issues/911">#911</a>
+    </div>
+    <div><strong>기준 소스:</strong> <code>AXCluster</code> <code>main</code> (<code>22c0564</code>, <code>master/health_check.py</code>, <code>master/diagnostic_store.py</code>, <code>AXCluster/health_rules.yaml</code>) · <code>cursor/plugins</code> <code>pstack</code> (<code>a5539b1</code> 및 공개 <code>plugins/pstack/skills/</code>)</div>
+    <div><strong>마크다운 원문:</strong> <a href="2026-12-03-1097-pstack-codebase-health-analysis.md">2026-12-03-1097-pstack-codebase-health-analysis.md</a></div>
+  </div>
+
+  <h2 id="sec-summary">1. 핵심 결론</h2>
+
+  <div class="summary-grid">
+    <div class="card accent">
+      <div class="card-title">AX 고유 영역 (#1097~#1103)</div>
+      <p>이미 깨진 레거시 코드베이스의 건강도·드리프트를 <code>diagnostics.db</code>에 누적하고, 착수 전 경량 조회(<code>lookup</code>)로 <strong>3가지 전략(유지 / 국소 정상화 / 선행 개선)</strong>을 고르게 하는 게이트는 <code>pstack</code>에 없다.</p>
+    </div>
+    <div class="card accent">
+      <div class="card-title">pstack 보완 영역 (5대 메커니즘)</div>
+      <p><code>pstack</code>은 검증 플로우의 <strong>앞뒤</strong>를 채운다: 착수 전 범위·기준선(<code>/blast-radius</code>, <code>/figure-it-out</code>), 작업 중 근본 수정(<code>principle-fix-root-causes</code>), 마감 정제(<code>/no-comments</code>, <code>/unslop</code>), 반복 위반의 코드 승격(<code>/correct</code>).</p>
+    </div>
+    <div class="card warn">
+      <div class="card-title">기존 #955 원문 역할 보정</div>
+      <p><code>pstack</code> 원문에서 <code>/unslop</code>은 <strong>문서·PR·커밋의 AI 상투어 제거(산문 규율)</strong>가 주 역할이고, 코드의 변명성·동어반복 주석 제거는 <strong><code>/no-comments</code></strong>(영구 제약 주석만 보존)가 맡는다.</p>
+    </div>
+  </div>
+
+  <div class="pipeline" aria-label="AX와 pstack 결합 흐름">
+    <div class="stage stage-both">
+      <span class="stage-step">1. 착수 전</span>
+      <strong>범위 실측 · 기준선 조회</strong>
+      <p><code>/blast-radius</code>로 호출처 실측 후 <code>diagnostic_store.lookup</code>으로 기준선 고정</p>
+    </div>
+    <div class="stage stage-ax">
+      <span class="stage-step">2. 사람 게이트</span>
+      <strong>3전략 선택 (#1097)</strong>
+      <p>① 기존 유지 / ② 국소 정상화(Negative SSoT) / ③ 선행 구조 개선</p>
+    </div>
+    <div class="stage stage-pstack">
+      <span class="stage-step">3. 구현·마감</span>
+      <strong>근본 수정 · Diff 정제</strong>
+      <p><code>principle-fix-root-causes</code> + <code>/architect</code> 경계 + <code>/no-comments</code> 마감 정제</p>
+    </div>
+    <div class="stage stage-both">
+      <span class="stage-step">4. 주말·후속</span>
+      <strong>전후 대조 · 정적 승격</strong>
+      <p><code>/figure-it-out</code> 전후 대조(신규·지속·해소) + <code>/correct</code> 반복 규칙 정적 승격</p>
+    </div>
+  </div>
+
+  <h2 id="sec-compare">2. AX <code>#1097</code>~<code>#1103</code> vs <code>pstack</code> 1:1 정밀 대조</h2>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:16%">비교 축</th>
+        <th style="width:30%">AX 클러스터 (#1097~#1103)</th>
+        <th style="width:28%">pstack (cursor/plugins)</th>
+        <th style="width:26%">관계 및 시사점</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>핵심 문제 의식</strong></td>
+        <td>이미 깨진 레거시 코드베이스에서 AI가 안티패턴을 SSoT로 오인해 오염을 증폭시키는 문제 차단</td>
+        <td>AI 에이전트의 즉흥 수정(vibe coding), 증상 덮기(workaround), 자가 완료 보고 차단</td>
+        <td>AX는 <strong>기존 코드베이스 상태 진단</strong>까지 확장; <code>pstack</code>은 <strong>작업 수행 규율</strong>에 집중</td>
+      </tr>
+      <tr>
+        <td><strong>진단 저장·이력</strong></td>
+        <td>트윈 전용 SQLite(<code>diagnostics.db</code>, #1102), 리비전·규칙 버전·부분 실패·마지막 성공 기준 보존, 색인(BM25/벡터)과 완전 분리(#1101)</td>
+        <td>전용 건강도 DB 없음 (세션/작업 단위 판정 및 <code>/show-me-your-work</code> 감사 로그 중심)</td>
+        <td>AX 고유 강점. 그대로 유지·확장</td>
+      </tr>
+      <tr>
+        <td><strong>구조 부패·주석 탐지 vs 정제</strong></td>
+        <td><code>master/health_check.py</code>(#1103)가 파일/클래스/함수 크기, 분기 복잡도, 8줄 중복, 주석·docstring 비율 산출 (<strong>전부 「의심」</strong>)</td>
+        <td><code>/no-comments</code>(중복·변명 주석 제거, 영구 제약 주석만 유지), <code>/unslop</code>(문서·PR·커밋 AI 상투어 제거)</td>
+        <td>#1103은 <strong>탐지</strong>, <code>pstack</code>은 <strong>마감 전 diff 정제(예방)</strong>로 앞뒤 연결</td>
+      </tr>
+      <tr>
+        <td><strong>아키텍처 드리프트 규칙</strong></td>
+        <td><code>AXCluster/health_rules.yaml</code>(R1~R8)을 상용 LLM(<code>agy → codex → claude</code>)에 전달해 규칙 ID·줄 인용 시에만 「확인」</td>
+        <td><code>/correct</code> (#953): 반복 실수를 <strong>① 아키텍처 → ② 정적 검사/린트(대안 호출법 포함) → ③ 회귀 테스트 → ④ 문서</strong> 순으로 구조화</td>
+        <td>반복 적발 규칙(예: R8)을 LLM 판정에서 <strong>정적 검사로 승격</strong>하는 후속 기준 제공</td>
+      </tr>
+      <tr>
+        <td><strong>착수 전 범위·경계 산정</strong></td>
+        <td>#1097 목적지: 작업 범위 저장 진단 경량 조회(<code>lookup</code>), 미검사 시 질문; 국소 정상화 시 격리 경계 설정</td>
+        <td><code>/blast-radius</code> (#955, 호출처·의존 테스트 전수 실측), <code>/architect</code> (#911, 단일 소유자·모듈 경계 명세)</td>
+        <td>착수 전 <code>lookup</code> 조회 범위 산정 및 국소 정상화 어댑터 경계 설계에 직접 연계</td>
+      </tr>
+      <tr>
+        <td><strong>문제 감지 후 실행 전략</strong></td>
+        <td>사용자 전략 선택 게이트: ① 기존 구조 유지 / ② 국소 정상화(Negative SSoT) / ③ 선행 구조 개선</td>
+        <td><code>principle-fix-root-causes</code>: 방어 가드·예외 삼키기·값 클램핑 등 증상 덮기 금지, 근본 원인 수정 강제</td>
+        <td>②·③ 선택 시 에이전트의 임시 땜질·레거시 모방을 막는 실행 원칙으로 결합</td>
+      </tr>
+      <tr>
+        <td><strong>변경 전후 기준선 대조</strong></td>
+        <td>#1098 ArchUnit 레거시 동결 모델 + 주말/수동 <code>--base &lt;rev&gt;</code> 증분 검사로 신규·지속·해소 구분</td>
+        <td><code>/figure-it-out</code> (#954, <code>Pre-change baseline</code> 선행 캡처 후 <code>old vs new</code> 대조) + <code>playbooks/eval.md</code></td>
+        <td>작업 전 <code>lookup</code>을 기준선(<code>old</code>)으로 고정하고 작업 후 재검사와 대조하는 계약에 합치</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2 id="sec-deep">3. <code>pstack</code> 메커니즘별 심층 분석 및 <code>#1097</code> 후속 적용 포인트</h2>
+
+  <h3 id="sec-3-1">3.1 <code>/correct</code> <a class="badge" href="http://192.168.0.57:8080/issues/953">#953</a> × <code>health_rules.yaml</code> (R1~R8) — 반복 드리프트의 정적 검사 승격 루프</h3>
+  <div class="mech-box">
+    <ul>
+      <li><strong><code>pstack</code> 원리 (<code>correct/SKILL.md</code>):</strong> 최근 커밋·리버트·리뷰 코멘트에서 반복되는 오류 클래스를 묶어, 문서 지침만 늘리지 않고 <strong>① 아키텍처 변경 → ② 정적 검사/린트(에러 메시지에 올바른 대안 호출법 포함) → ③ 행동 기반 회귀 테스트 → ④ 문서(최후 수단 + 규칙↔검사 1:1 매핑)</strong> 순으로 방어벽을 올린다.</li>
+      <li><strong>AX #1103 현행과의 접점:</strong> 현재 <code>AXCluster/health_rules.yaml</code>의 R1~R8은 자동 로드 문서 하드 룰을 LLM 판정 입력으로 옮긴 상태다. 첫 실측(<code>reports/252-1103-health-check-runner.md</code>)에서 <code>codex</code>가 <code>paths.py</code>·<code>diagnostic_store.py</code>에서 <strong>R8(실패를 조용히 삼키지 않는다)</strong> 「확인」 5건을 지적했다.</li>
+      <li><strong>적용 제안:</strong> <code>diagnostics.db</code> 누적 조회나 주말 감사에서 동일 규칙 ID가 반복 적발(예: 2회 이상·복수 모듈)되면, 계속 LLM 비용을 쓰지 않고 <code>master/work/pystatic.py</code>나 <code>tests/integration/checks.json</code> 정적/회귀 검사로 승격할 후보로 올린다. 장기적으로 규칙별 <code>enforcement: llm | static | architectural</code> 메타를 두어 승격된 규칙은 LLM 프롬프트에서 덜어내 컨텍스트 부하(#1098 Context Rot)를 줄인다.</li>
+    </ul>
+  </div>
+
+  <h3 id="sec-3-2">3.2 <code>/no-comments</code> &amp; <code>/unslop</code> <a class="badge" href="http://192.168.0.57:8080/issues/955">#955</a> × <code>#1103</code> 정적 지표 및 작업 종료 경량 점검</h3>
+  <div class="mech-box">
+    <ul>
+      <li><strong><code>pstack</code> 원리 (<code>no-comments/SKILL.md</code>, <code>unslop/SKILL.md</code>):</strong> <code>/no-comments</code>는 변명성·동어반복 주석을 제거하되 영구적인 시스템 제약 주석만 보존한다. <code>/unslop</code>은 문서·PR·커밋·리포트의 AI 상투어와 군더더기 표현을 걷어낸다.</li>
+      <li><strong>AX #1098·#1103 현행과의 접점:</strong> #1098 보고서에서 확정했듯 주석 비율 자체는 「문제 확인」 근거가 아닌 의심 신호이며, #1103도 주석·docstring 비율 <code>0.5</code>를 「의심」으로만 기록한다.</li>
+      <li><strong>적용 제안:</strong> 주석·군더더기 오염은 사후 대형 스캔보다 <strong>작업 마감·리뷰 직전 <code>git diff</code>에서 방금 추가된 변명성 주석·죽은 분기를 걷어내는 경량 점검</strong>(#1097 작업 종료 시점 훅)으로 분리 적용하는 편이 비용 대비 효과가 높다.</li>
+    </ul>
+  </div>
+
+  <h3 id="sec-3-3">3.3 <code>principle-fix-root-causes</code> <span class="badge pstack">pstack 원칙</span> × <code>#1097</code> 전략 선택 게이트</h3>
+  <div class="mech-box">
+    <ul>
+      <li><strong><code>pstack</code> 원리 (<code>principle-fix-root-causes/SKILL.md</code>):</strong> 임의의 null/nil 가드 추가, 예외 삼키기, 값 클램핑처럼 증상만 가리는 임시 방편(workaround)을 금지하고 근본 실패 메커니즘을 수정하게 한다.</li>
+      <li><strong>AX #1097 전략 게이트와의 접점:</strong> 사용자가 ② 국소 정상화나 ③ 선행 구조 개선을 선택했는데도 구현 에이전트가 레거시 관성대로 넓은 <code>except</code>로 덮거나(R8 위반) 우회 가드만 추가하면 전략 선택의 의미가 사라진다.</li>
+      <li><strong>적용 제안:</strong> 전략 게이트가 플랜 제약(<code>ax:plan</code>)을 생성할 때 전략별로 원칙을 분기한다:
+        <ul>
+          <li><strong>① 기존 형태 유지:</strong> 최소 패치 + 기존 계약 회귀 관측 + 의도적 예외 범위 기록.</li>
+          <li><strong>② 국소 정상화 / ③ 선행 구조 개선:</strong> <code>Negative SSoT</code>(기존 깨진 패턴 모방 금지) + <code>principle-fix-root-causes</code>(증상 덮기 가드·예외 삼키기 금지, 격리 경계 내부는 근본 구조로 구현).</li>
+        </ul>
+      </li>
+    </ul>
+  </div>
+
+  <h3 id="sec-3-4">3.4 <code>/blast-radius</code> &amp; <code>/architect</code> <a class="badge" href="http://192.168.0.57:8080/issues/955">#955</a> <a class="badge" href="http://192.168.0.57:8080/issues/911">#911</a> × 착수 전 국소 진단 범위 &amp; 격리 경계</h3>
+  <div class="mech-box">
+    <ul>
+      <li><strong><code>pstack</code> 원리:</strong> <code>/blast-radius</code>는 변경 대상 심볼의 실제 호출처·의존 테스트·영향받는 데몬/자산을 참조 검색으로 전수 실측한다. <code>/architect</code>는 단일 소유자 상태(single-owner state)와 모듈 경계(<code>Usage</code>, <code>Shape</code>, <code>Non-goals</code>)를 먼저 고정한다.</li>
+      <li><strong>AX #1097 후속 노드와의 접점:</strong> 착수 전 <code>diagnostic_store.lookup</code>에서 직접 수정 파일 1~2개만 조회하면 인접 호출자나 공동 변경 결합 파일(#1098 Kirbas 외)의 드리프트를 놓칠 수 있다.</li>
+      <li><strong>적용 제안:</strong> 착수 전 <code>lookup</code> 조회 대상 산정에 <code>/blast-radius</code>(직접 수정 파일 + RAG/참조 검색 호출처)를 사용하고, ② 국소 정상화의 어댑터 경계 명세에 <code>/architect</code>의 단일 소유자·인터페이스 경계 형식을 차용한다.</li>
+    </ul>
+  </div>
+
+  <h3 id="sec-3-5">3.5 <code>/figure-it-out</code> <a class="badge" href="http://192.168.0.57:8080/issues/954">#954</a> &amp; <code>playbooks/eval.md</code> × 작업 전후·주말 기준선 대조</h3>
+  <div class="mech-box">
+    <ul>
+      <li><strong><code>pstack</code> 원리:</strong> 구현 전에 검증 하네스로 <strong>변경 전 기준선(<code>old value</code>)</strong>을 먼저 캡처하고, 수정 후 동일 하네스의 <code>new value</code>와 대조해 통과를 반증 가능하게 증명한다.</li>
+      <li><strong>AX #1102·#1103 현행과의 접점:</strong> <code>diagnostic_store</code>는 리비전·규칙 버전·대상별 적용성과 마지막 성공 기준을 보존하고, <code>health_check</code>는 <code>--base &lt;rev&gt;</code> 증분 검사를 지원해 이미 영속적인 전후 대조 토대를 갖추고 있다.</li>
+      <li><strong>적용 제안:</strong> 주말 자동 검사 및 작업 후 증분 재검사에서 <code>이전 마지막 성공 기준(old)</code> vs <code>현재 리비전 실행 결과(new)</code>를 비교해 <strong>신규 위반 / 지속 위반 / 해소 / 판정 불가</strong> 4분류로 요약한다(#1098 ArchUnit 레거시 동결 + <code>pstack</code> Pre-change baseline 결합).</li>
+    </ul>
+  </div>
+
+  <h2 id="sec-roadmap">4. <code>#1097</code> 잔여 후속 노드별 <code>pstack</code> 연계 매트릭스</h2>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:28%">#1097 잔여 후보 노드</th>
+        <th style="width:24%">참조할 pstack 일감·원리</th>
+        <th style="width:48%">구체적 적용 포인트</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>1. 주말·수동 트리거</strong><br>(주중 변경 영역 절차)</td>
+        <td><a href="http://192.168.0.57:8080/issues/954">#954</a> (<code>/figure-it-out</code>),<br><a href="http://192.168.0.57:8080/issues/953">#953</a> (<code>/correct</code>)</td>
+        <td>마지막 성공 기준 대비 <code>신규/지속/해소/판정 불가</code> 대조; 반복 적발 규칙 ID를 정적 검사 승격 후보로 집계</td>
+      </tr>
+      <tr>
+        <td><strong>2. 착수 전 <code>lookup</code>·「검사할까」 질문</strong></td>
+        <td><a href="http://192.168.0.57:8080/issues/955">#955</a> (<code>/blast-radius</code>),<br><a href="http://192.168.0.57:8080/issues/954">#954</a> (<code>Pre-change baseline</code>)</td>
+        <td>직접 수정 파일 + 참조 실측 호출처로 조회 범위 확정; 착수 전 조회 결과를 작업 기준선으로 고정</td>
+      </tr>
+      <tr>
+        <td><strong>3. 세 전략 선택 게이트</strong></td>
+        <td><code>principle-fix-root-causes</code>,<br><a href="http://192.168.0.57:8080/issues/911">#911</a> (<code>/architect</code>)</td>
+        <td>② 국소 정상화·③ 선행 개선 시 증상 덮기 금지 + 단일 소유자/어댑터 경계 명세 강제</td>
+      </tr>
+      <tr>
+        <td><strong>4. 검색과 분리된 표시 연동</strong></td>
+        <td>(<code>#1101</code> 색인 경계 우선)</td>
+        <td><code>pstack</code> 직접 대응 없음 — #1101 계약(검색 순위·로그 확정 후 별도 필드 결합, BM25/벡터 불변) 준수</td>
+      </tr>
+      <tr>
+        <td><strong>5. UE5 C++ 지표·임계치 확정</strong></td>
+        <td><a href="http://192.168.0.57:8080/issues/955">#955</a> (<code>/no-comments</code>),<br><a href="http://192.168.0.57:8080/issues/953">#953</a> (<code>/correct</code>)</td>
+        <td>주석 비율은 의심 신호로만 유지하고, 작업 마감 diff의 변명성 주석·죽은 분기 제거는 별도 경량 체크로 분리</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2 id="sec-telemetry">5. 단계별 비용·오판(오탐/미탐) 계측 및 기록 설계</h2>
+  <p>각 단계(정적 지표, LLM 드리프트 판정, 착수 전 조회, 마감 정제, 전략 선택 게이트)의 오판과 비용을 추적하려면 자유 텍스트 로그 대신 기존 구조에 맞춰 <strong>비용</strong>과 <strong>오판 처분</strong>을 분리해 구조화 저장한다.</p>
+
+  <div class="summary-grid">
+    <div class="card accent">
+      <div class="card-title">비용 계측 → 기존 <code>usage_log</code> 재사용</div>
+      <p><code>master/health_check.py:446</code>이 이미 <code>usage.sink(..., source="health_check", task_id=rid)</code>로 계열·토큰·시간·실패를 기록한다. 후속 단계도 새 파일 없이 <code>source</code>만 구분(<code>health_weekend</code>, <code>health_cleanup</code> 등)해 <code>run_id</code>로 묶는다. 비-LLM 경량 조회(<code>lookup</code>)는 p95 시간 확인용으로만 계측한다.</p>
+    </div>
+    <div class="card accent">
+      <div class="card-title">오판·전략 기록 → <code>diagnostics.db</code> 처분 테이블(v2)</div>
+      <p>현재 <code>diagnostics.db</code>(<code>runs</code>·<code>attempts</code>·<code>targets</code>)에는 사람 처분 자리가 없다. 색인 경계(#1101)를 유지한 채 처분 테이블 1개를 추가해 집계 가능한 형태로 남긴다.</p>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:22%">기록 항목</th>
+        <th style="width:32%">최소 필드</th>
+        <th style="width:46%">활용 목적</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>대상 연결 키</strong></td>
+        <td><code>run_id</code>, <code>target</code>(파일·줄), <code>rule_id</code>/지표명, <code>family</code>(<code>static</code>/<code>agy</code>/<code>codex</code>/<code>claude</code>)</td>
+        <td><code>usage_log</code>(토큰·지연)와 <code>run_id</code>로 조인해 모델별 가성비·정확도 실측</td>
+      </tr>
+      <tr>
+        <td><strong>사람 처분 (Label)</strong></td>
+        <td><code>true_positive</code>(정탐) · <code>false_positive</code>(오탐) · <code>accepted_exception</code>(의도된 예외) · <code>missed</code>(미탐)</td>
+        <td>오탐 집중 규칙·임계치 보정(#1098 Tricorder) 및 반복 정탐 규칙의 정적 검사 승격(#953 <code>/correct</code>) 근거</td>
+      </tr>
+      <tr>
+        <td><strong>사유 1줄</strong></td>
+        <td><code>reason</code> (예: <code>"AST 중첩 스코프 합산 결함"</code>, <code>"의도된 기본값 폴백"</code>)</td>
+        <td>예외 패턴·규칙 문구 개선 및 재발 방지 참고</td>
+      </tr>
+      <tr>
+        <td><strong>전략 선택 결과</strong></td>
+        <td>게이트 선택(① 유지 / ② 국소 정상화 / ③ 선행 개선) + 대상 범위</td>
+        <td>전략별 회귀·재발률 추적 및 게이트 효용 검증</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2 id="sec-scope">6. 비범위 및 주의사항</h2>
+  <div class="note-box">
+    <ul>
+      <li>이 보고서는 기존 <code>pstack</code> 분석(#911, #952~#955)과 #1097~#1103 구현을 대조한 참고 자료다.</li>
+      <li>#952~#955는 현재 Redmine <strong>「아이디어 — 추후 검토 수집」</strong> 버킷에 있으며, 이번 분석으로 자동 착수하거나 마일스톤을 옮기지 않는다.</li>
+      <li>진단 결과 표시 연동이나 후속 노드 구현 시 <strong>#1101 색인 경계</strong>(합성 Markdown·벡터·BM25 입력·재색인 지문 불변)를 침범하지 않는다.</li>
+    </ul>
+  </div>
+</main>
+</div>
+</body>
+</html>
