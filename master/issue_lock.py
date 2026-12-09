@@ -6,6 +6,10 @@
         finish — `issue_flow.finish` 가 main 적용·마감 추적 등록 뒤 푼다(`#884` T5, 사용자 결정
                  2026-11-04 「잠금은 마감 때 푼다 — 세션은 곧바로 다음으로 간다」)
     current(root) / is_tracked(root, N)        조회
+    hold_verify(root, N, items) / clear_verify(root, N) / verifying(root)
+                                               `#1195` 실측 점유 — 마감 뒤 실측이 남은 일감이 자리를 쥔다
+    note_handover(root, N, M, items) / take_handover(root, N)
+                                               `#1195` 「실측: #N」 — #N 마감 때 M 의 실측 점유로 넘긴다
 
 사용자 결정(2026-11-04): 일감 작업을 시작하면 그 일감이 **완료·보류·취소** 되기 전에는 다른 일감을
 시작하지 않는다. **보류는 잠금을 푼다**(브랜치는 남는다) — 다시 이어가는 것은 같은 일감을 다시
@@ -92,6 +96,19 @@ def _load(root) -> dict:
         raise _bad(p, "history 가 목록이 아니다")
     if active is not None and str(active["issue_id"]) in paused:
         raise _bad(p, f"#{active['issue_id']} 가 활성과 보류에 동시에 있다")
+    verify = data.get("verify", {})
+    if not isinstance(verify, dict):
+        raise _bad(p, "verify 가 사전이 아니다")
+    for k, rec in verify.items():
+        _check_rec(p, rec, f"verify[{k}]")
+        if (str(rec["issue_id"]) != k or not isinstance(rec.get("items"), list)
+                or (active is not None and str(active["issue_id"]) == k) or k in paused):
+            raise _bad(p, f"verify[{k}] 기록이 잘못됐거나 활성·보류와 겹친다")
+    handover = data.get("handover", {})
+    if not isinstance(handover, dict) or not all(
+            isinstance(v, list) and all(isinstance(i, dict) and isinstance(i.get("issue_id"), int) for i in v)
+            for v in handover.values()):
+        raise _bad(p, "handover 형식이 아니다")
     nodes = data.get("node_assignments", {})
     if not isinstance(nodes, dict):
         raise _bad(p, "node_assignments 가 사전이 아니다")
@@ -224,6 +241,10 @@ def acquire(root, issue_id, *, branch: str, start_rev: str, by: str = "", why: s
         if a and a["issue_id"] == n:
             line = _emit(logf, n, "acquire", f"이미 활성 — {a.get('branch')} · 시작 {str(a.get('start_rev'))[:12]}")
             return {"ok": True, "issue_id": n, "already": True, "record": dict(a), "log": [line]}
+        held = {int(k): rec for k, rec in data.get("verify", {}).items() if int(k) != n}
+        if held:
+            h = min(held)
+            return _refuse(logf, n, "acquire", "verify_pending", verify_why(held[h]), holder=h, state="verify")
         if a:
             h = a["issue_id"]
             return _refuse(logf, n, "acquire", "busy",
@@ -232,7 +253,12 @@ def acquire(root, issue_id, *, branch: str, start_rev: str, by: str = "", why: s
                            holder=h, state="active")
         now = _now()
         prev = data["paused"].pop(str(n), None)
-        if prev:
+        reopened = data.get("verify", {}).pop(str(n), None)
+        if reopened:                                     # #1195 — 실측 실패로 같은 일감을 다시 연다
+            rec = {"issue_id": n, "state": "active", "branch": branch, "start_rev": start_rev,
+                   "since": now, "updated": now, "reopened_from_verify": reopened.get("items", [])}
+            op, msg = "reopen", f"실측 점유에서 재개 — {branch} · 시작 {str(start_rev)[:12]}"
+        elif prev:
             rec = {**prev, "state": "active", "updated": now}
             rec.pop("paused_at", None)
             rec.setdefault("branch", branch)
@@ -315,6 +341,127 @@ def release(root, issue_id, *, op: str, by: str = "", why: str = "", logf=None) 
         _save(root, data)
         line = _emit(logf, n, op, f"해제({was}→없음) — 브랜치 {rec.get('branch')}")
     return {"ok": True, "issue_id": n, "op": op, "was": was, "record": dict(rec), "log": [line]}
+
+
+def verify_why(rec: dict) -> str:
+    """실측 점유 거절 문장 — 남은 항목을 함께 싣는다(`#1195`)."""
+    h = rec["issue_id"]
+    items = " · ".join(f"{i.get('id')} {i.get('item', '')}".strip() for i in rec.get("items", [])) or "항목 미기록"
+    return (f"#{h} 실측 대기 중이다({items}) — 실측 뒤 충족, 또는 실측 실패로 같은 일감에 태스크를 더해 "
+            f"정리한 뒤 다른 일감을 시작한다")
+
+
+def _items(items) -> list[dict]:
+    out = []
+    for i in items or ():
+        if not isinstance(i, dict) or not i.get("id"):
+            raise ValueError(f"실측 항목은 id 가 있는 사전이다 — {i!r}")
+        out.append({k: i[k] for k in ("id", "item", "when", "from_issue") if k in i})
+    return out
+
+
+def hold_verify(root, issue_id, items, *, by: str = "", why: str = "", logf=None) -> dict:
+    """`#1195` — 마감하면서 실측이 남은 N 이 자리를 쥔다. 활성 N 이면 활성에서 옮기고, 아니면 새로 둔다.
+
+    이미 실측 점유 중이면 항목을 더한다(중복 id 는 한 번). 다른 일감이 활성이면 거절한다.
+    """
+    n = int(issue_id)
+    try:
+        add = _items(items)
+    except ValueError as e:
+        return _refuse(logf, n, "verify", "bad_items", str(e))
+    if not add:
+        return _refuse(logf, n, "verify", "no_items", "실측 항목이 없다 — 점유할 것이 없다")
+    with _locked(root):
+        data = _load(root)
+        a = data["active"]
+        if a and a["issue_id"] != n:
+            return _refuse(logf, n, "verify", "busy", f"#{a['issue_id']} 가 활성이다 — 실측 점유를 둘 수 없다",
+                           holder=a["issue_id"])
+        verify = data.setdefault("verify", {})
+        rec = verify.get(str(n)) or {"issue_id": n, "items": [], "since": _now(),
+                                     "branch": (a or {}).get("branch", f"issue/{n}")}
+        have = {i["id"] for i in rec["items"]}
+        rec["items"] = rec["items"] + [i for i in add if i["id"] not in have]
+        rec["updated"] = _now()
+        verify[str(n)] = rec
+        if a and a["issue_id"] == n:
+            data["active"] = None
+        data["paused"].pop(str(n), None)
+        _record(data, "verify", n, by, why)
+        _save(root, data)
+        ids = ", ".join(i["id"] for i in rec["items"])
+        line = _emit(logf, n, "verify", f"실측 점유 — {ids} · 실측이 끝날 때까지 다른 일감 시작 거절")
+    return {"ok": True, "issue_id": n, "record": dict(rec), "log": [line]}
+
+
+def clear_verify(root, issue_id, *, done=None, by: str = "", why: str = "", logf=None) -> dict:
+    """`#1195` — 실측 점유를 줄이거나 푼다. `done`(항목 id 목록)을 주면 그것만 빼고, 남은 것이 없으면 푼다.
+
+    `done=None` 이면 전부 푼다. 점유가 없으면 `held: False` 로 ok 다(지울 것이 없다).
+    """
+    n = int(issue_id)
+    with _locked(root):
+        data = _load(root)
+        verify = data.get("verify", {})
+        rec = verify.get(str(n))
+        if not rec:
+            line = _emit(logf, n, "verify", "실측 점유 없음 — 바꿀 것 없음")
+            return {"ok": True, "issue_id": n, "held": False, "left": [], "log": [line]}
+        drop = None if done is None else {str(d) for d in done}
+        left = [] if drop is None else [i for i in rec["items"] if i["id"] not in drop]
+        if left:
+            rec["items"], rec["updated"] = left, _now()
+            msg = f"실측 항목 정리 — 남은 {', '.join(i['id'] for i in left)}"
+        else:
+            verify.pop(str(n))
+            msg = "실측 점유 해제 — 다음 일감을 시작할 수 있다"
+        _record(data, "verify-clear", n, by, why)
+        _save(root, data)
+        line = _emit(logf, n, "verify", msg)
+    return {"ok": True, "issue_id": n, "held": True, "left": left, "log": [line]}
+
+
+def verifying(root) -> dict[int, dict]:
+    """실측 점유 `{issue_id: 기록}` (`#1195`). 장부 파일이 없으면 빈 값 — 파일을 만들지 않는다."""
+    if not state_path(root).exists():
+        return {}
+    with _locked(root):
+        return {int(k): dict(v) for k, v in _load(root).get("verify", {}).items()}
+
+
+def note_handover(root, to_issue, from_issue, items, *, by: str = "", why: str = "", logf=None) -> dict:
+    """`#1195` — M(from)의 「실측: #N」 항목을 N(to) 마감 때 넘겨받도록 적는다. 점유는 하지 않는다."""
+    n, m = int(to_issue), int(from_issue)
+    try:
+        add = [{**i, "issue_id": m} for i in _items(items)]
+    except ValueError as e:
+        return _refuse(logf, m, "handover", "bad_items", str(e))
+    with _locked(root):
+        data = _load(root)
+        ho = data.setdefault("handover", {})
+        lst = ho.setdefault(str(n), [])
+        have = {(i["issue_id"], i["id"]) for i in lst}
+        lst.extend(i for i in add if (i["issue_id"], i["id"]) not in have)
+        _record(data, "handover", m, by, why or f"#{n} 마감 때 실측")
+        _save(root, data)
+        line = _emit(logf, m, "handover", f"{', '.join(i['id'] for i in add)} → #{n} 마감 때 실측 차례")
+    return {"ok": True, "issue_id": m, "to": n, "items": add, "log": [line]}
+
+
+def take_handover(root, to_issue, *, by: str = "", logf=None) -> list[dict]:
+    """`#1195` — N 마감 때 넘겨받은 실측 항목을 꺼낸다(장부에서 지운다). 없으면 []."""
+    n = int(to_issue)
+    if not state_path(root).exists():
+        return []
+    with _locked(root):
+        data = _load(root)
+        got = data.get("handover", {}).pop(str(n), [])
+        if got:
+            _record(data, "handover-take", n, by, f"{len(got)}건")
+            _save(root, data)
+            _emit(logf, n, "handover", f"넘겨받은 실측 {len(got)}건 꺼냄")
+    return [dict(i) for i in got]
 
 
 def reserve_node(root, issue_id: int, *, root_id: int, worker: str, family: str = "", cycle: int = 0,

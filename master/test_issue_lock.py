@@ -365,12 +365,65 @@ def t_cycle_nodes_through_1092(tmp):
           str(records))
 
 
+def t_verify_hold_1195(tmp):
+    """`#1195` — 실측이 남은 마감은 자리를 쥐고, 다른 일감 시작을 거절하며, 항목이 끝나면 푼다."""
+    check("#1195 장부 없으면 실측 점유 빈 값 · 파일 생성 0", IL.verifying(tmp) == {} and not list(tmp.iterdir()))
+    acq(tmp, 1193)
+    r = IL.hold_verify(tmp, 1193, [{"id": "C4", "item": "새 세션 실측", "when": "마감 뒤"}], by="t", why="마감")
+    check("#1195 활성 → 실측 점유", r["ok"] and IL.current(tmp) is None and list(IL.verifying(tmp)) == [1193], str(r))
+    b = acq(tmp, 1194)
+    check("#1195 실측 점유 중 다른 일감 시작 거절", not b["ok"] and b["reason"] == "verify_pending"
+          and b["holder"] == 1193 and "C4" in b["why"] and "실측 대기" in b["why"], str(b))
+    IL.hold_verify(tmp, 1193, [{"id": "C4"}, {"id": "C5", "item": "운영 스냅샷"}])
+    check("#1195 항목 더하기 — 중복 id 한 번", [i["id"] for i in IL.verifying(tmp)[1193]["items"]] == ["C4", "C5"])
+    c = IL.clear_verify(tmp, 1193, done=["C4"])
+    check("#1195 일부 충족 — 남은 항목만", c["ok"] and [i["id"] for i in c["left"]] == ["C5"]
+          and not acq(tmp, 1194)["ok"], str(c))
+    c = IL.clear_verify(tmp, 1193, done=["C5"])
+    check("#1195 전부 충족 → 해제 · 다음 일감 시작", c["ok"] and c["left"] == [] and IL.verifying(tmp) == {}
+          and acq(tmp, 1194)["ok"], str(c))
+    check("#1195 점유 없을 때 해제는 held False", IL.clear_verify(tmp, 1193)["held"] is False)
+    check("#1195 항목 없는 점유 거절", not IL.hold_verify(tmp, 1194, [])["ok"])
+    x = IL.hold_verify(tmp, 1300, [{"id": "C1"}])
+    check("#1195 다른 일감이 활성이면 점유 거절", not x["ok"] and x["reason"] == "busy", str(x))
+
+
+def t_verify_reopen_1195(tmp):
+    """`#1195` — 실측 실패로 같은 일감을 다시 잡으면 점유가 활성으로 돌아온다."""
+    acq(tmp, 1193)
+    IL.hold_verify(tmp, 1193, [{"id": "C4"}])
+    r = acq(tmp, 1193)
+    check("#1195 같은 일감 재점유 → 활성(reopen)", r["ok"] and IL.current(tmp)["issue_id"] == 1193
+          and IL.current(tmp)["reopened_from_verify"][0]["id"] == "C4" and IL.verifying(tmp) == {}, str(r))
+    check("#1195 재개 뒤 다른 일감은 busy", acq(tmp, 1194)["reason"] == "busy")
+    data = json.loads(IL.state_path(tmp).read_text(encoding="utf-8"))
+    data["verify"] = {"1193": {"issue_id": 1193, "items": []}}
+    IL.state_path(tmp).write_text(json.dumps(data), encoding="utf-8")
+    try:
+        IL.current(tmp)
+        check("#1195 활성과 겹친 실측 점유는 깨진 장부", False)
+    except IL.IssueLockError:
+        check("#1195 활성과 겹친 실측 점유는 깨진 장부", True)
+
+
+def t_handover_1195(tmp):
+    """`#1195` — 「실측: #N」 은 점유하지 않고 N 마감 때 꺼낸다."""
+    check("#1195 장부 없으면 넘겨받기 빈 목록", IL.take_handover(tmp, 1300) == [])
+    r = IL.note_handover(tmp, 1300, 1193, [{"id": "C4", "item": "실측", "when": "#1300"}])
+    check("#1195 넘겨받기 기록 · 점유 0", r["ok"] and IL.verifying(tmp) == {} and acq(tmp, 1300)["ok"], str(r))
+    IL.note_handover(tmp, 1300, 1193, [{"id": "C4"}])
+    got = IL.take_handover(tmp, 1300)
+    check("#1195 꺼내면 한 번(중복 없음) · 장부에서 지움", [(i["issue_id"], i["id"]) for i in got] == [(1193, "C4")]
+          and IL.take_handover(tmp, 1300) == [], str(got))
+
+
 def main() -> int:
     for fn in (t_acquire_free, t_same_issue_already, t_busy_names_holder, t_pause_cycle,
                t_pause_refusals, t_release, t_corrupt_not_overwritten,
                t_concurrent_processes, t_concurrent_threads, t_history_cap, t_note_author,
                t_node_assignments, t_node_assignment_races, t_node_write_guard,
-               t_node_start_submit, t_wayfinder_cycle, t_cycle_nodes_1071, t_cycle_nodes_through_1092):
+               t_node_start_submit, t_wayfinder_cycle, t_cycle_nodes_1071, t_cycle_nodes_through_1092,
+               t_verify_hold_1195, t_verify_reopen_1195, t_handover_1195):
         run(fn)
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_lock: {PASS}/{total} 통과")
