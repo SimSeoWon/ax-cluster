@@ -1,18 +1,26 @@
 # 현재 AX 작업 인수인계
 
-> #1194 마감 체크포인트(Claude, 2026-12-10 00:45 KST). main=`73d7e86`(+ 이 인계 커밋) · #1194 「완료」 + **실측 점유(C4)** · 배달은 이 커밋 직후 wrapup 재실행.
+> #272 마감 체크포인트(Claude, 2026-12-11 00:53 KST). main=`96127bf`(+ 이 인계 커밋) · #272 「완료」 + **실측 점유(C5·C6)** · 배달은 이 커밋 직후 wrapup 재실행.
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
 ## 🔴 세션 시작 — 제안 순서 (이 순서로 사용자에게 제안한다)
 
-1. **#1194 C4 실측 — 실측 점유 중**(다른 일감 시작·작업중 전이 거절). 두 가지를 본다:
-   ⑴ 새 세션 `get_orchestration_tool` 의 `issue.verify` 에 #1194 C4 가 뜨고 보고 제안 ①로 왔는가 → 통과면 **#1195 C4 충족**(사용자 12-10: 1번 — 다음 실제 일감 마감으로 확인).
-   ⑵ 재기동(00:43) 뒤 운영 저널의 「고정 트리 생성」 경로가 `/home/sim/ax-cluster/.ax-worktrees/ax-pinned-*` 인가
-   (`journalctl -u ax-indexer -u ax-review-queue -u ax-batch | grep "고정 트리 생성"`) → 통과면 #1194 C4 충족 → 점유 해제.
-   실패면 새 일감을 만들지 않고 사람에게 묻는다(ax-plan §4 실측 실패).
+1. **#272 C5·C6 실측 — 실측 점유 중**(다른 일감 시작·작업중 전이 거절). ModularStage 문서 처분과 실합성:
+   ① `ModularStage/context` tar 백업 → ② ModularStage 마운트 전환(매시 36분 회피) — 🔴 **전환 직후 색인기 fill 이 처분보다 먼저
+   새 키 155그룹(이동 105 + 합칠 짝 50)을 새로 합성할 수 있다** → 전환 직후 바로 `--apply` 할지, 색인기 타이머를 잠시 멈출지 **착수 때 사용자에게 묻는다** →
+   ③ `.venv/bin/python -m master.context_synth.regroup ModularStage`(드라이런 — 마운트 필수) → `--apply`(LLM 0) → `--regen`(상용 50회 — 공용 쿼터 영향 먼저 말한다)
+   → `--verify` 어긋남 0 + `master/test_onboard.py` 라이브 80/80 → **C5 충족**. ④ ModularStageEditor 갈린 짝 하나 `python -m master.context_synth one <Public/…h>` → 한 문서 + sources 두 줄 → **C6 충족**.
+   비마운트 참고 측정(12-11): 기입 704 · 이동 105 · 합칠 짝 50(반쪽 100) · 충돌 0 · 도메인 6문서 15참조. 실패면 새 일감 없이 사람에게 묻는다(ax-plan §4).
 2. **#1128** — 2026-12-12 이후(아래 「착수 전 확인」).
 3. 마일스톤 9 열린 일감 — 재조회 뒤 사용자가 고른다.
-## 앞서 끝낸 일감 — #1194 · #1196 · #1195 · #1193 (그 앞 #1178·#1060·#1057·#1188·#1186·#1187·#1185·#1184·#1167·#1179·#1182·#1183·#1181·#1180·#1177)
+## 앞서 끝낸 일감 — #272 · #1194 · #1196 · #1195 · #1193 (그 앞 #1178·#1060·#1057·#1188·#1186·#1187·#1185·#1184·#1167·#1179·#1182·#1183·#1181·#1180·#1177)
+
+- [#272](http://192.168.0.57:8080/issues/272) Public/Private 로 갈린 .h/.cpp 를 한 문서로 — `md.group_key`(키에서 Public/Private 만 제외) · 합성 문서 머리말
+  `sources`(코드 기입, 없으면 대응 불명 — 짐작 안 함) · 문서↔소스 대응 8곳 단일화(stale·context_audit `unmapped`·health_check·issue_classifier·plan_generator·__main__ one)
+  · 처분 모듈 `master/context_synth/regroup.py`(드라이런·--apply·--regen·--verify, **마운트 필수** — 사용자 12-11) · 이름 짐작 금지 검사. 커밋 `96127bf` · 리포트 302.
+  [주의] 처분 전에는 ModularStage 새 키 155그룹이 문서 없음으로 보이고 `test_onboard` 라이브 2칸이 실패한다(사용자 결정: 예상 상태, C5 조건).
+  [주의] AXCluster 등 다른 프로젝트 문서도 `sources` 가 없으면 health_check 주제 검색 대상에서 빠진다 — regroup `--apply` 로 기입(AXCluster 드라이런 577).
+- #1194 C4 · #1195 C4 충족(12-11 새 세션 — 저널 고정 트리 4건 `.ax-worktrees` · `issue.verify` 제안 ①) → 점유 해제.
 
 - [#1194](http://192.168.0.57:8080/issues/1194) 임시 worktree 를 `/home/sim/ax-cluster/.ax-worktrees/` 에(공용 헬퍼 `master/temp_worktree.py`).
   범위 축소(사용자 12-10): 본문 ①②(잔재 오판정·보류 승격)는 #1193 `cba6b21` 로 이미 해소 — 남은 원인 = 격리 /tmp 유닛(ax-projects·ax-task-queue)과
@@ -123,7 +131,7 @@
 - **마스터 재부팅 2026-12-09 22:02**(그 앞 01:38) — 상주 셋 22:02 기동, #1193 마감 뒤 `ax-task-queue`·`ax-projects` 22:25 재기동.
   `.2` 세션 1(janus 로그인)·`.33`·`.43` 상태는 조회하지 않았다(잔재 열거 SSH 는 세 대 모두 응답).
 - agy 인증: 12-09 02:04 `agy models` 정상 · 실제 생성 성공(12-07 만료 관측은 해소된 것으로 보임).
-- 작업 잠금: #1194 **실측 점유**(C4) — 활성 잠금 없음. 마스터 마지막 담당 `claude`(2026-12-06 21:14 기록 — #1177 인수, #1180 도 같은 세션) · 워커 전역 지휘자 `claude`(state, 2026-12-01). `get_orchestration_tool` 로 재조회.
+- 작업 잠금: #272 **실측 점유**(C5·C6) — 활성 잠금 없음. 마스터 마지막 담당 `claude`(2026-12-06 21:14 기록 — #1177 인수, #1180 도 같은 세션) · 워커 전역 지휘자 `claude`(state, 2026-12-01). `get_orchestration_tool` 로 재조회.
 - 코드모드(`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`)가 네 대(.57·.2·.33·.43) `~/.claude/settings.json` env 에 상시(사용자 2026-12-05) ·
   백업 `settings.json.bak-20261205-codemode` · 근거 리포트 265 · Root #1121.
 - 주말 건강도 검사는 꺼져 있다(`batch.weekly_health: true` 인 프로젝트만). 사용자가 켜라고 할 때만 · 검증 전 전체(약 300개) 검사 금지 ·
