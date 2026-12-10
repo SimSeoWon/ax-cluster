@@ -19,7 +19,7 @@ import sys
 
 from ..context_search.paths import resolve
 from ..graph import class_graph as cg
-from . import synth
+from . import md as md_mod, synth
 
 
 def _status(paths) -> int:
@@ -74,8 +74,7 @@ def main(argv: list[str]) -> int:
         if not rest:
             print("사용법: one <Source/경로/파일.h>")
             return 2
-        key = str(__import__("pathlib").Path(rest[0]).parent
-                  / __import__("pathlib").Path(rest[0]).stem)
+        key = md_mod.group_key(rest[0])        # `#272` 합성기와 같은 규칙 하나
         # [중요] `one` 도 짝 파일을 채운다 (`#367`) — 안 그러면 `.h` 만 보고
         #    `.cpp` 의 살아 있는 호출을 유령으로 잡는다
         files = synth.complete_group(paths.repo, key,

@@ -403,29 +403,44 @@ def project_live_identifiers(paths) -> set:
     return out
 
 
+def _pair_dirs(key: str, files: list[str]) -> set[str]:
+    """짝 파일이 있을 수 있는 디렉토리 — 같은 디렉토리 + `Public`↔`Private` 맞은편(`#272`)."""
+    dirs = {str(Path(key).parent)}
+    for f in files:
+        parts = Path(f).parent.parts
+        dirs.add(str(Path(*parts)) if parts else ".")
+        for i, part in enumerate(parts):
+            if part in md_mod.SPLIT_DIRS:
+                for other in md_mod.SPLIT_DIRS:
+                    dirs.add(str(Path(*parts[:i], other, *parts[i + 1:])))
+    return dirs
+
+
 def complete_group(repo_root, key: str, files: list[str]) -> list[str]:
     """그룹 키의 **짝 파일을 디스크에서 채운다**. 원소 순서는 `group()` 규약과 같다."""
     have = {str(f).replace("\\", "/") for f in files}
-    for ext in _PAIR_EXTS:
-        cand = f"{key}{ext}"
-        if cand not in have and (Path(repo_root) / cand).is_file():
-            have.add(cand)
+    stem = Path(key).name
+    for d in sorted(_pair_dirs(key, sorted(have))):
+        for ext in _PAIR_EXTS:
+            cand = str(Path(d) / f"{stem}{ext}")
+            if (cand not in have and md_mod.group_key(cand) == key
+                    and (Path(repo_root) / cand).is_file()):
+                have.add(cand)
     return sorted(have, key=lambda f: (0 if Path(f).suffix.lower() in HEADER_EXTS else 1,
                                        Path(f).name))
 
 
 def group(files: list[str]) -> dict[str, list[str]]:
-    """소스 파일 → `{부모/stem: [파일…]}`.
+    """소스 파일 → `{그룹 키: [파일…]}` — 키는 `md.group_key` 하나가 정한다.
 
-    같은 디렉토리의 같은 stem(`.h`/`.cpp` 쌍)이 **한 문서**를 공유한다. 원본과 같은 규칙이고,
-    `md.read_source_commit` 이 소스→문서 경로를 되짚을 때도 이 규칙을 쓴다.
+    같은 디렉토리의 같은 stem(`.h`/`.cpp` 쌍)이 **한 문서**를 공유하고, UE 모듈의
+    `Public/Foo.h` ↔ `Private/Foo.cpp` 도 한 문서다(`#272`). 문서→소스는 머리말 `sources` 가 말한다.
 
     각 그룹 안에서 **헤더를 먼저** 둔다 — 인터페이스를 읽고 구현을 보는 순서다.
     """
     groups: dict[str, list[str]] = {}
     for f in files:
-        p = Path(f)
-        groups.setdefault(str(p.parent / p.stem), []).append(f)
+        groups.setdefault(md_mod.group_key(f), []).append(f)
     for key in groups:
         groups[key].sort(key=lambda f: (0 if Path(f).suffix.lower() in HEADER_EXTS else 1,
                                         Path(f).name))
@@ -919,7 +934,7 @@ def _synthesize_group(paths: ProjectPaths, key: str, files: list[str], *,
         res.tokens_out += usage.get("out", 0)
         _log(f"{key} — {m} · 토큰 입력 {shown.get('in', '미상')} · 출력 {shown.get('out', '미상')}"
              f" · {int(time.monotonic() - t_call)}초 · 프롬프트 {len(p)}자")
-        doc, verdict = md_mod.finalize(raw, existing=existing, commit=commit)
+        doc, verdict = md_mod.finalize(raw, existing=existing, commit=commit, sources=list(files))
         attempt.update(format={"ok": verdict.ok, "reason": verdict.reason,
                                "summary": verdict.summary, "preview": verdict.preview},
                        normalized_doc=doc,

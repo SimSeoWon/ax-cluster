@@ -38,21 +38,27 @@ MISSING = "-1"
 
 
 def context_doc_for(paths: ProjectPaths, source_file: str) -> Path:
-    """소스 파일 → 그 파일의 컨텍스트 MD. **합성기의 그룹 규칙과 같아야 한다**
-    (`parent/stem`) — 다르면 워터마크를 영영 못 찾아 전부 stale 로 보인다."""
-    p = Path(source_file)
-    return paths.context / f"{p.parent / p.stem}.md"
+    """소스 파일 → 그 파일의 컨텍스트 MD. 규칙은 합성기와 같은 `md.doc_rel` 하나다(`#272`)."""
+    return paths.context / md_mod.doc_rel(source_file)
 
 
 def latest_commit(paths: ProjectPaths, source_file: str) -> str:
-    """그 소스의 컨텍스트 MD 에 찍힌 리비전. 없으면 `-1`."""
+    """그 소스의 컨텍스트 MD 에 찍힌 리비전. 없으면 `-1`.
+
+    `#272` — 문서 머리말 `sources` 가 이 소스를 담지 않으면 그 문서는 이 소스를 반영하지
+    않은 것이다. 남의 워터마크를 빌리지 않고 `-1`(stale)로 둔다.
+    """
     if not source_file:
         return MISSING
     doc = context_doc_for(paths, source_file)
     try:
-        return md_mod.read_source_commit(doc.read_text(encoding="utf-8", errors="replace"))
+        text = doc.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return MISSING
+    sources = md_mod.read_sources(text)
+    if sources is not None and source_file not in sources:
+        return MISSING
+    return md_mod.read_source_commit(text)
 
 
 @dataclass

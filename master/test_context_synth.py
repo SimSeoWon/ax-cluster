@@ -164,8 +164,10 @@ def test_attempt_records(tmp):
     check("성공 기록의 prompt/raw는 실제 호출과 글자 그대로 동일",
           r.written and row["prompt"] == seen[0] and row["raw"] == raw)
     check("사실 검증 대상 정규화 문서도 원문과 구별해 보존",
-          row["normalized_doc"] == real_finalize(raw, commit=commit)[0]
+          row["normalized_doc"] == real_finalize(raw, commit=commit, sources=files)[0]
           and row["normalized_doc"] != raw)
+    check("#272 저장된 문서 머리말에 sources 가 그룹 파일 그대로 남는다(정규화 뒤에도)",
+          md.read_sources(synth.doc_path(p, key).read_text(encoding="utf-8")) == files)
     check("형식·사실·쓰기 결과가 동일 시도에 연결",
           len(rows) == 1 and row["format"]["ok"] and row["facts"]["ok"]
           and row["status"] == "written" and row["commit"] == commit
@@ -356,6 +358,42 @@ def test_per_lane_prompt(tmp):
           and 'y399 = x + 399' not in sent[synth.LOCAL_MODEL])
 
 
+def _doc_lookup_guard() -> list[str]:
+    """`#272` — 문서↔소스를 이름·경로로 짐작하는 코드가 다시 들어오면 이름을 돌려준다.
+
+    규칙은 `md.group_key`·`md.doc_rel`(소스→문서)과 머리말 `sources`(문서→소스) 하나다.
+    `search_usefulness.py` 는 `.py` 전용 경로라 #272 비범위로 남겨 둔다.
+    """
+    import re as _re
+    patterns = (
+        _re.compile(r"""rglob\(\s*f["'][^"']*\{[^}]*stem[^}]*\}\.md["']"""),
+        _re.compile(r"""with_suffix\(\s*["']\.md["']\s*\)"""),
+        _re.compile(r"""f["']\{[^}]*parent\s*/\s*[^}]*stem\}\.md["']"""),
+    )
+    allowed = {"master/search_usefulness.py"}
+    # 「부모 폴더 / 파일 이름」으로 그룹 키를 직접 만드는 코드(여러 줄 포함). 허용은 둘뿐이다:
+    #   regroup.legacy_key — 옛 문서를 찾는 이관 전용 · context_audit.is_dir_named — 문서 옆 디렉토리 판정
+    key_re = _re.compile(r"\.parent\s*\n?\s*/\s*[^\n]*?\.stem\b")
+    key_allowed = {("master/context_synth/regroup.py", "return str(p.parent / p.stem)"),
+                   ("master/context_search/context_audit.py",
+                    "return (md_path.parent / md_path.stem).is_dir()")}
+    hits = []
+    for path in sorted((_ROOT / "master").rglob("*.py")):
+        rel = path.relative_to(_ROOT).as_posix()
+        if path.name.startswith("test_") or rel in allowed:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for no, line in enumerate(text.splitlines(), 1):
+            if any(p.search(line) for p in patterns):
+                hits.append(f"{rel}:{no}: {line.strip()}")
+        for m in key_re.finditer(text):
+            no = text.count("\n", 0, m.start()) + 1
+            line = text.splitlines()[no - 1].strip()
+            if (rel, line) not in key_allowed:
+                hits.append(f"{rel}:{no}: {line}")
+    return hits
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="ax-synth-test-"))
     FILES = ["Source/Game/Monster.h", "Source/Game/Monster.cpp"]
@@ -367,6 +405,142 @@ def main() -> int:
           g["Source/Game/Monster"][0].endswith(".h"), str(g["Source/Game/Monster"]))
     check("다른 디렉토리의 같은 stem 은 다른 그룹",
           len(synth.group(["A/X.h", "B/X.h"])) == 2)
+
+    print("\n[1-1] #272 — Public/Private 로 갈린 짝은 한 그룹, 모듈 간 동명은 따로")
+    split = ["Source/Ed/Public/Beacon.h", "Source/Ed/Private/Beacon.cpp"]
+    g = synth.group(split)
+    check("Public/.h 와 Private/.cpp 가 한 그룹(키에서 그 단계만 빠진다)",
+          g == {"Source/Ed/Beacon": split}, str(g))
+    g = synth.group(["Source/Ed/Public/Sub/X.h", "Source/Ed/Private/Sub/X.cpp"])
+    check("하위 폴더가 있어도 같은 자리끼리 묶인다", list(g) == ["Source/Ed/Sub/X"], str(g))
+    g = synth.group(["Source/M1/Public/G.h", "Source/M2/Private/G.cpp",
+                     "Source/M1/G.h", "Source/M2/G.h"])
+    check("[중요] 다른 모듈의 같은 이름은 합치지 않는다",
+          set(g) == {"Source/M1/G", "Source/M2/G"} and all(
+              {Path(f).parts[1] for f in fs} == {k.split("/")[1]} for k, fs in g.items()), str(g))
+    check("갈리지 않은 짝의 키는 그대로", md.group_key("Source/Game/Monster.cpp") == "Source/Game/Monster")
+    check("루트 파일 키", md.group_key("X.h") == "X" and md.doc_rel("Public/X.h") == "X.md")
+    repo = tmp / "pair-repo"
+    for f in split + ["Source/Other/Private/Beacon.cpp"]:
+        (repo / f).parent.mkdir(parents=True, exist_ok=True)
+        (repo / f).write_text("// x\n")
+    done = synth.complete_group(repo, "Source/Ed/Beacon", ["Source/Ed/Public/Beacon.h"])
+    check("변경된 헤더 하나로도 Private/ 의 짝을 디스크에서 채운다", done == split, str(done))
+    done = synth.complete_group(repo, "Source/Ed/Beacon", ["Source/Ed/Private/Beacon.cpp"])
+    check("반대 방향(구현만 바뀜)도 채운다", done == split, str(done))
+
+    hits = _doc_lookup_guard()
+    check("[중요] #272 문서↔소스를 이름·경로로 짐작하는 코드가 없다(md.doc_rel·sources 만)",
+          not hits, "\n".join(hits))
+
+    print("\n[1-3] #272 — 소스→문서는 규칙 하나, 남의 문서·이름 같은 문서를 집지 않는다")
+    from master.context_search import context_audit
+    from master.context_synth import issue_classifier
+    from master.ontology import stale
+    p = make_project(tmp / "doc-map")
+    for f in split + ["Source/Other/Private/Beacon.cpp"]:
+        (p.repo / f).parent.mkdir(parents=True, exist_ok=True)
+        (p.repo / f).write_text("// x\n")
+    mine = md.stamp(GOOD + "\n## 코멘트\n- [리뷰] 내 지적 MyNote\n", commit="abc123", sources=split)
+    (p.context / "Source/Ed").mkdir(parents=True, exist_ok=True)
+    (p.context / "Source/Ed/Beacon.md").write_text(mine)
+    other = md.stamp(GOOD + "\n## 코멘트\n- [리뷰] 남의 지적 OtherNote\n", commit="zzz999",
+                     sources=["Source/Other/Private/Beacon.cpp"])
+    (p.context / "Source/Other").mkdir(parents=True, exist_ok=True)
+    (p.context / "Source/Other/Beacon.md").write_text(other)
+    check("stale: 합친 문서의 워터마크를 두 소스 모두 읽는다",
+          stale.latest_commit(p, split[0]) == "abc123" and stale.latest_commit(p, split[1]) == "abc123")
+    (p.context / "Source/Ed/Beacon.md").write_text(md.stamp(mine, sources=[split[0]]))
+    check("[중요] stale: sources 에 없는 소스는 그 문서의 워터마크를 빌리지 않는다(-1)",
+          stale.latest_commit(p, split[1]) == stale.MISSING)
+    (p.context / "Source/Ed/Beacon.md").write_text(mine)
+    text = issue_classifier.doc_text_for_source(p.context, split[1])
+    check("[중요] 코멘트는 그 소스의 문서에서만 — 다른 모듈의 같은 이름 문서를 집지 않는다",
+          "MyNote" in text and "OtherNote" not in text)
+    check("문서가 다른 소스를 반영하면 쓰지 않는다",
+          issue_classifier.doc_text_for_source(p.context, "Source/Ed/Public/Nope.h") == "")
+    check("audit: sources 가 실재하면 present",
+          context_audit.source_state(p.context / "Source/Ed/Beacon.md", p.repo) == "present")
+    (p.context / "Source/Ghost.md").write_text(md.stamp(GOOD, sources=["Source/Gone.h"]))
+    (p.context / "Source/Legacy.md").write_text(GOOD)
+    check("audit: 적힌 소스가 없으면 missing(좀비)",
+          context_audit.source_state(p.context / "Source/Ghost.md", p.repo) == "missing")
+    check("audit: sources 칸이 없으면 unknown — 경로로 짐작하지 않는다",
+          context_audit.source_state(p.context / "Source/Legacy.md", p.repo) == "unknown")
+    res = context_audit.audit(p.context, p.repo)
+    check("audit: 좀비는 orphan_stem, 대응 불명은 unmapped 목록(내용 분류는 그대로)",
+          "Source/Ghost.md" in res["categories"]["orphan_stem"]
+          and "Source/Legacy.md" in res["unmapped"]
+          and "Source/Legacy.md" not in res["categories"]["orphan_stem"], str(res)[:400])
+
+    print("\n[1-4] #272 — regroup: 드라이런은 쓰지 않고, 적용·재합성은 계획대로")
+    from master.context_synth import regroup
+    from types import SimpleNamespace
+    p = make_project(tmp / "regroup")
+    srcs = ["Source/Ed/Public/A.h", "Source/Ed/Private/A.cpp",      # 합칠 짝
+            "Source/Ed/Public/B.h",                                  # 이동만
+            "Source/Game/C.h", "Source/Game/C.cpp"]                  # sources 기입만
+    for rel, body in (("Source/Ed/Public/A.md", GOOD + "\n## 코멘트\n- [리뷰] 헤더쪽 메모\n"),
+                      ("Source/Ed/Private/A.md", GOOD + "\n## 코멘트\n- [방향] 구현쪽 메모\n"),
+                      ("Source/Ed/Public/B.md", GOOD), ("Source/Game/C.md", GOOD),
+                      ("_domains/Ed.md", "# Ed\n- Source/Ed/Public/A.md\n- Source/Ed/Public/B.md\n- Source/Game/C.md\n")):
+        (p.context / rel).parent.mkdir(parents=True, exist_ok=True)
+        (p.context / rel).write_text(body, encoding="utf-8")
+    before = {f: f.read_text() for f in p.context.rglob("*.md")}
+    pl = regroup.plan(p, srcs)
+    check("계획: 기입 1 · 이동 1 · 합칠 짝 1(반쪽 2) · 도메인 참조 2",
+          (len(pl.stamp), len(pl.move), len(pl.merge), len(pl.merge[0][2]), len(pl.domain_refs))
+          == (1, 1, 1, 2, 2), pl.summary())
+    check("[중요] 드라이런(plan)은 아무것도 쓰지 않는다",
+          {f: f.read_text() for f in p.context.rglob("*.md")} == before)
+    regroup.apply(p, pl)
+    check("apply: 이동 문서에 sources 가 붙고 옛 경로는 없다",
+          md.read_sources((p.context / "Source/Ed/B.md").read_text()) == ["Source/Ed/Public/B.h"]
+          and not (p.context / "Source/Ed/Public/B.md").exists())
+    check("apply: 경로 그대로인 문서는 sources 만",
+          md.read_sources((p.context / "Source/Game/C.md").read_text()) == srcs[3:])
+    dom = (p.context / "_domains/Ed.md").read_text()
+    check("apply: 도메인 참조는 이동분만 바뀐다(합칠 짝은 재합성 뒤)",
+          "Source/Ed/B.md" in dom and "Source/Ed/Public/A.md" in dom, dom)
+    seen = {}
+    def fake(paths, key, files):
+        seen["seed"] = (paths.context / f"{key}.md").read_text()
+        doc = md.stamp(md.merge_comments(GOOD, seen["seed"]), sources=files)
+        (paths.context / f"{key}.md").write_text(doc)
+        return SimpleNamespace(written=True, reason="")
+    res = regroup.regen(p, regroup.plan(p, srcs), synthesize=fake)
+    check("regen: 씨앗에 두 반쪽의 코멘트가 모인다",
+          "헤더쪽 메모" in seen["seed"] and "구현쪽 메모" in seen["seed"], seen.get("seed", "")[-200:])
+    check("regen: 한 문서 + sources 두 줄, 옛 반쪽 삭제, 도메인 참조 치환",
+          res["written"] == 1
+          and md.read_sources((p.context / "Source/Ed/A.md").read_text()) == srcs[:2]
+          and not (p.context / "Source/Ed/Public/A.md").exists()
+          and not (p.context / "Source/Ed/Private/A.md").exists()
+          and "- Source/Ed/A.md" in (p.context / "_domains/Ed.md").read_text())
+    check("verify: 처분 뒤 어긋남 0", regroup.verify(p, srcs) == [], str(regroup.verify(p, srcs)))
+    p2 = make_project(tmp / "regroup-fail")
+    for rel in ("Source/Ed/Public/A.md", "Source/Ed/Private/A.md"):
+        (p2.context / rel).parent.mkdir(parents=True, exist_ok=True)
+        (p2.context / rel).write_text(GOOD)
+    res = regroup.regen(p2, regroup.plan(p2, srcs[:2]),
+                        synthesize=lambda *_a: SimpleNamespace(written=False, reason="게이트 거부"))
+    check("[중요] regen 실패: 옛 반쪽 유지 · 씨앗 제거 · 실패로 센다",
+          len(res["failed"]) == 1 and (p2.context / "Source/Ed/Public/A.md").exists()
+          and not (p2.context / "Source/Ed/A.md").exists())
+    check("verify 는 처분 전 상태를 어긋남으로 센다", len(regroup.verify(p2, srcs[:2])) >= 2)
+
+    print("\n[1-2] #272 — 머리말 sources: 코드가 적고, 없으면 대응 불명(None)")
+    check("sources 칸이 없으면 None — 짐작하지 않는다", md.read_sources(GOOD) is None)
+    doc, verdict = md.finalize(GOOD, sources=split)
+    check("finalize 가 sources 를 적고 게이트(YAML)를 통과한다",
+          verdict.ok and md.read_sources(doc) == split and md.check(doc).ok, doc[:300])
+    again = md.stamp(doc, sources=["Source/Ed/Public/Beacon.h"])
+    check("다시 찍으면 한 줄만 바뀐다", again.count("sources:") == 1
+          and md.read_sources(again) == ["Source/Ed/Public/Beacon.h"])
+    check("sources 는 content_hash 에 들어가지 않는다",
+          md.content_hash(doc) == md.content_hash(md.stamp(GOOD)))
+    check("깨진 sources 값은 None",
+          md.read_sources(doc.replace(md.read_sources(doc)[0], 'x"')) is None)
 
     print("\n[2] [중요] σ.7 — 펜스와 도입부를 벗긴다 (실측 43% 손상)")
     check("```markdown 펜스 제거",

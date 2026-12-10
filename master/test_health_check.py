@@ -648,7 +648,12 @@ class FindTests(Base):
             self.write(f"pkg/{name}.py", SMALL)
         self.commit("파일")
         domains = {"Mission": ["a", "b", "c"], "Ui": ["a", "d", "e", "f"]}
-        hits = [SimpleNamespace(file_id=f) for f in ("pkg/a.md", "pkg/없음.md", "Content/x.md")]
+        hits = [SimpleNamespace(file_id=f) for f in ("pkg/a.md", "pkg/없음.md", "Content/x.md", "pkg/b.md")]
+        # `#272` — 문서→소스는 머리말 `sources` 만 본다. pkg/b.md 는 칸이 없어 대응 불명(검색 대상 아님).
+        (self.paths.context / "pkg").mkdir(parents=True, exist_ok=True)
+        (self.paths.context / "pkg/a.md").write_text(
+            '---\ntags: []\nsources: ["pkg/a.py"]\n---\n본문\n', encoding="utf-8")
+        (self.paths.context / "pkg/b.md").write_text("---\ntags: []\n---\n본문\n", encoding="utf-8")
         with patch("master.context_search.search.ContextSearch") as search, \
                 patch("master.context_search.infer.membership", return_value={"A": "Mission", "B": "Ui"}), \
                 patch("master.ontology.collect.members_of",

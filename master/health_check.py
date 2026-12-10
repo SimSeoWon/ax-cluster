@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from . import diagnostic_store as store, source_text
+from .context_synth import md as md_mod
 from .context_search.paths import ProjectPaths, resolve_mounted_only
 from .graph import db as graph_db, parse as cpp
 
@@ -1056,8 +1057,13 @@ def related(paths: ProjectPaths, topic: str, tree) -> dict:
         hits = search.ContextSearch(paths).search(topic, limit=SEARCH_LIMIT)
     out = {}
     for hit in hits:
-        stem = hit.file_id.removesuffix(".md")
-        out.update({t: "검색" for t in (stem + ".py", target_of(stem + ".h")) if t in tree})
+        # `#272` — 문서→소스는 머리말 `sources` 만 본다. 칸이 없으면 대응 불명이라 넣지 않는다.
+        try:
+            doc = (paths.context / hit.file_id).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        sources = md_mod.read_sources(doc) or []
+        out.update({t: "검색" for t in map(target_of, sources) if t in tree})
     found = set(out)
     for domain in sorted(set(membership(paths).values())):
         files = {target_of(f) for f in members_of(paths, domain).values() if f} & tree.keys()

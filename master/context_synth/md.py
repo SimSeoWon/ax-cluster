@@ -23,8 +23,10 @@ source_commit ≠ 이 문서의 source_commit"* 으로 이뤄진다(Phase η.8 �
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 # 개발자가 직접 쓰는 섹션. 재생성이 **덮어써서는 안 되고**, 해시에도 넣지 않는다 —
 # 코멘트를 고쳤다고 재색인이 돌면 40초를 태워 같은 것을 넣는다.
@@ -38,6 +40,63 @@ _METADATA_LINE_RE = re.compile(
 
 # 게이트 임계값. 원본과 같은 50자 — frontmatter 껍데기조차 안 되는 길이다.
 MIN_CHARS = 50
+
+# `#272` — UE 모듈은 선언(`Public/`)과 구현(`Private/`)을 나눠 둔다. 그룹 키에서 이 단계만
+#    빼고 모듈 이름은 남긴다 — 다른 모듈의 같은 이름 파일은 계속 다른 문서다.
+SPLIT_DIRS = ("Public", "Private")
+SOURCES_KEY = "sources"
+_SOURCES_LINE_RE = re.compile(rf"^{SOURCES_KEY}:[ \t]*(.*)$", re.MULTILINE)
+
+
+def group_key(source: str) -> str:
+    """소스 경로 → 그룹 키(문서 경로에서 `.md` 앞부분).
+
+    소스→문서 대응의 유일한 규칙이다(`#272`). 같은 디렉토리의 같은 stem 이 한 문서를 공유하고,
+    `Public`/`Private` 단계는 키에서 빠진다.
+    """
+    p = PurePosixPath(source)
+    parts = [part for part in p.parent.parts if part not in SPLIT_DIRS]
+    return str(PurePosixPath(*parts, p.stem))
+
+
+def doc_rel(source: str) -> str:
+    """소스 경로 → 컨텍스트 디렉토리 기준 문서 상대 경로."""
+    return f"{group_key(source)}.md"
+
+
+def read_sources(md: str) -> list[str] | None:
+    """머리말 `sources` — 이 문서가 반영한 소스 경로 목록.
+
+    칸이 없거나 읽을 수 없으면 `None` 이다. 호출자는 그것을 「대응 불명」으로 다루고
+    경로 규칙으로 짐작하지 않는다(`#272`).
+    """
+    m = _FRONTMATTER_RE.match(md or "")
+    if not m:
+        return None
+    line = _SOURCES_LINE_RE.search(m.group(2))
+    if not line:
+        return None
+    try:
+        value = json.loads(line.group(1))
+    except ValueError:
+        return None
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        return None
+    return value
+
+
+def set_sources(md: str, sources: list[str]) -> str:
+    """머리말 `sources` 를 한 줄(JSON 배열 — YAML 로도 유효)로 넣거나 바꾼다."""
+    m = _FRONTMATTER_RE.match(md)
+    if not m:
+        return md
+    head, body, tail = m.group(1), m.group(2), m.group(3)
+    line = f"{SOURCES_KEY}: {json.dumps(list(sources), ensure_ascii=False)}"
+    if _SOURCES_LINE_RE.search(body):
+        body = _SOURCES_LINE_RE.sub(lambda _m: line, body)
+    else:
+        body = body.rstrip() + "\n" + line
+    return head + body + tail + md[m.end():]
 
 
 def extract_comments(md: str) -> str:
@@ -221,8 +280,8 @@ def content_hash(md: str) -> str:
     return hashlib.md5(strip_comments(body).encode("utf-8")).hexdigest()[:16]
 
 
-def stamp(md: str, *, commit: str = "") -> str:
-    """`content_hash` + `source_commit` 을 frontmatter 에 새긴다.
+def stamp(md: str, *, commit: str = "", sources: list[str] | None = None) -> str:
+    """`content_hash` + `source_commit` (+ `sources`) 을 frontmatter 에 새긴다.
 
     [중요] `source_commit` 이 **중 1.3 stale 판정의 한쪽**이다. `commit` 이 비면 그 줄은
     건드리지 않는다 — 수동 재생성이 실제 리비전 정보를 **지우면** 온톨로지가 영영
@@ -231,6 +290,8 @@ def stamp(md: str, *, commit: str = "") -> str:
     out = _set_field(md, "content_hash", content_hash(md))
     if commit:
         out = _set_field(out, "source_commit", commit)
+    if sources is not None:
+        out = set_sources(out, sources)
     return out
 
 
@@ -261,7 +322,8 @@ def merge_comments(new_md: str, existing_md: str) -> str:
     return strip_comments(new_md) + "\n\n" + comments + "\n"
 
 
-def finalize(raw: str, *, existing: str = "", commit: str = "") -> tuple[str, ContextDocCheck]:
+def finalize(raw: str, *, existing: str = "", commit: str = "",
+             sources: list[str] | None = None) -> tuple[str, ContextDocCheck]:
     """LLM 원문 → 저장할 문서. **한 곳에서 순서를 고정한다.**
 
         벗기기(σ.7) → 미상 경로 YAML 인용(#750) → 게이트(σ.7-B) → 코멘트 이월 → 스탬프
@@ -275,4 +337,4 @@ def finalize(raw: str, *, existing: str = "", commit: str = "") -> tuple[str, Co
     verdict = check(stripped)
     if not verdict.ok:
         return "", verdict
-    return stamp(merge_comments(stripped, existing), commit=commit), verdict
+    return stamp(merge_comments(stripped, existing), commit=commit, sources=sources), verdict

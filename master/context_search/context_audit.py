@@ -51,6 +51,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ..context_synth import md as md_mod
+
 _SRC_EXTENSIONS = (".h", ".hpp", ".inl", ".cpp", ".cs", ".py")
 _DOMAIN_DIR_NAME = "_domains"
 _BODY_MIN_CHARS = 50                  # 원전 값 그대로 (domain.DOC_MIN_BODY_CHARS 와 같은 정신)
@@ -119,19 +121,25 @@ def is_dir_named(md_path: Path) -> bool:
     return (md_path.parent / md_path.stem).is_dir()
 
 
-def has_source(md_path: Path, context_dir: Path, repo_dir: Path) -> bool:
-    """대응 소스가 저장소에 있나 — `orphan_stem` 판정.
+def source_state(md_path: Path, repo_dir: Path) -> str:
+    """문서 머리말 `sources` 로 본 대응 상태 — `present` · `missing` · `unknown`.
 
-    `context/<rel>/<stem>.md` ↔ `repo/<rel>/<stem>.{h,cpp,cs,…}` 로 맞춰 본다.
+    `#272` — 문서→소스는 `sources` 만 말한다. 칸이 없으면 `unknown`(대응 불명)이고
+    경로·이름으로 짐작하지 않는다. 적힌 파일이 하나도 없으면 `missing`(좀비)이다.
     """
     try:
-        rel = md_path.relative_to(context_dir)
-    except ValueError:
-        return False
-    src_dir = Path(repo_dir) / rel.parent
-    if not src_dir.is_dir():
-        return False
-    return any((src_dir / f"{md_path.stem}{ext}").exists() for ext in _SRC_EXTENSIONS)
+        text = md_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "unknown"
+    sources = md_mod.read_sources(text)
+    if sources is None:
+        return "unknown"
+    return "present" if any((Path(repo_dir) / s).is_file() for s in sources) else "missing"
+
+
+def has_source(md_path: Path, context_dir: Path, repo_dir: Path) -> bool:
+    """대응 소스가 저장소에 있나 — `orphan_stem` 판정. 대응 불명은 좀비로 몰지 않는다."""
+    return source_state(md_path, repo_dir) != "missing"
 
 
 def audit(context_dir, repo_dir) -> dict:
@@ -149,6 +157,7 @@ def audit(context_dir, repo_dir) -> dict:
                 "unreadable": [], "error": f"컨텍스트 디렉토리가 없다: {context_dir}"}
 
     by_path: dict = {}
+    unmapped: list = []
     for md_path in sorted(context_dir.rglob("*.md")):
         rel = md_path.relative_to(context_dir)
         if rel.parts and rel.parts[0] == _DOMAIN_DIR_NAME:
@@ -159,10 +168,13 @@ def audit(context_dir, repo_dir) -> dict:
             categories["dir_named"].append(rel_str)
             by_path[rel_str] = "dir_named"
             continue
-        if not has_source(md_path, context_dir, repo_dir):
+        state = source_state(md_path, repo_dir)
+        if state == "missing":
             categories["orphan_stem"].append(rel_str)
             by_path[rel_str] = "orphan_stem"
             continue
+        if state == "unknown":
+            unmapped.append(rel_str)              # `#272` 대응 불명 — 내용 분류는 그대로 한다
         try:
             content = md_path.read_text(encoding="utf-8", errors="replace")
         except OSError as e:
@@ -175,7 +187,8 @@ def audit(context_dir, repo_dir) -> dict:
         by_path[rel_str] = cat
 
     return {"total": sum(len(v) for v in categories.values()),
-            "categories": categories, "by_path": by_path, "unreadable": unreadable}
+            "categories": categories, "by_path": by_path, "unreadable": unreadable,
+            "unmapped": unmapped}
 
 
 def format_report(result: dict, sample_per_cat: int = 5) -> str:

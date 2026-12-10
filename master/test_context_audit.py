@@ -100,7 +100,8 @@ def test_orphan_beats_content_classification():
     """[중요] 실측이 증명한 순서 — 소스 없는 빈 문서는 `shell_only` 가 아니라 `orphan_stem` 이다."""
     with tempfile.TemporaryDirectory() as tmp:
         fx = Fx(Path(tmp))
-        fx.md("Source/Zombie.md", "---\ntags: []\n---\n")      # 빈 본문 + 소스 없음
+        # 빈 본문 + 적힌 소스(`#272` sources)가 없음
+        fx.md("Source/Zombie.md", '---\ntags: []\nsources: ["Source/Zombie.h"]\n---\n')
         r = fx.run()
         check("② [중요] orphan_stem 으로 잡힌다", r["categories"]["orphan_stem"] == ["Source/Zombie.md"],
               str(r["categories"]))
@@ -141,11 +142,18 @@ def test_prefix_form_is_not_a_match():
     """
     with tempfile.TemporaryDirectory() as tmp:
         fx = Fx(Path(tmp))
-        fx.md("Source/UISubsystem.md", VALID)
+        fx.md("Source/UISubsystem.md", VALID.replace("---\n", '---\nsources: ["Source/UISubsystem.h"]\n', 1))
         fx.src("Source/UUISubsystem.h")                        # prefix 붙은 다른 파일
         r = fx.run()
         check("prefix 형태는 대응이 아니다",
               r["categories"]["orphan_stem"] == ["Source/UISubsystem.md"], str(r["categories"]))
+        # `#272` — sources 칸이 없으면 이름으로 짐작하지 않는다: 좀비도 아니고 대응 불명 목록이다
+        fx.md("Source/Legacy.md", VALID)
+        fx.src("Source/Legacy.h")
+        r = fx.run()
+        check("#272 sources 없는 문서는 같은 이름 소스가 있어도 대응 불명(unmapped)",
+              "Source/Legacy.md" in r["unmapped"]
+              and "Source/Legacy.md" not in r["categories"]["orphan_stem"], str(r))
 
 
 # ── ⑤⑥⑦ 복구 ────────────────────────────────────────────────────────────────

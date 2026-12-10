@@ -17,6 +17,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+from . import md as md_mod
 from .review_collector import ReviewIssue
 
 DOMAIN_DIR_NAME = "_domains"
@@ -29,6 +30,23 @@ def _extract_comments_section(md_content: str) -> str:
     """MD 파일에서 ## 코멘트 섹션을 추출한다. 없으면 빈 문자열 반환. (원전 context.py:107)"""
     match = re.search(r'(## 코멘트\s*\n.*)', md_content, re.DOTALL)
     return match.group(1).rstrip() if match else ""
+
+
+def doc_text_for_source(context_dir: Path, source: str) -> str:
+    """소스 → 그 소스를 반영한 컨텍스트 문서 본문. 없으면 빈 문자열.
+
+    `#272` — 문서는 `md.doc_rel` 규칙 하나로 찾는다(이름으로 트윈 전체를 뒤지지 않는다 —
+    다른 모듈의 같은 이름 문서를 집는다). 머리말 `sources` 가 이 소스를 담지 않으면 남의
+    문서이므로 쓰지 않는다.
+    """
+    try:
+        content = (Path(context_dir) / md_mod.doc_rel(source)).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    sources = md_mod.read_sources(content)
+    if sources is not None and source not in sources:
+        return ""
+    return content
 
 
 def group_issues(issues: list, context_dir: Path) -> dict:
@@ -44,36 +62,29 @@ def group_issues(issues: list, context_dir: Path) -> dict:
     excluded = 0
     filtered: list[ReviewIssue] = []
 
-    # 코멘트 기반 제외 캐시: {file_stem: {acknowledged keywords}}
+    # 코멘트 기반 제외 캐시: {소스 경로: {acknowledged keywords}}
     comment_cache: dict[str, set] = {}
 
     for issue in issues:
-        file_stem = Path(issue.file).stem
+        source = issue.file
 
-        if file_stem not in comment_cache:
+        if source not in comment_cache:
             exclusions: set = set()
-            for md_file in context_dir.rglob(f"{file_stem}.md"):
-                if DOMAIN_DIR_NAME in str(md_file):
-                    continue
-                try:
-                    content = md_file.read_text(encoding='utf-8')
-                    comments = _extract_comments_section(content)
-                    if comments:
-                        for cm in re.finditer(
-                            r'\[리뷰\]\s*(.+?)(?:\(|$)', comments, re.MULTILINE
-                        ):
-                            text = cm.group(1).strip().lower()
-                            # C++ 식별자 + 한국어 단어를 키워드로 추출
-                            for token in re.findall(
-                                r'[a-zA-Z_][a-zA-Z0-9_]*|[가-힣]+', text
-                            ):
-                                if len(token) >= 3:
-                                    exclusions.add(token)
-                except Exception:                            # noqa: BLE001
-                    pass
-            comment_cache[file_stem] = exclusions
+            comments = _extract_comments_section(doc_text_for_source(context_dir, source))
+            if comments:
+                for cm in re.finditer(
+                    r'\[리뷰\]\s*(.+?)(?:\(|$)', comments, re.MULTILINE
+                ):
+                    text = cm.group(1).strip().lower()
+                    # C++ 식별자 + 한국어 단어를 키워드로 추출
+                    for token in re.findall(
+                        r'[a-zA-Z_][a-zA-Z0-9_]*|[가-힣]+', text
+                    ):
+                        if len(token) >= 3:
+                            exclusions.add(token)
+            comment_cache[source] = exclusions
 
-        excl = comment_cache.get(file_stem, set())
+        excl = comment_cache.get(source, set())
         if excl and any(kw in issue.description.lower() for kw in excl):
             excluded += 1
             continue

@@ -17,7 +17,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from .issue_classifier import DOMAIN_DIR_NAME, _extract_comments_section
+from . import md as md_mod
+from .issue_classifier import DOMAIN_DIR_NAME, _extract_comments_section, doc_text_for_source
 from .plan_dedup import _inherit_redmine_issue_id
 from .review_gen import commercial_chat
 
@@ -85,7 +86,7 @@ def _find_matching_domain(context_dir: Path, file_paths: list) -> str:
 
     file_stems = set()
     for fp in file_paths:
-        file_stems.add(str(Path(fp).with_suffix('.md')))
+        file_stems.add(md_mod.doc_rel(fp))                  # `#272` 합성기와 같은 규칙
         file_stems.add(str(Path(fp).parent) + ".md")
 
     for md_file in domain_dir.glob("*.md"):
@@ -115,20 +116,12 @@ def _find_matching_domain(context_dir: Path, file_paths: list) -> str:
 
 
 def _get_developer_direction(context_dir: Path, file_path: str) -> str:
-    """파일의 [방향] 코멘트를 수집한다."""
-    file_stem = Path(file_path).stem
+    """파일의 [방향] 코멘트를 수집한다 — 그 소스를 반영한 문서 하나에서만(`#272`)."""
     directions: list = []
-    for md_file in context_dir.rglob(f"{file_stem}.md"):
-        if DOMAIN_DIR_NAME in str(md_file):
-            continue
-        try:
-            content = md_file.read_text(encoding='utf-8')
-            comments = _extract_comments_section(content)
-            if comments:
-                for cm in re.finditer(r'\[방향\]\s*(.+)', comments):
-                    directions.append(cm.group(1).strip())
-        except Exception:                                    # noqa: BLE001
-            pass
+    comments = _extract_comments_section(doc_text_for_source(context_dir, file_path))
+    if comments:
+        for cm in re.finditer(r'\[방향\]\s*(.+)', comments):
+            directions.append(cm.group(1).strip())
     return "\n".join(f"- {d}" for d in directions) if directions else ""
 
 
