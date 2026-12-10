@@ -1,15 +1,12 @@
 # 현재 AX 작업 인수인계
 
-> #272 2차 마감 체크포인트(Claude, 2026-12-11 01:12 KST). main=`fe80e74`(+ 이 인계 커밋) · #272 「완료」 + **실측 점유(C5·C6)** · **마운트 = ModularStage**(C5 처분 중) · 배달은 이 커밋 직후 wrapup 재실행.
+> #272 실측 완료 체크포인트(Claude, 2026-12-11 01:49 KST). main=`fe80e74`(+ 이 인계 커밋) · #272 C5·C6 **충족 → 실측 점유 해제** · 활성 잠금 없음 · **마운트 = ModularStage**(처분 때 전환한 그대로).
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
 ## 🔴 세션 시작 — 제안 순서 (이 순서로 사용자에게 제안한다)
 
-1. **#272 C5·C6 실측 — 실측 점유 중, 처분 진행 중**(다른 일감 시작·작업중 전이 거절). 마운트는 **ModularStage**.
-   됨(12-11): 백업 `/home/sim/ax-state/backup-272-ModularStage-context-2026-12-10T1602.tar.gz` → 전환 → `--apply`(기입 704·이동 105, 색인기 선합성 0) → `--regen` 6쌍 합성 후
-   새 키 폴더 부재로 중단(C5 1차 실측 실패 → T5 `fe80e74` mkdir 수정, 같은 일감 재개·재마감).
-   남은 것: `.venv/bin/python -m master.context_synth.regroup ModularStage --regen`(남은 44쌍 · agy 1차) → `--verify` 어긋남 0 + `master/test_onboard.py` 라이브 80/80 → **C5 충족**.
-   ④ ModularStageEditor 갈린 짝 하나 `python -m master.context_synth one <Public/…h>` → 한 문서 + sources 두 줄 → **C6 충족**. 실패면 새 일감 없이 사람에게 묻는다(ax-plan §4).
+1. **#272 끝** — ModularStage 처분 완료(12-11): 그룹 859 = 문서 859 · `--verify` 어긋남 0 · `test_onboard` 라이브 80/80 · 갈린 짝 50쌍 한 문서(1쌍은 agy 가 없는 클래스를 적어 사실 게이트 거부 → 재시도 codex 통과) · C6 `one SPreviewViewport.h` 한 문서 + sources 두 줄.
+   백업 `/home/sim/ax-state/backup-272-ModularStage-context-2026-12-10T1602.tar.gz` 은 남겨 둠(지울지 사용자 미결). 다른 프로젝트(AXCluster 577·NS)는 `sources` 미기입 — 마운트 전환 때 `regroup --apply`(LLM 0) 후보.
 2. **#1128** — 2026-12-12 이후(아래 「착수 전 확인」).
 3. 마일스톤 9 열린 일감 — 재조회 뒤 사용자가 고른다.
 ## 앞서 끝낸 일감 — #272 · #1194 · #1196 · #1195 · #1193 (그 앞 #1178·#1060·#1057·#1188·#1186·#1187·#1185·#1184·#1167·#1179·#1182·#1183·#1181·#1180·#1177)
@@ -130,7 +127,7 @@
 - **마스터 재부팅 2026-12-09 22:02**(그 앞 01:38) — 상주 셋 22:02 기동, #1193 마감 뒤 `ax-task-queue`·`ax-projects` 22:25 재기동.
   `.2` 세션 1(janus 로그인)·`.33`·`.43` 상태는 조회하지 않았다(잔재 열거 SSH 는 세 대 모두 응답).
 - agy 인증: 12-09 02:04 `agy models` 정상 · 실제 생성 성공(12-07 만료 관측은 해소된 것으로 보임).
-- 작업 잠금: #272 **실측 점유**(C5·C6) — 활성 잠금 없음. 마스터 마지막 담당 `claude`(2026-12-06 21:14 기록 — #1177 인수, #1180 도 같은 세션) · 워커 전역 지휘자 `claude`(state, 2026-12-01). `get_orchestration_tool` 로 재조회.
+- 작업 잠금: 없음(#272 실측 점유 해제 12-11). 마스터 마지막 담당 `claude`(2026-12-06 21:14 기록 — #1177 인수, #1180 도 같은 세션) · 워커 전역 지휘자 `claude`(state, 2026-12-01). `get_orchestration_tool` 로 재조회.
 - 코드모드(`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`)가 네 대(.57·.2·.33·.43) `~/.claude/settings.json` env 에 상시(사용자 2026-12-05) ·
   백업 `settings.json.bak-20261205-codemode` · 근거 리포트 265 · Root #1121.
 - 주말 건강도 검사는 꺼져 있다(`batch.weekly_health: true` 인 프로젝트만). 사용자가 켜라고 할 때만 · 검증 전 전체(약 300개) 검사 금지 ·
