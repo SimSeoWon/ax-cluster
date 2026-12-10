@@ -1,16 +1,15 @@
 # 현재 AX 작업 인수인계
 
-> #272 마감 체크포인트(Claude, 2026-12-11 00:53 KST). main=`96127bf`(+ 이 인계 커밋) · #272 「완료」 + **실측 점유(C5·C6)** · 배달은 이 커밋 직후 wrapup 재실행.
+> #272 2차 마감 체크포인트(Claude, 2026-12-11 01:12 KST). main=`fe80e74`(+ 이 인계 커밋) · #272 「완료」 + **실측 점유(C5·C6)** · **마운트 = ModularStage**(C5 처분 중) · 배달은 이 커밋 직후 wrapup 재실행.
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
 ## 🔴 세션 시작 — 제안 순서 (이 순서로 사용자에게 제안한다)
 
-1. **#272 C5·C6 실측 — 실측 점유 중**(다른 일감 시작·작업중 전이 거절). ModularStage 문서 처분과 실합성:
-   ① `ModularStage/context` tar 백업 → ② ModularStage 마운트 전환(매시 36분 회피) — 🔴 **전환 직후 색인기 fill 이 처분보다 먼저
-   새 키 155그룹(이동 105 + 합칠 짝 50)을 새로 합성할 수 있다** → 전환 직후 바로 `--apply` 할지, 색인기 타이머를 잠시 멈출지 **착수 때 사용자에게 묻는다** →
-   ③ `.venv/bin/python -m master.context_synth.regroup ModularStage`(드라이런 — 마운트 필수) → `--apply`(LLM 0) → `--regen`(상용 50회 — 공용 쿼터 영향 먼저 말한다)
-   → `--verify` 어긋남 0 + `master/test_onboard.py` 라이브 80/80 → **C5 충족**. ④ ModularStageEditor 갈린 짝 하나 `python -m master.context_synth one <Public/…h>` → 한 문서 + sources 두 줄 → **C6 충족**.
-   비마운트 참고 측정(12-11): 기입 704 · 이동 105 · 합칠 짝 50(반쪽 100) · 충돌 0 · 도메인 6문서 15참조. 실패면 새 일감 없이 사람에게 묻는다(ax-plan §4).
+1. **#272 C5·C6 실측 — 실측 점유 중, 처분 진행 중**(다른 일감 시작·작업중 전이 거절). 마운트는 **ModularStage**.
+   됨(12-11): 백업 `/home/sim/ax-state/backup-272-ModularStage-context-2026-12-10T1602.tar.gz` → 전환 → `--apply`(기입 704·이동 105, 색인기 선합성 0) → `--regen` 6쌍 합성 후
+   새 키 폴더 부재로 중단(C5 1차 실측 실패 → T5 `fe80e74` mkdir 수정, 같은 일감 재개·재마감).
+   남은 것: `.venv/bin/python -m master.context_synth.regroup ModularStage --regen`(남은 44쌍 · agy 1차) → `--verify` 어긋남 0 + `master/test_onboard.py` 라이브 80/80 → **C5 충족**.
+   ④ ModularStageEditor 갈린 짝 하나 `python -m master.context_synth one <Public/…h>` → 한 문서 + sources 두 줄 → **C6 충족**. 실패면 새 일감 없이 사람에게 묻는다(ax-plan §4).
 2. **#1128** — 2026-12-12 이후(아래 「착수 전 확인」).
 3. 마일스톤 9 열린 일감 — 재조회 뒤 사용자가 고른다.
 ## 앞서 끝낸 일감 — #272 · #1194 · #1196 · #1195 · #1193 (그 앞 #1178·#1060·#1057·#1188·#1186·#1187·#1185·#1184·#1167·#1179·#1182·#1183·#1181·#1180·#1177)
