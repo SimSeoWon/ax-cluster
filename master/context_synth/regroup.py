@@ -171,6 +171,7 @@ def regen(paths: ProjectPaths, pl: Plan, *, limit: int | None = None, synthesize
         if target.exists():
             _log(f"[건너뜀] {key} — 대상 문서가 이미 있다")
             continue
+        target.parent.mkdir(parents=True, exist_ok=True)   # Public/X·Private/X 짝 — 새 키 폴더가 아직 없다
         target.write_text(merged_seed(paths, olds), encoding="utf-8")
         _log(f"합성 시작 {key} — 옛 반쪽 {', '.join(olds)}")
         r = synthesize(paths, key, group)

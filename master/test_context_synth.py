@@ -518,6 +518,15 @@ def main() -> int:
           and not (p.context / "Source/Ed/Private/A.md").exists()
           and "- Source/Ed/A.md" in (p.context / "_domains/Ed.md").read_text())
     check("verify: 처분 뒤 어긋남 0", regroup.verify(p, srcs) == [], str(regroup.verify(p, srcs)))
+    p3 = make_project(tmp / "regroup-subdir")
+    sub = ["Source/Ed/Public/Vis/V.h", "Source/Ed/Private/Vis/V.cpp"]
+    for rel in ("Source/Ed/Public/Vis/V.md", "Source/Ed/Private/Vis/V.md"):
+        (p3.context / rel).parent.mkdir(parents=True, exist_ok=True)
+        (p3.context / rel).write_text(GOOD)
+    res = regroup.regen(p3, regroup.plan(p3, sub), synthesize=fake)
+    check("[중요] regen: 하위 폴더 짝(Public/Vis·Private/Vis)도 새 폴더를 만들고 합친다 — C5 실측 회귀",
+          res["written"] == 1 and md.read_sources((p3.context / "Source/Ed/Vis/V.md").read_text()) == sub
+          and regroup.verify(p3, sub) == [], str(res))
     p2 = make_project(tmp / "regroup-fail")
     for rel in ("Source/Ed/Public/A.md", "Source/Ed/Private/A.md"):
         (p2.context / rel).parent.mkdir(parents=True, exist_ok=True)
