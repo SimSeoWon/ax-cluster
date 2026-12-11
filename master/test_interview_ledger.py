@@ -355,10 +355,32 @@ def t_decision_gate_1057(root):
     check("decision 중 멈춤 지시(부분 일치) → 통과", not got["block"] and "멈춤 지시" in got["reason"], str(got))
 
 
+def t_lightweight_ask_1198(root):
+    """#1198 T1 — 경량 선택은 스펙 단계·현재 입력·일반 절차 보기가 있을 때만 등록된다."""
+    six = ("### 문제·맥락\n\n왜\n\n### 초반 분류\n\n신규\n\n### 관측 결과\n\n명령\n\n"
+           "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n검사\n\n### 열린 결정\n\n없음")
+    light = {"content": six, "paths": ["master/a.py"], "checks": [["python3", "master/test_a.py"]]}
+    pid = prompt(root, "스펙 보자")
+    ask = dict(prompt_id=pid, lightweight=light)
+    check("경량: 다른 단계 거절", "스펙 질문" in refused(L.ask, root, 3, "plan", "q", "경량", ["일반"], 80, **ask))
+    check("경량: 일반 절차 보기 없음 거절", "스펙 질문" in refused(L.ask, root, 3, "spec", "q", "경량", [], 80, **ask))
+    check("경량: 입력 ID 없음 거절", "스펙 질문" in refused(L.ask, root, 3, "spec", "q", "경량", ["일반"], 80,
+                                                     lightweight=light))
+    check("경량: 키 누락 거절", "필요하다" in refused(L.ask, root, 3, "spec", "q", "경량", ["일반"], 80, prompt_id=pid,
+                                                 lightweight={"content": six, "paths": ["a"]}))
+    check("경량: 스펙 항목 누락 거절", "빠진 것" in refused(L.ask, root, 3, "spec", "q", "경량", ["일반"], 80, prompt_id=pid,
+                                                    lightweight={**light, "content": "### 문제\n\n짧다"}))
+    check("경량: 범위 형식 거절", "저장소 상대" in refused(L.ask, root, 3, "spec", "q", "경량", ["일반"], 80, prompt_id=pid,
+                                                    lightweight={**light, "paths": ["../x"]}))
+    q = L.ask(root, 3, "spec", "q", "경량", ["일반"], 80, **ask)
+    check("경량: 등록·질문에 범위 표시", q["lightweight"]["paths"] == ["master/a.py"] and "master/a.py" in q["question"],
+          str(q))
+
+
 def main() -> int:
     for fn in (t_ask_rules, t_no_question, t_session_answers, t_fabricated_answer, t_unrelated_answer,
                t_choices_and_confidence, t_open_questions, t_record_gate, t_set_plan_gate, t_failures,
-               t_stop_check, t_prestart_stop, t_decision_gate_1057):
+               t_stop_check, t_prestart_stop, t_decision_gate_1057, t_lightweight_ask_1198):
         with tempfile.TemporaryDirectory(prefix="ax-ledger-") as d:
             try:
                 fn(Path(d))

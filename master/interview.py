@@ -26,6 +26,7 @@ Python 이 거쳤는지 체크한다.** 질문 내용은 고정하지 않는다 
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 
@@ -299,7 +300,8 @@ def record(issue_id, step: str, result: str, user_answer: str, *, category: str 
     return out
 
 
-def _ledger(issue_id, stage, user_answer, divergence, divergence_reason, project, root, gate, answer_context):
+def _ledger(issue_id, stage, user_answer, divergence, divergence_reason, project, root, gate, answer_context,
+            *, spec_content: str = "", on_lightweight=None):
     """`#1040` 관문 — 꺼졌으면 None. 거절은 `InterviewError`(사유 그대로)로 바꿔 같은 모양으로 돌려준다.
 
     [주의] 관문 설정(`interview_gate`)은 **실 Redmine 경로(getter 주입 없음)에서만** 읽는다. 가짜 getter 를 주입한
@@ -309,7 +311,8 @@ def _ledger(issue_id, stage, user_answer, divergence, divergence_reason, project
     try:
         return L.check_answer(issue_id, stage, user_answer, divergence=divergence,
                               divergence_reason=divergence_reason, project=project, root=root, enabled=gate,
-                              answer_context=answer_context)
+                              answer_context=answer_context, spec_content=spec_content,
+                              on_lightweight=on_lightweight)
     except L.LedgerError as e:
         raise InterviewError(str(e)) from e
 
@@ -364,6 +367,34 @@ def _node_skip(body: str) -> str:
     return f"노드 일감(Root #{marker.root}) — 웨이파인더 질문 생략"
 
 
+def _lightweight_body(body: str, question_id: str, approved: dict) -> str:
+    """스펙을 넣은 본문 끝에 승인한 범위 그대로의 경량 플랜(T1 구현 · T2 검증 · T3 마감)을 붙인다.
+
+    붙인 뒤 다시 읽어 승인 범위가 글자 그대로 보존됐는지, 상태 규칙을 어기지 않는지 확인한다.
+    """
+    from master import plan_state as PS
+
+    wait = PS.WAITING
+    tasks = [
+        PB.IssuePlanTask("T1", wait, "승인 범위 구현", json.dumps(approved["paths"], ensure_ascii=False), [], ""),
+        PB.IssuePlanTask("T2", wait, "승인 검사 실행", "", ["T1"],
+                         json.dumps(approved["checks"], ensure_ascii=False)),
+        PB.IssuePlanTask("T3", wait, "마감", "", ["T2"], ""),
+    ]
+    try:
+        out = PB.append(body, tasks, lightweight=question_id)
+        plan = PB.parse(out)
+        scope = PB.lightweight_scope(plan)
+    except PB.PlanError as e:
+        raise InterviewError(f"경량 플랜을 만들 수 없다 — {e}") from e
+    if scope != {"paths": approved["paths"], "checks": approved["checks"]}:
+        raise InterviewError("경량 플랜이 승인한 실행 범위를 그대로 담지 못했다")
+    bad = PS.violations(plan)
+    if bad:
+        raise InterviewError("경량 플랜이 규칙을 어긴다 — " + " · ".join(bad))
+    return out
+
+
 def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater=None, cats=None,
                divergence: str = "", divergence_reason: str = "", project: str = "", ledger_root=None,
                gate=None, answer_context: dict | None = None) -> dict:
@@ -392,10 +423,33 @@ def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater
     except SB.SpecError as e:
         raise InterviewError(str(e)) from e
     replaced = SB.exists(body)
+    written: dict = {}
+
+    def on_lightweight(question_id: str, approved: dict, note_line: str) -> None:
+        # `#1198` T1 — 장부가 경량(1번) 승인을 확인한 직후, 장부 저장 전에 스펙과 플랜을 한 번에 쓴다.
+        #   전송이 실패하면 예외가 장부 저장을 막아 질문이 열린 채 남고, 같은 입력으로 다시 부를 수 있다.
+        full = _lightweight_body(new_body, question_id, approved)
+        scope = json.dumps({"paths": approved["paths"], "checks": approved["checks"]}, ensure_ascii=False)
+        note = (f"[ax:interview-spec v={SB.FORMAT_VERSION}]\n착수 전 인터뷰 — 스펙 영역 "
+                f"{'갱신' if replaced else '기록'} + 경량 플랜 등록 (분류 {st.category})\n\n"
+                f"## 경량 승인\n\n질문 {question_id}\n실행 범위 {scope}\n\n"
+                f"## 사용자 답\n\n{user_answer}\n\n## 확신도\n\n{note_line}")
+        out = str(updater(issue_id, description=full, notes=note))
+        if out.startswith("[주의]"):
+            raise InterviewTransportError(out)
+        written["approval"] = question_id
+
     judged = _ledger(issue_id, "spec", user_answer, divergence, divergence_reason, project, ledger_root,
-                     gate if gate is not None else (None if getter is _default_getter else False), answer_context)
+                     gate if gate is not None else (None if getter is _default_getter else False), answer_context,
+                     spec_content=content, on_lightweight=on_lightweight)
     if judged and judged["status"] != "answered":
         return {**judged, "issue_id": issue_id, "next": "spec"}
+    if written:
+        qid = written["approval"]
+        return {"ok": True, "issue_id": issue_id, "category": st.category, "replaced": replaced,
+                "lightweight": qid, "next": "plan_start",
+                "log": [f"[interview] #{issue_id} 스펙 영역 {'갱신' if replaced else '기록'}",
+                        f"[interview] #{issue_id} 경량 플랜 등록 — 승인 질문 {qid} (T1 구현 · T2 검증 · T3 마감)"]}
     note = (f"[ax:interview-spec v={SB.FORMAT_VERSION}]\n착수 전 인터뷰 — 스펙 영역 "
             f"{'갱신' if replaced else '기록'} (분류 {st.category})\n\n## 사용자 답\n\n{user_answer}"
             + (f"\n\n## 확신도\n\n{judged['note_line']}" if judged else ""))

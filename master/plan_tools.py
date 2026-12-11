@@ -228,6 +228,11 @@ def set_plan(issue_id, tasks: list, why: str, *, user_answer: str = "", getter=N
             raise PlanTransportError(f"#{issue_id} 를 읽지 못했다 — {reason}")
         body = got.get("description") or ""
         current = PB.parse(body)
+        if current is not None and current.lightweight_approval:
+            # #1198 T1 — 경량 플랜의 태스크 표는 사용자가 스펙과 함께 승인한 실행 범위 그 자체다. 목표 글자만 바꾸는
+            #   편집도 받지 않는다(범위와 문장 편집을 가르는 판정을 두지 않는다) — 바꾸려면 인터뷰에서 다시 승인한다.
+            raise PlanToolError(f"#{issue_id} 는 경량 플랜이다(승인 질문 {current.lightweight_approval}) — "
+                                "승인한 실행 범위는 plan_set 으로 바꾸지 않는다. 스펙 질문으로 다시 승인받는다")
         if current is None:
             # #960 — 새 플랜은 착수 전 인터뷰가 끝난(스펙 영역이 있는) 일감에만. 플랜이 이미 있는 일감은 그대로.
             try:

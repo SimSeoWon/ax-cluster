@@ -250,11 +250,122 @@ def test_record_decision_1057():
         check("노트 실패는 전송 오류(장부 상태 명시)", ok)
 
 
+SIX = ("### 문제·맥락\n\n왜\n\n### 초반 분류\n\n신규\n\n### 관측 결과\n\n명령\n\n"
+       "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n검사\n\n### 열린 결정\n\n없음")
+LIGHT = {"content": SIX, "paths": ["master/a.py", "docs/b c.md"],
+         "checks": [[".venv/bin/python", "master/test_a.py"], ["rg", "-n", "x|y", "master"]]}
+
+
+def _spec_ready():
+    """파급 측정까지 끝난 신규 기능 일감 — 다음 자리가 스펙 영역이다."""
+    fi = FakeIssue()
+    for step, cat in (("classify", "feature"), ("investigate", ""), ("specify", ""), ("impact", "")):
+        _rec(fi, step, cat)
+    return fi
+
+
+def test_lightweight_spec_1198():
+    """#1198 T1 — 스펙과 함께 승인한 경량 선택만 경량 플랜으로 등록되고, 범위가 글자 그대로 남는다."""
+    import tempfile
+    import time
+    from master import interview_ledger as L
+
+    def ask(root, light=LIGHT, alts=("일반 절차",)):
+        pid = L.record_prompt(root, "스펙 보여줘", session="s")["id"]
+        q = L.ask(root, 1, "spec", "이 스펙과 범위로 경량 진행할까?", "경량 진행", list(alts), 85,
+                  prompt_id=pid, lightweight=light)
+        time.sleep(0.01)
+        return q
+
+    def answer(fi, root, text, option, *, content=SIX, divergence=L.NONE, action=L.CONFIRM, pid=None):
+        pid = pid or L.record_prompt(root, text, session="s")["id"]
+        return IV.write_spec(1, content, text, getter=fi.get, updater=fi.update, cats=CATS, gate=True,
+                             ledger_root=root, divergence=divergence, divergence_reason="사용자 선택",
+                             answer_context={"prompt_id": pid, "action": action, "option": option}), pid
+
+    def status(root, qid):
+        return next(x for x in L._load(root)["questions"] if x["id"] == qid)["status"]
+
+    with tempfile.TemporaryDirectory(prefix="ax-light-") as d:
+        root = Path(d)
+        # 경량 선택 없이 등록한 스펙 질문 — 종전대로 스펙만
+        fi = _spec_ready()
+        before = len(fi.writes)
+        pid = L.record_prompt(root, "스펙 보여줘", session="s")["id"]
+        L.ask(root, 1, "spec", "이 스펙으로?", "확정", [], 85, prompt_id=pid)
+        time.sleep(0.01)
+        out, _ = answer(fi, root, "1", 1)
+        check("미승인(경량 없음) → 스펙만", out["ok"] and out["next"] == "plan" and "lightweight" not in out
+              and PB.parse(fi.body) is None and len(fi.writes) == before + 1, str(out))
+
+    with tempfile.TemporaryDirectory(prefix="ax-light-") as d:
+        root = Path(d)
+        fi = _spec_ready()
+        before = len(fi.writes)
+        q = ask(root)
+        check("질문에 스펙과 실행 범위가 보인다", "### 완료 조건" in q["question"] and "docs/b c.md" in q["question"],
+              q["question"])
+        out, _ = answer(fi, root, "2", 2, divergence=L.FLIP)
+        check("일반 절차 선택 → 스펙만 · 플랜 없음", out["ok"] and out["next"] == "plan" and "lightweight" not in out
+              and PB.parse(fi.body) is None and len(fi.writes) == before + 1, str(out))
+
+    with tempfile.TemporaryDirectory(prefix="ax-light-") as d:
+        root = Path(d)
+        fi = _spec_ready()
+        before = len(fi.writes)
+        q = ask(root)
+        changed = SIX.replace("안 함", "조금 함")
+        check("등록한 스펙과 다른 내용 거절", _raises(lambda: answer(fi, root, "1", 1, content=changed), "등록한 스펙과 다르다")
+              and len(fi.writes) == before and status(root, q["id"]) == "open")
+        check("1번에 어긋남이 있으면 거절", _raises(lambda: answer(fi, root, "1번, 파일 하나 더", 1, divergence=L.ADD),
+                                            "다시 승인") and len(fi.writes) == before)
+        check("원문 번호와 선택 불일치 거절", _raises(lambda: answer(fi, root, "2", 1), "일치하는 보기 번호")
+              and len(fi.writes) == before)
+        out, _ = answer(fi, root, "범위를 더 보자", 0, action=L.FOLLOWUP, divergence=L.ADD)
+        check("후속 질문이면 아무것도 안 쓴다", out["status"] == "followup_required" and len(fi.writes) == before
+              and PB.parse(fi.body) is None, str(out))
+
+    with tempfile.TemporaryDirectory(prefix="ax-light-") as d:
+        root = Path(d)
+        fi = _spec_ready()
+        before = len(fi.writes)
+        q = ask(root)
+        fi.answer = "[주의] 레드마인 갱신 실패"
+        pid = L.record_prompt(root, "1", session="s")["id"]
+        try:
+            answer(fi, root, "1", 1, pid=pid)
+            ok = False
+        except IV.InterviewTransportError:
+            ok = True
+        check("전송 실패는 전송 오류 · 질문은 열린 채", ok and status(root, q["id"]) == "open"
+              and PB.parse(fi.body) is None)
+        fi.answer = ""
+        out, _ = answer(fi, root, "1", 1, pid=pid)
+        check("[중요] 같은 입력으로 재시도 성공", out["ok"] and out["lightweight"] == q["id"]
+              and out["next"] == "plan_start" and status(root, q["id"]) == "answered", str(out))
+        check("[중요] 스펙+플랜을 한 번의 갱신으로", len(fi.writes) == before + 2 and fi.writes[-2][0] == fi.writes[-1][0],
+              str(len(fi.writes)))
+        plan = PB.parse(fi.body)
+        from master import spec_block as SB
+        check("스펙 영역이 그대로", SB.parse(fi.body) == SIX)
+        check("경량 표지 = 승인 질문", plan is not None and plan.lightweight_approval == q["id"])
+        check("[중요] 승인 범위 글자 그대로", PB.lightweight_scope(plan) == {"paths": LIGHT["paths"],
+                                                                     "checks": LIGHT["checks"]},
+              str(plan and plan.tasks))
+        check("구현·검증·마감 대기", [(t.id, t.state, t.deps) for t in plan.tasks]
+              == [("T1", "대기", []), ("T2", "대기", ["T1"]), ("T3", "대기", ["T2"])])
+        note = fi.journals[-1]["notes"]
+        check("노트: 스펙 + 경량 플랜 · 질문 ID · 범위 · 확신도", "경량 플랜 등록" in note and q["id"] in note
+              and "docs/b c.md" in note and "## 확신도" in note and "## 사용자 답\n\n1" in note, note)
+        check("이미 쓴 뒤 재호출은 플랜 있음 거절", _raises(lambda: answer(fi, root, "1", 1), "플랜 영역이 이미"))
+
+
 def main() -> int:
     for fn in (test_feature_full_flow_with_skip, test_wayfinder_ask_on_feature_classify_982, test_bug_has_reproduce, test_rejections,
                test_redo_latest_wins_and_invalidates_later, test_resume_after_interrupt,
                test_write_failure_is_transport_error, test_foreign_marks_ignored,
-               test_missing_skip_note_does_not_deadlock, test_record_decision_1057):
+               test_missing_skip_note_does_not_deadlock, test_record_decision_1057,
+               test_lightweight_spec_1198):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_interview: {PASS}/{total} 통과")

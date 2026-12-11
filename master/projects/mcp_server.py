@@ -1397,7 +1397,8 @@ def interview_step_tool(issue_id: int, step: str, result: str, user_answer: str,
 
 @mcp.tool()
 def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: str, confidence: int,
-                       alternatives: list[str] | None = None, gaps: str = "", prompt_id: str = "") -> str:
+                       alternatives: list[str] | None = None, gaps: str = "", prompt_id: str = "",
+                       lightweight: dict | None = None) -> str:
     """사용자에게 묻기 **전에** 질문을 장부에 등록한다 (`#1040`).
 
     `stage`: classify · investigate · specify · reproduce · impact(인터뷰 단계) · spec(스펙 영역) · plan(플랜 등록) ·
@@ -1405,11 +1406,15 @@ def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: st
     `confidence` 는 지금 사용자 의도를 얼마나 파악했는지 0~100 — 70 미만이면 `gaps`(무엇이 비었나)를 적는다.
     등록한 뒤 질문을 「1. 추천 … 2. … 3. …」 형태로 보이고, 사용자가 보기 밖의 말을 해도 그대로 받는다.
     관문이 켜진 프로젝트는 이 질문을 현재 턴의 입력 훅이 전달한 `prompt_id` 로 등록한다.
+    `lightweight`(`#1198`, 선택): spec 단계에서만 싣는다 — {content: 확정 스펙(여섯 항목), paths: 저장소 상대 파일
+    경로 목록, checks: 검사 명령 인자 배열 목록}. 1번(추천)이 경량 진행, 대안(1개 이상 필수)이 일반 절차다.
+    스펙과 실행 범위가 질문에 함께 보이고, 1번 확인이면 `interview_spec_tool` 이 같은 스펙과 함께 경량 플랜을 등록한다.
     """
     from .. import interview_ledger as L
     try:
         return json.dumps(L.ask(L.default_root(), issue_id, stage, question, recommended, alternatives or [],
-                                confidence, gaps, prompt_id=prompt_id, require_prompt=L.gate_enabled()),
+                                confidence, gaps, prompt_id=prompt_id, require_prompt=L.gate_enabled(),
+                                lightweight=lightweight),
                           ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
@@ -1459,6 +1464,7 @@ def interview_spec_tool(issue_id: int, content: str, user_answer: str, divergenc
 
     파급 측정까지 모든 단계가 기록돼 있어야 열린다. 본문의 영역 밖 글자는 그대로 둔다. `user_answer` 는 요약을
     보인 뒤 받은 사용자 승인이다(필수). 스펙 영역이 생기면 `plan_start_tool` 판정이 `plan_needed` 가 된다.
+    경량 선택(`#1198`)을 실은 질문에 1번으로 답하면 스펙과 경량 플랜을 한 번에 쓰고 `lightweight`(승인 질문 ID)를 싣는다.
     `answer_context` 에 현재 입력 훅의 prompt_id, 문맥 판단 action(confirm/followup/stop),
     보기 선택이면 option(1부터)을 쓴다. followup_required 이면 후속 질문을 등록한다.
     `divergence`·`divergence_reason`(`#1040`): 관문이 켜진 프로젝트에서 `user_answer` 가 질문 장부의 추천 1번과

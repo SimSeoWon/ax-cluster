@@ -452,6 +452,30 @@ def test_transition_lock_gate():
         check("잠금 — 못 읽으면 PlanTransportError", isinstance(e, PT.PlanTransportError), repr(e))
 
 
+def test_set_refuses_lightweight_scope_1198():
+    """#1198 T1 — 경량 플랜의 승인 범위는 plan_set 으로 못 바꾼다. 일반 플랜 편집은 그대로다."""
+    import json
+    qid = "0123456789ab"
+    paths, checks = ["master/a.py"], [["python3", "master/test_a.py"]]
+    tasks = [PB.IssuePlanTask("T1", "대기", "구현", json.dumps(paths), [], ""),
+             PB.IssuePlanTask("T2", "대기", "검증", "", ["T1"], json.dumps(checks)),
+             PB.IssuePlanTask("T3", "대기", "마감", "", ["T2"], "")]
+    iss = FakeIssue(PB.append(SPEC, tasks, lightweight=qid))
+    raw = [{"id": t.id, "goal": t.goal, "target": t.target, "deps": t.deps, "check": t.check} for t in tasks]
+    wider = [dict(raw[0], target=json.dumps(paths + ["master/b.py"]))] + raw[1:]
+    for name, edited in (("범위 확장", wider), ("같은 목록", raw), ("태스크 추가", raw + [{"id": "T4", "goal": "더"}])):
+        why = _err(lambda: PT.set_plan(1198, edited, "변경", user_answer="동의", getter=iss.get, updater=iss.update))
+        check(f"경량 플랜 {name} 거절", "경량 플랜" in why and not iss.writes, why)
+    check("승인 범위 보존", PB.lightweight_scope(PB.parse(iss.body)) == {"paths": paths, "checks": checks})
+    PT.transition(1198, "T1", "작업중", getter=iss.get, updater=iss.update)
+    after = PB.parse(iss.body)
+    check("전이는 경량 표지·범위를 지킨다", after.lightweight_approval == qid and after.tasks[0].state == "작업중"
+          and PB.lightweight_scope(after) == {"paths": paths, "checks": checks}, iss.body)
+    plain = TK.issue_with_plan(_tasks())
+    out = TK.register(plain, 1, _tasks() + [{"id": "T3", "goal": "더", "deps": ["T2"]}], "일반 편집")
+    check("일반 플랜 편집은 그대로", out["ok"] and out["added"] == ["T3"], str(out))
+
+
 def main() -> int:
     for fn in (test_checklist_transitions, test_checklist_pending_live_1060, test_set_requires_spec_area, test_start_interview_hands_materials,
                test_start_materials_failure_is_reported,
@@ -469,7 +493,8 @@ def main() -> int:
                test_write_failure_is_not_success,
                test_read_failure,
                test_start_adds_steps,
-               test_transition_lock_gate, test_live_failed_and_verify_1195):
+               test_transition_lock_gate, test_live_failed_and_verify_1195,
+               test_set_refuses_lightweight_scope_1198):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_plan_tools: {PASS}/{total} 통과")

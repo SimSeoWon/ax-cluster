@@ -24,6 +24,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -125,7 +126,8 @@ def _text(value, what: str) -> str:
 
 
 def ask(root, issue_id, stage: str, question: str, recommended: str, alternatives=(), confidence=None,
-        gaps: str = "", *, prompt_id: str = "", require_prompt: bool = False) -> dict:
+        gaps: str = "", *, prompt_id: str = "", require_prompt: bool = False,
+        lightweight: dict | None = None) -> dict:
     """질문 하나를 등록한다. 같은 일감·단계의 답 안 받은 앞 질문은 이 질문으로 대체된다."""
     n = int(issue_id)
     if stage not in STAGES:
@@ -144,6 +146,27 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
     item = {"id": uuid4().hex[:12], "issue_id": n, "stage": stage, "at": _now(), "question": q,
             "recommended": rec, "alternatives": alts, "confidence": confidence, "gaps": gaps,
             "status": "open"}
+    if lightweight is not None:
+        from master import plan_block as PB
+        from master import spec_block as SB
+
+        if stage != "spec" or not alts or not prompt_id:
+            raise LedgerError("경량 선택은 현재 입력 ID와 일반 절차 보기가 있는 스펙 질문에서 등록한다")
+        if not isinstance(lightweight, dict) or lightweight.keys() != {"content", "paths", "checks"}:
+            raise LedgerError("경량 선택에는 스펙(content), 파일(paths), 검사(checks)가 필요하다")
+        content = _text(lightweight["content"], "확정할 스펙")
+        missing = SB.missing(content)
+        if missing:
+            raise LedgerError(f"스펙 여섯 항목 중 빠진 것 {missing}")
+        try:
+            SB.put("", content)
+            PB.validate_lightweight_scope(lightweight["paths"], lightweight["checks"])
+        except (SB.SpecError, PB.PlanError) as exc:
+            raise LedgerError(str(exc)) from exc
+        item["lightweight"] = {**lightweight, "content": content}
+        visible_scope = json.dumps({"paths": lightweight["paths"], "checks": lightweight["checks"]},
+                                   ensure_ascii=False)
+        item["question"] = f"{q}\n\n{content}\n\n경량 선택(1번)의 실행 범위\n{visible_scope}"
     with _locked(root):
         data = _load(root)
         if prompt_id or require_prompt:
@@ -204,7 +227,8 @@ def _current_prompt(data: dict, prompt_id: str) -> dict:
 
 
 def assess_answer(root, issue_id, stage: str, user_answer: str, *, prompt_id: str, action: str,
-                  divergence: str, divergence_reason: str, option: int = 0) -> dict:
+                  divergence: str, divergence_reason: str, option: int = 0,
+                  spec_content: str = "", on_lightweight=None) -> dict:
     """LLM이 해석한 답을 장부에 대조하고 확정·후속 질문·중단 상태를 기록한다."""
     n = int(issue_id)
     reason = _text(divergence_reason, "답변 해석 근거")
@@ -229,14 +253,29 @@ def assess_answer(root, issue_id, stage: str, user_answer: str, *, prompt_id: st
         if option > 1 and divergence == NONE:
             raise LedgerError("대안 선택에는 추천안과의 차이를 기록한다")
         after = confidence_after(q["confidence"], divergence)
+        line = f"확신도 {q['confidence']} → {after} · {DIVERGENCE[divergence]} — {reason}"
         status = {CONFIRM: "answered", FOLLOWUP: "followup_required", STOP: "stopped"}[action]
+        lightweight = q.get("lightweight") if action == CONFIRM else None
+        if lightweight is not None:
+            if spec_content.strip() != lightweight["content"]:
+                raise LedgerError("승인 질문에 등록한 스펙과 다르다 — 변경한 내용으로 다시 묻는다")
+            numeric = re.fullmatch(r"(\d+)\s*(?:번)?[.!]?", user_answer.strip())
+            if not option or (numeric and int(numeric[1]) != option):
+                raise LedgerError("들어갈 절차를 사람의 선택과 일치하는 보기 번호로 확인한다")
+            if option == 1:
+                if divergence != NONE or on_lightweight is None:
+                    raise LedgerError("경량 실행 범위의 변경은 다시 승인받아야 한다")
+                # Redmine 전송 오류에서는 질문을 열린 채로 두어 동일 입력으로 안전하게 재시도한다.
+                on_lightweight(q["id"], lightweight, line)
         q.update(status=status, answered_at=_now(), prompt_id=prompt_id, pick=option,
                  action=action, divergence=divergence, divergence_reason=reason, confidence_after=after)
         _save(root, data)
-    line = f"확신도 {q['confidence']} → {after} · {DIVERGENCE[divergence]} — {reason}"
-    return {"ok": True, "status": status, "question_id": q["id"], "user_answer": user_answer,
-            "note_line": line, "pick": option, "question": q["question"], "recommended": q["recommended"],
-            "alternatives": list(q["alternatives"]), "action": action}
+    result = {"ok": True, "status": status, "question_id": q["id"], "user_answer": user_answer,
+              "note_line": line, "pick": option, "question": q["question"], "recommended": q["recommended"],
+              "alternatives": list(q["alternatives"]), "action": action}
+    if lightweight is not None and option == 1:
+        result["lightweight_approval"] = q["id"]
+    return result
 
 
 # ── 답 판정 ──────────────────────────────────────────────────────────────────
@@ -252,7 +291,8 @@ def confidence_after(before: int, divergence: str) -> int:
 
 
 def check_answer(issue_id, stage: str, user_answer: str, *, divergence: str = "", divergence_reason: str = "",
-                 project: str = "", root=None, enabled=None, answer_context: dict | None = None) -> dict | None:
+                 project: str = "", root=None, enabled=None, answer_context: dict | None = None,
+                 spec_content: str = "", on_lightweight=None) -> dict | None:
     """관문이 켜진 프로젝트에서 질문, 실제 원문, LLM의 해석을 대조한다."""
     if enabled is None:
         enabled = gate_enabled(project)
@@ -263,7 +303,8 @@ def check_answer(issue_id, stage: str, user_answer: str, *, divergence: str = ""
     return assess_answer(default_root(project) if root is None else root, issue_id, stage, user_answer,
                          prompt_id=answer_context.get("prompt_id", ""), action=answer_context.get("action", ""),
                          option=answer_context.get("option", 0), divergence=divergence,
-                         divergence_reason=divergence_reason)
+                         divergence_reason=divergence_reason,
+                         spec_content=spec_content, on_lightweight=on_lightweight)
 
 
 # ── 실패 장부 (③, T4) ─────────────────────────────────────────────────────────

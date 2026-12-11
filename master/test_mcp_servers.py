@@ -124,6 +124,9 @@ for _t in ("plan_start_tool", "plan_set_tool", "plan_transition_tool",
            "issue_start_tool", "issue_finish_tool", "issue_pause_tool", "issue_cancel_tool",
            "interview_step_tool", "interview_spec_tool", "interview_ask_tool", "plan_propose_tool", "plan_autonomy_tool"):
     check(f"  플랜 도구: {_t}", _t in _pj, str(_pj))
+_ask_schema = next(t.input_schema for t in asyncio.run(pj.mcp.list_tools()) if t.name == "interview_ask_tool")
+check("  #1198 interview_ask_tool 경량 선택 인자(선택)", "lightweight" in _ask_schema["properties"]
+      and "lightweight" not in _ask_schema.get("required", []), str(_ask_schema))
 check("  범위 플랜 요청: request_scope_plan_tool (#639)", "request_scope_plan_tool" in _pj, str(_pj))
 for _t in ("wayfinder_create_tool", "wayfinder_status_tool", "wayfinder_sync_tool", "wayfinder_propose_tool",
            "wayfinder_register_tool", "wayfinder_claim_tool", "wayfinder_verified_tool", "wayfinder_close_tool",

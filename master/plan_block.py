@@ -41,6 +41,7 @@
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 
@@ -54,7 +55,9 @@ CHECK_COLUMNS = ("ID", "상태", "항목", "근거")
 CHECK_STATES = ("미확인", "충족", "제외", "실측 대기", "실측 실패")   # #1195 — 실측 실패   # #1060 — 대역까지 확인, 실물은 시점 표지가 가리키는 때
 CHECK_ID = re.compile(r"^C\d+$")
 DEFAULT_AUTONOMY = 0.5
-ATTRS = ("autonomy",)
+ATTRS = ("autonomy", "lightweight")
+LIGHTWEIGHT_APPROVAL = re.compile(r"[0-9a-f]{12}")
+LIGHTWEIGHT_STAGES = ("T1", "T2", "T3")
 STEP_NUMBERS = range(1, 8)
 STATES = ("대기", "작업중", "완료", "차단", "해당없음")
 NO_DEPS = "—"
@@ -91,6 +94,7 @@ class IssuePlan:
     tasks: list[IssuePlanTask]
     checklist: list[IssuePlanCheck] = field(default_factory=list)
     autonomy_raw: float | None = None          # 표지에 적힌 값 — 없으면 None
+    lightweight_approval: str | None = None
 
     @property
     def autonomy(self) -> float:
@@ -123,6 +127,8 @@ def _attrs(text: str, version: int) -> dict:
         out[k] = v
     if out and version < 3:
         raise PlanError(f"표지 속성은 v3 부터다 — v={version}")
+    if "lightweight" in out and not LIGHTWEIGHT_APPROVAL.fullmatch(out["lightweight"]):
+        raise PlanError("경량 플랜 표지에는 승인 질문 ID가 필요하다")
     return out
 
 
@@ -230,7 +236,46 @@ def parse(body: str) -> IssuePlan | None:
             raise PlanError(f"{t.id}: 없는 선행 태스크 {', '.join(missing)}")
     checklist = _parse_checklist(check_lines)
     autonomy = autonomy_value(attrs["autonomy"]) if "autonomy" in attrs else None
-    return IssuePlan(version, tasks, checklist, autonomy)
+    plan = IssuePlan(version, tasks, checklist, autonomy, attrs.get("lightweight"))
+    if plan.lightweight_approval:
+        lightweight_scope(plan)
+    return plan
+
+
+def _scope_text(value) -> bool:
+    return (isinstance(value, str) and value.strip() == value and bool(value)
+            and all(ch.isprintable() for ch in value) and "<!-- ax:" not in value)
+
+
+def validate_lightweight_scope(paths, checks) -> None:
+    """저장소 상대 경로와 셸을 거치지 않는 검사 인자 배열의 형식을 확인한다."""
+    if (not isinstance(paths, list) or not paths
+            or any(not _scope_text(path) or "\\" in path or ":" in path
+                   or any(part in ("", ".", "..", ".git") for part in path.split("/"))
+                   for path in paths)
+            or len(set(paths)) != len(paths)):
+        raise PlanError("경량 파일 범위는 중복 없는 저장소 상대 경로 목록이어야 한다")
+    if (not isinstance(checks, list) or not checks
+            or any(not isinstance(argv, list) or not argv
+                   or any(not _scope_text(arg) for arg in argv) for argv in checks)):
+        raise PlanError("경량 검사는 비어 있지 않은 명령 인자 배열 목록이어야 한다")
+
+
+def lightweight_scope(plan: IssuePlan) -> dict:
+    """경량 플랜 표에서 승인한 파일 경로와 검사 인자 배열을 읽는다."""
+    if not plan.lightweight_approval:
+        raise PlanError("경량 플랜이 아니다")
+    if ([task.id for task in plan.tasks] != list(LIGHTWEIGHT_STAGES)
+            or [task.deps for task in plan.tasks] != [[], ["T1"], ["T2"]]):
+        raise PlanError("경량 플랜에는 구현·검증·마감 순서가 필요하다")
+    implementation, verification, _ = plan.tasks
+    try:
+        paths = json.loads(implementation.target)
+        checks = json.loads(verification.check)
+    except ValueError as exc:
+        raise PlanError("경량 실행 범위를 읽을 수 없다") from exc
+    validate_lightweight_scope(paths, checks)
+    return {"paths": paths, "checks": checks}
 
 
 def _parse_checklist(lines: list[str]) -> list[IssuePlanCheck]:
@@ -263,8 +308,10 @@ def _needed_version(tasks: list[IssuePlanTask], current: int, checklist=(), auto
     return max(current, 2) if any(t.steps for t in tasks) else current
 
 
-def _begin(version: int, autonomy: float | None) -> str:
+def _begin(version: int, autonomy: float | None, lightweight: str | None = None) -> str:
     attr = f" autonomy={autonomy:g}" if autonomy is not None else ""
+    if lightweight:
+        attr += f" lightweight={lightweight}"
     return f"<!-- ax:plan:begin v={version}{attr} -->"
 
 
@@ -334,19 +381,24 @@ def replace(body: str, tasks: list[IssuePlanTask], *, checklist=_KEEP, autonomy=
     if "\r\n" in body:
         inner = inner.replace("\n", "\r\n")
     same = out_version == version and autonomy == current.autonomy_raw
-    begin = body[tag:start] if same else _begin(out_version, autonomy)
+    begin = body[tag:start] if same else _begin(out_version, autonomy, current.lightweight_approval)
     return body[:tag] + begin + inner + body[end:]
 
 
-def append(body: str, tasks: list[IssuePlanTask], *, heading: str = "## 플랜", checklist=(), autonomy=None) -> str:
+def append(
+    body: str, tasks: list[IssuePlanTask], *, heading: str = "## 플랜", checklist=(),
+    autonomy=None, lightweight: str | None = None,
+) -> str:
     """플랜 영역이 없는 본문 끝에 제목과 영역을 붙인다. 이미 있으면 `PlanError`."""
     if _region(body or "") is not None:
         raise PlanError("플랜 영역이 이미 있다 — 갱신은 replace")
     checklist = list(checklist or [])
     autonomy = None if autonomy is None else autonomy_value(autonomy)
-    version = _needed_version(tasks, FORMAT_VERSION, checklist, autonomy)
+    if lightweight is not None and not LIGHTWEIGHT_APPROVAL.fullmatch(lightweight):
+        raise PlanError("경량 플랜 표지에는 승인 질문 ID가 필요하다")
+    version = _needed_version(tasks, 3 if lightweight else FORMAT_VERSION, checklist, autonomy)
     nl = "\r\n" if "\r\n" in (body or "") else "\n"
-    block = (f"{heading}\n\n{_begin(version, autonomy)}"
+    block = (f"{heading}\n\n{_begin(version, autonomy, lightweight)}"
              + render(tasks, version=version) + render_checklist(checklist) + END_TAG + "\n").replace("\n", nl)
     base = (body or "").rstrip("\r\n")
     return (base + nl + nl if base else "") + block

@@ -239,6 +239,29 @@ def test_region_doc_names_real_helper_970():
     check("D7 독스트링이 가리키는 함수가 모두 있다", names and all(hasattr(PB, n) for n in names), str(names))
 
 
+def test_lightweight_plan_1198():
+    """#1198 T1 — 경량 표지는 승인 질문 ID 이고, 표는 구현·검증·마감 순서와 JSON 범위를 지켜야 읽힌다."""
+    import json
+    paths, checks = ["master/a.py"], [["python3", "-c", "print('a|b')"]]
+    tasks = [PB.IssuePlanTask("T1", "대기", "구현", json.dumps(paths), [], ""),
+             PB.IssuePlanTask("T2", "대기", "검증", "", ["T1"], json.dumps(checks)),
+             PB.IssuePlanTask("T3", "대기", "마감", "", ["T2"], "")]
+    body = PB.append(HEAD, tasks, lightweight="0123456789ab")
+    plan = PB.parse(body)
+    check("경량 표지 v3", "v=3 lightweight=0123456789ab" in body and plan.lightweight_approval == "0123456789ab", body)
+    check("범위 왕복(파이프 포함)", PB.lightweight_scope(plan) == {"paths": paths, "checks": checks})
+    moved = PB.replace(body, [tasks[0], tasks[1], PB.IssuePlanTask("T3", "대기", "마감 정리", "", ["T2"], "")])
+    check("replace 가 표지를 지킨다", PB.parse(moved).lightweight_approval == "0123456789ab")
+    check("ID 아닌 표지 거절", "승인 질문 ID" in _err(lambda: PB.append(HEAD, tasks, lightweight="xyz")))
+    check("순서 어긋난 경량 표 거절", "구현·검증·마감" in _err(lambda: PB.parse(PB.append(HEAD, tasks[:2],
+                                                                                lightweight="0123456789ab"))))
+    bad = [PB.IssuePlanTask("T1", "대기", "구현", "master/a.py", [], "")] + tasks[1:]
+    check("JSON 아닌 범위 거절", "읽을 수 없다" in _err(lambda: PB.parse(PB.append(HEAD, bad, lightweight="0123456789ab"))))
+    for name, p, c in (("상위 경로", ["../x"], checks), ("절대 경로", ["/etc/x"], checks), ("중복", ["a", "a"], checks),
+                       ("빈 검사", paths, []), ("문자열 검사", paths, ["python3 x"])):
+        check(f"범위 형식 거절: {name}", _err(lambda: PB.validate_lightweight_scope(p, c)) != "")
+
+
 def main() -> int:
     for fn in (test_parse_reads_tasks, test_region_doc_names_real_helper_970,
                test_no_region_is_none,
@@ -253,7 +276,8 @@ def main() -> int:
                test_v2_roundtrip_and_v1_untouched,
                test_render_v1_refuses_steps,
                test_render_refuses_unknown_state,
-               test_v3_checklist_and_autonomy):
+               test_v3_checklist_and_autonomy,
+               test_lightweight_plan_1198):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_plan_block: {PASS}/{total} 통과")
