@@ -22,9 +22,8 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
-# 실제 상태 저장소를 건드리지 않는다.
+# 실제 저장소와 프로젝트 레지스트리를 건드리지 않는다.
 _TMP = Path(tempfile.mkdtemp(prefix="ax-mcp-test-"))
-os.environ["AX_TASK_QUEUE_ROOT"] = str(_TMP / "state")
 os.environ["AX_GITEA_REPO_ROOT"] = str(_TMP / "gitea")
 os.environ["AX_PROJECTS_ROOT"] = str(_TMP / "projects")
 
@@ -76,6 +75,31 @@ for name in ("register_work_tool", "register_task_tool", "claim_task_tool",
     check(f"  {name}", name in _tq)
 check("run_stdio 가 호출 가능", callable(tq.run_stdio))
 
+
+def _check_queue_isolation() -> None:
+    """임시 큐를 라이브로 선언하지 않고 Redmine 설정 폴백을 검사한다."""
+    from unittest.mock import DEFAULT, patch
+
+    from master import redmine
+    from master.task_queue import logic_cleanup, persistence
+
+    queue_root = _TMP / "state"
+    queue_root.mkdir()
+    # 환경변수는 운영의 라이브 판정에 사용하므로 stdio 큐 초기화에만 경로를 주입한다.
+    with (
+        patch.object(tq, "_project_root", return_value=queue_root),
+        patch.object(tq, "_mcp_idx", None),
+        patch.multiple(redmine, base_url=DEFAULT, api_key=DEFAULT, project_of=DEFAULT) as resolvers,
+    ):
+        index = tq._ensure_mcp_idx()
+        check("  #977 stdio 큐가 임시 경로를 사용", index.root == queue_root)
+        check("  #977 임시 stdio 큐는 비라이브", not persistence.is_live_queue_root(index.root))
+        logic_cleanup._read_redmine_config(index.root, "AXCluster")
+        called = [name for name, resolver in resolvers.items() if resolver.called]
+        check("  #977 실제 Redmine 설정 해석자 호출 0회", not called, str(called))
+
+
+_check_queue_isolation()
 
 print("\n[3] projects — 프로젝트 레지스트리 MCP 서버")
 from master.projects import mcp_server as pj  # noqa: E402
