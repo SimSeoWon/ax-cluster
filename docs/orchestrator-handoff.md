@@ -1,21 +1,24 @@
 # 현재 AX 작업 인수인계
 
-> #272 실측 완료 체크포인트(Claude, 2026-12-11 01:49 KST). main=`fe80e74`(+ 이 인계 커밋) · #272 C5·C6 **충족 → 실측 점유 해제** · 활성 잠금 없음 · **마운트 = AXCluster**(처분 뒤 되돌림, 사용자 12-11).
+> #977 마감 체크포인트(Codex, 2026-12-11 23:23 KST). main=`f5f1235`(+ 이 인계 커밋) · 활성 잠금·실측 점유 없음 · 마운트 `AXCluster`.
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
 ## 🔴 세션 시작 — 제안 순서 (이 순서로 사용자에게 제안한다)
 
 1. **#272 끝** — ModularStage 처분 완료(12-11): 그룹 859 = 문서 859 · `--verify` 어긋남 0 · `test_onboard` 라이브 80/80 · 갈린 짝 50쌍 한 문서(1쌍은 agy 가 없는 클래스를 적어 사실 게이트 거부 → 재시도 codex 통과) · C6 `one SPreviewViewport.h` 한 문서 + sources 두 줄.
-   백업 `/home/sim/ax-state/backup-272-ModularStage-context-2026-12-10T1602.tar.gz` 은 남겨 둠(지울지 사용자 미결). 다른 프로젝트(AXCluster 577·NS)는 `sources` 미기입 — 마운트 전환 때 `regroup --apply`(LLM 0) 후보.
+   백업 `/home/sim/ax-state/backup-272-ModularStage-context-2026-12-10T1602.tar.gz` 보관 중. 12-11 AXCluster 재조회는 이미 일치 578건 · 기입 0 · `--verify` 불일치 0. NS는 해당 프로젝트를 마운트한 뒤 확인할 후보.
 2. **#1128** — 2026-12-12 이후(아래 「착수 전 확인」).
-3. 마일스톤 9 열린 일감 — 재조회 뒤 사용자가 고른다.
-## 앞서 끝낸 일감 — #272 · #1194 · #1196 · #1195 · #1193 (그 앞 #1178·#1060·#1057·#1188·#1186·#1187·#1185·#1184·#1167·#1179·#1182·#1183·#1181·#1180·#1177)
+3. 마일스톤 9 열린 일감 — 재조회 뒤 사용자가 고른다. [#1197](http://192.168.0.57:8080/issues/1197)은 인수인계 때 마운트와 마스터 로컬 `ax-client` 태그를 대조하고 불일치 시 복구·검증한 뒤 인계를 계속하는 일감이다. #272 마운트 복귀 뒤 남은 ModularStage 태그는 `master-local --apply`로 AXCluster에 맞췄고 `--check` 15/15 · 다음 실제 입력의 `prompt_id` 전달을 확인했다.
+
+## 앞서 끝낸 일감 — #977 · #272 · #1194 · #1196 · #1195 · #1193 (그 앞 #1178·#1060·#1057·#1188·#1186·#1187·#1185·#1184·#1167·#1179·#1182·#1183·#1181·#1180·#1177)
+
+- [#977](http://192.168.0.57:8080/issues/977) MCP 테스트가 `AX_TASK_QUEUE_ROOT`에 임시 큐 경로를 전역 등록하던 설정을 제거하고 stdio 큐 초기화에 임시 경로만 주입했다. 비라이브 판정과 Redmine 설정 해석자 호출 0회 확인. 구현 `c99fb52`, 리포트 303 `f5f1235`, 공식 통합 244/244, 전수 270파일 실패 0. 서비스 재기동 대상 없음. 이 인계 커밋 직후 배달 예정, 결과는 Redmine 마감 노트.
 
 - [#272](http://192.168.0.57:8080/issues/272) Public/Private 로 갈린 .h/.cpp 를 한 문서로 — `md.group_key`(키에서 Public/Private 만 제외) · 합성 문서 머리말
   `sources`(코드 기입, 없으면 대응 불명 — 짐작 안 함) · 문서↔소스 대응 8곳 단일화(stale·context_audit `unmapped`·health_check·issue_classifier·plan_generator·__main__ one)
   · 처분 모듈 `master/context_synth/regroup.py`(드라이런·--apply·--regen·--verify, **마운트 필수** — 사용자 12-11) · 이름 짐작 금지 검사. 커밋 `96127bf` · 리포트 302.
   [주의] 처분 전에는 ModularStage 새 키 155그룹이 문서 없음으로 보이고 `test_onboard` 라이브 2칸이 실패한다(사용자 결정: 예상 상태, C5 조건).
-  [주의] AXCluster 등 다른 프로젝트 문서도 `sources` 가 없으면 health_check 주제 검색 대상에서 빠진다 — regroup `--apply` 로 기입(AXCluster 드라이런 577).
+  [주의] `sources`가 없는 문서는 health_check 주제 검색 대상에서 빠진다. AXCluster 12-11 재조회는 일치 578건으로 보강 대상 0건이다.
 - #1194 C4 · #1195 C4 충족(12-11 새 세션 — 저널 고정 트리 4건 `.ax-worktrees` · `issue.verify` 제안 ①) → 점유 해제.
 
 - [#1194](http://192.168.0.57:8080/issues/1194) 임시 worktree 를 `/home/sim/ax-cluster/.ax-worktrees/` 에(공용 헬퍼 `master/temp_worktree.py`).
