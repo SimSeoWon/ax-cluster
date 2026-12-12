@@ -237,7 +237,7 @@ def test_node_marker():
     check("쓰기: root 음수", _raises(lambda: MB.put_node("", MB.NodeMarker(-1, "작업")), "root"))
     check("지도 글에 표지 금지", _raises(lambda: MB.render(MB.MapBlock("<!-- ax:node v=1 root=1 type=작업 -->",
                                                                     "", [], [], [])), "표지"))
-    check("상수", MB.NO_DEPS == "—" and MB.ROOT == "Root" and MB.NODE_TYPES == ("프리필", "작업", "검증")
+    check("상수", MB.NO_DEPS == "—" and MB.ROOT == "Root" and MB.NODE_TYPES == ("프리필", "작업", "검증", "회고")
           and MB.STATES == ("대기", "Frontier", "작업중", "완료", "차단", "재검증"))
 
 

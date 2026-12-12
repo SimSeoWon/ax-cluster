@@ -1897,6 +1897,27 @@ def test_next_action_1075():
           and got["options"] == ["wayfinder_propose_tool", "wayfinder_close_tool"]
           and "사용자에게 묻는다" in got["say"] and "저장 형식" in got["say"], str(got))
 
+    check("#1189 안개가 남으면 회고 추천 없음", "retro" not in got, str(got))
+    blk = _map(rm)
+    blk.fog = []
+    for n in blk.nodes:
+        n.state = "완료"
+    got = WF.next_action(WF.compute_states(blk))
+    check("#1189 작업 완료 · 안개 0 · 회고 없음 → 회고 추천(기존 options 불변)",
+          got["kind"] == "decide" and got.get("retro", {}).get("recommend") is True
+          and got["options"] == ["wayfinder_propose_tool", "wayfinder_close_tool"]
+          and "회고(여지 정비)" in got["say"] and "강제 아님" in got["say"], str(got))
+    blk.nodes.append(MB.MapNode("P9", "회고 — 여지 정비", "회고", None, "완료"))
+    got = WF.next_action(WF.compute_states(blk))
+    check("#1189 회고 완료 뒤 → 추천 생략", got["kind"] == "decide" and "retro" not in got
+          and "회고" not in got["say"], str(got))
+    blk.nodes = [n for n in blk.nodes if n.type != "회고"]
+    for n in blk.nodes:
+        if n.type == "작업":
+            n.type = "검증"                               # 선행 사슬은 두고 완료된 작업 노드만 없앤다
+    got = WF.next_action(WF.compute_states(blk))
+    check("#1189 완료된 작업 노드 없음 → 추천 없음", got["kind"] == "decide" and "retro" not in got, str(got))
+
     before = len(rm.writes())
     st = WF.frontier(ROOT, rm=rm)
     check("#1075 status — 기존 키 유지 + next", {"frontier", "states", "next"} <= set(st)
@@ -1915,6 +1936,22 @@ def test_next_action_1075():
           and out["frontier"] == [] and out["next"]["kind"] == "decide"
           and _ft(out["next"]["fog"]) == ["어떤 기능을 시각화할지"], str(out))
     check("#1075 다음 행동은 로그에도", any(x.startswith("다음 행동(decide)") for x in lines), str(lines))
+
+
+def test_retro_node_1189():
+    """`#1189` — 회고 노드는 지도 타입이고, 작업 노드의 프리필/근거 요구(#1079)를 받지 않는다."""
+    retro = {"key": "retro", "title": "회고 — 여지 정비 점검", "type": "회고", "parent": "Root", "deps": [],
+             "summary": "중복·가독성·다른 방법"}
+    rm = _fresh()
+    out = WF.create_map(ROOT, "목적", [retro], confirm=True, user_answer="응", rm=rm, logf=_quiet()[1])
+    blk = _map(rm)
+    check("#1189 회고 타입 지도 등록·왕복", out["ok"] and blk.node("P1").type == "회고", str(out))
+    rm, _ = _made()
+    out = WF.propose_node(ROOT, "회고 — 여지 정비 점검", "회고", "Root", rm=rm, logf=_quiet()[1])
+    check("#1189 회고 제안 — 근거 없이 통과", out["ok"] and out["proposal"]["type"] == "회고"
+          and out["proposal"]["basis"] is None, str(out))
+    check("#1189 모르는 타입은 그대로 거절",
+          _raises(lambda: WF.propose_node(ROOT, "x", "정비", "Root", rm=rm, logf=_quiet()[1]), "타입"))
 
 
 def test_bidirectional_1091():
@@ -2109,7 +2146,7 @@ def test_write_verdict_1174():
 
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
-               test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+               test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,

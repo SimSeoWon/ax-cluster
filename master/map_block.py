@@ -54,7 +54,7 @@ BEGIN_RE = re.compile(r"<!-- ax:map:begin v=(\d+) -->")
 END_TAG = "<!-- ax:map:end -->"
 SECTIONS = ("목적지", "다이어그램", "노드", "안개", "범위 밖")
 COLUMNS = ("노드", "제목", "타입", "부모", "상태", "선행", "담당", "요약")
-NODE_TYPES = ("프리필", "작업", "검증")
+NODE_TYPES = ("프리필", "작업", "검증", "회고")  # 회고 = 열린 작업이 끝난 뒤 여지 정비 점검(#1189)
 STATES = ("대기", "Frontier", "작업중", "완료", "차단", "재검증")
 NO_DEPS = "—"
 ROOT = "Root"

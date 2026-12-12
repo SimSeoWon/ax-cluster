@@ -366,11 +366,30 @@ def next_action(block: MB.MapBlock) -> dict:
                 "say": "바로 집을 노드가 없다 — 막힌 노드와 풀 조건: " + " · ".join(detail)
                        + (f" · 작업 중: {labels(working)}" if working else "")}
     fog_txt = (" · 남은 안개: " + " / ".join(fog)) if fog else " · 안개 없음"
-    return {"kind": "decide", "nodes": [], "fog": fog,
-            "options": ["wayfinder_propose_tool", "wayfinder_close_tool"],
-            "say": "열린 노드가 없다" + fog_txt + " — 목적지에 닿았는지 사용자에게 묻는다: 아직이면 끝난 노드의 "
-                   "결과로 드러난 다음 노드를 wayfinder_propose_tool 로 제안(동의 뒤 등록), 닿았으면 "
-                   "wayfinder_close_tool 미리보기로 Root 마감을 검토한다"}
+    out = {"kind": "decide", "nodes": [], "fog": fog,
+           "options": ["wayfinder_propose_tool", "wayfinder_close_tool"],
+           "say": "열린 노드가 없다" + fog_txt + " — 목적지에 닿았는지 사용자에게 묻는다: 아직이면 끝난 노드의 "
+                  "결과로 드러난 다음 노드를 wayfinder_propose_tool 로 제안(동의 뒤 등록), 닿았으면 "
+                  "wayfinder_close_tool 미리보기로 Root 마감을 검토한다"}
+    retro = _retro_recommend(block)
+    if retro is not None:
+        out["retro"] = retro
+        out["say"] += (" · 선택: 회고(여지 정비) 노드를 열어 중복·가독성·다른 방법을 점검할 수 있다 — "
+                       f"wayfinder_propose_tool type={RETRO} (강제 아님)")
+    return out
+
+
+def _retro_recommend(block: MB.MapBlock) -> dict | None:
+    """`#1189` — decide 시점의 회고(여지 정비) 노드 추천. 조건 밖이면 None.
+
+    조건: 완료된 작업 노드 1개 이상 · 남은 안개 0 · 완료된 회고 노드 0. 강제하지 않는다 — 추천 표지만 준다.
+    """
+    work_done = sum(1 for n in block.nodes if n.type == WORK and n.state == DONE)
+    retro_done = any(n.type == RETRO and n.state == DONE for n in block.nodes)
+    if not work_done or block.fog or retro_done:
+        return None
+    return {"recommend": True, "type": RETRO,
+            "why": f"완료된 작업 노드 {work_done}개 · 안개 없음 · 회고 노드 아직 없음"}
 
 
 def _tokens(text: str) -> set[str]:
@@ -770,7 +789,7 @@ def _relate(rm, dep: int, node: int, log: _Log) -> str:
 
 # ── create_map ───────────────────────────────────────────────────────────
 
-WORK, PREFILL = "작업", "프리필"
+WORK, PREFILL, RETRO = "작업", "프리필", "회고"
 
 
 def _basis(raw, what: str) -> dict | None:
