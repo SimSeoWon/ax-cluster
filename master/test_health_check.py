@@ -548,6 +548,32 @@ class PreflightTests(Base):
     def test_nothing_to_ask(self):
         self.assertIsNone(self.check("reports/", "", "pkg/new.py", "docs/x.py", "pkg/test_a.py"))
 
+    def static_record(self, revision, checked):
+        store.record(self.paths, store.Attempt(f"static-{revision[:6]}", revision, hc.STATIC_RULE_VERSION, 1,
+                                               "success", checked=checked))
+
+    def test_static_notice_1211(self):
+        """`#1211` — 저장된 정적 의심을 알리기만 한다: 징후 있는 대상만 · 바뀌면 stale · 전략용 files 는 그대로."""
+        signal = {"signal": "S2", "score": 0.7, "detail": "주석 처리된 코드 7줄 · 할 일 표지 0개"}
+        self.static_record(self.c0, {"pkg/a.py": [signal], "pkg/gone.py": []})
+        with patch.object(hc, "STATIC_PROJECT", "AX"):
+            got = self.check("pkg/a.py pkg/gone.py")
+            static = got["static"]
+            self.assertEqual([x["path"] for x in static["files"]], ["pkg/a.py"])
+            row = static["files"][0]
+            self.assertEqual((row["score"], row["revision"], row["stale"]), (0.7, self.c0[:12], False))
+            self.assertEqual(row["signals"], [{"signal": "S2", "label": "불필요 주석", "score": 0.7,
+                                               "detail": signal["detail"]}])
+            self.assertEqual(static["note"], hc.STATIC_NOTE)
+            self.assertEqual(got["files"], [])
+            self.assertIn("pkg/a.py (정적 의심), pkg/gone.py — 검사할까요?", got["ask"])
+            self.assertIsNone(quiet(hc.preflight, self.paths, ["pkg/gone.py"]).get("static"))
+
+            self.write("pkg/a.py", SMALL + "# 바뀜\n")
+            self.commit("바뀜")
+            self.assertTrue(self.check("pkg/a.py")["static"]["files"][0]["stale"])
+        self.assertNotIn("static", self.check("pkg/a.py"))      # 정적 선별 프로젝트가 아니면 싣지 않는다
+
 
 class SuspectsTests(Base):
     def list(self):

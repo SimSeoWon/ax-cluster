@@ -967,6 +967,41 @@ def ticket_warnings(body: str, *, resolve=None) -> dict:
 
 
 PLAN_NOTE = {"accepted": SEARCH_WARNING_NOTE, "open": "모델의 예측 — 확정 아님, 확정은 사람만"}   # `#1132` 플랜 진단 표지
+STATIC_NOTE = "LLM 없는 1차 선별 — 확정 아님, 상세 검사 권함"
+STATIC_LABELS = {"S1": "코드 양", "S2": "불필요 주석", "S3": "레거시", "S4": "의존성", "S5": "코어 가중"}
+
+
+def _static_notice(paths: ProjectPaths, targets, git=_git) -> dict | None:
+    """Return the stored static suspicion of `targets` for the plan notice (`#1211`).
+
+    Read records only; never score here. Mark a record stale when the file
+    changed after its static screening. Return None outside the static
+    project or when no target has a static signal.
+    """
+    if paths.name != STATIC_PROJECT:
+        return None
+    got = store.latest_checked(paths, STATIC_RULE_VERSION)
+    flagged = {t: got[t] for t in targets if got.get(t, {}).get("findings")}
+    if not flagged:
+        return None
+    head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    tree = _tree(paths, head, git)
+    now = {t: tree[t] for t in flagged if t in tree}
+    same = _same_content(paths, now, git)
+    files = []
+    for path, record in flagged.items():
+        if path not in now:
+            continue
+        signals = [{"signal": f.get("signal", ""), "label": STATIC_LABELS.get(f.get("signal", ""), f.get("signal", "")),
+                    "score": round(f.get("score", 0), 2), "detail": f.get("detail", "")}
+                   for f in record["findings"]]
+        files.append({"path": path, "score": round(sum(s["score"] for s in signals), 2), "signals": signals,
+                      "revision": record["revision"][:12], "stale": not same(path, record["revision"])})
+    if not files:
+        return None
+    files.sort(key=lambda x: (-x["score"], x["path"]))
+    return {"summary": f"정적 1차 의심 {len(files)}개 (대상 {len(targets)}개 중)", "files": files,
+            "note": STATIC_NOTE}
 
 
 def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
@@ -984,11 +1019,17 @@ def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
     files = [x for x in files if x["findings"]]
     out = {"summary": f"대상 {len(targets)}개 중 {len(got)}개 검사 기록 있음 · 의심 {sum(len(x['findings']) for x in files)}",
            "files": files, "need_check": need}
+    static = _static_notice(paths, targets, git)     # `#1211` — 알리기만 한다. 전략 질문은 files 만 센다
+    if static:
+        out["static"] = static
+    flagged = {x["path"] for x in static["files"]} if static else set()
     if need:
-        out["ask"] = f"검사 기록이 없거나 검사 뒤 바뀐 파일 {len(need)}개: {', '.join(need)} — 검사할까요?"
+        shown = [f"{n} (정적 의심)" if target_of(n) in flagged else n for n in need]
+        out["ask"] = f"검사 기록이 없거나 검사 뒤 바뀐 파일 {len(need)}개: {', '.join(shown)} — 검사할까요?"
         out["command"] = (f"AX_PROJECTS_ROOT={paths.root.parent} .venv/bin/python -m master.health_check run "
                           f"{paths.name} --paths {' '.join(need)}")
-    log(f"착수 전 조회 {paths.name} @ {head[:12]} · {out['summary']} · 검사 필요 {len(need)}")
+    log(f"착수 전 조회 {paths.name} @ {head[:12]} · {out['summary']} · 검사 필요 {len(need)}"
+        + (f" · {static['summary']}" if static else ""))
     return out
 
 

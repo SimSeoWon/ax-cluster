@@ -330,9 +330,27 @@ def test_diag_mismatch_stops_proposal_1167():
     check("#1167 정상(note None·문자열)은 그대로 묻는다", ask.startswith("U 의심 [0.7] · V 의심 [0.6] — 예측"), ask)
 
 
+def test_static_notice_does_not_ask_strategy_1211():
+    """#1211 — 정적 의심(static)만 있는 진단은 보이되 전략을 묻지 않고 등록을 막지 않는다."""
+    iss = TK.FakeIssue(TK.spec_body())
+    static = {"summary": "정적 1차 의심 1개 (대상 1개 중)", "note": "LLM 없는 1차 선별 — 확정 아님, 상세 검사 권함",
+              "files": [{"path": "a.py", "score": 6.0, "revision": "abc", "stale": False,
+                         "signals": [{"signal": "S2", "label": "불필요 주석", "score": 1.0, "detail": "x"}]}]}
+
+    def fn(*_):
+        return {"summary": "대상 1개 중 0개 검사 기록 있음 · 의심 0", "files": [], "need_check": ["a.py"],
+                "static": static, "ask": "검사 기록이 없거나 검사 뒤 바뀐 파일 1개: a.py (정적 의심) — 검사할까요?"}
+
+    out = PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note, diagnose=fn)
+    diag = out.get("diagnostics", {})
+    check("정적 의심은 진단에 실린다", diag.get("static") == static, str(out))
+    check("정적 의심만으로 전략을 묻지 않는다", "strategy_ask" not in diag, str(out))
+    check("정적 의심만으로 등록이 막히지 않는다", _set(iss)["ok"])
+
+
 def main() -> int:
     for fn in (test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
-               test_strategy_required_for_suspects, test_strategy_ask_carries_notes_1132, test_strategy_carries_over,
+               test_strategy_required_for_suspects, test_static_notice_does_not_ask_strategy_1211, test_strategy_ask_carries_notes_1132, test_strategy_carries_over,
                test_set_requires_proposal_and_consent,
                test_latest_proposal_wins, test_edit_after_flow_needs_new_proposal_and_keeps_states,
                test_legacy_plan_edit_unchanged, test_broken_latest_proposal, test_proposal_missing_keys_is_broken, test_blank_checklist_id_falls_back_970,
