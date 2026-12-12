@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import testkit_tmp  # noqa: E402 — `#970` D14: 만든 임시 디렉터리를 끝날 때 지운다
 testkit_tmp.track()
 from master import sweep as S  # noqa: E402
+from master import changed_tests as CT  # noqa: E402
 
 PASS = FAIL = 0
 
@@ -180,10 +181,105 @@ def test_cli_setting_source() -> None:
     check("--jobs 음수는 rc2", p.returncode == 2, str(p.returncode))
 
 
+def _import_fixture() -> Path:
+    """`#1205` — 직접·간접·상대·패키지 import 가 섞인 작은 저장소(git 커밋 하나)."""
+    root = Path(tempfile.mkdtemp(prefix="ax-sweep-changed-"))
+    files = {
+        "master/__init__.py": "",
+        "master/a.py": "X = 1\n",
+        "master/b.py": "from master import a\n",
+        "master/gone.py": "Y = 2\n",
+        "master/pkg/__init__.py": "",
+        "master/pkg/c.py": "Z = 3\n",
+        "master/pkg/d.py": "from . import c\n",
+        "master/test_b.py": "import master.b\n",
+        "master/test_x.py": "print('x')\n",
+        "master/test_c.py": "from master.pkg import c\n",
+        "master/test_d.py": "from master.pkg.d import c\n",
+        "master/test_g.py": "from master.gone import Y\n",
+        "client/runtime/e.py": "from master import a\n",
+        "docs/x.md": "doc\n",
+    }
+    for rel, code in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(code, encoding="utf-8")
+    for args in (["init", "-q"], ["add", "-A"],
+                 ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"]):
+        subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+    return root
+
+
+def test_changed_selection_1205() -> None:
+    root = _import_fixture()
+    t = lambda changed: CT.select(root, changed)["tests"]  # noqa: E731
+    got = t(["master/a.py"])
+    check("간접 import — a 를 쓰는 b 를 쓰는 test_b", got == {"master/test_b.py": "← master.a"}, str(got))
+    got = t(["master/test_x.py"])
+    check("바뀐 test 파일은 그대로", got == {"master/test_x.py": "변경"}, str(got))
+    r = CT.select(root, ["docs/x.md"])
+    check("비파이썬만 바뀌면 0건 · other 에 남는다", r["tests"] == {} and r["other"] == ["docs/x.md"], str(r))
+    got = t(["master/pkg/c.py"])
+    check("패키지 모듈 — from 패키지 import 와 상대 import 둘 다",
+          set(got) == {"master/test_c.py", "master/test_d.py"}, str(got))
+    got = t(["master/pkg/__init__.py"])
+    check("패키지 __init__ 변경은 그 아래를 쓰는 쪽까지",
+          set(got) == {"master/test_c.py", "master/test_d.py"}, str(got))
+    (root / "master/gone.py").unlink()
+    got = t(["master/gone.py"])
+    check("지워진 모듈을 import 하던 test 도 고른다", got == {"master/test_g.py": "← master.gone"}, str(got))
+    (root / "master/a.py").write_text("X = 2\n", encoding="utf-8")
+    (root / "master/test_new.py").write_text("import master.a\n", encoding="utf-8")
+    base = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True,
+                          text=True).stdout.strip()
+    res = CT.plan(root, base)
+    check("미커밋·새 파일·삭제를 모두 센다",
+          {"master/a.py", "master/test_new.py", "master/gone.py"} <= set(res["changed"]), str(res["changed"]))
+    check("새 test 파일도 고른다", res["tests"].get("master/test_new.py") == "변경", str(res["tests"]))
+    line = CT.summary_line(res)
+    check("근거 한 줄", line.count("\n") == 0 and "고른 검사" in line and "test_b(← master" in line, line)
+
+
+def test_cli_changed_1205() -> None:
+    """`--changed` 배선 — 고른 것만 sweep 에 넘기고, 0건이면 돌리지 않고 rc 0 · 옵션 충돌은 rc 2."""
+    root = _import_fixture()
+    (root / "master/a.py").write_text("X = 9\n", encoding="utf-8")
+    base = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True,
+                          text=True).stdout.strip()
+    seen = {}
+
+    def fake_sweep(r, **kw):
+        seen["only"] = list(kw.get("only") or ())
+        return {"results": [], "failed": []}
+
+    out = io.StringIO()
+    with patch.object(S, "ROOT", root), patch.object(S, "sweep", fake_sweep), \
+            contextlib.redirect_stdout(out):
+        rc = S.main(["--changed", "--base", base, "--jobs", "1"])
+    check("--changed rc0", rc == 0, out.getvalue()[-400:])
+    check("고른 것만 넘긴다", seen.get("only") == ["test_b"], str(seen))
+    check("근거 한 줄을 찍는다", "고른 검사 1: test_b(← master.a)" in out.getvalue(), out.getvalue()[-400:])
+    (root / "master/a.py").write_text("X = 1\n", encoding="utf-8")
+    (root / "docs/x.md").write_text("doc2\n", encoding="utf-8")
+    seen.clear()
+    out = io.StringIO()
+    with patch.object(S, "ROOT", root), patch.object(S, "sweep", fake_sweep), \
+            contextlib.redirect_stdout(out):
+        rc = S.main(["--changed", "--base", base, "--jobs", "1"])
+    check("0건이면 돌리지 않고 rc0", rc == 0 and "only" not in seen, str(seen))
+    check("0건이면 전수를 권한다", "고른 검사 0건" in out.getvalue() and "파이썬 모듈이 아닌 변경 1개" in out.getvalue(),
+          out.getvalue()[-400:])
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        check("--base 단독은 rc2", S.main(["--base", base]) == 2)
+        check("--changed + --only 는 rc2", S.main(["--changed", "--only", "x"]) == 2)
+
+
 def main() -> int:
     for t in (test_parse_counts, test_sweep_real_children, test_parallel_is_actually_parallel,
               test_timeout_and_child_env, test_unittest_ok_variants_and_timeout_bytes_970, test_child_tmpdir_is_isolated_and_removed_970,
-              test_cli_projects_root_warning, test_cli_setting_source):
+              test_cli_projects_root_warning, test_cli_setting_source, test_changed_selection_1205,
+              test_cli_changed_1205):
         t()
     print(f"\n{PASS}/{PASS + FAIL} 통과")
     return 0 if FAIL == 0 else 1

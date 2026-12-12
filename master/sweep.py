@@ -1,6 +1,10 @@
 """전수 검사 실행기 (`#965`) — `master/test_*.py` 전부를 병렬 프로세스로 돌리고 합계를 낸다.
 
-    .venv/bin/python -m master.sweep [--jobs N] [--timeout S] [--only 이름...]
+    .venv/bin/python -m master.sweep [--jobs N] [--timeout S] [--only 이름... | --changed [--base REV]]
+
+`#1205` — `--changed` 는 작업 중 국소 검사다: 기준(기본 `origin/main` 갈림점) 이후 바뀐 파일과 그 파일을
+직·간접 import 하는 `master/test_*.py` 만 돈다(`master/changed_tests.py`). 정적 선택이라 동적 import·데이터
+파일 의존은 못 잡는다 — 커밋 전·마감 전에는 옵션 없이 전수를 돌린다.
 
 종전 `CLAUDE.md` bash 반복문과 **같은 판정**을 한다:
 
@@ -155,6 +159,9 @@ def main(argv=None) -> int:
     ap.add_argument("--jobs", type=int, default=0, help="병렬 개수(주면 설정·환경변수보다 우선)")
     ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="파일당 제한(초)")
     ap.add_argument("--only", nargs="*", default=(), help="이 파일만 (test_ 접두어 생략 가능)")
+    ap.add_argument("--changed", action="store_true",
+                    help="바뀐 파일과 그것을 import 하는 검사만 (#1205 — 작업 중 국소 검사)")
+    ap.add_argument("--base", default="", help="--changed 의 기준 리비전 (기본: origin/main 과의 갈림점)")
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:
@@ -162,6 +169,28 @@ def main(argv=None) -> int:
     if args.jobs < 0 or args.timeout <= 0:
         print("[sweep] --jobs 는 0 이상, --timeout 은 양수", file=sys.stderr)
         return 2
+    if args.base and not args.changed:
+        print("[sweep] --base 는 --changed 와 함께 쓴다", file=sys.stderr)
+        return 2
+    if args.changed and args.only:
+        print("[sweep] --changed 와 --only 는 함께 쓰지 않는다", file=sys.stderr)
+        return 2
+    only = args.only
+    if args.changed:
+        from master import changed_tests
+        try:
+            picked = changed_tests.plan(ROOT, args.base or None)
+        except RuntimeError as e:
+            print(f"[sweep] 변경 기준 선택 실패 — {e}", file=sys.stderr)
+            return 2
+        print(changed_tests.summary_line(picked), flush=True)
+        if picked["other"]:
+            print(f"[sweep] [주의] 파이썬 모듈이 아닌 변경 {len(picked['other'])}개는 선택에 반영되지 않는다"
+                  f" (예: {', '.join(picked['other'][:3])})", flush=True)
+        if not picked["tests"]:
+            print("[sweep] 고른 검사 0건 — 커밋 전에는 옵션 없이 전수를 돌린다 (python -m master.sweep)", flush=True)
+            return 0
+        only = [Path(p).stem for p in picked["tests"]]
     if not os.environ.get("AX_PROJECTS_ROOT", "").strip():
         print("[sweep] [주의] AX_PROJECTS_ROOT 미설정 — 운영 루트에 기대는 검사(예 test_sandbox)가 실패할 수 있다", flush=True)
     if args.jobs:
@@ -172,7 +201,7 @@ def main(argv=None) -> int:
             print(f"[sweep] {setting['reason']}", flush=True)
         jobs, source = setting["jobs"], setting["source"]
     print(f"[sweep] 병렬 개수 출처: {source}", flush=True)
-    summary = sweep(ROOT, jobs=jobs, timeout=args.timeout, only=args.only)
+    summary = sweep(ROOT, jobs=jobs, timeout=args.timeout, only=only)
     for r in summary["results"]:
         if not r["ok"]:
             print(f"\n----- {r['path']} ({r['reason']}) 꼬리 -----\n{r['tail'][-1500:]}")
