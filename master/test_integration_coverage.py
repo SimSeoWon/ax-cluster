@@ -1,7 +1,7 @@
 """master.test_integration_coverage — 공식 통합 검사(checks.json) 등록 누락 방지 검사 (`#929`).
 
 `master/test_*.py` 중 공식 통합 검사(`tests/integration/checks.json`)에 등록되지 않은 파일이 있으면 실패한다.
-고의로 제외할 파일은 `EXCLUDED_FROM_INTEGRATION`에 명시해야 한다.
+고의로 제외할 파일은 `EXCLUDED_FROM_INTEGRATION`에 사유와 함께 명시해야 한다(`#1204` — 파일 → 사유 dict).
 """
 from __future__ import annotations
 
@@ -13,34 +13,13 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO))
 
-# 공식 통합 검사(독립 프로세스 실행)에서 제외된 기존 테스트 파일 목록 (사유: DB/Docker 의존, 임시 픽스처 등)
-EXCLUDED_FROM_INTEGRATION = {
-    "master/test_agy_trace.py",
-    "master/test_home_guides.py",
-    "master/test_issue_flow.py",
-    "master/test_issue_infra.py",
-    "master/test_issue_link.py",
-    "master/test_issue_lock.py",
-    "master/test_issue_progress.py",
-    "master/test_issue_review.py",
-    "master/test_issue_track.py",
-    "master/test_notice_recovery.py",
-    "master/test_nowork.py",
-    "master/test_ontology.py",
-    "master/test_ontology_proxy.py",
-    "master/test_ontology_python.py",
-    "master/test_plan_block.py",
-    "master/test_plan_build.py",
-    "master/test_plan_start.py",
-    "master/test_plan_state.py",
-    "master/test_plan_steps.py",
-    "master/test_plan_tools.py",
-    "master/test_redmine_completion_gate.py",
-    "master/test_review_range.py",
-    "master/test_rounds.py",
-    "master/test_sandbox.py",
-    "master/test_setup_host.py",
-    "master/test_task_submission.py",
+# 공식 통합 검사(독립 프로세스 실행)에서 고의로 제외한 테스트 파일 → 사유 (`#1204`).
+# 사유 없이 넣을 수 없도록 dict 로 둔다. 26개였던 묶음 제외는 격리 3회 반복 통과를 확인하고 편입했다.
+EXCLUDED_FROM_INTEGRATION: dict[str, str] = {
+    "master/test_sandbox.py": (
+        "실 서비스 유닛(systemd)과 운영 저장소 경로를 직접 본다 — 격리 AX_PROJECTS_ROOT 에서는"
+        " 원래 돌지 않는다(격리 실측 4/14, 운영 루트에서 38/38)."
+    ),
 }
 
 
@@ -60,13 +39,19 @@ class TestIntegrationCoverage(unittest.TestCase):
             if p.is_file()
         }
 
-        unaccounted = master_tests - registered_paths - EXCLUDED_FROM_INTEGRATION
+        unaccounted = master_tests - registered_paths - EXCLUDED_FROM_INTEGRATION.keys()
         self.assertEqual(
             unaccounted,
             set(),
             f"공식 통합 검사(checks.json) 또는 제외 목록에 등록되지 않은 테스트 {len(unaccounted)}건 발견: {sorted(unaccounted)}. "
             f"신규 테스트는 checks.json에 등록하거나 제외 목록에 사유와 함께 추가해야 합니다.",
         )
+
+    def test_excluded_files_have_reasons(self):
+        """`#1204` — 제외 항목마다 비지 않은 사유가 있다."""
+        self.assertIsInstance(EXCLUDED_FROM_INTEGRATION, dict)
+        for path, reason in EXCLUDED_FROM_INTEGRATION.items():
+            self.assertTrue(isinstance(reason, str) and reason.strip(), f"제외 사유가 비었다: {path}")
 
     def test_bc250_shutdown_is_registered(self):
         checks_file = _REPO / "tests" / "integration" / "checks.json"

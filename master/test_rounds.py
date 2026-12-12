@@ -40,11 +40,13 @@ from master.task_queue.logic_persist import completed_work_status              #
 from master.work.branch_names import durable_branch                            # noqa: E402
 
 _fail = 0
+_pass = 0
 
 
 def check(label: str, ok: bool, detail: str = "") -> None:
-    global _fail
+    global _fail, _pass
     if ok:
+        _pass += 1
         print(f"  [완료] {label}")
     else:
         _fail += 1
@@ -605,7 +607,7 @@ def main() -> int:
         fn()
     _drain_redmine_jobs()
     check("🔴 #973 실제 레드마인 게시·노트 함수가 한 번도 불리지 않았다", _BLOCKED == [], str(_BLOCKED[:5]))
-    print(("\nFAIL" if _fail else "\nOK") + f" test_rounds: 실패 {_fail}건")
+    print(("\nFAIL" if _fail else "\nOK") + f" test_rounds: {_pass}/{_pass + _fail} 통과 · 실패 {_fail}건")
     return 1 if _fail else 0
 
 

@@ -1228,5 +1228,130 @@
     "path": "master/test_health_page.py",
     "count_pattern": "(?ms)^Ran (?P<count>\\d+) tests? in [^\\n]+\\n\\nOK(?: \\(skipped=(?P<skipped>\\d+)\\))?\\s*$",
     "timeout": 120
+  },
+  {
+    "path": "master/test_agy_trace.py",
+    "count_pattern": "(?m)^(?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_home_guides.py",
+    "count_pattern": "(?m)^OK test_home_guides: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_issue_flow.py",
+    "count_pattern": "(?m)^OK test_issue_flow: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_issue_infra.py",
+    "count_pattern": "(?m)^OK test_issue_infra: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_issue_link.py",
+    "count_pattern": "(?m)^(?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_issue_lock.py",
+    "count_pattern": "(?m)^OK test_issue_lock: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_issue_progress.py",
+    "count_pattern": "(?m)^(?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_issue_review.py",
+    "count_pattern": "(?m)^(?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_issue_track.py",
+    "count_pattern": "(?m)^OK test_issue_track: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_notice_recovery.py",
+    "count_pattern": "(?m)^(?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_nowork.py",
+    "count_pattern": "(?m)^OK test_nowork: (?P<count>\\d+)/(?P<total>\\d+) 통과 · 실패 (?P<failed>\\d+)건$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_ontology.py",
+    "count_pattern": "(?m)^통과 (?P<count>\\d+) · 실패 (?P<failed>\\d+)$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_ontology_proxy.py",
+    "count_pattern": "(?ms)^Ran (?P<count>\\d+) tests? in [^\\n]+\\n\\nOK(?: \\(skipped=(?P<skipped>\\d+)\\))?\\s*$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_ontology_python.py",
+    "count_pattern": "(?m)^OK test_ontology_python: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_plan_block.py",
+    "count_pattern": "(?m)^OK test_plan_block: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_plan_build.py",
+    "count_pattern": "(?m)^OK test_plan_build: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_plan_start.py",
+    "count_pattern": "(?m)^OK test_plan_start: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_plan_state.py",
+    "count_pattern": "(?m)^OK test_plan_state: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_plan_steps.py",
+    "count_pattern": "(?m)^OK test_plan_steps: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_plan_tools.py",
+    "count_pattern": "(?m)^OK test_plan_tools: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_redmine_completion_gate.py",
+    "count_pattern": "(?m)^OK test_redmine_completion_gate: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_review_range.py",
+    "count_pattern": "(?m)^OK test_review_range: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_rounds.py",
+    "count_pattern": "(?m)^OK test_rounds: (?P<count>\\d+)/(?P<total>\\d+) 통과 · 실패 (?P<failed>\\d+)건$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_setup_host.py",
+    "count_pattern": "(?m)^(?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
+    "path": "master/test_task_submission.py",
+    "count_pattern": "(?m)^OK test_task_submission: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
   }
 ]

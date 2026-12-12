@@ -35,11 +35,13 @@ from master.task_queue.logic import claim_task, register_task, register_work   #
 from master.task_queue.persistence import TaskIndex                        # noqa: E402
 
 _fail = 0
+_pass = 0
 
 
 def check(label: str, ok: bool, detail: str = "") -> None:
-    global _fail
+    global _fail, _pass
     if ok:
+        _pass += 1
         print(f"  [완료] {label}")
     else:
         _fail += 1
@@ -226,7 +228,7 @@ def main() -> int:
                test_notice_separates_no_work_from_cancelled,
                test_real_cancel_is_terminal_and_keeps_reason):
         fn()
-    print(("\nFAIL" if _fail else "\nOK") + f" test_nowork: 실패 {_fail}건")
+    print(("\nFAIL" if _fail else "\nOK") + f" test_nowork: {_pass}/{_pass + _fail} 통과 · 실패 {_fail}건")
     return 1 if _fail else 0
 
 
