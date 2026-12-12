@@ -228,6 +228,8 @@ def test_handoff_gate() -> None:
           and "rc 2" in notes[0][1], str(notes))
     check("재기동은 이미 했다(배달 전 단계)", [c[1] for c in w.did("restart")] == ["ax-broker"], str(w.calls))
     check("다시 부르라는 사실을 찍는다", "다시 실행" in log and "#916" in log, log)
+    check("#1203 대기 안내가 갱신 여부를 묻고 두 갈래를 말한다", "묻는다" in log and "--no-handoff" in log
+          and "허락" in log and "거절" in log, log)
     logs = [c for c in w.calls if c[0] == "git" and c[1] == "log"]
     check("끝 커밋 뒤 인수인계서만 본다", logs and logs[0][3] == f"{END}..HEAD"
           and logs[0][-1] == W.HANDOFF, str(logs))
@@ -327,9 +329,30 @@ def test_master_local_align_1061() -> None:
     check("#1061 인수인계 대기(rc 2)면 정렬 안 함", r.rc == 2 and not w.did("master_local"), log)
 
 
+def test_no_handoff_1203() -> None:
+    w = World(verdicts=[V("ax-broker", dep=True)], after=[V("ax-broker")], handoff=False)
+    r, log = go(w, no_handoff=True)
+    check("#1203 거절(--no-handoff) → 인계 커밋 없이 배달·정렬까지 rc0", r.rc == W.RC_DONE and w.did("deliver")
+          and w.did("master_local"), log)
+    logs = [c for c in w.calls if c[0] == "git" and c[1] == "log" and c[-1] == W.HANDOFF]
+    check("#1203 거절이면 인계서 커밋을 조회하지 않는다", not logs, str(w.calls))
+    notes = w.did("note")
+    check("#1203 노트에 「인계 생략 — 사용자 거절」", len(notes) == 1 and "인계 생략 — 사용자 거절" in notes[0][1],
+          str(notes))
+    check("#1203 거절 로그 한 줄", "인수인계서 갱신 생략" in log, log)
+    w2 = World(handoff=False)
+    r2, _ = go(w2)
+    check("#1203 플래그 없으면 기존대로 rc2 · 배달 안 함", r2.rc == W.RC_HANDOFF and not w2.did("deliver"),
+          str(w2.calls))
+    w3 = World(handoff=True)
+    r3, log3 = go(w3)
+    check("#1203 허락 경로(인계 커밋 있음)는 노트에 생략 문구 없음", r3.rc == W.RC_DONE
+          and "인계 생략" not in w3.did("note")[0][1], log3)
+
+
 def main() -> int:
     for fn in (test_clean_path, test_restart_only_judged, test_oneshot_wait, test_wait_per_service_922, test_wait_independent_1059, test_master_local_align_1061,
-               test_handoff_gate,
+               test_handoff_gate, test_no_handoff_1203,
                test_stops, test_dry_run, test_r298_regressions):
         fn()
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_wrapup: {PASS}/{PASS + FAIL} 통과")

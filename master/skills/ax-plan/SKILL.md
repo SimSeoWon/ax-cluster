@@ -200,12 +200,14 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 - 🔴 마감 뒤 기록 (사용자 결정 2026-11-08) — 셋의 몫이 다르다:
   **리포트**는 일감 커밋 시점까지 쓰고 끝에 「최종 결과는 Redmine 마감 노트」 한 줄을 둔다(마감 뒤 다시 고치지 않는다).
   **Redmine** 마감 노트가 마감 결과의 정본이다(`ax-projects:issue_finish_tool` 이 남긴다 — 배포 결과는 노트로 덧붙인다).
-  **인수인계서**(`docs/orchestrator-handoff.md`)는 마감 직후 main 에 문서 커밋 하나로 갱신한다 — 사용자의
-  마감·배포 승인이 이 문서 커밋·push 까지 포함한다(따로 묻지 않는다). 운영 체크아웃에 미커밋으로 두면 다음
+  **인수인계서**(`docs/orchestrator-handoff.md`)는 🔴 **묻고 허락할 때만** 마감 직후 main 에 문서 커밋 하나로 갱신한다
+  (`#1203`, 사용자 2026-12-12) — 마감 응답 `handoff_ask` 의 `question` 을 `ax-projects:interview_ask_tool`(stage=decision)로
+  묻고 답을 `ax-projects:interview_answer_tool` 로 기록한다. 허락이면 `yes`(인수인계 커밋·push 뒤 마무리 명령 한 번),
+  거절이면 `no`(`--no-handoff` — 인계 커밋 없이 배달, 노트에 「인계 생략 — 사용자 거절」). 운영 체크아웃에 미커밋으로 두면 다음
   `ax-projects:issue_start_tool` 이 거절된다. 🔴 **순서: 재기동 → 인수인계서 커밋·push → 마지막에 배달
   (`master.client update`) → `check` rc0.** 🔴 `#921` — 이 순서는 **명령 하나가 집행한다**: 마감 응답의 `next`
   (`.venv/bin/python -m master.issue_wrapup <N>`, 운영 저장소에서). 신선도 판정된 상주만 재기동하고(상주마다 자기 oneshot 만 대기 — 상한 넘긴 상주만 남겨 rc 1, #1059),
-  인수인계서가 끝 커밋 뒤에 없으면 **배달 전에 rc 2 로 멈춘다** — 인수인계 커밋·push 뒤 같은 명령을 다시 부르면
+  인수인계서가 끝 커밋 뒤에 없고 `--no-handoff` 도 없으면 **배달 전에 rc 2 로 멈춘다**(묻지 않고 부른 경우 — 위 질문을 한다) — 인수인계 커밋·push 뒤 같은 명령을 다시 부르면
   배달·마스터 정렬(`master-local --apply`·`--check`, #1061)·기록까지 끝난다(rc 0). rc 1 은 실패 보고다(고치지 않는다). 배달을 인수인계 커밋보다 먼저 하면 워커가 1커밋 뒤처진다(#916) —
   그래서 인수인계서에는 배달 **예정**(「이 커밋 직후 배달」)으로 적고, 배달 결과는 Redmine 마감 노트에 덧붙인다.
 - 등록이 실패하면 잠금이 **남고 일감도 열린 채다**(`registered: false` · `closed: false` · `why`) — 리뷰가

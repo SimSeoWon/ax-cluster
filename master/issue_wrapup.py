@@ -1,6 +1,6 @@
 """일감 마감 뒤 단계 (`#921`) — 공용 규칙 §1.9 의 「마감 뒤」를 **코드가 순서대로** 집행한다.
 
-    .venv/bin/python -m master.issue_wrapup <일감번호> [--dry-run] [--project AXCluster]
+    .venv/bin/python -m master.issue_wrapup <일감번호> [--dry-run] [--no-handoff] [--project AXCluster]
 
 ## 왜
 
@@ -17,7 +17,10 @@
                       `service_restart.restart`(기동 시각·상태 검증), 상한을 넘긴 상주만 남겨 rc 1 로 보고하고,
                       재기동 뒤 그 서비스를 다시 판정한다. 판정에 없는 서비스는 건드리지 않는다
     ⑤ 인수인계 확인 — 끝 커밋 **뒤에** 인수인계서 커밋이 main 에 있어야 한다. 없으면 **배달 전에 멈춘다(rc 2)** —
-                      인수인계 내용은 지휘자가 쓴다(이때도 그때까지의 재기동을 노트로 남긴다, #922). 커밋·push 뒤 같은 명령을 다시 부르면 ③④는 할 일이 없어 지나간다
+                      그 자리가 사용자에게 「인수인계서를 갱신할까」를 묻는 자리다(#1203). 허락이면 지휘자가 쓰고
+                      커밋·push 뒤 같은 명령을 다시 부른다(③④는 할 일이 없어 지나간다). 거절이면 `--no-handoff` 로
+                      다시 불러 인계 커밋 없이 배달로 간다(노트에 「인계 생략 — 사용자 거절」). 대기 때도 그때까지의
+                      재기동을 노트로 남긴다(#922)
     ⑥ 배달          — `master.client update`(마운트된 프로젝트) rc0
     ⑥-2 마스터 정렬 — `master.client master-local --apply` → `--check` rc0 (#1061 — 새 MCP 도구가 마스터
                       Claude·Codex·agy 승인 목록에 빠지지 않게. 사람의 Codex `/hooks` 승인은 보존된다)
@@ -138,7 +141,7 @@ class Result:
 
 
 def run(issue_id: int, *, project: str = "AXCluster", repo: Path | None = None, dry_run: bool = False,
-        deps: Deps | None = None, out=print) -> Result:
+        no_handoff: bool = False, deps: Deps | None = None, out=print) -> Result:
     d = deps or Deps()
     repo = Path(repo or REPO)
     res = Result()
@@ -258,14 +261,20 @@ def run(issue_id: int, *, project: str = "AXCluster", repo: Path | None = None, 
     else:
         say("restart", "재기동 대상 없음")
 
-    # ⑤ 인수인계 확인 — 배달 전에
-    rc, commits = d.git(repo, "log", "--format=%h", f"{end}..HEAD", "--", HANDOFF)
+    # ⑤ 인수인계 확인 — 배달 전에. `#1203` — 사용자가 갱신을 거절했으면(--no-handoff) 확인 없이 배달로 간다
+    skipped = False
+    if no_handoff:
+        skipped = True
+        say("handoff", "인수인계서 갱신 생략 — 사용자 거절(--no-handoff) · 인계 커밋 없이 배달")
+    rc, commits = (0, "skipped") if skipped else d.git(repo, "log", "--format=%h", f"{end}..HEAD", "--", HANDOFF)
     if rc:
         return fail("handoff", f"인수인계서 커밋 조회 실패 (rc={rc}): {commits}")
     if not commits.strip():
         say("handoff", f"인수인계서 대기 — 끝 커밋 {end[:12]} 뒤 `{HANDOFF}` 커밋이 main 에 없다. "
                        "배달하지 않았다(배달 뒤 커밋하면 워커가 뒤처진다 #916). "
-                       "인수인계서 커밋·push 뒤 같은 명령을 다시 실행하면 배달부터 이어진다")
+                       "사용자에게 이번 작업을 인수인계서에 적을지 묻는다(#1203) — "
+                       "허락: 인수인계서 커밋·push 뒤 같은 명령을 다시 실행하면 배달부터 이어진다 · "
+                       "거절: 같은 명령에 --no-handoff 를 붙여 다시 실행한다")
         res.rc = RC_HANDOFF
         # `#922` — rc 2 에서도 그때까지의 판정·재기동을 남긴다(재실행 노트는 그 회차 것만 적는다)
         if not dry_run:
@@ -280,7 +289,8 @@ def run(issue_id: int, *, project: str = "AXCluster", repo: Path | None = None, 
             except Exception as e:                                  # noqa: BLE001
                 say("note", f"[주의] Redmine 노트 실패 ({type(e).__name__}: {e})")
         return res
-    say("handoff", f"인수인계서 커밋 {commits.split()[0]} (끝 커밋 뒤)")
+    if not skipped:
+        say("handoff", f"인수인계서 커밋 {commits.split()[0]} (끝 커밋 뒤)")
 
     # ⑥ 배달
     if dry_run:
@@ -310,7 +320,8 @@ def run(issue_id: int, *, project: str = "AXCluster", repo: Path | None = None, 
     # ⑦ 기록
     restarted = ", ".join(f"{u} {t}" for u, t in res.restarted) or "없음"
     note = (f"마감 뒤 단계(`master.issue_wrapup`, 공용 규칙 §1.9): main {head[:12]} · "
-            f"재기동 {restarted} · 배달 master.client update rc0 · 마스터 정렬 master-local --apply·--check rc0.")
+            f"재기동 {restarted} · 배달 master.client update rc0 · 마스터 정렬 master-local --apply·--check rc0"
+            + (" · 인계 생략 — 사용자 거절(--no-handoff)." if skipped else "."))
     try:
         got = d.note(issue_id, note)
     except Exception as e:                                          # noqa: BLE001
@@ -328,8 +339,10 @@ def main(argv=None) -> int:
     ap.add_argument("issue_id", type=int)
     ap.add_argument("--project", default="AXCluster")
     ap.add_argument("--dry-run", action="store_true", help="판정·확인만 하고 재기동·배달·노트는 하지 않는다")
+    ap.add_argument("--no-handoff", action="store_true",
+                    help="사용자가 인수인계서 갱신을 거절했다 — 인계 커밋 확인 없이 배달한다(#1203)")
     a = ap.parse_args(argv)
-    return run(a.issue_id, project=a.project, dry_run=a.dry_run).rc
+    return run(a.issue_id, project=a.project, dry_run=a.dry_run, no_handoff=a.no_handoff).rc
 
 
 if __name__ == "__main__":

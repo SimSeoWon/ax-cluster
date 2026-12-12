@@ -836,11 +836,15 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     # `#921` — 마감 뒤 단계(신선도 판정·재기동·인수인계 확인·배달·기록)는 이 명령이 집행한다(§1.9)
     wrap_repo = Path(repo).resolve() if repo is not None else REPO
     next_cmd = f"AX_PROJECTS_ROOT={wrap_repo} {wrap_repo}/.venv/bin/python -m master.issue_wrapup {issue_id} --project {project}"
+    # `#1203` — 인수인계서는 자동으로 쓰지 않는다: 사용자에게 갱신 여부를 묻고 그 답으로 갈래를 고른다
+    handoff_ask = {"question": f"#{issue_id} 작업 완료분을 인수인계서(docs/orchestrator-handoff.md)에 적을까요?",
+                   "yes": f"인수인계서 갱신 커밋·push 뒤 {next_cmd}",
+                   "no": f"{next_cmd} --no-handoff"}
     return {"ok": not problems, "confirmed": True, **summary, "done": done,
             "registered": got["registered"], "round": got["round"],
             "lock_released": got["lock_released"], "verify_held": got.get("verify_held", False),
             "closed": got.get("closed", False), "map": got.get("map"), "fixes": got.get("fixes"),
-            "next": next_cmd,
+            "next": next_cmd, "handoff_ask": handoff_ask,
             "why": " · ".join(problems), "log": log.lines}
 
 

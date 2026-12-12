@@ -398,6 +398,9 @@ def t_finish_confirm(tmp):
     check("#921 승인 → 반환 next = 마감 뒤 명령", "-m master.issue_wrapup " in next_cmd, next_cmd)
     check("R298-6 next 에 실제 repo 및 --project 반영", str(repo.resolve()) in next_cmd
           and "--project AXCluster" in next_cmd, next_cmd)
+    ask = r.get("handoff_ask") or {}
+    check("#1203 마감 응답이 인수인계서 갱신 여부를 묻는 두 갈래를 싣는다", "인수인계서" in ask.get("question", "")
+          and ask.get("yes", "").endswith(next_cmd) and ask.get("no") == f"{next_cmd} --no-handoff", str(ask))
     note = iss.notes[-1][0]
     check("승인 → 리뷰 요청 노트(범위 전체 해시·커밋 목록)", f"`{base}..{end}`" in note
           and "add b.txt" in note and "add c.txt" in note and "삭제 실패" not in note, note)

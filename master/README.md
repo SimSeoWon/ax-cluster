@@ -299,7 +299,7 @@ CI 러너 패턴으로 분리한다.
 | `skills/ax-wayfinder/SKILL.md` | **웨이파인더 마스터 스킬** (`#982` T6 · `#1000` T4) — 탐색형 큰 일감을 Root 지도로 굴리는 Claude·Codex 공용 스킬 (`ax-projects:wayfinder_*_tool` 15종, 분산 발주 미리보기·실행과 요청자 검수·사이클 판정 및 바닥 쪽 프리필 판정표 쓰기 포함) |
 | `interview.py` · `interview_categories.py` · `interview_materials.py` · `spec_block.py` | **착수 전 인터뷰 및 스펙 영역** (`#960` · `#982` T6) — 인터뷰 단계(분류→조사→명세→재현→파급 측정) 판정·분류 문서 로더(`wayfinder_ask` 포함)·재료 자동 수집·이슈 본문 스펙 영역(`<!-- ax:spec:begin v=1 -->`) 읽기/쓰기 |
 | `plan_proposal.py` · `plan_checklist.py` | **플랜 제안 확정·체크리스트 게이트** (`#963`) — 플랜 제안(`plan_propose`) → 사용자 동의 → 등록(`plan_set`) 2단계 확정, 자율성(`autonomy`) 조정(`plan_autonomy`), 마감 시 개발 완료 체크리스트 미확인 항목 게이트 |
-| `issue_flow.py` · `issue_infra.py` · `issue_lock.py` · `issue_wrapup.py` | **일감 단위 작업 흐름·잠금·마감 집행** (`#879`·`#883`·`#884`·`#921`·`#933`·`#982` T5) — 일감 브랜치(`issue/<N>`) 시작·보류·취소·마감(`issue_flow` 로컬 Git + `issue_infra` 공용 판정·Gitea 범위 검증·`on_node_closed` 맵 갱신 훅), 한 번에 한 일감 잠금(`issue_lock.json`), 마감 후 서비스·배달·인수인계 순서 집행(`python -m master.issue_wrapup <N>`) |
+| `issue_flow.py` · `issue_infra.py` · `issue_lock.py` · `issue_wrapup.py` | **일감 단위 작업 흐름·잠금·마감 집행** (`#879`·`#883`·`#884`·`#921`·`#933`·`#982` T5) — 일감 브랜치(`issue/<N>`) 시작·보류·취소·마감(`issue_flow` 로컬 Git + `issue_infra` 공용 판정·Gitea 범위 검증·`on_node_closed` 맵 갱신 훅), 한 번에 한 일감 잠금(`issue_lock.json`), 마감 후 서비스·배달·인수인계 순서 집행(`python -m master.issue_wrapup <N>` · 인수인계 갱신은 사용자에게 묻고 거절이면 `--no-handoff`, `#1203`) |
 | `commit_scope.py` · `sweep.py` · `llm_cooldown.py` · `agy_trace.py` | **범위 파서·전수 검사기·쿨다운·agy 궤적** — 커밋 제목 일감·태스크 범위 파서(`#946`) · `master/test_*.py` 병렬 전수 실행기(`#965`, `python -m master.sweep`) · 상용 생성 체인 파일 쿨다운(`#964`) · agy SQLite 호출 궤적 리더(`#888`) |
 
 ## 설계 제약
