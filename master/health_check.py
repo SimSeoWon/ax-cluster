@@ -568,8 +568,8 @@ def run(paths: ProjectPaths, *, rev: str = "", base: str = "", only=(), dry_run:
     return run_scope(paths, scope, dry_run=dry_run, callers=callers, run_id=run_id, git=git)
 
 
-def static_scores(paths: ProjectPaths, revision: str, targets=None, *, git=_git) -> dict:
-    """Read the revision's reference files and score the selected Python targets."""
+def _static_blobs(paths: ProjectPaths, revision: str, git=_git) -> tuple[dict, set]:
+    """Return the revision's reference blobs and its operating Python files."""
     from . import health_static
 
     blobs = {}
@@ -580,6 +580,45 @@ def static_scores(paths: ProjectPaths, revision: str, targets=None, *, git=_git)
         if name.endswith(".py") or PurePosixPath(name).suffix in health_static.CONFIG_SUFFIXES:
             blobs[name] = meta.split()[-1]
     operating = {name for name in blobs if name.endswith(".py") and in_scope(paths, name)}
+    return blobs, operating
+
+
+def static_all(paths: ProjectPaths, revision: str, *, git=_git) -> list:
+    """Return every operating Python file of the revision (`#1210`)."""
+    return sorted(_static_blobs(paths, revision, git)[1])
+
+
+def static_classes(paths: ProjectPaths, revision: str, names, *, git=_git) -> list:
+    """Return the operating Python files defining a class with one of `names` (`#1210`).
+
+    Match the name exactly and keep every file that defines it. Raise
+    HealthError naming the classes that no operating file defines.
+    """
+    wanted = set(names)
+    blobs, operating = _static_blobs(paths, revision, git)
+    files = sorted(operating)
+    texts = _texts(paths.repo, revision, files, blobs=blobs)
+    found: dict = {name: set() for name in wanted}
+    for path in files:
+        try:
+            tree = ast.parse(texts[path])
+        except (SyntaxError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name in wanted:
+                found[node.name].add(path)
+    missing = sorted(name for name, where in found.items() if not where)
+    if missing:
+        raise HealthError(f"운영 Python 에서 클래스를 찾지 못했다: {', '.join(missing)} "
+                          f"(리비전 {revision[:12]} · 정확한 이름 일치)")
+    return sorted(set().union(*found.values()))
+
+
+def static_scores(paths: ProjectPaths, revision: str, targets=None, *, git=_git) -> dict:
+    """Read the revision's reference files and score the selected Python targets."""
+    from . import health_static
+
+    blobs, operating = _static_blobs(paths, revision, git)
     selected = operating if targets is None else operating.intersection(targets)
     if not selected:
         return {}
@@ -587,10 +626,14 @@ def static_scores(paths: ProjectPaths, revision: str, targets=None, *, git=_git)
     return health_static.score(texts, selected, operating=operating)
 
 
-def run_static(paths: ProjectPaths, revision: str, targets, *, git=_git) -> Result:
-    """Store a static screening attempt with its own rule version."""
-    scope = Scope(revision, "", list(targets), {}, [], "주간 변경 Python 파일")
-    rid = f"static-{uuid.uuid4().hex}"
+def run_static(paths: ProjectPaths, revision: str, targets, *, label: str = "주간 변경 Python 파일",
+               kind: str = "", git=_git) -> Result:
+    """Store a static screening attempt with its own rule version.
+
+    `kind` names a requested scope (`all`, `class`) in the run id (`#1210`).
+    """
+    scope = Scope(revision, "", list(targets), {}, [], label)
+    rid = f"static-{kind + '-' if kind else ''}{uuid.uuid4().hex}"
     res = Result(rid, revision, STATIC_RULE_VERSION, scope)
     if not scope.targets:
         return res
@@ -1139,6 +1182,36 @@ def report_find(paths: ProjectPaths, topic: str, need: dict, why: dict, fresh: d
     return "\n".join(lines)
 
 
+def _screen(paths: ProjectPaths, *, screen_all: bool = False, classes=(), git=_git) -> Result:
+    """Resolve the requested static scope and store its screening (`#1210`)."""
+    if not screen_all and not classes:
+        from .batch import health
+
+        revision, targets = health.screening_input(paths)
+        return run_static(paths, revision, targets, git=git)
+    revision = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    if screen_all:
+        return run_static(paths, revision, static_all(paths, revision, git=git),
+                          label="운영 Python 전체", kind="all", git=git)
+    targets = static_classes(paths, revision, classes, git=git)
+    return run_static(paths, revision, targets, label=f"클래스 {', '.join(classes)}",
+                      kind="class", git=git)
+
+
+def report_static(res: Result, *, limit: int = 0) -> str:
+    """Summarize a static screening with suspects by total score (`limit` 0 = all)."""
+    marked = sorted(((sum(f["score"] for f in found), path)
+                     for path, found in res.checked.items() if found), key=lambda x: (-x[0], x[1]))
+    lines = [f"정적 선별 {res.revision[:12]} · 범위 {res.scope.label} · 검사 {len(res.checked)} "
+             f"· 의심 {len(marked)} · 실패 {len(res.failed)} · LLM 호출 0"]
+    shown = marked[:limit] if limit else marked
+    lines += [f"{i:3d}. {score:.2f} {path}" for i, (score, path) in enumerate(shown, 1)]
+    if len(shown) < len(marked):
+        lines.append(f"     외 {len(marked) - len(shown)}개")
+    lines += [f"[실패] {name} — {why}" for name, why in sorted(res.failed.items())]
+    return "\n".join(lines)
+
+
 def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m master.health_check")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1153,8 +1226,12 @@ def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
     f = sub.add_parser("find", help="검사할 대상과 예상 호출 수를 보인다 (LLM 0)")
     f.add_argument("project", help="마운트된 프로젝트 이름")
     f.add_argument("topic", nargs="?", default="", help="주제. 비우면 수치가 기준을 넘은 것 전체")
-    static = sub.add_parser("screen", help="주간 변경 Python 파일 정적 선별 (LLM 0)")
+    static = sub.add_parser("screen", help="Python 정적 선별 (LLM 0) — 기본은 주간 변경 파일")
     static.add_argument("project", choices=[STATIC_PROJECT], help="마운트된 프로젝트 이름")
+    reach = static.add_mutually_exclusive_group()
+    reach.add_argument("--all", dest="screen_all", action="store_true", help="운영 Python 전체 (#1210)")
+    reach.add_argument("--class", dest="classes", nargs="+", default=(), metavar="NAME",
+                       help="이 이름의 클래스를 정의한 운영 Python 파일 — 정확한 이름 일치 (#1210)")
     a = ap.parse_args(argv)
     try:
         paths = resolve_mounted_only(a.project, registry=registry)
@@ -1163,15 +1240,8 @@ def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
             print(report_find(paths, a.topic, need, why, fresh))
             return 0
         if a.cmd == "screen":
-            from .batch import health
-
-            revision, targets = health.screening_input(paths)
-            res = run_static(paths, revision, targets)
-            marked = sum(bool(findings) for findings in res.checked.values())
-            print(f"정적 선별 {revision[:12]} · 검사 {len(res.checked)} · 의심 {marked} "
-                  f"· 실패 {len(res.failed)} · LLM 호출 0")
-            for name, why in sorted(res.failed.items()):
-                print(f"[실패] {name} — {why}")
+            res = _screen(paths, screen_all=a.screen_all, classes=a.classes)
+            print(report_static(res, limit=20 if a.screen_all else 0))
             return int(bool(res.failed))
         if a.all:
             head, need, _, _ = find(paths)

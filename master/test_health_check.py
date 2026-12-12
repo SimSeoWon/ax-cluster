@@ -212,6 +212,71 @@ class StaticCommandTests(Base):
         self.assertEqual(stored["pkg/a.py"]["revision"], revision)
         self.assertEqual(store.latest_checked(self.paths, hc.RULE_VERSION), {})
 
+    def screen(self, *args):
+        """Run `screen` with the weekly ledger and LLM callers forbidden (`#1210`)."""
+        from master.batch import health
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(hc, "resolve_mounted_only", return_value=self.paths), \
+                patch.object(hc, "default_callers", side_effect=AssertionError("LLM 호출")), \
+                patch.object(health, "screening_input", side_effect=AssertionError("주간 목록")), \
+                redirect_stdout(out), redirect_stderr(err):
+            rc = hc.main(["screen", hc.STATIC_PROJECT, *args])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_screen_all_scores_every_operating_python(self):
+        self.write("pkg/b.py", "# TODO: 확인\n" + SMALL)
+        self.write("pkg/test_b.py", SMALL)
+        revision = self.commit("전체")
+        rc, out, _ = self.screen("--all")
+        self.assertEqual(rc, 0)
+        expected = ["pkg/a.py", "pkg/b.py", "pkg/gone.py"]
+        self.assertEqual(hc.static_all(self.paths, revision), expected)
+        stored = store.latest_checked(self.paths, hc.STATIC_RULE_VERSION)
+        self.assertEqual(sorted(stored), expected)
+        self.assertTrue(all(v["run_id"].startswith("static-all-") for v in stored.values()))
+        # SMALL 의 `ok` 는 참조가 없어 세 파일 모두 레거시 신호를 받는다 — b.py 만 할 일 표지가 더 있다.
+        self.assertIn("범위 운영 Python 전체 · 검사 3 · 의심 3 · 실패 0 · LLM 호출 0", out)
+        self.assertIn("  1. 6.00 pkg/b.py", out)
+
+    def test_screen_all_lists_top_twenty(self):
+        for i in range(22):
+            self.write(f"pkg/m{i:02d}.py", "# TODO: 확인\n" + SMALL)
+        self.commit("많음")
+        rc, out, _ = self.screen("--all")
+        self.assertEqual(rc, 0)
+        self.assertIn(" 20. ", out)
+        self.assertNotIn(" 21. ", out)
+        self.assertIn("외 4개", out)                     # 22 + 기본 a.py·gone.py
+
+    def test_screen_class_scores_every_defining_file(self):
+        self.write("pkg/b.py", "class Foo:\n    pass\n")
+        self.write("pkg/c.py", "def f():\n    class Foo:\n        pass\n    return Foo\n")
+        self.write("pkg/d.py", "class Bar:\n    pass\n")
+        self.write("pkg/test_e.py", "class Foo:\n    pass\n")
+        self.write("docs/y.py", "class Foo:\n    pass\n")
+        self.commit("클래스")
+        rc, out, _ = self.screen("--class", "Foo")
+        self.assertEqual(rc, 0)
+        stored = store.latest_checked(self.paths, hc.STATIC_RULE_VERSION)
+        self.assertEqual(sorted(stored), ["pkg/b.py", "pkg/c.py"])
+        self.assertTrue(all(v["run_id"].startswith("static-class-") for v in stored.values()))
+        self.assertIn("범위 클래스 Foo · 검사 2", out)
+
+    def test_screen_class_rejects_missing_names_without_record(self):
+        self.write("pkg/b.py", "class Foo:\n    pass\n")
+        self.commit("클래스")
+        rc, out, err = self.screen("--class", "Foo", "Nope", "Gone")
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("Gone, Nope", err)
+        self.assertEqual(store.latest_checked(self.paths, hc.STATIC_RULE_VERSION), {})
+
+    def test_screen_all_and_class_are_exclusive(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            hc.main(["screen", hc.STATIC_PROJECT, "--all", "--class", "Foo"])
+        self.assertEqual(cm.exception.code, 2)
+
 
 class MetricTests(Base):
     def test_metrics_are_evidence(self):

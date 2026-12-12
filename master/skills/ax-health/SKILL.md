@@ -40,6 +40,13 @@ description: AX 마스터에서 마운트된 프로젝트의 코드베이스 건
 
     AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -m master.health_check screen AXCluster
 
+범위를 고르라고 하면 같은 명령에 옵션 하나를 붙인다(`#1210`, 둘은 함께 쓰지 않는다).
+
+    ... screen AXCluster --all                 운영 Python 전체 — 의심 상위 20개와 나머지 개수를 보인다
+    ... screen AXCluster --class 이름 [이름 …]  그 클래스를 정의한 운영 Python 파일 — 정확한 이름 일치
+
+못 찾은 클래스 이름이 있으면 rc 2 로 거절하고 기록하지 않는다 — 그 이름을 보이고 철자를 묻는다.
+C++ 은 정적 선별 대상이 아니다.
 LLM 호출 없이 결과를 저장한다. 코드 건강도 화면 `/health-check`에서 파일별 점수와 근거를 본다.
 수동 선별 뒤에도 주말 배치의 대기 목록은 유지된다.
 
