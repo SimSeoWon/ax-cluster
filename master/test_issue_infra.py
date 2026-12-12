@@ -776,10 +776,40 @@ def acq_ok(root, n) -> bool:
     return bool(got.get("ok"))
 
 
+def t_handover_preview_1200(tmp):
+    """`#1200` — 게임 요청자 점검 모드도 넘김을 보이고, 공용 도우미는 장부를 바꾸지 않는다."""
+    lines: list = []
+    log = lambda s, m: lines.append(f"{s} {m}")       # noqa: E731
+    check("#1200 넘김 없음 → None · 로그 없음", INF.handover_preview(tmp, 7, live=[], log=log) is None and not lines)
+    check("#1200 잠금 없는 경로 → 넘겨받기 조회 안 함",
+          INF.handover_preview(INF.NO_LOCK, 7, live=None, log=log) is None and not lines)
+    lk = tmp / "twin"
+    iss = Issue(SPEC + PLAN)
+    INF.infra_start(P, 7, branch="issue/7", start_rev=R1, getter=iss.get, noter=iss.note, lock_root=lk)
+    IL.note_handover(lk, 7, 1193, [{"id": "C5", "item": "실측", "when": "#7"}])
+    ck = checklist_issue(("구현", "실물 확인"))
+    PT.transition(1, "C1", "충족", "커밋 abc1234 · 검사 rc0", getter=ck.get, updater=ck.update)
+    PT.transition(1, "C2", "실측 대기", "대역 통과 · 실측: #1300", user_answer="1", getter=ck.get, updater=ck.update)
+    n0 = len(iss.notes)
+    r = INF.infra_finish(P, 7, base=R1, end=R2, hashes=[R2], noter=iss.note, getter=ck.get, lock_root=lk,
+                         check_only=True)
+    ho = r.get("handover") or {}
+    check("[중요] #1200 check_only → 양방향", r["ok"] and r["check_only"]
+          and [(i["issue_id"], i["id"]) for i in ho.get("incoming", [])] == [(1193, "C5")]
+          and [(i["to"], i["id"]) for i in ho.get("outgoing", [])] == [(1300, "C2")], str(r)[:400])
+    check("#1200 check_only 로그 두 줄", any("#1193 C5 실측 차례" in x for x in r["log"])
+          and any("C2 → #1300 마감 때 실측 차례" in x for x in r["log"]), str(r["log"])[-300:])
+    check("#1200 check_only → 장부·노트 그대로", len(IL.peek_handover(lk, 7)) == 1 and len(iss.notes) == n0
+          and (IL.current(lk) or {}).get("issue_id") == 7)
+    r = INF.infra_finish(P, 7, base=R1, end=R2, hashes=[R2], noter=iss.note, lock_root=lk, check_only=True)
+    check("#1200 체크리스트 없음 → 넘겨받기만", r["ok"] and not (r.get("handover") or {}).get("outgoing")
+          and len((r.get("handover") or {}).get("incoming", [])) == 1, str(r)[:300])
+
+
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171, t_finish_verify_hold_1195):
+               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200):
         run(fn)
     t_span_source()
     t_shared_with_local()

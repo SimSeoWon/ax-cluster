@@ -638,6 +638,43 @@ def pass_handover(lroot, n: int, *, live, log: Log, problems: list, by: str) -> 
     return lines
 
 
+def handover_preview(lroot, n: int, *, live, log: Log) -> dict | None:
+    """`#1200` — 마감 미리보기용: 이 마감이 일으킬 실측 넘김을 읽기만 해 보인다(장부 무변경).
+
+    `incoming` 은 다른 일감이 「실측: #N」 으로 넘겨 둔 항목(마감하면 그 일감이 실측 점유를 쥔다),
+    `outgoing` 은 이 일감의 「실측: #K」 항목(마감하면 #K 마감 때로 넘어간다)이다. 둘 다 없으면 None —
+    응답 필드·로그를 남기지 않는다. 장부를 못 읽으면 `error` 와 [주의] 로그로 보인다(미리보기는 그대로).
+    """
+    from master import issue_lock as IL
+    outgoing = [{"to": int(str(i.get("when"))[1:]), "id": i["id"], "item": i.get("item", "")}
+                for i in live or []
+                if str(i.get("when") or "").startswith("#") and str(i.get("when"))[1:].isdigit()]
+    incoming, error = [], ""
+    if lroot is not NO_LOCK:
+        try:
+            incoming = [{"issue_id": i["issue_id"], "id": i["id"], "item": i.get("item", "")}
+                        for i in IL.peek_handover(lroot, n)]
+        except Exception as e:                          # noqa: BLE001 — 미리보기는 막지 않고 알린다
+            error = f"{type(e).__name__}: {e}"
+    lines = []
+    for m in sorted({i["issue_id"] for i in incoming}):
+        ids = ", ".join(i["id"] for i in incoming if i["issue_id"] == m)
+        lines.append(f"마감하면 #{m} {ids} 실측 차례 — #{m} 가 실측 점유를 쥔다")
+    for k in sorted({i["to"] for i in outgoing}):
+        ids = ", ".join(i["id"] for i in outgoing if i["to"] == k)
+        lines.append(f"마감하면 {ids} → #{k} 마감 때 실측 차례")
+    if error:
+        lines.append(f"[주의] 넘겨받을 실측을 못 읽었다 — {error}")
+    for line in lines:
+        log("handover", line)
+    if not lines:
+        return None
+    out = {"incoming": incoming, "outgoing": outgoing, "lines": lines}
+    if error:
+        out["error"] = error
+    return out
+
+
 def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round, log: Log,  # noqa: A002
                       done: list, problems: list, by: str, live=None) -> str:
     """`finish_record` 의 잠금 단계 — 등록이 성공했을 때만 푼다. 노트의 잠금 문구를 돌려준다."""
@@ -993,10 +1030,11 @@ def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=Non
                if subs else h for i, h in enumerate(hs)]
     branch = branch_name(n)
     if check_only:
+        ho = handover_preview(lroot, n, live=found.get("live"), log=log)     # #1200 — 넘김을 승인 전에 보인다
         log("check", f"점검만 — 범위 {b[:12]}..{e[:12]} · 커밋 {len(hs)}건 · 쓰기 0")
         return {"ok": True, "check_only": True, "issue_id": n, "project": project, "branch": branch,
                 "base": b, "end": e, "commits": commits, "verified": git is not None, "lock_held": held,
-                "log": log.lines}
+                **({"handover": ho} if ho else {}), "log": log.lines}
     log("span", f"범위 {b[:12]}..{e[:12]} · 커밋 {len(hs)}건"
                 + (" (git 확인)" if git is not None else " (요청자 보고 — git 미확인)"))
     done: list[str] = []

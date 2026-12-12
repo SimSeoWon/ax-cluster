@@ -340,6 +340,65 @@ def t_finish_preview_writes_nothing(tmp):
           and "범위 리뷰 등재" not in r["next"], r["next"])
 
 
+def _live_issue(category: str = ""):
+    """`#1200` — 체크리스트 C1 충족 · C2 「실측: #1300」 인 일감(분류를 주면 인터뷰 분류 노트도 단다)."""
+    ck = checklist_issue(("구현", "실물 확인"))
+    PT.transition(1, "C1", "충족", "커밋 abc1234 · 검사 rc0", getter=ck.get, updater=ck.update)
+    PT.transition(1, "C2", "실측 대기", "대역 통과 · 실측: #1300", user_answer="1", getter=ck.get, updater=ck.update)
+    if not category:
+        return ck.get
+    note = {"notes": f"[ax:interview step=classify category={category} v=1]\n분류", "created_on": "t"}
+
+    def get(iid):
+        got = ck.get(iid)
+        return {**got, "journals": list(got.get("journals") or []) + [note]}
+    return get
+
+
+def t_finish_preview_handover_1200(tmp):
+    """`#1200` — 미리보기가 넘겨받는·넘겨주는 실측을 장부 무변경으로 보이고, 없으면 필드·로그가 없다."""
+    repo = make_repo(tmp)
+    lk = tmp / "lk"
+    iss = Issue(SPEC + PLAN)
+    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
+    (repo / "b.txt").write_text("b")
+    sh(repo, "add", "b.txt")
+    sh(repo, "commit", "-q", "-m", "add b")
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp), lock_root=lk)
+    check("#1200 넘김 없음 → handover 필드·로그 없음", r["ok"] and "handover" not in r
+          and not any("실측 차례" in x for x in r["log"]), str(r)[:300])
+    IL.note_handover(lk, 7, 1193, [{"id": "C5", "item": "실측", "when": "#7"}])
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=_live_issue(), review_root=twin(tmp), lock_root=lk)
+    ho = r.get("handover") or {}
+    check("[중요] #1200 미리보기 → 넘겨받는 항목", r["ok"] and r["confirmed"] is False
+          and [(i["issue_id"], i["id"]) for i in ho.get("incoming", [])] == [(1193, "C5")], str(r)[:400])
+    check("#1200 미리보기 → 넘겨주는 항목", [(i["to"], i["id"]) for i in ho.get("outgoing", [])] == [(1300, "C2")],
+          str(ho))
+    check("#1200 로그 두 줄", any("마감하면 #1193 C5 실측 차례 — #1193 가 실측 점유를 쥔다" in x for x in r["log"])
+          and any("마감하면 C2 → #1300 마감 때 실측 차례" in x for x in r["log"]), str(r["log"])[-400:])
+    check("[중요] #1200 미리보기는 장부를 소비하지 않는다",
+          [(i["issue_id"], i["id"]) for i in IL.peek_handover(lk, 7)] == [(1193, "C5")] and IL.verifying(lk) == {})
+
+
+def t_finish_no_code_handover_1200(tmp):
+    """`#1200` — 코드 무변경 마감 미리보기도 양방향을 보인다."""
+    repo = make_repo(tmp)
+    lk = tmp / "lk"
+    iss = Classified(SPEC + PLAN, "verify")
+    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp), lock_root=lk,
+                  map_hook=lambda n, logf=None: {"ok": True})
+    check("#1200 no_code 넘김 없음 → 필드 없음", r["ok"] and r.get("no_code") and "handover" not in r, str(r)[:300])
+    IL.note_handover(lk, 7, 1193, [{"id": "C5", "item": "실측", "when": "#7"}])
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=_live_issue("verify"), review_root=twin(tmp), lock_root=lk,
+                  map_hook=lambda n, logf=None: {"ok": True})
+    ho = r.get("handover") or {}
+    check("[중요] #1200 no_code 미리보기 → 양방향", r["ok"] and r.get("no_code")
+          and [(i["issue_id"], i["id"]) for i in ho.get("incoming", [])] == [(1193, "C5")]
+          and [(i["to"], i["id"]) for i in ho.get("outgoing", [])] == [(1300, "C2")], str(r)[:400])
+    check("#1200 no_code 미리보기 → 장부 그대로", len(IL.peek_handover(lk, 7)) == 1 and IL.current(lk))
+
+
 def checklist_issue(items=("제안 없는 등록 거절", "두 마감 경로 멈춤")):
     """#963 T4 — 체크리스트가 있는 일감(공용 픽스처가 제안 → 동의 → 등록으로 만든다)."""
     return TK.issue_with_plan([{"id": "T1", "goal": "구현"}], checklist=list(items))
@@ -1434,7 +1493,8 @@ def main() -> int:
                t_status_kept_when_not_new, t_dirty_refuses, t_not_on_main_refuses,
                t_ahead_of_origin_refuses, t_existing_branch_elsewhere_refuses,
                t_redmine_failure_rolls_back, t_read_failure,
-               t_finish_preview_writes_nothing, t_finish_checklist, t_finish_confirm, t_finish_map_hook, t_finish_refusals,
+               t_finish_preview_writes_nothing, t_finish_preview_handover_1200, t_finish_no_code_handover_1200,
+               t_finish_checklist, t_finish_confirm, t_finish_map_hook, t_finish_refusals,
                t_finish_fixes_1169, t_finish_no_trailer_1169, t_finish_review_items_1176,
                t_finish_review_items_absent_1176,
                t_finish_tree_never_reverts, t_old_finish_sequence_rewrites_tree,

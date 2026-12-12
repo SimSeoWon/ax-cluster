@@ -741,8 +741,9 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     log("span", f"범위 {base[:12]}..{end[:12]} · 커밋 {len(commits)}건 · 파일 {len(files)}")
 
     if not confirm:
+        ho = INF.handover_preview(lroot, n, live=found.get("live"), log=log)     # #1200 — 넘김을 승인 전에 보인다
         log("preview", "confirm=False — 아무것도 바꾸지 않았다")
-        return {"ok": True, "confirmed": False, **summary,
+        return {"ok": True, "confirmed": False, **summary, **({"handover": ho} if ho else {}),
                 "next": f"승인하면 finish({issue_id}, confirm=True) — push {REMOTE} {branch}:{MAIN} · "
                         + (f"운영 {MAIN} fast-forward(서비스 코드 반영) · worktree {wt} 제거 · " if wt is not None
                            else f"끝 커밋으로 로컬 {MAIN} 전환(성공 시 참조 전진) · ")
@@ -956,8 +957,9 @@ def _finish_no_code(issue_id, *, confirm: bool, repo: Path, wt, branch: str, bas
         return _refuse(log, "span", f"{branch} 끝 {end[:12]} 이 {MAIN} 에서 도달 가능하지 않다 — 지우면 잃는다")
     log("span", f"커밋 0 · 분류 {category} — 코드 무변경 마감")
     if not confirm:
+        ho = INF.handover_preview(lroot, int(issue_id), live=live, log=log)     # #1200
         log("preview", "confirm=False — 아무것도 바꾸지 않았다")
-        return {"ok": True, "confirmed": False, **summary, "log": log.lines,
+        return {"ok": True, "confirmed": False, **summary, **({"handover": ho} if ho else {}), "log": log.lines,
                 "next": f"승인하면 finish({issue_id}, confirm=True) — 코드 무변경 마감: push·main 전진·마감 추적 등록·"
                         f"리뷰 연결 건너뜀 · " + (f"worktree {wt} 제거 · " if wt is not None else f"{MAIN} 전환 · ")
                         + f"{branch} 삭제 · " + ("잠금 해제 · " if lock_held else "")

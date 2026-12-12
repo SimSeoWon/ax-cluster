@@ -417,13 +417,26 @@ def t_handover_1195(tmp):
           and IL.take_handover(tmp, 1300) == [], str(got))
 
 
+def t_peek_handover_1200(tmp):
+    """`#1200` — 미리보기용 읽기는 장부에서 지우지 않고, 장부가 없으면 파일을 만들지 않는다."""
+    check("#1200 장부 없으면 빈 목록", IL.peek_handover(tmp, 1300) == [])
+    check("#1200 장부 없으면 파일을 만들지 않는다", not IL.state_path(tmp).exists())
+    IL.note_handover(tmp, 1300, 1193, [{"id": "C4", "item": "실측", "when": "#1300"}])
+    a, b = IL.peek_handover(tmp, 1300), IL.peek_handover(tmp, 1300)
+    check("#1200 두 번 읽어도 같다(소비하지 않는다)",
+          a == b and [(i["issue_id"], i["id"]) for i in a] == [(1193, "C4")], str(a))
+    check("#1200 읽은 뒤에도 마감 때 꺼낼 수 있다",
+          [(i["issue_id"], i["id"]) for i in IL.take_handover(tmp, 1300)] == [(1193, "C4")])
+    check("#1200 꺼낸 뒤에는 빈 목록", IL.peek_handover(tmp, 1300) == [])
+
+
 def main() -> int:
     for fn in (t_acquire_free, t_same_issue_already, t_busy_names_holder, t_pause_cycle,
                t_pause_refusals, t_release, t_corrupt_not_overwritten,
                t_concurrent_processes, t_concurrent_threads, t_history_cap, t_note_author,
                t_node_assignments, t_node_assignment_races, t_node_write_guard,
                t_node_start_submit, t_wayfinder_cycle, t_cycle_nodes_1071, t_cycle_nodes_through_1092,
-               t_verify_hold_1195, t_verify_reopen_1195, t_handover_1195):
+               t_verify_hold_1195, t_verify_reopen_1195, t_handover_1195, t_peek_handover_1200):
         run(fn)
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_lock: {PASS}/{total} 통과")

@@ -8,7 +8,7 @@
     current(root) / is_tracked(root, N)        조회
     hold_verify(root, N, items) / clear_verify(root, N) / verifying(root)
                                                `#1195` 실측 점유 — 마감 뒤 실측이 남은 일감이 자리를 쥔다
-    note_handover(root, N, M, items) / take_handover(root, N)
+    note_handover(root, N, M, items) / take_handover(root, N) / peek_handover(root, N)
                                                `#1195` 「실측: #N」 — #N 마감 때 M 의 실측 점유로 넘긴다
 
 사용자 결정(2026-11-04): 일감 작업을 시작하면 그 일감이 **완료·보류·취소** 되기 전에는 다른 일감을
@@ -447,6 +447,19 @@ def note_handover(root, to_issue, from_issue, items, *, by: str = "", why: str =
         _save(root, data)
         line = _emit(logf, m, "handover", f"{', '.join(i['id'] for i in add)} → #{n} 마감 때 실측 차례")
     return {"ok": True, "issue_id": m, "to": n, "items": add, "log": [line]}
+
+
+def peek_handover(root, to_issue) -> list[dict]:
+    """`#1200` — N 마감 때 넘겨받을 실측 항목을 읽기만 한다(장부에서 지우지 않는다).
+
+    마감 미리보기가 「이 마감이 다른 일감의 실측 점유를 연다」를 보이는 데 쓴다. 장부 파일이 없으면 빈 목록 —
+    파일을 만들지 않는다.
+    """
+    n = int(to_issue)
+    if not state_path(root).exists():
+        return []
+    with _locked(root):
+        return [dict(i) for i in _load(root).get("handover", {}).get(str(n), [])]
 
 
 def take_handover(root, to_issue, *, by: str = "", logf=None) -> list[dict]:
