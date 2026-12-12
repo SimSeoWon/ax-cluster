@@ -2143,6 +2143,31 @@ def test_write_verdict_1174():
     got = WF.write_verdict(floor, rows, rm=rm, logf=lg)
     check("#1174 쓰기 실패는 step 으로", got.get("step") == "노드 본문" and not got.get("ok"), str(got))
 
+    del rm.fail["update_issue"]
+    rm.issues[floor]["status"] = WF.DONE
+    synced = WF.sync(ROOT, closed_node=floor, rm=rm, logf=lg)
+    check("#1221 프리필 마감 동기화", synced.get("ok") and synced.get("changed"), str(synced))
+    proposal = WF.propose_node(ROOT, "판정에 따른 작업", "작업", "Root",
+                               deps=[floor], rm=rm, logf=lg)
+    added = WF.register_node(ROOT, proposal["proposal"], user_answer="응", rm=rm, logf=lg)
+    root_body = rm.issues[ROOT]["description"]
+    block = MB.parse(root_body)
+    check("#1221 판정표 의존 노드는 재검증 동안 차단",
+          block.node(floor).state == WF.REVERIFY and block.node(added["id"]).state == WF.BLOCKED)
+    refused_no_write("재검증 중 형식 오류", floor,
+                     [{"target": "a", "verdict": "아마", "evidence": "rag:x"}], "형식 오류")
+    updated = WF.write_verdict(floor, rows, rm=rm, logf=lg)
+    check("#1221 재검증 중 닫힌 프리필 판정표 갱신",
+          updated.get("ok") and updated.get("replaced") and updated["counts"]["모름"] == 1,
+          str(updated))
+    check("#1221 판정표 갱신은 Redmine 완료와 지도 재검증을 보존",
+          rm.issues[floor]["status"] == WF.DONE and rm.issues[ROOT]["description"] == root_body)
+    verified = WF.mark_verified(ROOT, floor, "갱신 판정 근거 확인", rm=rm, logf=lg)
+    check("#1221 재검증 완료 뒤 후속 노드 착수 가능",
+          verified.get("ok") and any(n["id"] == added["id"] for n in verified["frontier"]),
+          str(verified))
+    refused_no_write("재검증을 마친 완료 노드", floor, rows, "이미 완료")
+
 
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,

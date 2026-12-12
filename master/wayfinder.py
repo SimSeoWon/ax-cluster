@@ -513,7 +513,8 @@ def write_verdict(node_id, rows, *, rm=None, logf=None) -> dict:
 
     `rows` 는 `[{"target", "verdict", "evidence"}]`. `verdict_gate` 와 같은 기준으로 대상을 가린다 — 노드 표지가
     있고 프리필이며 바닥 쪽(부모 사슬이 「목적지」에 닿지 않음)이어야 한다. 지도·Redmine 둘 중 하나라도 「완료」면
-    거절한다(마감 뒤 판정을 바꾸지 않는다). 형식은 `verdict_block.render` 가 보고 판정 내용은 보지 않는다(`#1091`).
+    거절한다. 지도에서 「재검증」 중인 경우에는 Redmine 상태를 유지한 채 판정표를 갱신할 수 있다.
+    형식은 `verdict_block.render` 가 보고 판정 내용은 보지 않는다(`#1091`).
     사람 게이트는 없다. 거절·읽기 실패면 쓰기 0. 영역 밖 본문은 그대로 둔다.
     """
     from master import verdict_block as VB
@@ -551,7 +552,7 @@ def write_verdict(node_id, rows, *, rm=None, logf=None) -> dict:
         return _refuse(log, f"#{nid} 는 Root #{marker.root} 지도의 노드가 아니다")
     if side_of(block, nid) == "goal":
         return _refuse(log, f"#{nid} 는 골 쪽 프리필이다 — 판정표는 바닥 쪽(골 기준 상태 체크) 노드에만 쓴다")
-    if node.state == DONE or iss.get("status") == DONE:
+    if node.state != REVERIFY and (node.state == DONE or iss.get("status") == DONE):
         return _refuse(log, f"#{nid} 는 이미 완료다 — 마감된 판정표는 바꾸지 않는다")
     try:
         new_body = VB.put(body, items)
