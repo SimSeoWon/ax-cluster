@@ -1,15 +1,17 @@
 # 현재 AX 작업 인수인계
 
-> #1219 마감 뒤 체크포인트(2026-12-12). 작업 커밋 `5da83a3` · 활성 잠금·실측 점유 없음 · 마운트 `AXCluster`. 배달 결과는 Redmine 마감 노트에 기록한다.
+> #1220 마감 뒤 체크포인트(2026-12-13). 작업 커밋 `35bb107` · 마운트 `AXCluster` · C5 운영 실측 점유는 Redmine 마감 노트와 지휘 상태 도구에서 재조회한다.
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
 ## 🔴 세션 시작 — 제안 순서 (이 순서로 사용자에게 제안한다)
 
-00. 🔴 **웨이파인더 [#1217](http://192.168.0.57:8080/issues/1217) Root 진행 중** — H5 `master/task_queue/server.py` 라우트 분리(사용자 「웨이파인더로 … 정밀 분석을 하고 안전하게」). 비범위: API 경로·응답 계약 · logic_*.py · 인증.
+00. 🔴 **[#1220](http://192.168.0.57:8080/issues/1220) C5 운영 실측.** `AX_PROJECTS_ROOT=/home/sim/ax-cluster /home/sim/ax-cluster/.venv/bin/python -m master.issue_wrapup 1220 --project AXCluster`로 재기동 판정·배달·정렬을 진행하고, Redmine 마감 노트에 기록된 결과를 근거로 C5를 처리한다. 이 인계 커밋 직후 실행 예정. 실측 완료 전까지 다른 일감 착수가 막힌다.
+
+01. 🔴 **웨이파인더 [#1217](http://192.168.0.57:8080/issues/1217) Root 진행 중** — H5 `master/task_queue/server.py` 라우트 분리(사용자 「웨이파인더로 … 정밀 분석을 하고 안전하게」). 비범위: API 경로·응답 계약 · logic_*.py · 인증.
    - [완료] P1 → [#1218](http://192.168.0.57:8080/issues/1218) 골 쪽 분석(리포트 317 `bb4a0b5` · 코드 무변경). 사용자 확정 결정표: D1 모듈 7개(core·works·redmine·issue_plan·ontology·fixes·wayfinder) · D2 `register(app, ctx)` · D3 `ServerContext(root, idx)`+헬퍼 13개 gates 모듈 · D4 `_mount_gate` 호출 한 줄 유지·`.last` 함수 속성 대신 반환값 · D5 `_cli_reset`/`_cli_reverify` → via_daemon_or_direct · D6 `_run_http_server` 시그니처·uvicorn.run(미들웨어) 유지, 소스 문자열 검사 3개(test_work_mode_patch·test_redmine_completion_gate·test_history_terminal)는 행동 검사로 · F1 증명=라우트 스냅샷 동일 상시 검사+GET 대표 응답+기존 검사+검사 미언급 10개 스모크 · F2 모듈별 사이클(기반→wayfinder→fixes→redmine→issue_plan→works→ontology→core).
    - [완료] P2 → [#1219](http://192.168.0.57:8080/issues/1219) 현재 상태 판정표 8행(맞음 1 · 틀림 6 · 모름 1). 리포트 318 `5da83a3` · 코드 무변경. 사용자 승인으로 F1·F2 해소. 지도와 Redmine 대조 차이 0건 · 완료 노드 2개 · 열린 노드와 안개 0개.
-   - **다음 후보: 라우트 분리 기반 노드 제안.** `ServerContext`·게이트 모듈·`_mount_gate` 반환값·라우트 스냅샷 상시 검사·소스 문자열 검사 3개의 행동 검사 전환. 동의 뒤 등록. 이후 모듈별 이전은 P1에서 정한 순서를 따른다. 긴 라우트 본문의 처리 로직을 옮기는 방식은 판정표 ⑦에서 미결이다.
-   - [가설] `_mount_gate.last` 동시 요청 경합 — 재현 안 함, 안개 후보.
+   - [완료] [#1220](http://192.168.0.57:8080/issues/1220) 라우트 분리 기반 — `ServerContext`와 게이트 헬퍼 13개 · 요청별 마운트 판정 반환 · 라우트 90개 스냅샷 · 문자열 검사 3개 동작 검사화. 커밋 `35bb107` · 리포트 319 · 전수 272파일 실패 0 · 통합 271건 실패 0. 이전 공유 속성의 경합은 재현하지 않았다.
+   - **다음 후보: `wayfinder` 라우트 묶음 이동 노드 제안.** `register(app, ctx)` 경계에서 RAG와 소스를 대조하고 HTTP 계약 보존을 확인한다. 동의 뒤 등록. 긴 라우트 본문의 처리 로직을 옮기는 방식은 판정표 ⑦에서 미결이다.
 
 0. [완료] **웨이파인더 [#1192](http://192.168.0.57:8080/issues/1192) Root 마감**(사용자 「Root 마감해」 12-12 23:27) — 건강도 검사 ① LLM 없는 AST 1차 선별 ② 사용자 지시 상세 검사 ③ 작업 때 고지 + 주말 자동 실행. 노드 #1207~#1216(리포트 308~316). 안개: F3 걷음(#1216 사용자 판정 통과) · F1(오탐 보정 축적)은 범위 밖 — 확정·오판 기록이 H5 1건뿐이라 쌓이면 별도 일감.
    - 🔴 **weekly_health 는 true 로 둔다**(사용자 「켜 둔 채로 진행해」 12-12). 12-12 23:22 타이머 회차: rc0 · 같은 내용 제외 71 · 범위 완료 · 상용 0 · last_checked 2026-12-12. 장부에 다음 주 몫 3개(master/batch/health.py·master/health_check.py·master/batch/run.py — 기준선 뒤 재진입) — 다음 토요일(12-19) 02시 뒤 회차에서 채점 예정. 실회차 채점 경로는 아직 0건이라 그 회차 journal(`journalctl -u ax-batch`)을 한 번 볼 것.
