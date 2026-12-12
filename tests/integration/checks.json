@@ -1065,6 +1065,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_lightweight_flow.py",
+    "count_pattern": "(?m)^OK test_lightweight_flow: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_lightweight_run.py",
     "count_pattern": "(?m)^OK test_lightweight_run: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180

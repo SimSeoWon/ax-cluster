@@ -1342,6 +1342,85 @@ def t_workspace_operational_refusals(tmp):
             os.environ["AX_PROJECTS_ROOT"] = saved
 
 
+def _light_issue(t2: str = "완료") -> TK.FakeIssue:
+    """#1198 T3 — 경량 플랜 일감(T1 완료 · T2 `t2` · T3 작업중)."""
+    from master import plan_block as PB
+    tasks = [PB.IssuePlanTask("T1", "완료", "승인 범위 구현", json.dumps(["b.txt"]), [], "", "실행 근거"),
+             PB.IssuePlanTask("T2", t2, "승인 검사 실행", "", ["T1"], json.dumps([["git", "status"]]),
+                              "실행 근거" if t2 == "완료" else ""),
+             PB.IssuePlanTask("T3", "작업중" if t2 == "완료" else "대기", "마감", "", ["T2"], "")]
+    return TK.FakeIssue(PB.append(TK.spec_body(), tasks, lightweight="05a0397b636c"))
+
+
+def _light_ledger(root: Path, t2_decision: str = "다음") -> None:
+    from master import interview_ledger as L
+    for i, (task, decision) in enumerate((("T1", "다음"), ("T2", t2_decision))):
+        checks = [{"argv": ["git", "status"], "ran": True, "failed": False}] if task == "T2" else []
+        L.record_run(root, {"id": f"run{task}", "issue_id": 7, "task": task, "status": L.RUN_PASS,
+                            "changed": ["b.txt"] if task == "T1" else [], "checks": checks})
+        if decision:
+            pid = L.record_prompt(root, f"{decision}{i}", session="s")["id"]
+            L.review_run(root, 7, f"run{task}", decision, f"{decision}{i}", pid)
+
+
+def t_finish_lightweight_1198(tmp):
+    """#1198 T3 — 경량 플랜 마감: 단계 근거가 없으면 쓰기 0 으로 거절, 미리보기에 근거, 승인 뒤 노트 한 건."""
+    repo, iss, base, end = started(tmp)
+    led = tmp / "ledger"
+    kw = dict(repo=repo, noter=iss.note, review_root=twin(tmp), ledger_root=led)
+    n0 = len(iss.notes)
+    r = IF.finish(7, getter=_light_issue("작업중").get, **kw)
+    check("경량: T2 미완료 → 거절(lightweight)", not r["ok"] and r["step"] == "lightweight" and "T2" in r["why"],
+          str(r)[:300])
+    _light_ledger(led, t2_decision="보완")
+    r = IF.finish(7, confirm=True, getter=_light_issue().get, **kw)
+    check("경량: 최신 실행 결정이 보완 → 거절", not r["ok"] and r["step"] == "lightweight" and "보완" in r["why"],
+          str(r)[:300])
+    check("경량 거절 → push·노트·추적 0", sh(repo, "rev-parse", "origin/main") == base and len(iss.notes) == n0
+          and sh(repo, "rev-parse", "--abbrev-ref", "HEAD") == "issue/7" and not IT.state_path(twin(tmp)).exists())
+    r = IF.finish(7, getter=_light_issue().get, repo=repo, noter=iss.note, review_root=twin(tmp))
+    check("경량: 대역 실행에 ledger_root 없음 → 거절", not r["ok"] and "ledger_root" in r["why"], str(r)[:300])
+    shutil.rmtree(led)
+    _light_ledger(led)
+    r = IF.finish(7, getter=_light_issue().get, **kw)
+    lw = r.get("lightweight") or {}
+    check("경량 미리보기 → ok · 근거 구획", r["ok"] and r["confirmed"] is False and lw.get("approval") == "05a0397b636c"
+          and lw.get("paths") == ["b.txt"] and lw["stages"]["T1"]["run_id"] == "runT1"
+          and lw["stages"]["T2"]["decision"] == "다음" and lw["stages"]["T2"]["runs"] == 1
+          and lw["stages"]["T2"]["checks"][0]["ran"] and "[ax:lightweight-close]" in r["next"], str(r)[:500])
+    check("경량 미리보기 → 쓰기 0", len(iss.notes) == n0 and sh(repo, "rev-parse", "origin/main") == base)
+    plain = IF.finish(7, getter=Issue(SPEC + PLAN).get, repo=repo, noter=iss.note, review_root=twin(tmp))
+    check("일반 플랜 → 경량 구획·로그 없음", plain["ok"] and "lightweight" not in plain
+          and not any("lightweight" in x for x in plain["log"]) and "lightweight" not in plain["next"], str(plain)[:300])
+    r = IF.finish(7, confirm=True, getter=_light_issue().get, **kw)
+    light_notes = [x for x, _ in iss.notes[n0:] if x.startswith(IF.LIGHTWEIGHT_NOTE)]
+    check("경량 승인 → ok · push", r["ok"] and sh(tmp / "origin.git", "rev-parse", "main") == end, str(r)[:300])
+    check("경량 승인 → 근거 노트 정확히 한 건 · 리뷰 요청 노트 뒤", len(light_notes) == 1
+          and iss.notes[-1][0] == light_notes[0] and len(iss.notes) - n0 >= 2
+          and "lightweight_note" in r["done"], str([x[:40] for x, _ in iss.notes]))
+    note = light_notes[0]
+    check("경량 노트 내용", "승인 질문: 05a0397b636c" in note and "승인 파일: b.txt" in note
+          and "T1: 실행 runT1 통과 · 결정 다음" in note and "git status 통과" in note
+          and "별도 리포트를 쓰지 않는다" in note, note)
+
+
+def t_finish_lightweight_note_failure_1198(tmp):
+    """#1198 T3 — 경량 노트 실패는 problems 로, 마감의 나머지(닫기)는 그대로 간다."""
+    repo, iss, base, end = started(tmp)
+    led = tmp / "ledger"
+    _light_ledger(led)
+
+    def noter(iid, *, notes, status_name="", done_ratio=None):
+        if notes.startswith(IF.LIGHTWEIGHT_NOTE):
+            return "[주의] 레드마인 갱신 실패 — HTTP 500"
+        return iss.note(iid, notes=notes, status_name=status_name, done_ratio=done_ratio)
+    r = IF.finish(7, confirm=True, repo=repo, noter=noter, getter=_light_issue().get, review_root=twin(tmp),
+                  ledger_root=led)
+    check("경량 노트 실패 → problems · 나머지 진행", not r["ok"] and "경량 마감 노트" in r["why"]
+          and r.get("closed") is True and sh(tmp / "origin.git", "rev-parse", "main") == end
+          and "lightweight_note" not in r["done"], str(r)[:400])
+
+
 def _no_real_twin(*a, **k):
     raise AssertionError("테스트가 운영 잠금 위치(default_root)를 불렀다")
 
@@ -1376,7 +1455,8 @@ def main() -> int:
                t_sealed_repo_start_refused, t_sealed_repo_finish_refused,
                t_wt_full_cycle, t_wt_refusals, t_wt_redmine_failure_undoes, t_wt_cancel_removes_worktree, t_wt_cancel_detached_refuses, t_wt_pause_remove_failure_reports_worktree_970,
                t_workspace_operational_refusals, t_start_requires_mcp_client,
-               t_authors_reach_track_round, t_unknown_client_warns):
+               t_authors_reach_track_round, t_unknown_client_warns,
+               t_finish_lightweight_1198, t_finish_lightweight_note_failure_1198):
         run(fn)
     for tpl in _TPL:
         shutil.rmtree(tpl, ignore_errors=True)

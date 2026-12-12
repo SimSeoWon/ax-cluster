@@ -590,7 +590,7 @@ def _span(repo: Path, branch: str) -> tuple[str, str, list]:
 def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=None, register=None, link=None,
            review_root=None, events_path=None, logf=None, fetch: bool = True,
            lock_root=None, project: str = REVIEW_PROJECT, worktree_root=None, map_hook=None,
-           fixes_hook=None) -> dict:
+           fixes_hook=None, ledger_root=None) -> dict:
     """일감 작업을 마친다. `confirm=False` 면 보고만 한다(쓰기 0).
 
     `#982` T5 — 닫기가 성공하면 `map_hook`(기본 `wayfinder.on_node_closed`)이 노드 표지 있는 일감의 Root 맵을
@@ -619,6 +619,10 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     🔴 `#907` worktree 방식(운영 호출): 운영 저장소는 깨끗한 main, `<root>/<N>` worktree 는 깨끗한
     `issue/<N>` 이어야 한다. push 뒤 운영 main 을 끝 커밋으로 fast-forward(= 서비스 코드 반영) →
     worktree 제거 → `branch -d`.
+
+    `#1198` T3 — 경량 플랜 일감은 쓰기 전에 T1·T2 가 완료이고 각 최신 실행이 통과·「다음」인지 본다(`_lightweight_gate`).
+    결과의 `lightweight` 구획이 승인 범위와 단계별 근거를 보이고, 승인 시 push 뒤 `[ax:lightweight-close]` 노트 한 건을
+    단다(실패는 `problems`). 장부 위치는 `ledger_root` → 없으면 `interview_ledger.default_root(project)`.
     """
     repo, wt_root, ws_why = _workspace(repo, worktree_root, project)
     injected = noter is not None or register is not None or link is not None
@@ -647,6 +651,11 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
         return bad
     # ⓪-2 웨이파인더 바닥 쪽 프리필 노드의 판정표(#1091 ⓐ)
     bad = INF.verdict_gate(n, getter=getter, injected=injected, log=log)
+    if bad:
+        return bad
+    # ⓪-3 경량 플랜(#1198 T3) — 단계 근거가 갖춰졌는지. 일반 플랜이면 None 이고 아무것도 남기지 않는다
+    bad, light = _lightweight_gate(n, getter=getter, injected=injected, ledger_root=ledger_root, project=project,
+                                   log=log)
     if bad:
         return bad
 
@@ -706,10 +715,13 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
             return _refuse(log, "span", f"{branch} 에 {MAIN} 이후 커밋이 없다 — 마칠 것이 없다 "
                                         f"(분류 {cat or '없음'} — 커밋 0 마감은 "
                                         f"{'·'.join(NO_CODE_CATEGORIES)} 분류만, #1123)")
-        return _finish_no_code(issue_id, confirm=confirm, repo=repo, wt=wt, branch=branch, base=base, end=end,
-                               category=cat, lroot=lroot, lock_held=lock_held, noter=noter,
-                               map_hook=map_hook if (map_hook is not None or injected) else _default_map_hook,
-                               log=log, live=found.get("live"))
+        out = _finish_no_code(issue_id, confirm=confirm, repo=repo, wt=wt, branch=branch, base=base, end=end,
+                              category=cat, lroot=lroot, lock_held=lock_held, noter=noter,
+                              map_hook=map_hook if (map_hook is not None or injected) else _default_map_hook,
+                              log=log, live=found.get("live"))
+        if light is not None:
+            out["lightweight"] = light
+        return out
     if local_main != remote:
         return _refuse(log, "base", f"로컬 {MAIN} {local_main[:12]} ≠ {REMOTE}/{MAIN} {remote[:12]} — "
                                     "동기화는 사람이 정한다")
@@ -724,6 +736,8 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                "commits": commits, "files": len(files), "repo": str(wt or repo)}
     if wt is not None:
         summary["checkout"] = str(repo)
+    if light is not None:
+        summary["lightweight"] = light
     log("span", f"범위 {base[:12]}..{end[:12]} · 커밋 {len(commits)}건 · 파일 {len(files)}")
 
     if not confirm:
@@ -736,7 +750,8 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                         f"색인기 리뷰 연결 · "
                         + ("잠금 해제(등록 성공 시) · " if lock_held else "")
                         + "Redmine 리뷰 요청 노트 + 「완료」·100(등록 성공 시 — #889) — 해시별 리뷰와 종합 리뷰는 "
-                          "큐 소비자가 끝나는 대로 이 일감에 노트로만 남긴다",
+                          "큐 소비자가 끝나는 대로 이 일감에 노트로만 남긴다"
+                        + (" · 경량 마감 근거 노트([ax:lightweight-close])" if light is not None else ""),
                 "log": log.lines}
 
     done: list[str] = []
@@ -810,6 +825,14 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                             health_hook=None if injected else INF.default_health_hook,
                             fixes_hook=fixes_hook if (fixes_hook is not None or injected) else _default_fixes_hook(repo),
                             body_get=INF.body_reader(getter, injected), live=found.get("live"))
+    if light is not None:                               # #1198 T3 — 별도 리포트 대신 이 노트가 근거다
+        posted = INF.call_redmine(noter, n, notes=lightweight_note(light))
+        if posted.startswith("[주의]"):
+            problems.append(f"경량 마감 노트: {posted[:200]}")
+            log("lightweight", f"노트 실패 — {posted[:200]}")
+        else:
+            done.append("lightweight_note")
+            log("lightweight", "경량 마감 근거 노트")
     # `#921` — 마감 뒤 단계(신선도 판정·재기동·인수인계 확인·배달·기록)는 이 명령이 집행한다(§1.9)
     wrap_repo = Path(repo).resolve() if repo is not None else REPO
     next_cmd = f"AX_PROJECTS_ROOT={wrap_repo} {wrap_repo}/.venv/bin/python -m master.issue_wrapup {issue_id} --project {project}"
@@ -819,6 +842,79 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
             "closed": got.get("closed", False), "map": got.get("map"), "fixes": got.get("fixes"),
             "next": next_cmd,
             "why": " · ".join(problems), "log": log.lines}
+
+
+# ── `#1198` T3 경량 마감 ──────────────────────────────────────────────────────
+
+LIGHTWEIGHT_NOTE = "[ax:lightweight-close] 경량 마감 근거"
+
+
+def _lightweight_gate(n: int, *, getter, injected: bool, ledger_root, project: str, log: _Log):
+    """`(거절 | None, 근거 구획 | None)`. 일반 플랜·플랜 없음이면 `(None, None)` — 로그도 남기지 않는다.
+
+    경량 플랜이면 T1·T2 가 「완료」이고 각 최신 실행이 통과 + 「다음」이어야 한다(`interview_ledger.stage_gate`).
+    대역 실행이 getter 를 안 주면 판정을 건너뛴다(다른 관문과 같다). 대역 실행이 장부 위치를 안 주면 운영 장부를
+    읽지 않으려고 거절한다.
+    """
+    from master import interview_ledger as L
+    from master import plan_block as PB
+    if getter is None and injected:
+        return None, None
+    try:
+        got = (getter or _default_getter)(n)
+        if not isinstance(got, dict) or got.get("error"):
+            raise RuntimeError(str(got.get("error") if isinstance(got, dict) else got)[:200])
+        plan = PB.parse(got.get("description") or "")
+    except Exception as e:                              # noqa: BLE001 — 경량 여부를 모르면 마감하지 않는다
+        return _refuse(log, "lightweight", f"플랜을 읽지 못해 경량 여부를 판정할 수 없다 — {type(e).__name__}: {e}"), None
+    if plan is None or not plan.lightweight_approval:
+        return None, None
+    try:
+        scope = PB.lightweight_scope(plan)
+    except PB.PlanError as e:
+        return _refuse(log, "lightweight", f"경량 실행 범위를 읽지 못했다 — {e}"), None
+    undone = [t for t in PB.LIGHTWEIGHT_STAGES[:2] if plan.task(t).state != "완료"]
+    if undone:
+        return _refuse(log, "lightweight", f"경량 플랜 {'·'.join(undone)} 가 완료가 아니다 — 단계 실행·검토·완료 전이 뒤에 "
+                                           "마감한다"), None
+    if ledger_root is None and injected:
+        return _refuse(log, "lightweight", "대역 주입 실행에 ledger_root 가 없다 — 운영 장부를 읽지 않는다"), None
+    try:
+        root = Path(ledger_root) if ledger_root is not None else L.default_root(project)
+        stages = {}
+        for task_id in PB.LIGHTWEIGHT_STAGES[:2]:
+            why = L.stage_gate(root, n, task_id)
+            if why:
+                return _refuse(log, "lightweight", why), None
+            run = L.latest_run(root, n, task_id)
+            review = run.get("review") or {}
+            stages[task_id] = {"run_id": run["id"], "status": run["status"], "changed": run.get("changed", []),
+                               "checks": run.get("checks", []), "decision": review.get("decision", ""),
+                               "reviewed_at": review.get("at", ""),
+                               "runs": sum(1 for r in L.runs_of(root, n) if r["task"] == task_id)}
+    except Exception as e:                              # noqa: BLE001 — 장부를 못 읽으면 막는다
+        return _refuse(log, "lightweight", f"경량 실행 장부를 못 읽었다 — {type(e).__name__}: {e}"), None
+    light = {"approval": plan.lightweight_approval, "paths": scope["paths"], "checks": scope["checks"],
+             "stages": stages}
+    log("lightweight", f"경량 근거 — 승인 {light['approval']} · "
+                       + " · ".join(f"{t} {s['run_id']} {s['status']}/{s['decision']}" for t, s in stages.items()))
+    return None, light
+
+
+def lightweight_note(light: dict) -> str:
+    """경량 마감 근거 노트 본문(짧은 줄)."""
+    import shlex
+    lines = [LIGHTWEIGHT_NOTE, "",
+             f"승인 질문: {light['approval']}",
+             "승인 파일: " + ", ".join(light["paths"]),
+             "승인 검사: " + " · ".join(shlex.join(c) for c in light["checks"])]
+    for task_id, s in light["stages"].items():
+        checks = " · ".join(f"{shlex.join(c['argv'])} {'실패' if c['failed'] else '통과'}" for c in s["checks"])
+        lines.append(f"{task_id}: 실행 {s['run_id']} {s['status']} · 결정 {s['decision']} ({s['reviewed_at']}) · "
+                     f"실행 {s['runs']}회 · 변경 {', '.join(s['changed']) or '없음'}"
+                     + (f" · 검사 {checks}" if checks else ""))
+    lines += ["", "경량 일감은 별도 리포트를 쓰지 않는다 — 이 노트가 마감 근거를 대신한다."]
+    return "\n".join(lines)
 
 
 # ── `#1123` 코드 무변경 마감 ──────────────────────────────────────────────────

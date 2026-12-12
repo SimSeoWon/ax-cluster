@@ -289,6 +289,18 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 멈추고 보고한다 — 범위를 넓히지 않는다. 범위를 바꾸려면 스펙 인터뷰에서 다시 승인받는다. 실행 목록은
 `.venv/bin/python -m master.lightweight_run status <N>`.
 
+마감(T3) — T2 가 `다음`·`완료` 가 된 뒤(T1 변경의 커밋은 일감 흐름 §1.9 그대로):
+
+1. T3 을 `작업중` 으로 옮기고 `ax-projects:issue_finish_tool(N)`(confirm=False) — 결과의 `lightweight` 구획이 승인
+   범위와 T1·T2 의 최신 실행(run id·상태·변경·검사·결정)을 보인다. T1·T2 미완료이거나 최신 실행이 통과·`다음` 이
+   아니면 `step: lightweight` 로 거절된다(쓰기 0)
+2. 그 근거를 보이고 마감 승인을 사용자에게 묻는다
+3. 승인 뒤 T3 `완료`(근거 = 사용자 승인 + 미리보기) → `ax-projects:issue_finish_tool(N, confirm=True)` — push 뒤
+   `[ax:lightweight-close] 경량 마감 근거` 노트 한 건이 남는다(실패는 `problems`)
+4. 이어서 평소의 마감 뒤 절차(`master.issue_wrapup` — 인수인계·배달 관문은 그대로)
+
+경량 일감은 별도 리포트를 쓰지 않는다 — 경량 마감 노트가 근거다.
+
 ## 5. 이 스킬이 바꾸지 않는 것
 
 ⑦ 전진·finalize 게이트와 일감의 Redmine 상태(「완료」로 닫기)는 그대로다. 커밋·푸시·배달·서비스 재기동은
