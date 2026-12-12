@@ -1,12 +1,12 @@
 """`#392` ② — 진행 중 work 의 지휘자 스탬프를 큐 PATCH 로 바꾼다 (큐 쪽 계약).
 
 [DOC] 대상: `task_queue/logic_persist.update_work_meta(worker_mode=)` · `models.WorkPatchReq.worker_mode` ·
-      `server.patch_work_ep` 의 전달과 거절 모양. 임시 `TaskIndex` 만 쓴다(실 큐·HTTP 없음).
+      `server.patch_work_ep` 의 전달과 거절 모양. 임시 큐와 프로세스 내부 HTTP 앱을 쓴다.
       출력 형식은 저장소 관례 `통과 N · 실패 M` + rc(실패 있으면 1).
 """
 import sys
 import tempfile
-import inspect
+from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -14,7 +14,7 @@ from master.task_queue.persistence import TaskIndex                    # noqa: E
 from master.task_queue.logic import register_work                      # noqa: E402
 from master.task_queue.logic_persist import update_work_meta           # noqa: E402
 from master.task_queue.models import WorkPatchReq                      # noqa: E402
-from master.task_queue.server import _run_http_server                  # noqa: E402
+from master.test_tagging import _live_queue                            # noqa: E402
 
 PASS = FAIL = 0
 
@@ -85,12 +85,23 @@ check("WorkPatchReq 생략값은 None", WorkPatchReq().worker_mode is None,
       repr(WorkPatchReq().worker_mode))
 
 print("[5] 서버 라우트 전달·거절 계약")
-server_source = inspect.getsource(_run_http_server)
-check("서버가 worker_mode 를 코어에 전달",
-      "worker_mode=req.worker_mode" in server_source)
-check("reason 있는 코어 거절은 그대로 반환",
-      'if not r.get("ok") and r.get("reason")' in server_source and
-      "return r" in server_source)
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    queue = TaskIndex(root / "queue")
+    work_id = register_work(queue, title="HTTP mode patch", target_repo="R",
+                            worker_mode="codex")["work_id"]
+    client, token, _, _ = _live_queue(root)
+    with closing(client):
+        headers = {"Authorization": f"Bearer {token}"}
+        path = f"/api/v1/works/{work_id}"
+        result = client.patch(path, headers=headers, json={"worker_mode": "claude"})
+        check("서버가 worker_mode 를 코어에 전달",
+              result.status_code == 200 and "worker_mode=codex→claude" in result.json().get("changed", ()),
+              result.text)
+        rejected = client.patch(path, headers=headers, json={"worker_mode": "typo"})
+        check("reason 있는 코어 거절은 그대로 반환",
+              rejected.status_code == 200 and rejected.json().get("ok") is False
+              and rejected.json().get("reason") == "invalid_worker_mode", rejected.text)
 
 print()
 print("=" * 46)

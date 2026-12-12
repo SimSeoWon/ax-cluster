@@ -281,6 +281,105 @@ def _live_queue(tmp: Path):
     return TestClient(got["app"]), master_t, req_t, wrk_t
 
 
+def test_mount_gate_returns_request_local_project() -> None:
+    """Keep the resolved project with the request that obtained it."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from master.projects.config import ConfigError
+    from master.task_queue.gates import ServerContext
+
+    with patch("master.context_search.paths.resolve_mounted_only", side_effect=[
+        SimpleNamespace(name="first"),
+        SimpleNamespace(name="second"),
+        SimpleNamespace(name="second"),
+        ConfigError("not_mounted"),
+    ]):
+        first = ServerContext._mount_gate("first", require=True)
+        second = ServerContext._mount_gate("")
+        missing_tag, missing_project = ServerContext._mount_gate("", require=True)
+        rejected, rejected_project = ServerContext._mount_gate("other", require=True)
+
+    check("후속 요청이 앞선 마운트 판정을 바꾸지 않는다",
+          first == (None, "first") and second == (None, "second"))
+    check("필수 태그 생략 거절은 현재 마운트를 알린다",
+          missing_tag == T.reject_untagged("second") and missing_project == "")
+    check("마운트 불일치 거절에는 유효 프로젝트가 없다",
+          rejected == T.reject("not_mounted", project="other") and rejected_project == "")
+
+
+def test_http_route_contract() -> None:
+    """Pin the registered routes and representative responses before splitting the server."""
+    from contextlib import closing
+    from hashlib import sha256
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+
+    from fastapi.routing import APIRoute
+
+    from master.projects.config import ConfigError
+
+    with TemporaryDirectory() as tmp:
+        client, token, _, _ = _live_queue(Path(tmp))
+        with closing(client), patch(
+            "master.context_search.paths.resolve_mounted_only",
+            side_effect=ConfigError("fixture: no mounted project"),
+        ), patch("master.work.autodispatch.hold_state", return_value=None):
+            routes = sorted(
+                f"{method} {route.path}"
+                for route in client.app.app.routes
+                if isinstance(route, APIRoute)
+                for method in route.methods
+            )
+            check("실물 API 라우트와 정책 선언 일치", set(routes) == set(T.POLICY))
+            # Baseline captured from issue/1220 before any server changes.
+            signature = sha256("\n".join(routes).encode()).hexdigest()
+            check("실물 API 경로·메서드 스냅샷 90개",
+                  len(routes) == 90
+                  and signature == "71905720fbea89c2173d5830a53571e130e98fa99b632bbc61044409b7befd2a",
+                  f"{len(routes)}개 {signature}")
+
+            headers = {"Authorization": f"Bearer {token}"}
+            get_cases = {
+                "/livez": {"ok": True},
+                "/api/v1/health": {"ok": True, "service": "task_queue", "works": 0, "tasks": 0},
+                "/api/v1/works": [],
+                "/api/v1/tasks": [],
+                "/api/v1/status": {"tasks_by_status": {}, "works": 0, "tasks": 0},
+                "/api/v1/anti_patterns": {
+                    "ok": False, "status": "not_mounted", "reason": "fixture: no mounted project", "project": "",
+                },
+                "/fixes": {
+                    "ok": False, "status": "not_mounted", "reason": "fixture: no mounted project", "project": "",
+                },
+                "/api/v1/admin/workers": {"workers": [], "count": 0},
+            }
+            for path, expected in get_cases.items():
+                response = client.get(path, headers=headers)
+                check(f"GET {path} 응답 계약",
+                      response.status_code == 200 and response.json() == expected, response.text)
+
+            response = client.get("/api/v1/works/duplicates", headers=headers)
+            check("중복 조회 필수 입력 누락은 400",
+                  response.status_code == 400
+                  and response.json() == {"detail": "slug (or title) and target_repo are required"},
+                  response.text)
+
+            posts = (
+                ("/api/v1/works/missing/rebase-pending", {"base_commit": "1234567"}, 400),
+                ("/api/v1/works/missing/reopen", {"round": 2}, 409),
+                ("/api/v1/tasks/missing/reverify", None, 409),
+                ("/api/v1/admin/workers/missing/directive", {"directive": "abort"}, 409),
+                ("/api/v1/wayfinder/issue/999999/note", {"notes": " "}, 422),
+                ("/api/v1/wayfinder/issue/999999/start", {"extra": True}, 422),
+                ("/api/v1/wayfinder/issue/999999/submit", {"summary": " "}, 422),
+            )
+            for path, payload, status in posts:
+                response = client.post(path, headers=headers, json=payload)
+                check(f"POST {path} 응답 계약",
+                      response.status_code == status and "detail" in response.json(), response.text)
+
+
 def test_ledger_routes_live() -> None:
     """[중요] `#1040` — 질문·입력 장부 실물 라우트: requester 200 · worker 403 · 태그 없음 거절 · 원문은 장부에만."""
     import json
@@ -446,8 +545,9 @@ def test_issue_routes_declared() -> None:
         check(f"{k} 는 MOUNT", T.POLICY.get(k) == T.MOUNT, str(T.POLICY.get(k)))
         check(f"{k} 는 태그 필수", k in T.REQUIRE_TAG)
     src = (Path(__file__).resolve().parent / "task_queue" / "server.py").read_text(encoding="utf-8")
-    i = src.index("def _issue_gate(")
-    check("[중요] 일감 관문이 마운트를 강제한다", "_mount_gate(req.project, require=True)" in src[i:i + 400])
+    gates = (Path(__file__).resolve().parent / "task_queue" / "gates.py").read_text(encoding="utf-8")
+    i = gates.index("def _issue_gate(")
+    check("[중요] 일감 관문이 마운트를 강제한다", "_mount_gate(req.project, require=True)" in gates[i:i + 400])
     for fn in ("issue_start_ep", "issue_finish_ep", "issue_pause_ep", "issue_cancel_ep"):
         i = src.index(f"def {fn}(")
         check(f"{fn} 가 관문을 지난다(_issue_call)", "_issue_call(" in src[i:i + 600])
@@ -455,7 +555,7 @@ def test_issue_routes_declared() -> None:
                "plan_propose_ep", "plan_autonomy_ep"):
         i = src.index(f"def {fn}(")
         check(f"{fn} 가 관문을 지난다(_plan_call)", "_plan_call(" in src[i:i + 600])
-    check("일감 대행은 _tq_log 한 줄을 남긴다", '_tq_log(f"[issue] {op}' in src)
+    check("일감 대행은 _tq_log 한 줄을 남긴다", '_tq_log(f"[issue] {op}' in gates)
     from master.task_queue import server as S
     for n in ("IssueStartReq", "IssueFinishReq", "IssuePauseReq", "IssueCancelReq", "PlanStartReq",
               "PlanSetReq", "PlanTransitionReq", "InterviewStepReq", "InterviewSpecReq", "PlanProposeReq",
@@ -875,6 +975,7 @@ if __name__ == "__main__":
                test_gates_are_actually_wired, test_claim_filters_by_project,
                test_untagged_is_rejected_on_write_surfaces, test_path_normalization,
                test_senders_are_wired, test_usage_route_live, test_ledger_routes_live, test_issue_routes_declared,
+               test_mount_gate_returns_request_local_project, test_http_route_contract,
                test_issue_routes_live, test_wayfinder_node_ticket_live,
                test_wayfinder_node_start_submit_live):
         fn()

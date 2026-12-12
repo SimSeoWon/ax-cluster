@@ -286,8 +286,9 @@ def test_request_surface_gate() -> None:
     check("거부가 200 + ok:false 다", '"ok": False, "status": "not_mounted"' in src)
     check("사유를 담는다", '"reason": str(e)' in src)
     # [중요] work 해석은 **의도된 예외**다 (#210) — 강제하면 미종결 work 산출물이 엉뚱한 곳으로
+    gates = (Path(__file__).resolve().parent / "task_queue" / "gates.py").read_text(encoding="utf-8")
     check("[중요] work 스탬프 경로는 예외로 남긴다",
-          "여기는 `#243` 의 마운트 강제를 적용하지 않는다" in src)
+          "여기는 `#243` 의 마운트 강제를 적용하지 않는다" in gates)
 
 
 # ── #241 문구 ───────────────────────────────────────────────────────

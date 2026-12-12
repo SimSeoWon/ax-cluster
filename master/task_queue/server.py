@@ -6,8 +6,6 @@ MCP stdio 모드는 큐 도구를 제공하고, CLI에는 큐 상태·작업 목
 import sys
 import json
 import threading
-import time
-from contextlib import contextmanager
 from pathlib import Path
 
 from .models import (
@@ -20,7 +18,6 @@ from .models import (
     WriterSignalReq, HistoryReq, AliasReq, NotAClassReq, RecipeSearchReq, \
     HistorySearchReq, FixStatusReq, FixCandidatesDismissReq, UsageReq
 )
-from . import tagging                      # 라우트별 태그 정책 (#257)
 from .persistence import (
     TaskIndex, _project_root, _tasks_dir, _tq_log,
     _bootstrap_log_rotation, _slugify
@@ -198,6 +195,8 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     from fastapi import FastAPI, HTTPException, Request
     import uvicorn
 
+    from .gates import ServerContext
+
     # 데몬 부팅 — 기존 동일-날짜 로그가 있으면 _N 접미사로 백업 후 새 파일 생성
     _bootstrap_log_rotation(root)
 
@@ -214,6 +213,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
 
     idx = TaskIndex(root)
     idx.rebuild()
+    ctx = ServerContext(root, idx)
     _tq_log(f"[serve] starting on {host}:{port}, root={root}, indexed works={len(idx.works)} tasks={len(idx.tasks)}", root)
 
     # 부팅 시 stuck work 자동 복구 — 이전 버전이 failed task 때문에 ready_for_review 로
@@ -242,7 +242,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         # [중요] **비마운트 프로젝트의 work 는 등재되지 않는다** (§5.5.2 · `#257`).
         #    이 관문이 없던 동안 요청 표면이 열려 있었다 — 등재까지는 다 됐고 훅·색인에서만
         #    막혔다(그래서 「다 막힌다」는 서술이 거짓이었다).
-        bad = _mount_gate(req.project, require=True)
+        bad, _ = ctx._mount_gate(req.project, require=True)
         if bad:
             return bad
         return register_work(idx,
@@ -290,30 +290,9 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         tasks = _tasks_snapshot(idx, work_id)
         return {"work": w, "tasks": tasks}
 
-    def _paths_for(work_meta=None, work_id: str = ""):
-        """트윈 해석 — [중요] 활성이 아니라 **work 의 프로젝트 스탬프**로 푼다 (#210).
-
-        원전 데몬은 프로젝트 안에 살아 귀속이 물리적이었다. 중앙 큐에서 활성으로 풀면
-        미종결 work 를 둔 채 활성을 바꿨을 때 산출물이 다른 프로젝트 트윈에 착지한다.
-        스탬프 없는 옛 work 는 활성으로 (호환).
-
-        [중요] **여기는 `#243` 의 마운트 강제를 적용하지 않는다 — 의도된 예외다.** `#210` 이
-        *"활성이 아니라 work 의 스탬프로 푼다"* 를 명시적으로 정했고, 그 이유가 정확히 이 함수의
-        존재 이유다: 미종결 work 를 둔 채 활성을 바꿨을 때 산출물이 **원래 프로젝트로** 가야 한다.
-        [주의] 요청 표면(`thesaurus/*`)과 다른 축이다 — 그쪽은 **요청자가 태그를 고른다**(우회 가능)
-        이고, 이쪽은 **큐가 등록 시점에 스탬프한 값**이다. 전자만 강제한다.
-        """
-        from ..context_search.paths import resolve
-        proj = ""
-        if work_meta:
-            proj = work_meta.get("project") or ""
-        elif work_id:
-            proj = (idx.works.get(work_id) or {}).get("project") or ""
-        return resolve(proj or "")
-
     @app.patch("/api/v1/works/{work_id}")
     def patch_work_ep(work_id: str, req: WorkPatchReq):
-        bad = _stamp_gate(req.project, work_id=work_id)
+        bad = ctx._stamp_gate(req.project, work_id=work_id)
         if bad:
             return bad
         # [DOC] #392 ②: worker_mode 를 코어에 그대로 넘긴다. 코어의 **거절**(reason 이 있는 ok:false —
@@ -337,7 +316,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
                 from ..context_synth import history_gen as HG
                 tasks = _tasks_snapshot(idx, work_id)
                 r["history_written"] = HG.record_work_terminal(
-                    _paths_for(r.get("work")), r.get("work") or {}, tasks, req.merge_status)
+                    ctx._paths_for(r.get("work")), r.get("work") or {}, tasks, req.merge_status)
                 _tq_log(f"[history] {work_id} {req.merge_status} → "
                         f"{r['history_written']}", root)
                 if req.merge_status == "rejected":
@@ -356,7 +335,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
                 from ..context_synth import signals as SG
                 tasks = _tasks_snapshot(idx, work_id)
                 r["signal_written"] = SG.record_work_merged(
-                    _paths_for(r.get("work")), r.get("work") or {}, tasks)
+                    ctx._paths_for(r.get("work")), r.get("work") or {}, tasks)
                 _tq_log(f"[signal] {work_id} merged → pipeline 신호 1건 "
                         f"(파일 {len(SG.work_files(tasks))}개 · 라운드 "
                         f"{(r.get('work') or {}).get('round', 1)}) → {r['signal_written']}", root)
@@ -373,18 +352,18 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         위 PATCH 훅이 자동으로 하므로 이 자리는 **사람 주도 작업의 결정**만 온다.
         """
         from ..context_synth import history_gen as HG
-        bad = _stamp_gate(req.project, work_id=req.work_id)
+        bad = ctx._stamp_gate(req.project, work_id=req.work_id)
         if bad:
             return bad
         # [중요] work 가 없으면 스탬프가 없다 → **마운트를 강제한다**. 그러지 않으면 태그만으로
         #    남의 트윈에 기록이 쌓인다(`#243` 이 시소러스에서 막은 것과 같은 구멍).
         if not req.work_id:
-            bad = _mount_gate(req.project, require=True)
+            bad, _ = ctx._mount_gate(req.project, require=True)
             if bad:
                 return bad
         try:
-            target = _paths_for(work_id=req.work_id)
-            link = _history_issue_link(target, req.issue_id)
+            target = ctx._paths_for(work_id=req.work_id)
+            link = ctx._history_issue_link(target, req.issue_id)
             content = HG.render(
                 title=req.title, decision_type=req.decision_type,
                 work_id=req.work_id, session_id=req.session_id,
@@ -408,27 +387,6 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
                 "issue_id_source": link.get("issue_id_source") or None,
                 "issue_status": snap.get("status")}
 
-    def _history_issue_link(target, issue_id) -> dict:
-        """🔴 `#979` — 기록의 일감 연결: 준 번호(`provided`) → 그 프로젝트의 진행 중 일감 잠금(`issue_lock`)
-        → 없음. 연결되면 그 시점 스냅샷을 붙인다. 잠금·스냅샷 실패는 기록을 막지 않는다."""
-        n, source = int(issue_id or 0), "provided"
-        if n <= 0:
-            try:
-                from .. import issue_lock
-                cur = issue_lock.current(target.root)
-                n, source = int((cur or {}).get("issue_id") or 0), "issue_lock"
-            except Exception as e:                           # noqa: BLE001 — 연결 없음으로 둔다
-                _tq_log(f"[history] 일감 잠금 조회 실패 — 연결 없음 ({type(e).__name__})", root)
-                n = 0
-        if n <= 0:
-            return {}
-        try:
-            from .. import issue_snapshot
-            snap = issue_snapshot.snapshot(n)
-        except Exception as e:                               # noqa: BLE001
-            snap = {"issue_id": n, "status": "fetch_failed", "why": f"{type(e).__name__}: {str(e)[:120]}"}
-        return {"issue_id": n, "issue_id_source": source, "issue_snapshot": snap}
-
     @app.post("/api/v1/usage")
     def usage_ep(req: UsageReq):
         """사용량 한 줄 (`#763`) — 요청자(`.33`) 의 `ax-gemini` 실행을 마스터 트윈 `usage_log` 에 남긴다.
@@ -438,11 +396,11 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         넘기지 않고 `ok:false` + 사유로 돌려준다(발신자가 결과 JSON 에 싣는다).
         """
         from ..work import usage as U
-        bad = _stamp_gate(req.project, work_id=req.work_id)
+        bad = ctx._stamp_gate(req.project, work_id=req.work_id)
         if bad:
             return bad
         if not req.work_id:                     # 스탬프가 없으면 마운트를 강제한다 (history 와 같은 규칙)
-            bad = _mount_gate(req.project, require=True)
+            bad, _ = ctx._mount_gate(req.project, require=True)
             if bad:
                 return bad
         meta = {}
@@ -456,7 +414,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         if req.session_id.strip():
             meta["session_id"] = req.session_id.strip()
         try:
-            paths = _paths_for(work_id=req.work_id)
+            paths = ctx._paths_for(work_id=req.work_id)
             rec = U.record(paths.usage_log, meta, lane=req.lane, task_id=req.task_id,
                            work_id=req.work_id, worker=req.worker, rc=req.rc,
                            seconds=req.seconds, mode=req.mode, source=req.source,
@@ -528,10 +486,10 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         #    claimer 가 돌아도 남의 태스크를 집지 않는 근거가 여기다.
         # [주의] 태그를 안 보내는 기존 claimer 는 **마운트로 해석된다**(하위 호환) — 스탬프가
         #    없는 옛 work 는 계속 후보다(`_paths_for` 와 같은 호환 규칙).
-        bad = _mount_gate(req.project, require=True)
+        bad, project = ctx._mount_gate(req.project, require=True)
         if bad:
             return bad
-        eff_project = (req.project or "").strip() or getattr(_mount_gate, "last", "")
+        eff_project = (req.project or "").strip() or project
         t = claim_task(idx, req.worker_id, verify_capable=req.verify_capable,
                        capabilities=req.capabilities, types=req.types,
                        project=eff_project, work_id=req.work_id)
@@ -665,7 +623,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         # URL path 의 worker_id 가 권위 — body 의 worker_id 는 검증용
         if req.worker_id and req.worker_id != worker_id:
             raise HTTPException(400, "worker_id mismatch (path vs body)")
-        bad = _mount_gate(req.project, require=True)          # claim 과 같은 파견 축이다 (`#248`)
+        bad, _ = ctx._mount_gate(req.project, require=True)          # claim 과 같은 파견 축이다 (`#248`)
         if bad:
             return bad
         r = poll_worker(idx, worker_id)
@@ -779,35 +737,9 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         from ..redmine import get_issue
         return get_issue(issue_id)
 
-    @contextmanager
-    def node_ticket(request: Request, issue_id: int):
-        from .. import issue_lock, map_block, redmine
-
-        grant = getattr(request.state, "node_ticket_grant", None)
-        if grant is None or grant.issue_id != issue_id:
-            raise HTTPException(403, "node ticket assignment required")
-        lock_root = issue_lock.default_root()
-        with issue_lock.node_guard(lock_root, issue_id):
-            assignment = issue_lock.node_assignments(lock_root).get(issue_id)
-            if (assignment is None or assignment["assignment_id"] != grant.assignment_id
-                    or assignment["worker"] != grant.worker or assignment["state"] != issue_lock.NODE_RUNNING
-                    or grant.expires_at <= time.time()):
-                raise HTTPException(403, "node ticket assignment is no longer active")
-            issue = redmine.get_issue(issue_id, include_private=False)
-            if "error" in issue:
-                raise HTTPException(502, "node ticket lookup failed")
-            try:
-                marker = map_block.parse_node(issue.get("description") or "")
-            except map_block.MapError:
-                marker = None
-            if (marker is None or issue.get("id") != issue_id or issue.get("parent") != marker.root
-                    or marker.root != assignment["root_id"]):
-                raise HTTPException(403, "assigned issue is not a Wayfinder node ticket")
-            yield lock_root, assignment, issue
-
     @app.get("/api/v1/wayfinder/issue/{issue_id}")
     def node_ticket_get_ep(request: Request, issue_id: int):
-        with node_ticket(request, issue_id) as (_, _, issue):
+        with ctx.node_ticket(request, issue_id) as (_, _, issue):
             # `#1133` — 플랜 대상 파일의 확정 H(사실 기록). 조회 실패는 응답을 막지 않는다
             from .. import health_check
             return {**issue, **health_check.ticket_warnings(issue.get("description") or "")}
@@ -819,7 +751,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         notes = req.notes.strip()
         if not notes:
             raise HTTPException(422, "notes must not be blank")
-        with node_ticket(request, issue_id) as (_, assignment, _):
+        with ctx.node_ticket(request, issue_id) as (_, assignment, _):
             worker = assignment["worker"]
             result = update_issue(issue_id, notes=f"[Wayfinder worker: {worker}]\n{notes}")
             if result.startswith("[주의]"):
@@ -828,22 +760,12 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
 
     # `#1050` T2 — 현재 배정의 원격 착수·결과 제출. 작성 계열은 발주 기록(배정의 family), 범위는 Gitea 에서
     # 서버가 직접 구한다(`#933` 과 같은 이유 — 보고된 해시를 믿지 않는다). 둘 다 노드 잠금 안에서 쓴다.
-    def node_git():
-        from .. import issue_infra
-        from ..work.runner import SELF_PROJECT
-
-        try:
-            git, _, main = issue_infra.span_source(SELF_PROJECT)
-        except issue_infra.SpanError:
-            raise HTTPException(502, "node repository lookup failed")
-        return git, main
-
     @app.post("/api/v1/wayfinder/issue/{issue_id}/start")
     def node_ticket_start_ep(request: Request, issue_id: int, req: NodeTicketStartReq):
         from .. import issue_lock, wayfinder_dispatch
         from ..redmine import update_issue
 
-        with node_ticket(request, issue_id) as (lock_root, assignment, issue):
+        with ctx.node_ticket(request, issue_id) as (lock_root, assignment, issue):
             if assignment.get("start_rev"):
                 return {"ok": True, "already": True, "issue_id": issue_id, "branch": assignment["branch"],
                         "start_rev": assignment["start_rev"], "family": assignment.get("family", "")}
@@ -857,7 +779,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
             branch, start_rev = assignment.get("child_branch") or "", assignment.get("child_base") or ""
             if not branch or not start_rev:
                 raise HTTPException(409, "assignment has no child branch — dispatch must create it from the Root branch")
-            git, _ = node_git()
+            git, _ = ctx.node_git()
             rc, tip = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}")
             if rc != 0:
                 raise HTTPException(409, f"child branch {branch} is missing")
@@ -885,10 +807,10 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         summary = req.summary.strip()
         if not summary:
             raise HTTPException(422, "summary must not be blank")
-        with node_ticket(request, issue_id) as (lock_root, assignment, _):
+        with ctx.node_ticket(request, issue_id) as (lock_root, assignment, _):
             if not assignment.get("start_rev"):
                 raise HTTPException(409, "node work has not been started")
-            git, _ = node_git()
+            git, _ = ctx.node_git()
             branch = assignment["branch"]
             rc, end = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}")
             end = end.strip().lower()
@@ -1012,47 +934,24 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
                 "issue_id": req.issue_id}
 
     # ── 일감 흐름·플랜 대행 (`#884` T6) ───────────────────────────────────────
-    # [중요] 잠금·마감 추적은 **프로젝트 트윈**에 쓴다 → 정책 `MOUNT` + 태그 필수(`_mount_gate(require=True)`).
+    # [중요] 잠금·마감 추적은 **프로젝트 트윈**에 쓴다 → 정책 `MOUNT` + 태그 필수(`ctx._mount_gate(require=True)`).
     #    거절은 200 + ok:false(`no_project_tag`·`not_mounted`) 이고, 흐름 거절(플랜·잠금)도 200 + ok:false 다.
     # [주의] 여기 오는 것은 기록뿐이다 — 요청자 저장소의 git 은 만지지 않는다(그쪽 worktree 몫).
     #    `#933` — 마감만은 프로젝트의 Gitea 저장소(`track.bare_path`)를 **읽어** 범위를 확인한 뒤 등록한다.
     # 🔴 `#931` — `requester: master` 프로젝트(AXCluster)의 issue 넷은 `issue_infra._remote_setup` 이 거절한다
     #    (200 + ok:false · `step: requester`). 작성 계열은 `ax-projects` 도구에서만 기록된다. plan 셋은 그대로다.
-    def _issue_gate(op: str, req):
-        bad = _mount_gate(req.project, require=True)
-        if bad:
-            _tq_log(f"[issue] {op} #{req.issue_id} 거절 {bad.get('status')} project={req.project or '-'}", root)
-        return bad
-
-    def _issue_done(op: str, req, got: dict) -> dict:
-        _tq_log(f"[issue] {op} #{req.issue_id} project={req.project} → ok={got.get('ok')}"
-                + (f" step={got.get('step')} why={str(got.get('why') or '')[:200]}" if not got.get("ok") else "")
-                + (f" done={','.join(got.get('done') or [])}" if got.get("done") else ""), root)
-        return got
-
-    def _issue_call(op: str, req, fn):
-        bad = _issue_gate(op, req)
-        if bad:
-            return bad
-        try:
-            got = fn(getattr(_mount_gate, "last", "") or req.project.strip())
-        except Exception as e:                               # noqa: BLE001 — 500 이 아니라 사유
-            got = {"ok": False, "issue_id": req.issue_id, "step": "error",
-                   "why": f"{type(e).__name__}: {e}"}
-        return _issue_done(op, req, got)
-
     @app.post("/api/v1/issue/start")
     def issue_start_ep(req: IssueStartReq):
         """요청자 일감 시작 기록 — 플랜 판정 · 잠금 · 시작 노트 (`check_only` 는 쓰기 0)."""
         from .. import issue_infra as INF
-        return _issue_call("start", req, lambda p: INF.infra_start(
+        return ctx._issue_call("start", req, lambda p: INF.infra_start(
             p, req.issue_id, branch=req.branch, start_rev=req.start_rev, check_only=req.check_only))
 
     @app.post("/api/v1/issue/finish")
     def issue_finish_ep(req: IssueFinishReq):
         """요청자 일감 종료 기록 — 마감 추적 등록 · 리뷰 연결 · 잠금 해제 · 「리뷰 요청」 노트."""
         from .. import issue_infra as INF
-        return _issue_call("finish", req, lambda p: INF.infra_finish(
+        return ctx._issue_call("finish", req, lambda p: INF.infra_finish(
             p, req.issue_id, base=req.base, end=req.end, hashes=req.hashes, subjects=req.subjects,
             check_only=req.check_only))
 
@@ -1060,50 +959,27 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     def issue_pause_ep(req: IssuePauseReq):
         """요청자 일감 보류 기록 — 잠금 보류 · 「보류」 노트."""
         from .. import issue_infra as INF
-        return _issue_call("pause", req, lambda p: INF.infra_pause(p, req.issue_id, end=req.end))
+        return ctx._issue_call("pause", req, lambda p: INF.infra_pause(p, req.issue_id, end=req.end))
 
     @app.post("/api/v1/issue/cancel")
     def issue_cancel_ep(req: IssueCancelReq):
         """요청자 일감 취소 — `confirm=false` 는 미리보기, 승인 시 잠금 해제 · 「취소」 노트."""
         from .. import issue_infra as INF
-        return _issue_call("cancel", req, lambda p: INF.infra_cancel(
+        return ctx._issue_call("cancel", req, lambda p: INF.infra_cancel(
             p, req.issue_id, confirm=req.confirm, delete_branch=req.delete_branch,
             branch_exists=req.branch_exists, commits=req.commits, local_only=req.local_only))
-
-    def _plan_call(op: str, req, fn):
-        """플랜 도구 — 규칙 거절(`PlanError`)은 200 + ok:false + 사유(`plan_refused`)."""
-        from .. import interview as IV
-        from .. import interview_categories as IC
-        from .. import interview_ledger as IL
-        from .. import plan_block as PB
-        bad = _issue_gate(f"plan.{op}", req)
-        if bad:
-            return bad
-        try:
-            got = fn(getattr(_mount_gate, "last", "") or req.project.strip())
-        except PB.PlanError as e:
-            got = {"ok": False, "issue_id": req.issue_id, "status": "plan_refused", "why": str(e)}
-        except (IV.InterviewError, IC.CategoryError, IL.LedgerError) as e:   # #960·#1040 — 같은 모양
-            got = {"ok": False, "issue_id": req.issue_id, "status": "interview_refused", "why": str(e)}
-        except Exception as e:                               # noqa: BLE001
-            got = {"ok": False, "issue_id": req.issue_id, "status": "error",
-                   "why": f"{type(e).__name__}: {e}"}
-        if not isinstance(got, dict):
-            got = {"ok": False, "issue_id": req.issue_id, "status": "error", "why": f"반환 형식 오류 {got!r}"[:200]}
-        got.setdefault("ok", "error" not in got)
-        return _issue_done(f"plan.{op}", req, got)
 
     @app.post("/api/v1/plan/start")
     def plan_start_ep(req: PlanStartReq):
         """시작 판정 + 그 프로젝트의 7단계 표 (읽기)."""
         from .. import plan_tools
-        return _plan_call("start", req, lambda p: plan_tools.start(req.issue_id, project=p))
+        return ctx._plan_call("start", req, lambda p: plan_tools.start(req.issue_id, project=p))
 
     @app.post("/api/v1/plan/set")
     def plan_set_ep(req: PlanSetReq):
         """플랜 등록·태스크 추가/편집 — 상태·근거는 못 바꾼다(`plan_tools.set_plan`)."""
         from .. import plan_tools
-        return _plan_call("set", req, lambda p: plan_tools.set_plan(
+        return ctx._plan_call("set", req, lambda p: plan_tools.set_plan(
             req.issue_id, req.tasks, req.why, user_answer=req.user_answer, caller=f"8101:{p}",
             divergence=req.divergence, divergence_reason=req.divergence_reason, project=p,
             answer_context=req.answer_context))
@@ -1112,21 +988,21 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     def plan_propose_ep(req: PlanProposeReq):
         """플랜 제안 노트(`#963`) — 등록은 동의 뒤 plan/set."""
         from .. import plan_proposal
-        return _plan_call("propose", req, lambda p: plan_proposal.propose(
+        return ctx._plan_call("propose", req, lambda p: plan_proposal.propose(
             req.issue_id, req.tasks, req.checklist, req.why, autonomy=req.autonomy, project=p, strategy=req.strategy))
 
     @app.post("/api/v1/plan/autonomy")
     def plan_autonomy_ep(req: PlanAutonomyReq):
         """자율성 변경 + 대기 태스크 재제안(`#963`) — 본문은 동의 뒤 plan/set 이 바꾼다."""
         from .. import plan_proposal
-        return _plan_call("autonomy", req, lambda p: plan_proposal.change_autonomy(
+        return ctx._plan_call("autonomy", req, lambda p: plan_proposal.change_autonomy(
             req.issue_id, req.value, req.why, tasks=req.tasks))
 
     @app.post("/api/v1/plan/transition")
     def plan_transition_ep(req: PlanTransitionReq):
         """태스크 상태 전이 — 「작업중」은 그 프로젝트 트윈의 일감 잠금을 본다."""
         from .. import plan_tools
-        return _plan_call("transition", req, lambda p: plan_tools.transition(
+        return ctx._plan_call("transition", req, lambda p: plan_tools.transition(
             req.issue_id, req.task_id, req.to, req.note, user_answer=req.user_answer, caller=f"8101:{p}",
             project=p))
 
@@ -1134,7 +1010,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     def interview_step_ep(req: InterviewStepReq):
         """착수 전 인터뷰 단계 기록(`#960`) — 순서·빈칸 규칙은 `interview.record`."""
         from .. import interview
-        return _plan_call("interview_step", req, lambda p: interview.record(
+        return ctx._plan_call("interview_step", req, lambda p: interview.record(
             req.issue_id, req.step, req.result, req.user_answer, category=req.category,
             divergence=req.divergence, divergence_reason=req.divergence_reason, project=p,
             answer_context=req.answer_context))
@@ -1143,7 +1019,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     def interview_ask_ep(req: InterviewAskReq):
         """질문 장부 등록(`#1040`) — 그 프로젝트 트윈의 장부에 쓴다."""
         from .. import interview_ledger
-        return _plan_call("interview_ask", req, lambda p: interview_ledger.ask(
+        return ctx._plan_call("interview_ask", req, lambda p: interview_ledger.ask(
             interview_ledger.default_root(p), req.issue_id, req.stage, req.question, req.recommended,
             req.alternatives, req.confidence, req.gaps, prompt_id=req.prompt_id,
             require_prompt=interview_ledger.gate_enabled(p)))
@@ -1152,7 +1028,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     def interview_answer_ep(req: InterviewAnswerReq):
         """결정 질문 답 기록(`#1057`) — 그 프로젝트 트윈의 장부를 닫고 일감에 결정 기록 노트."""
         from .. import interview
-        return _plan_call("interview_answer", req, lambda p: interview.record_decision(
+        return ctx._plan_call("interview_answer", req, lambda p: interview.record_decision(
             req.issue_id, req.user_answer, answer_context=req.answer_context, divergence=req.divergence,
             divergence_reason=req.divergence_reason, project=p))
 
@@ -1160,10 +1036,10 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     def interview_prompt_ep(req: InterviewPromptReq):
         """입력 장부 한 건(`#1040`). [주의] 로그에는 길이만 — 원문은 장부에만 남는다."""
         from .. import interview_ledger
-        bad = _mount_gate(req.project, require=True)
+        bad, project = ctx._mount_gate(req.project, require=True)
         if bad:
             return bad
-        p = getattr(_mount_gate, "last", "") or req.project.strip()
+        p = project or req.project.strip()
         try:
             got = interview_ledger.record_prompt(interview_ledger.default_root(p), req.text,
                                                  session=req.session, source=req.source)
@@ -1177,10 +1053,10 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     def interview_stop_ep(req: InterviewStopReq):
         """멈춤 판정(`#1040` ②) — 잠금 활성 + 판정 resume/next + 정당 사유 없음이면 block. 오류는 막지 않는다."""
         from .. import interview_ledger, issue_lock, plan_tools
-        bad = _mount_gate(req.project, require=True)
+        bad, project = ctx._mount_gate(req.project, require=True)
         if bad:
             return {**bad, "block": False}
-        p = getattr(_mount_gate, "last", "") or req.project.strip()
+        p = project or req.project.strip()
         if not interview_ledger.gate_enabled(p):
             return {"ok": True, "block": False, "reason": f"{p} 관문 꺼짐(interview_gate)"}
         try:
@@ -1199,7 +1075,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     def interview_spec_ep(req: InterviewSpecReq):
         """착수 전 인터뷰의 스펙 영역 기록(`#960`) — 모든 단계 뒤에만."""
         from .. import interview
-        return _plan_call("interview_spec", req, lambda p: interview.write_spec(
+        return ctx._plan_call("interview_spec", req, lambda p: interview.write_spec(
             req.issue_id, req.content, req.user_answer, divergence=req.divergence,
             divergence_reason=req.divergence_reason, project=p, answer_context=req.answer_context))
 
@@ -1212,11 +1088,11 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         work 의 merged 종결 훅(`patch_work_ep`, `#383`)이 직접 적재하므로 이 자리를 지나지 않는다.
         """
         from ..context_synth import signals as SG
-        bad = _stamp_gate(req.project, work_id=req.work_id)
+        bad = ctx._stamp_gate(req.project, work_id=req.work_id)
         if bad:
             return bad
         if not req.work_id:                     # 스탬프가 없으면 마운트를 강제한다 (위와 같은 규칙)
-            bad = _mount_gate(req.project, require=True)
+            bad, _ = ctx._mount_gate(req.project, require=True)
             if bad:
                 return bad
         try:
@@ -1227,7 +1103,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
                 rejected_approaches=req.rejected_approaches,
                 error_recoveries=req.error_recoveries,
                 session_id=req.session_id, work_id=req.work_id, source="requester")
-            stored = SG.append_signal(_paths_for(work_id=req.work_id), record)
+            stored = SG.append_signal(ctx._paths_for(work_id=req.work_id), record)
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
         except Exception as e:                               # noqa: BLE001
@@ -1239,167 +1115,85 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
                 f"errors={len(record['error_recoveries'])}", root)
         return {"ok": True, "stored_at": stored, "intent": record["intent"]}
 
-    def _mount_gate(project: str, *, require: bool = False):
-        """`MOUNT` 정책 표면의 관문 — 태그가 마운트와 다르면 **거부 응답**을 돌려준다.
-
-        [중요] 경로를 풀지 않는다 — 트윈을 만지지 않는 표면(`claim`·`poll`·`works` 등재)도
-        같은 판정을 써야 하므로, 판정과 경로 해석을 갈랐다. 통과면 `None`.
-        [주의] 통과하면 해석된 마운트 이름을 `_mount_gate.last` 에 남긴다 — 태그를 안 보낸
-        요청의 유효 프로젝트가 그 값이다(레지스트리를 두 번 읽지 않는다).
-        [주의] 실측 2026-08-22 — 이 관문이 없어 **요청 표면이 열려 있었다**: 비마운트 프로젝트로
-        work 를 등재하고 태스크를 넣을 수 있었다(막힌 것은 훅·색인 쪽뿐이었다).
-        """
-        from ..context_search.paths import resolve_mounted_only
-        from ..projects.config import ConfigError
-        if require and not (project or "").strip():
-            # [중요] 태그 없음도 거절이다 (사용자 2026-08-22) — 마운트로 「가정」하는 순간
-            #    판정 근거 없는 요청이 마운트 트윈에 쌓인다.
-            try:
-                mounted = resolve_mounted_only("").name
-            except ConfigError:
-                mounted = ""
-            return tagging.reject_untagged(mounted)
-        try:
-            _mount_gate.last = resolve_mounted_only(project or "").name
-            return None
-        except ConfigError as e:
-            _mount_gate.last = ""
-            return tagging.reject(str(e), project=(project or "").strip())
-
-    def _stamp_gate(project: str, work_id: str = "", work_meta=None):
-        """`STAMP` 정책 표면의 대조 — 태그가 그 work 의 스탬프와 다르면 거부.
-
-        [중요] **마운트와 비교하지 않는다** (`#210`) — 미종결 work 를 둔 채 활성을 바꿔도
-        그 work 의 요청은 계속 처리돼야 한다. 통과면 `None`.
-        """
-        stamped = ""
-        if work_meta:
-            stamped = work_meta.get("project") or ""
-        elif work_id:
-            stamped = (idx.works.get(work_id) or {}).get("project") or ""
-        why = tagging.check_stamp(project or "", stamped)
-        if why:
-            return {"ok": False, "status": "project_mismatch", "reason": why,
-                    "project": (project or "").strip(), "work_project": stamped}
-        return None
-
-    def _mounted_paths(project: str):
-        """요청의 태그를 **마운트와 대조**해 푼다 (`#243`). 거부는 예외로 올린다.
-
-        [중요] **거부 형태는 200 + `ok:false` + 사유**다 (§12.5-c 확정). 409 를 쓰지 않는 이유는
-        실측이다 — `ax-client` 는 [미연결] 시 지난 스냅샷으로 폴백하도록 되어 있어 **거절을
-        장애로 오인해 낡은 결과를 돌려준다.** 그리고 500 은 더 나쁘다: 사유가 없다.
-        [주의] 실측 2026-08-22 — 배선 전에는 `resolve(req.project or "")` 가 태그를 검사 없이
-        따라, `project=NS`(비마운트) 요청이 `thesaurus.register` 까지 진입해 `open()` 에서
-        **500** 으로 죽었다. 막은 것은 우리 코드가 아니라 systemd 샌드박스였다 —
-        **의도된 방어가 아니다.**
-        """
-        from ..context_search.paths import resolve_mounted_only
-        return resolve_mounted_only(project or "")
-
-    def _ontology_proxy(req, operation: str):
-        from .ontology_proxy import process
-        bad = _mount_gate(req.project, require=True)
-        if bad:
-            return bad
-        try:
-            return process(_mounted_paths(req.project), operation, req)
-        except Exception as e:                       # 코어의 거절 사유를 그대로 전달한다
-            _tq_log(f"[ontology] {operation} 거부: {e}", root)
-            return {"ok": False, "error": str(e), "project": req.project}
-
     @app.post("/api/v1/ontology/create-domain")
     def create_domain_ep(req: CreateDomainReq):
-        return _ontology_proxy(req, "create-domain")
+        return ctx._ontology_proxy(req, "create-domain")
 
     @app.post("/api/v1/ontology/edit-item")
     def edit_ontology_item_ep(req: EditItemReq):
-        return _ontology_proxy(req, "edit-item")
+        return ctx._ontology_proxy(req, "edit-item")
 
     @app.post("/api/v1/ontology/remove-item")
     def remove_ontology_item_ep(req: RemoveItemReq):
-        return _ontology_proxy(req, "remove-item")
+        return ctx._ontology_proxy(req, "remove-item")
 
     @app.post("/api/v1/ontology/lock-item")
     def lock_ontology_item_ep(req: LockItemReq):
-        return _ontology_proxy(req, "lock-item")
+        return ctx._ontology_proxy(req, "lock-item")
 
     @app.post("/api/v1/ontology/list-locked")
     def list_locked_ep(req: DomainReq):
-        return _ontology_proxy(req, "list-locked")
+        return ctx._ontology_proxy(req, "list-locked")
 
     @app.post("/api/v1/ontology/unassigned-classes")
     def unassigned_classes_ep(req: UnassignedReq):
-        return _ontology_proxy(req, "unassigned-classes")
+        return ctx._ontology_proxy(req, "unassigned-classes")
 
     @app.post("/api/v1/ontology/sync")
     def sync_ontology_ep(req: SyncReq):
-        return _ontology_proxy(req, "sync")
-
-    def _workshops_proxy(req, *, check: bool):
-        bad = _mount_gate(req.project, require=True)
-        if bad:
-            return bad
-        try:
-            # 태그를 다시 해석해, 조회 도중 마운트가 바뀌어도 다른 프로젝트로 접히지 않는다.
-            paths = _mounted_paths(req.project)
-            from ..projects.logic import list_workshops
-            from ..projects.workshop_check import check_project_workshops
-            return check_project_workshops(paths.name) if check else list_workshops(paths.name)
-        except Exception as e:
-            return {"ok": False, "error": str(e), "project": req.project}
+        return ctx._ontology_proxy(req, "sync")
 
     @app.post("/api/v1/workshops/list")
     def list_workshops_ep(req: ProjectReq):
-        return _workshops_proxy(req, check=False)
+        return ctx._workshops_proxy(req, check=False)
 
     @app.post("/api/v1/workshops/check-clean")
     def check_workshops_clean_ep(req: ProjectReq):
-        return _workshops_proxy(req, check=True)
+        return ctx._workshops_proxy(req, check=True)
 
     @app.post("/api/v1/thesaurus/resolve")
     def resolve_terms_ep(req: ResolveTermsReq):
-        return _ontology_proxy(req, "resolve-terms")
+        return ctx._ontology_proxy(req, "resolve-terms")
 
     @app.post("/api/v1/ontology/edit-domain-field")
     def edit_domain_field_ep(req: EditDomainFieldReq):
-        return _ontology_proxy(req, "edit-domain-field")
+        return ctx._ontology_proxy(req, "edit-domain-field")
 
     @app.post("/api/v1/ontology/list-log-tags")
     def list_log_tags_ep(req: RequiredDomainReq):
-        return _ontology_proxy(req, "list-log-tags")
+        return ctx._ontology_proxy(req, "list-log-tags")
 
     @app.post("/api/v1/ontology/set-log-tag")
     def set_log_tag_ep(req: SetLogTagReq):
-        return _ontology_proxy(req, "set-log-tag")
+        return ctx._ontology_proxy(req, "set-log-tag")
 
     @app.post("/api/v1/ontology/remove-log-tag")
     def remove_log_tag_ep(req: RemoveLogTagReq):
-        return _ontology_proxy(req, "remove-log-tag")
+        return ctx._ontology_proxy(req, "remove-log-tag")
 
     @app.post("/api/v1/ontology/staging-begin")
     def staging_begin_ep(req: RequiredDomainReq):
-        return _ontology_proxy(req, "staging-begin")
+        return ctx._ontology_proxy(req, "staging-begin")
 
     @app.post("/api/v1/ontology/staging-commit")
     def staging_commit_ep(req: RequiredDomainReq):
-        return _ontology_proxy(req, "staging-commit")
+        return ctx._ontology_proxy(req, "staging-commit")
 
     @app.post("/api/v1/ontology/staging-discard")
     def staging_discard_ep(req: RequiredDomainReq):
-        return _ontology_proxy(req, "staging-discard")
+        return ctx._ontology_proxy(req, "staging-discard")
 
     @app.post("/api/v1/ontology/staging-status")
     def staging_status_ep(req: DomainReq):
-        return _ontology_proxy(req, "staging-status")
+        return ctx._ontology_proxy(req, "staging-status")
 
     @app.post("/api/v1/ontology/rename-domain")
     def rename_domain_ep(req: RenameDomainReq):
-        return _ontology_proxy(req, "rename-domain")
+        return ctx._ontology_proxy(req, "rename-domain")
 
     @app.post("/api/v1/ontology/rename-class")
     def rename_class_ep(req: RenameClassReq):
-        return _ontology_proxy(req, "rename-class")
+        return ctx._ontology_proxy(req, "rename-class")
 
     @app.post("/api/v1/thesaurus/alias")
     def thesaurus_alias_ep(req: AliasReq):
@@ -1412,12 +1206,12 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         """
         from ..context_search import thesaurus as th
         from ..projects.config import ConfigError
-        bad = _mount_gate(req.project, require=True)     # 태그 없음도 거절 (사용자 2026-08-22)
+        bad, _ = ctx._mount_gate(req.project, require=True)     # 태그 없음도 거절 (사용자 2026-08-22)
         if bad:
             _tq_log(f"[thesaurus] 거부 — {bad['status']}", root)
             return {**bad, "class": req.class_name, "term": req.term}
         try:
-            paths = _mounted_paths(req.project)
+            paths = ctx._mounted_paths(req.project)
         except ConfigError as e:
             _tq_log(f"[thesaurus] 거부 — {e}", root)
             return {"ok": False, "status": "not_mounted", "reason": str(e),
@@ -1445,12 +1239,12 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         """`그건 클래스가 아니다` 를 기억한다 — 다음부터 묻지 않는다."""
         from ..context_search import thesaurus as th
         from ..projects.config import ConfigError
-        bad = _mount_gate(req.project, require=True)     # 태그 없음도 거절 (사용자 2026-08-22)
+        bad, _ = ctx._mount_gate(req.project, require=True)     # 태그 없음도 거절 (사용자 2026-08-22)
         if bad:
             _tq_log(f"[thesaurus] 거부 — {bad['status']}", root)
             return {**bad, "term": req.term}
         try:
-            paths = _mounted_paths(req.project)
+            paths = ctx._mounted_paths(req.project)
         except ConfigError as e:
             _tq_log(f"[thesaurus] 거부 — {e}", root)
             return {"ok": False, "status": "not_mounted", "reason": str(e),
@@ -1474,7 +1268,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         from ..context_synth import history_harvest as HH
         from ..projects.config import ConfigError
         try:
-            paths = _mounted_paths(req.project)
+            paths = ctx._mounted_paths(req.project)
         except ConfigError as e:
             _tq_log(f"[history] 조회 거부 — {e}", root)
             return {"ok": False, "status": "not_mounted", "reason": str(e),
@@ -1510,7 +1304,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         from ..context_synth import recipes_read as RR
         from ..projects.config import ConfigError
         try:
-            paths = _mounted_paths(req.project)
+            paths = ctx._mounted_paths(req.project)
         except ConfigError as e:
             _tq_log(f"[recipes] 거부 — {e}", root)
             return {"ok": False, "status": "not_mounted", "reason": str(e),
@@ -1530,7 +1324,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         from ..context_synth import recipes_read as RR
         from ..projects.config import ConfigError
         try:
-            paths = _mounted_paths(project)
+            paths = ctx._mounted_paths(project)
         except ConfigError as e:
             _tq_log(f"[anti-pattern] 거부 — {e}", root)
             return {"ok": False, "status": "not_mounted", "reason": str(e),
@@ -1554,7 +1348,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         from ..context_synth import fix_index as FX
         from ..projects.config import ConfigError
         try:
-            paths = _mounted_paths(project)
+            paths = ctx._mounted_paths(project)
         except ConfigError as e:
             _tq_log(f"[fix] 목록 거부 — {e}", root)
             return {"ok": False, "status": "not_mounted", "reason": str(e), "project": project}
@@ -1597,7 +1391,7 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         from ..context_synth import fix_index as FX
         from ..projects.config import ConfigError
         try:
-            paths = _mounted_paths(project)
+            paths = ctx._mounted_paths(project)
         except ConfigError as e:
             _tq_log(f"[fix] 내려받기 거부 {serial} — {e}", root)
             return {"ok": False, "status": "not_mounted", "reason": str(e), "project": project}
@@ -1629,11 +1423,11 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         """
         from ..context_synth import dismissal_candidates as DC
         from ..context_synth import fix_index as FX
-        bad = _mount_gate(req.project, require=True)
+        bad, _ = ctx._mount_gate(req.project, require=True)
         if bad:
             _tq_log(f"[fix] 일괄 기각 거부 — {bad.get('reason')}", root)
             return bad
-        paths = _mounted_paths(req.project)
+        paths = ctx._mounted_paths(req.project)
         _tq_log(f"[fix] 일괄 기각 요청 {len(req.items)}건 by={req.by or '-'} ({paths.name})", root)
         try:
             out = DC.dismiss_candidates(paths.root, req.items, by=req.by,
@@ -1652,11 +1446,11 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         """
         from ..context_synth import fix_index as FX
         from ..context_synth import review_tickets as RT
-        bad = _mount_gate(req.project, require=True)
+        bad, _ = ctx._mount_gate(req.project, require=True)
         if bad:
             _tq_log(f"[fix] 리뷰 대응 일감 거부 — {bad.get('reason')}", root)
             return bad
-        paths = _mounted_paths(req.project)
+        paths = ctx._mounted_paths(req.project)
         mode = "생성" if req.confirm is True else "미리보기"
         _tq_log(f"[fix] 리뷰 대응 일감 {mode} 요청 {len(req.items)}건 by={req.by or '-'} "
                 f"마일스톤={req.milestone or '-'} ({paths.name})", root)
@@ -1681,11 +1475,11 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
         """사람이 정한 상태 또는 H 번호 검토를 기록한다. 요청 프로젝트 태그가 필요하다."""
         from .. import health_check
         from ..context_synth import fix_index as FX
-        bad = _mount_gate(req.project, require=True)
+        bad, _ = ctx._mount_gate(req.project, require=True)
         if bad:
             _tq_log(f"[fix] 상태 거부 {item} — {bad.get('reason')}", root)
             return bad
-        paths = _mounted_paths(req.project)
+        paths = ctx._mounted_paths(req.project)
         is_health = item.strip().upper().startswith("H")
         try:
             if is_health and req.state == "review":

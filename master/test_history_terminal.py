@@ -243,6 +243,10 @@ def test_non_live_root_never_resolves_a_real_twin() -> None:
 
 
 def test_patch_rejected_leaves_the_same_mark() -> None:
+    from contextlib import closing
+
+    from master.test_tagging import _live_queue
+
     env = _Env()
     wid, _ = env.new_work()
     LC.mark_history_recorded(env.idx, wid, 1)
@@ -253,10 +257,23 @@ def test_patch_rejected_leaves_the_same_mark() -> None:
     got = env.run(lambda: LC._record_rejected_history(env.idx, wid))
     check("[중요] ⑦ 사람이 PATCH 로 반려해 이미 적힌 라운드는 다시 쓰지 않는다",
           got == "" and env.twin.files() == [], str(got))
-    from master.task_queue.server import _run_http_server
-    src = inspect.getsource(_run_http_server)
-    check("⑦ PATCH 훅이 rejected 기록 뒤 그 표시를 남긴다",
-          "mark_history_recorded(idx, work_id" in src and 'req.merge_status == "rejected"' in src)
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        queue = TaskIndex(root / "queue")
+        http_work = register_work(queue, title="HTTP rejected history", target_repo="R",
+                                  project="NS")["work_id"]
+        client, token, _, _ = _live_queue(root)
+        with closing(client), patch("master.context_search.paths.resolve", return_value=env.twin), \
+                patch("master.context_synth.history_gen.record_work_terminal", return_value="recorded") as record:
+            response = client.patch(f"/api/v1/works/{http_work}",
+                                    headers={"Authorization": f"Bearer {token}"},
+                                    json={"project": "NS", "merge_status": "rejected"})
+        disk = TaskIndex(root / "queue")
+        disk.rebuild()
+        check("⑦ PATCH 훅이 rejected 기록 뒤 그 표시를 남긴다",
+              response.status_code == 200 and response.json().get("history_written") == "recorded"
+              and record.call_count == 1 and record.call_args.args[-1] == "rejected"
+              and int(disk.works[http_work].get("history_round") or 0) == 1, response.text)
     LC.mark_history_recorded(env.idx, "없는-work", 1)        # 없는 work 는 조용히 지나간다
     check("⑦ 없는 work 에 표시를 요청해도 죽지 않는다", True)
     env.close()

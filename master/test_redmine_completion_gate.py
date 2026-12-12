@@ -294,16 +294,27 @@ def test_scan_roots():
 
 
 def test_server_warn_field():
-    """`#883` T5 — 8101 `/redmine/note` 는 반영 뒤 경고(잠금 해제 실패 등)를 `warn` 으로 따로 말한다.
+    """`#883` T5 — HTTP 응답에서 갱신 실패와 갱신 뒤 경고를 구분한다."""
+    from contextlib import closing
+    from unittest.mock import patch
 
-    앱이 `_run_http_server` 안에서 만들어지므로 `test_work_mode_patch` 와 같이 소스로 확인한다.
-    """
-    import inspect
-    from master.task_queue.server import _run_http_server
-    src = inspect.getsource(_run_http_server)
-    check("⑨ 8101 redmine/note — ok 는 [주의] 시작 여부", 'ok = not result.startswith("[주의]")' in src)
-    check("⑨ 8101 redmine/note — warn 은 반영 뒤 문장 안 [주의]",
-          '"warn": ok and "[주의]" in result' in src)
+    from master.test_tagging import _live_queue
+
+    with tempfile.TemporaryDirectory() as directory:
+        client, token, _, _ = _live_queue(Path(directory))
+        with closing(client), patch.object(RM, "update_issue") as update:
+            headers = {"Authorization": f"Bearer {token}"}
+            payload = {"issue_id": 5, "notes": "검사"}
+            for message, ok, warn in (
+                ("[주의] 완료 거절", False, False),
+                ("갱신 완료 [주의] 후속 처리 실패", True, True),
+                ("갱신 완료", True, False),
+            ):
+                update.return_value = message
+                response = client.post("/api/v1/redmine/note", headers=headers, json=payload)
+                check(f"⑨ 8101 redmine/note — {message}", response.status_code == 200
+                      and response.json() == {"ok": ok, "warn": warn, "result": message, "issue_id": 5},
+                      response.text)
 
 
 def main() -> int:
