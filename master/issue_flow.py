@@ -901,9 +901,58 @@ def _lightweight_gate(n: int, *, getter, injected: bool, ledger_root, project: s
         return _refuse(log, "lightweight", f"경량 실행 장부를 못 읽었다 — {type(e).__name__}: {e}"), None
     light = {"approval": plan.lightweight_approval, "paths": scope["paths"], "checks": scope["checks"],
              "stages": stages}
+    rep = _reproduce_evidence(got)                      # #1201 — 버그 일감의 재현 근거(인터뷰 재현 노트)
+    if rep is not None:
+        light["reproduce"] = rep
     log("lightweight", f"경량 근거 — 승인 {light['approval']} · "
                        + " · ".join(f"{t} {s['run_id']} {s['status']}/{s['decision']}" for t, s in stages.items()))
+    if rep is not None:
+        log("lightweight", _reproduce_line(rep))
     return None, light
+
+
+REPRODUCE_SUMMARY_MAX = 300
+
+
+def _section(text: str, title: str) -> str:
+    """인터뷰 노트의 `## <title>` 구획 본문(다음 `## ` 앞까지)."""
+    head = f"## {title}"
+    lines, out, inside = text.replace("\r\n", "\n").split("\n"), [], False
+    for ln in lines:
+        if ln.startswith("## "):
+            inside = ln.strip() == head
+            continue
+        if inside:
+            out.append(ln)
+    return "\n".join(out).strip()
+
+
+def _reproduce_evidence(issue: dict) -> dict | None:
+    """`#1201` — 인터뷰 분류가 버그면 최신 재현 노트의 결과 요약·사용자 답·시각. 버그가 아니면 None.
+
+    경량 T2 는 고친 뒤 상태에서만 검사를 돌리므로 「고치기 전 실패」 근거는 착수 인터뷰 재현 단계가 맡는다.
+    노트가 없으면 `missing`, 인터뷰 상태를 못 읽으면 `error` — 어느 쪽도 마감을 막지 않는다(표시만).
+    """
+    from master import interview as IV
+    try:
+        st = IV.state_of(issue.get("journals") or [])
+    except Exception as e:                              # noqa: BLE001 — 근거 표시일 뿐 관문이 아니다
+        return {"missing": True, "error": f"{type(e).__name__}: {e}"}
+    if st.category != "bug":
+        return None
+    rec = st.records.get("reproduce")
+    if rec is None or rec.skipped:
+        return {"missing": True}
+    result = " ".join(_section(rec.text, "결과").split())
+    if len(result) > REPRODUCE_SUMMARY_MAX:
+        result = result[:REPRODUCE_SUMMARY_MAX] + "…"
+    return {"result": result, "answer": " ".join(_section(rec.text, "사용자 답").split()), "at": rec.at}
+
+
+def _reproduce_line(rep: dict) -> str:
+    if rep.get("missing"):
+        return "재현: 인터뷰 재현 노트 없음" + (f" — 읽기 실패 {rep['error']}" if rep.get("error") else "")
+    return f"재현(인터뷰): {rep['result']} · 사용자 답 {rep['answer'] or '(없음)'}" + (f" ({rep['at']})" if rep.get("at") else "")
 
 
 def lightweight_note(light: dict) -> str:
@@ -918,6 +967,8 @@ def lightweight_note(light: dict) -> str:
         lines.append(f"{task_id}: 실행 {s['run_id']} {s['status']} · 결정 {s['decision']} ({s['reviewed_at']}) · "
                      f"실행 {s['runs']}회 · 변경 {', '.join(s['changed']) or '없음'}"
                      + (f" · 검사 {checks}" if checks else ""))
+    if light.get("reproduce") is not None:              # #1201 — 버그 일감만
+        lines.append(_reproduce_line(light["reproduce"]))
     lines += ["", "경량 일감은 별도 리포트를 쓰지 않는다 — 이 노트가 마감 근거를 대신한다."]
     return "\n".join(lines)
 

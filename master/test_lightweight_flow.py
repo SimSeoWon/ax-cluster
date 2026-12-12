@@ -181,8 +181,41 @@ def t_full_flow(tmp: Path):
     note = IF.lightweight_note(lw)
     check("근거 노트 미리 그리기", f"T1: 실행 {good['run_id']} 통과 · 결정 다음" in note and "실행 2회" in note
           and "rg -n 'x|y' master 통과" in note, note)
+    check("#1201 신규 기능 일감 → 재현 근거·줄 없음", "reproduce" not in lw and "재현" not in note, str(lw)[:300])
     reviews = [x for x in fi.notes if x.startswith("[ax:lightweight-review]")]
     check("검토 노트 = 검토 횟수(3)", len(reviews) == 3, str(len(reviews)))
+
+
+def t_reproduce_evidence_1201() -> None:
+    """`#1201` — 버그 일감의 경량 근거에 인터뷰 재현 노트를 잇는다(없으면 표시만, 버그 아니면 줄 없음)."""
+    cats = IC.load()
+
+    def interview(category: str, *, reproduce: bool) -> TK.FakeIssue:
+        fi = TK.FakeIssue("## 문제\n\n본문\n", crlf=False)
+        steps = [("classify", category), ("investigate", ""), ("specify", "")]
+        if reproduce:
+            steps.append(("reproduce", ""))
+        for step, cat in steps:
+            result = "운영 main 에서 옛 라벨 출력 — 재현됨" if step == "reproduce" else "결과"
+            IV.record(N, step, result, "1", category=cat, getter=fi.get, noter=fi.note, cats=cats)
+        return fi
+
+    bug = IF._reproduce_evidence(interview("bug", reproduce=True).get(N))
+    check("#1201 버그 + 재현 노트 → 결과 요약·사용자 답", bug is not None and not bug.get("missing")
+          and bug["result"] == "운영 main 에서 옛 라벨 출력 — 재현됨" and bug["answer"] == "1", str(bug))
+    light = {"approval": "q", "paths": PATHS, "checks": CHECKS, "stages": {}, "reproduce": bug}
+    note = IF.lightweight_note(light)
+    check("#1201 경량 마감 노트에 재현 줄", "재현(인터뷰): 운영 main 에서 옛 라벨 출력 — 재현됨 · 사용자 답 1" in note, note)
+    none = IF._reproduce_evidence(interview("bug", reproduce=False).get(N))
+    check("#1201 버그 + 재현 노트 없음 → missing", none == {"missing": True}, str(none))
+    note = IF.lightweight_note({**light, "reproduce": none})
+    check("#1201 노트에 「재현 노트 없음」", "재현: 인터뷰 재현 노트 없음" in note, note)
+    mod = IF._reproduce_evidence(interview("modify", reproduce=False).get(N))
+    check("#1201 수정 분류 → 재현 근거 없음(None)", mod is None, str(mod))
+    note = IF.lightweight_note({k: v for k, v in light.items() if k != "reproduce"})
+    check("#1201 버그 아님 → 노트에 재현 줄 없음", "재현" not in note, note)
+    bad = IF._reproduce_evidence({"journals": [{"notes": "[ax:interview step=classify category=없는분류 v=1]\n분류"}]})
+    check("#1201 분류를 모르면 버그로 보지 않는다", bad is None, str(bad))
 
 
 def _no_real_root(*a, **k):
@@ -196,6 +229,10 @@ def main() -> int:
             t_full_flow(Path(d))
         except Exception as e:                       # noqa: BLE001
             check("t_full_flow 예외 없음", False, f"{type(e).__name__}: {e}")
+    try:
+        t_reproduce_evidence_1201()
+    except Exception as e:                           # noqa: BLE001
+        check("t_reproduce_evidence_1201 예외 없음", False, f"{type(e).__name__}: {e}")
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_lightweight_flow: {PASS}/{total} 통과")
     return 1 if FAIL else 0
