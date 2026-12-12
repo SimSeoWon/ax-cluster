@@ -682,8 +682,30 @@ def test_health_batch_claude_fallback_is_read_only_1135():
           and 0 < timeout <= health.SECONDS_PER_CALL, str(seen["claude"]))
 
 
+def test_health_batch_line_1214():
+    """#1214 — 주간 건강도 결과 줄은 execute 반환 계약(baseline·revision)으로 찍힌다(base 없음)."""
+    shapes = {
+        "진행 중": {"ok": True, "complete": False, "entries": 76, "baseline": "2026-12-12T22:18:22",
+                  "revision": "b3cdd8052d5787fe5010", "checked": 3, "failed": {}, "deferred": {},
+                  "remaining": ["a.py"] * 73, "calls": 0},
+        "완료": {"ok": True, "complete": True, "entries": 0, "baseline": "2026-12-12T22:18:22",
+               "revision": "b3cdd8052d5787fe5010", "checked": 0, "failed": {}, "deferred": {},
+               "remaining": [], "calls": 0},
+    }
+    for name, result in shapes.items():
+        o = R.Outcome(key=gates.WEEKLY_HEALTH.key, label="주말", ran=True, result=result)
+        try:
+            line = o.line()
+        except Exception as e:  # noqa: BLE001 — 출력 실패 자체가 판정 대상
+            line = f"{type(e).__name__}: {e}"
+        check(f"#1214 주간 결과 줄({name}) 기준선·리비전", "기준선 2026-12-12T22:18:22 · 리비전 b3cdd8052d57" in line, line)
+        check(f"#1214 주간 결과 줄({name}) 집계", f"대상 {result['entries']}건" in line
+              and f"남은 {len(result['remaining'])}" in line
+              and ("범위 완료" if result["complete"] else "이어서 검사") in line, line)
+
+
 def main() -> int:
-    for fn in (test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout,
+    for fn in (test_health_batch_line_1214, test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout,
                test_health_batch_weekly_ledger_1137, test_health_batch_schedule,
                test_health_batch_static_removes_only_stored_results,
                test_recipe_synthesis_batch_is_wired,
