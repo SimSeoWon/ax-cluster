@@ -68,6 +68,26 @@ class HealthPageTests(Base):
         self.assertEqual(status, 500)
         self.assertNotIn("secret", text)
 
+    def test_static_results_appear_alone_and_alongside_detailed_findings(self):
+        signals = [{"signal": "S2", "strength": 0.4, "score": 2.0, "detail": "<주석>"},
+                   {"signal": "S4", "strength": 1.5, "score": 15.0, "detail": "순환"}]
+        store.record(self.paths, store.Attempt("static", self.c0, hc.STATIC_RULE_VERSION, 1, "success",
+                                              checked={"pkg/a.py": signals, "pkg/gone.py": []}))
+        with patch.object(hc, "STATIC_PROJECT", self.paths.name):
+            status, text = self.render()
+            self.assertEqual(status, 200)
+            for element in ("정적 의심", "17.00", "불필요 주석", "&lt;주석&gt;", "상세 검사 기록이 없습니다."):
+                self.assertIn(element, text)
+            self.assertNotIn("pkg/gone.py", text)
+            store.record(self.paths, store.Attempt("detailed", self.c0, hc.RULE_VERSION, 1, "success",
+                                                  checked={"pkg/a.py": [finding(0.8, unit="A")]}))
+            label = quiet(hc.suspects, self.paths)["files"][0]["findings"][0]["label"]
+            status, text = self.render()
+            self.assertEqual(status, 200)
+            self.assertIn("정적 의심", text)
+            self.assertIn("<h2>상세 검사</h2>", text)
+            self.assertIn(f'data-copy="{label}"', text)
+
     def test_route(self):
         sent = []
 

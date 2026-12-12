@@ -4,6 +4,7 @@
     python -m master.health_check run AXCluster --paths master/foo.py master/work
     python -m master.health_check find AXCluster "작업 큐"      # 주제로 검사할 대상 찾기 (LLM 0)
     python -m master.health_check run AXCluster --all           # 수치가 기준을 넘은 것 전체
+    python -m master.health_check screen AXCluster             # 주간 목록 정적 선별 (LLM 0)
 
 목적은 엉망이 된 코드가 다른 에이전트의 컨텍스트를 오염시키는 것을 막는 것이다(사용자 2026-12-05). 결함 찾기는 리뷰의 일이다.
 
@@ -82,6 +83,8 @@ SIBLING CLASSES (other classes with the same parent, and the functions they decl
 overriding the same lifecycle functions, is the normal pattern and must not raise the score. Raise it only when a
 sibling manages the same data or responsibility, so it is unclear which one to use; name that sibling in the reason."""
 RULE_VERSION = "hc2:" + hashlib.sha256(f"{SUSPECT_AT}\n{CRITERIA}\n{SIBLINGS}".encode()).hexdigest()[:16]
+STATIC_PROJECT = "AXCluster"
+STATIC_RULE_VERSION = "hc-static:1"
 
 
 def log(msg: str) -> None:
@@ -102,10 +105,11 @@ def _git(repo: Path, *args: str) -> str:
     return p.stdout
 
 
-def _texts(repo: Path, rev: str, names: list) -> dict:
+def _texts(repo: Path, rev: str, names: list, *, blobs: dict | None = None) -> dict:
     """리비전의 파일들 → 본문. 게임 소스에는 CP949 파일이 섞여 있어 바이트로 읽고 푼다."""
+    requests = (blobs[name] if blobs is not None else f"{rev}:{name}" for name in names)
     p = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], capture_output=True,
-                       input="".join(f"{rev}:{n}\n" for n in names).encode())
+                       input="".join(f"{request}\n" for request in requests).encode())
     if p.returncode != 0:
         raise HealthError(f"git cat-file 실패: {p.stderr.decode(errors='replace').strip()}")
     out, pos = {}, 0
@@ -562,6 +566,41 @@ def run(paths: ProjectPaths, *, rev: str = "", base: str = "", only=(), dry_run:
         callers: dict | None = None, run_id: str = "", git=_git) -> Result:
     scope = resolve_scope(paths, rev=rev, base=base, only=only, git=git)
     return run_scope(paths, scope, dry_run=dry_run, callers=callers, run_id=run_id, git=git)
+
+
+def static_scores(paths: ProjectPaths, revision: str, targets=None, *, git=_git) -> dict:
+    """Read the revision's reference files and score the selected Python targets."""
+    from . import health_static
+
+    blobs = {}
+    for entry in git(paths.repo, "ls-tree", "-rz", "--full-tree", revision).split("\0"):
+        meta, _, name = entry.partition("\t")
+        if not meta.startswith(("100644 blob ", "100755 blob ")):
+            continue
+        if name.endswith(".py") or PurePosixPath(name).suffix in health_static.CONFIG_SUFFIXES:
+            blobs[name] = meta.split()[-1]
+    operating = {name for name in blobs if name.endswith(".py") and in_scope(paths, name)}
+    selected = operating if targets is None else operating.intersection(targets)
+    if not selected:
+        return {}
+    texts = _texts(paths.repo, revision, list(blobs), blobs=blobs)
+    return health_static.score(texts, selected, operating=operating)
+
+
+def run_static(paths: ProjectPaths, revision: str, targets, *, git=_git) -> Result:
+    """Store a static screening attempt with its own rule version."""
+    scope = Scope(revision, "", list(targets), {}, [], "주간 변경 Python 파일")
+    rid = f"static-{uuid.uuid4().hex}"
+    res = Result(rid, revision, STATIC_RULE_VERSION, scope)
+    if not scope.targets:
+        return res
+    res.checked = static_scores(paths, revision, scope.targets, git=git)
+    res.failed = {name: "파싱 실패 또는 리비전에 파일 없음"
+                  for name in scope.targets if name not in res.checked}
+    res.status = status_of(res.checked, res.failed)
+    store.record(paths, store.Attempt(rid, revision, STATIC_RULE_VERSION, 1, res.status,
+                                     checked=res.checked, failed=res.failed))
+    return res
 
 
 def signals(paths: ProjectPaths, revision: str, *, git=_git) -> dict:
@@ -1114,6 +1153,8 @@ def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
     f = sub.add_parser("find", help="검사할 대상과 예상 호출 수를 보인다 (LLM 0)")
     f.add_argument("project", help="마운트된 프로젝트 이름")
     f.add_argument("topic", nargs="?", default="", help="주제. 비우면 수치가 기준을 넘은 것 전체")
+    static = sub.add_parser("screen", help="주간 변경 Python 파일 정적 선별 (LLM 0)")
+    static.add_argument("project", choices=[STATIC_PROJECT], help="마운트된 프로젝트 이름")
     a = ap.parse_args(argv)
     try:
         paths = resolve_mounted_only(a.project, registry=registry)
@@ -1121,6 +1162,17 @@ def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
             _, need, why, fresh = find(paths, a.topic)
             print(report_find(paths, a.topic, need, why, fresh))
             return 0
+        if a.cmd == "screen":
+            from .batch import health
+
+            revision, targets = health.screening_input(paths)
+            res = run_static(paths, revision, targets)
+            marked = sum(bool(findings) for findings in res.checked.values())
+            print(f"정적 선별 {revision[:12]} · 검사 {len(res.checked)} · 의심 {marked} "
+                  f"· 실패 {len(res.failed)} · LLM 호출 0")
+            for name, why in sorted(res.failed.items()):
+                print(f"[실패] {name} — {why}")
+            return int(bool(res.failed))
         if a.all:
             head, need, _, _ = find(paths)
             res = run_scope(paths, Scope(head, "", list(need), {}, [], "수치가 기준을 넘은 것 전체"),

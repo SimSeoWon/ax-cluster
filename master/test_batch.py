@@ -589,6 +589,54 @@ def test_health_batch_schedule():
             schedule, on, paths.root, input_count=1, now=after + timedelta(hours=1)).run)
 
 
+def test_health_batch_static_removes_only_stored_results():
+    """#1209 — HTML and CLI read the same persisted results without model calls."""
+    from master import diagnostic_store, health_check, layer2_verify
+    from master.batch import health
+    from master.context_search.paths import ProjectPaths, SourceScope
+
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = ProjectPaths(health_check.STATIC_PROJECT, Path(tmp), scope=SourceScope(roots=("pkg",)))
+        pkg = paths.repo / "pkg"
+        pkg.mkdir(parents=True)
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(paths.repo), *args], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        def commit():
+            git("add", "-A")
+            git("-c", "user.name=AX Test", "-c", "user.email=ax@test", "commit", "-qm", "c")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q", "-b", "main")
+        (pkg / "unchanged.py").write_text("# TODO: 이전 파일\nx = 0\n", encoding="utf-8")
+        base = commit()
+        good = pkg / "한 글.py"
+        good.write_text("# TODO: 대상\nx = 1\n", encoding="utf-8")
+        bad = pkg / "bad.py"
+        bad.write_text("def broken(:\n", encoding="utf-8")
+        change = commit()
+        saturday = datetime(2026, 12, 5, 2, 30)
+        health.add_range(paths.root, issue=1209, base=base, end=change, now=saturday - timedelta(days=2))
+
+        with patch.object(health, "_now", return_value=saturday), \
+                patch.object(layer2_verify, "call_codex_why", side_effect=AssertionError("LLM 호출")), \
+                patch.object(layer2_verify, "call_claude_why", side_effect=AssertionError("LLM 호출")):
+            first = health.execute_local(paths)
+            stored = diagnostic_store.latest_checked(paths, health_check.STATIC_RULE_VERSION)
+            check("정적 주말 검사: 저장 성공한 한글 경로만 제거 · 파싱 실패는 잔여 · 호출 0",
+                  first["entries"] == 2 and first["checked"] == 1 and first["calls"] == 0
+                  and first["remaining"] == ["pkg/bad.py"] and set(stored) == {"pkg/한 글.py"},
+                  str(first))
+            bad.write_text("x = 2\n", encoding="utf-8")
+            commit()
+            retry = health.execute_local(paths)
+            check("정적 주말 검사: 실패분을 다음 회차에 저장하고 나면 주간 목록 완료",
+                  retry["complete"] and retry["checked"] == 1 and retry["calls"] == 0
+                  and health.read_ledger(paths.root)["last_checked"] == "2026-12-05", str(retry))
+
+
 def test_candidates_run_last_within_unit_timeout():
     """`#1110` — 남은 시간을 다 쓰는 배치가 맨 뒤이고, 유닛 제한 전에 끝낼 시각을 받는다."""
     last = R.BATCHES[-1]
@@ -627,7 +675,7 @@ def test_health_batch_claude_fallback_is_read_only_1135():
         return "ok", ""
 
     with patch.object(health, "execute", fake_execute), patch.object(layer2_verify, "call_claude_why", claude):
-        health.execute_local(None)
+        health.execute_local(type("Paths", (), {"name": "Other"})())
     workdir, timeout = seen["claude"]
     check("#1135 주말 배치 호출기 = codex·claude (agy 없음)", seen["lanes"] == ["claude", "codex"], str(seen))
     check("#1135 claude 에 격리 workdir·호출 시간 상한", "ax-weekly-health-" in workdir
@@ -635,7 +683,9 @@ def test_health_batch_claude_fallback_is_read_only_1135():
 
 
 def main() -> int:
-    for fn in (test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout, test_health_batch_weekly_ledger_1137, test_health_batch_schedule,
+    for fn in (test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout,
+               test_health_batch_weekly_ledger_1137, test_health_batch_schedule,
+               test_health_batch_static_removes_only_stored_results,
                test_recipe_synthesis_batch_is_wired,
                test_cloud_revalidation_counts_tasks_and_runs_both_halves,
                test_weekly_plan_gate_is_origin_shape,

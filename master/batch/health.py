@@ -6,6 +6,7 @@
   검사된 파일은 목록에서 지운다. 못 끝낸 것은 남아 다음 토요일에 이어 가고, 기준선 뒤에 들어온 것은 다음 주 몫이다.
 - 그 주 기준선 전 파일을 다 끝내면 `last_checked` 에 그 날짜를 적고 그 주에는 다시 돌지 않는다.
 - 일감을 거치지 않은 커밋은 대상이 아니다. 목록이 비면 검사 0 — 전체 검사로 대신하지 않는다.
+- AXCluster의 주간 배치는 Python 파일을 LLM 없이 정적 선별한다.
 """
 from __future__ import annotations
 
@@ -100,8 +101,8 @@ def expand(paths: ProjectPaths, data: dict, *, git=health_check._git) -> bool:
     left, changed = [], False
     for r in data["ranges"]:
         try:
-            names = git(paths.repo, "diff", "--name-only", "--no-renames", "--diff-filter=d",
-                        r["base"], r["end"]).splitlines()
+            names = git(paths.repo, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d",
+                        r["base"], r["end"]).split("\0")
         except health_check.HealthError as e:
             log(f"[주의] #{r['issue']} 범위 {r['base'][:12]}..{r['end'][:12]} 를 아직 풀지 못했다 — {e}")
             left.append(r)
@@ -122,6 +123,21 @@ def due(data: dict, cutoff: str) -> list[str]:
     return sorted((t for t, f in data["files"].items() if f["at"] < cutoff), key=lambda t: (data["files"][t]["at"], t))
 
 
+def _python_due(data: dict, cutoff: str) -> list[str]:
+    return [name for name in due(data, cutoff) if name.endswith(".py")]
+
+
+def screening_input(paths: ProjectPaths, *, now: datetime | None = None,
+                    git=health_check._git) -> tuple[str, list[str]]:
+    """Read the weekly Python targets without consuming or updating the ledger."""
+    now = _now(now)
+    data = read_ledger(paths.root)
+    expand(paths, data, git=git)
+    cutoff = data["baseline"] if data["week"] == now.date().isoformat() else now.isoformat(timespec="seconds")
+    revision = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    return revision, _python_due(data, cutoff)
+
+
 def week_done(root: Path, now: datetime | None = None) -> bool:
     try:
         return read_ledger(root)["last_checked"] == _now(now).date().isoformat()
@@ -137,10 +153,14 @@ def count_input(paths: ProjectPaths, *, now: datetime | None = None, git=health_
         if data["ranges"] and expand(paths, data, git=git):
             save_ledger(paths.root, data)
     cutoff = data["baseline"] if data["week"] == now.date().isoformat() else now.isoformat(timespec="seconds")
-    return len(due(data, cutoff))
+    pending = _python_due if paths.name == health_check.STATIC_PROJECT else due
+    return len(pending(data, cutoff))
 
 
 def execute_local(paths: ProjectPaths) -> dict:
+    if paths.name == health_check.STATIC_PROJECT:
+        return execute(paths)
+
     from .. import layer2_verify
 
     deadline = time.monotonic() + SECONDS_PER_RUN
@@ -159,11 +179,13 @@ def execute_local(paths: ProjectPaths) -> dict:
         return execute(paths, callers={"codex": codex, "claude": claude}, deadline=deadline)
 
 
-def execute(paths: ProjectPaths, *, callers: dict, file_limit: int = FILES_PER_RUN,
+def execute(paths: ProjectPaths, *, callers: dict | None = None, file_limit: int = FILES_PER_RUN,
             call_limit: int = CALLS_PER_RUN, deadline: float | None = None, now: datetime | None = None,
             git=health_check._git) -> dict:
     """기준선 전 파일을 상한까지 검사하고, 검사한 것을 목록에서 지운다."""
-    if file_limit < 1 or call_limit < 1:
+    static = paths.name == health_check.STATIC_PROJECT
+    pending_files = _python_due if static else due
+    if file_limit < 1 or (not static and call_limit < 1):
         raise ValueError("건강도 배치의 파일·호출 상한은 양수여야 한다")
     now = _now(now)
     today = now.date().isoformat()
@@ -174,18 +196,25 @@ def execute(paths: ProjectPaths, *, callers: dict, file_limit: int = FILES_PER_R
             expand(paths, data, git=git)
             if data["week"] != today:
                 data["week"], data["baseline"] = today, now.isoformat(timespec="seconds")
-                log(f"{today} 기준선 {data['baseline']} — 그 전에 들어온 {len(due(data, data['baseline']))}개")
+                log(f"{today} 기준선 {data['baseline']} — 그 전에 들어온 {len(pending_files(data, data['baseline']))}개")
             baseline = data["baseline"]
-            pending = due(data, baseline)
+            pending = pending_files(data, baseline)
             head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
-            tree = health_check._tree(paths, head, git)
+            if static:
+                tree = {
+                    name for name in git(paths.repo, "ls-tree", "-rz", "--name-only", head).split("\0")
+                    if name and health_check.in_scope(paths, name)
+                }
+                fresh = ()
+            else:
+                tree = health_check._tree(paths, head, git)
+                fresh = health_check.checked_unchanged(paths, [t for t in pending if t in tree], git=git)
             gone = [t for t in pending if t not in tree]
-            fresh = health_check.checked_unchanged(paths, [t for t in pending if t in tree], git=git)
             for t in [*gone, *fresh]:
                 data["files"].pop(t, None)
             if gone or fresh:
                 log(f"지운 대상 {len(gone)} · 이미 같은 내용으로 검사됨 {len(fresh)}")
-            pending = due(data, baseline)
+            pending = pending_files(data, baseline)
             if not pending:
                 data["last_checked"] = today
             save_ledger(root, data)
@@ -194,19 +223,23 @@ def execute(paths: ProjectPaths, *, callers: dict, file_limit: int = FILES_PER_R
             return {"ok": True, "complete": True, "entries": 0, "baseline": baseline, "revision": head,
                     "checked": 0, "failed": {}, "deferred": {}, "remaining": [], "calls": 0}
 
-        scope = health_check.Scope(revision=head, base="", targets=pending[:file_limit], excluded={}, deleted=[],
-                                   label=f"주간 목록 {today} · 기준선 {baseline}")
-        budget = health_check.CallBudget(call_limit, deadline if deadline is not None
-                                         else time.monotonic() + SECONDS_PER_RUN)
-        result = health_check.run_scope(paths, scope, callers=callers, run_id=f"weekly-health-{today}-{head[:12]}",
-                                        budget=budget)
+        targets = pending[:file_limit]
+        if static:
+            result = health_check.run_static(paths, head, targets, git=git)
+        else:
+            scope = health_check.Scope(revision=head, base="", targets=targets, excluded={}, deleted=[],
+                                       label=f"주간 목록 {today} · 기준선 {baseline}")
+            budget = health_check.CallBudget(call_limit, deadline if deadline is not None
+                                             else time.monotonic() + SECONDS_PER_RUN)
+            result = health_check.run_scope(paths, scope, callers=callers,
+                                            run_id=f"weekly-health-{today}-{head[:12]}", budget=budget)
         with ledger_lock(root):
             data = read_ledger(root)
             for t in result.checked:
                 f = data["files"].get(t)
                 if f is not None and f["at"] < baseline:       # 기준선 뒤 다시 들어온 것은 다음 주 몫
                     data["files"].pop(t)
-            pending = due(data, baseline)
+            pending = pending_files(data, baseline)
             if not pending:
                 data["last_checked"] = today
             save_ledger(root, data)

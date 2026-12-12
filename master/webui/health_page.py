@@ -14,6 +14,13 @@ from .fixes_page import _COPY_JS, _EXTRA, _copy_btn, _resolve
 from .nav import SIDE_CSS, nav_html
 
 _e = html.escape
+_STATIC_LABELS = {
+    "S1": "코드 양",
+    "S2": "불필요 주석",
+    "S3": "레거시",
+    "S4": "의존성",
+    "S5": "코어 가중",
+}
 
 _HEALTH_CSS = """
 details.hc{border:1px solid var(--line);border-radius:10px;background:var(--card);margin:.45rem 0}
@@ -55,15 +62,42 @@ def _row(item: dict) -> str:
             f'<div class="all"><p class="mono">{_e(item["path"])}</p>{"".join(reasons)}</div></details>')
 
 
+def _static_section(paths) -> str:
+    checked = diagnostic_store.latest_checked(paths, health_check.STATIC_RULE_VERSION)
+    if not checked:
+        return ""
+    rows = []
+    for path, result in checked.items():
+        findings = result["findings"]
+        if not findings:
+            continue
+        score = sum(finding["score"] for finding in findings)
+        reasons = "".join(
+            f'<p><b>{_e(_STATIC_LABELS[finding["signal"]])} · {finding["score"]:.2f}</b>'
+            f' · {_e(finding["detail"])}</p>' for finding in findings
+        )
+        rows.append((-score, path,
+                     f'<details class="hc"><summary><span class="score">{score:.2f}</span>'
+                     f'<span class="name">{_e(path)}</span></summary>'
+                     f'<div class="all"><p>검사 리비전 {_e(result["revision"][:12])}</p>'
+                     f'{reasons}</div></details>'))
+    summary = f'<div class="note">정적 선별 · 검사 파일 {len(checked)}개 · 의심 {len(rows)}개</div>'
+    return '<h2>정적 의심</h2>' + summary + "".join(row[2] for row in sorted(rows))
+
+
 def _body(project: str, registry) -> str:
     _, names, paths = _resolve(project, registry)
     tabs = "".join(f'<a class="{"on" if n == paths.name else ""}" href="/health-check?project={quote(n)}">{_e(n)}</a>'
                    for n in names)
     tabs = f'<div class="tabs">{tabs}</div>'
+    static = _static_section(paths) if paths.name == health_check.STATIC_PROJECT else ""
     if not diagnostic_store.latest_checked(paths, health_check.RULE_VERSION):
+        if static:
+            return tabs + static + '<div class="note">상세 검사 기록이 없습니다.</div>'
         return tabs + '<div class="note">아직 검사하지 않았다 — 정상이라는 뜻이 아니다.</div>'
     got = health_check.suspects(paths)
-    return (f'{tabs}<div class="note">{_e(got["summary"])}<br>{_e(got["note"])}</div>'
+    detail_heading = "<h2>상세 검사</h2>" if static else ""
+    return (f'{tabs}{static}{detail_heading}<div class="note">{_e(got["summary"])}<br>{_e(got["note"])}</div>'
             + "".join(map(_row, got["files"])))
 
 
@@ -80,7 +114,7 @@ def render(project: str = "", *, registry=None) -> tuple:
 <title>AX 클러스터 — 코드 건강도</title><style>{_CSS}{_EXTRA}{SIDE_CSS}{_HEALTH_CSS}</style></head><body>
 <div class="shell">{nav_html("/health-check")}<main>
 <h1>코드 건강도</h1>
-<div class="sub" style="margin-bottom:1.2rem">망가진 것으로 의심되는 클래스 · 0~1 예측이 클수록 심하다 · 확정은 사람이 한다</div>
+<div class="sub" style="margin-bottom:1.2rem">정적 선별은 징후별 점수를 표시한다. 상세 검사의 예측 점수는 0~1이며 확정은 사람이 한다.</div>
 {body}
 </main></div>{_COPY_JS}</body></html>"""
 

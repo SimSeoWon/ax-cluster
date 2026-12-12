@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from contextlib import closing, nullcontext, redirect_stderr, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import diagnostic_store as store
 from master import health_check as hc
+from master import health_static
 from master.context_search.paths import resolve
 from master.graph import class_graph, db as graph_db
 
@@ -111,6 +113,104 @@ class ScopeTests(Base):
             hc.resolve_scope(self.paths)
         with self.assertRaises(hc.HealthError):
             hc.resolve_scope(self.paths, only=("nope",))
+
+
+class StaticScoreTests(unittest.TestCase):
+    def test_scores_all_five_signals_without_capping_strength(self):
+        body = "    print(1)\n" * 360
+        texts = {
+            "pkg/a.py": "from pkg import b\n# x = 1\n# print(x)\n# TODO: 추적\n"
+                        f"def retired():\n{body}",
+            "pkg/b.py": "from pkg import a\n",
+        }
+        result = health_static.score(texts, ["pkg/a.py"])
+        signals = {item["signal"]: item for item in result["pkg/a.py"]}
+        self.assertEqual(list(result), ["pkg/a.py"])
+        self.assertEqual(set(signals), {"S1", "S2", "S3", "S4", "S5"})
+        self.assertGreater(signals["S1"]["strength"], 2)
+        self.assertEqual(signals["S2"]["score"], 2)
+        self.assertEqual(signals["S3"]["score"], 5)
+        self.assertIn("최상위 import 순환", signals["S4"]["detail"])
+        self.assertEqual(signals["S5"]["score"], 10)
+
+    def test_legacy_uses_repository_references_and_excludes_protocol_dispatch(self):
+        texts = {
+            "pkg/source.py": """\
+from external import Interface
+
+class Adapter(Interface):
+    def protocol_callback(self): pass
+
+class Embedding:
+    def __call__(self): pass
+    def embed_documents(self): pass
+    def embed_query(self): pass
+    def other_method(self): pass
+
+class Parser:
+    def _claude(self): pass
+    def _codex(self): pass
+    def parse(self, engine):
+        return getattr(self, '_' + engine)()
+
+def referenced_elsewhere(): pass
+def configured(): pass
+def test_support(): pass
+def only_test(): pass
+def disconnected(): pass
+
+Adapter()
+Embedding()
+Parser().parse('codex')
+""",
+            "external_scope/use.py": "from pkg.source import referenced_elsewhere\n",
+            "pkg/test_source.py": "from pkg.source import only_test\n",
+            "config/run.toml": 'callback = "configured"\n',
+        }
+        result = health_static.score(texts, ["pkg/source.py"], operating={"pkg/source.py"})
+        legacy = next(item for item in result["pkg/source.py"] if item["signal"] == "S3")
+        self.assertEqual(legacy["strength"], 2 / 3, legacy["detail"])
+        self.assertIn("Embedding.other_method, disconnected", legacy["detail"])
+        self.assertIn("테스트 전용 1개", legacy["detail"])
+
+    def test_delayed_import_is_not_cyclic_and_bad_source_is_omitted(self):
+        texts = {
+            "pkg/a.py": "from pkg import b\n",
+            "pkg/b.py": "def load():\n    from pkg import a\n",
+            "pkg/bad.py": "def ???",
+            "pkg/clean.py": "# 설명이다\n# table of results\n",
+        }
+        result = health_static.score(texts, ["pkg/a.py", "pkg/bad.py", "pkg/clean.py"])
+        self.assertEqual(list(result), ["pkg/a.py", "pkg/clean.py"])
+        self.assertEqual(result["pkg/clean.py"], [])
+        dep = next(item for item in result["pkg/a.py"] if item["signal"] == "S4")
+        self.assertNotIn("순환", dep["detail"])
+
+
+class StaticCommandTests(Base):
+    def test_screen_stores_only_weekly_targets_without_editing_ledger(self):
+        from master.batch import health
+
+        self.write("pkg/a.py", "# TODO: 확인\n" + SMALL)
+        self.write("pkg/test_week.py", SMALL)
+        self.write("docs/x.py", "# TODO: 범위 밖\n" + SMALL)
+        revision = self.commit("주간 변경")
+        health.add_range(self.paths.root, issue=1209, base=self.c0, end=revision,
+                         now=datetime(2020, 1, 1))
+        ledger = self.paths.root / health.LEDGER
+        before = ledger.read_bytes()
+        out = io.StringIO()
+        with patch.object(hc, "resolve_mounted_only", return_value=self.paths), \
+                patch.object(hc, "default_callers", side_effect=AssertionError("LLM 호출")), \
+                redirect_stdout(out):
+            rc = hc.main(["screen", hc.STATIC_PROJECT])
+        self.assertEqual(rc, 0)
+        self.assertIn("검사 1 · 의심 1 · 실패 0 · LLM 호출 0", out.getvalue())
+        self.assertEqual(ledger.read_bytes(), before)
+        stored = store.latest_checked(self.paths, hc.STATIC_RULE_VERSION)
+        self.assertEqual(list(stored), ["pkg/a.py"])
+        self.assertEqual(stored["pkg/a.py"]["revision"], revision)
+        self.assertEqual(store.latest_checked(self.paths, hc.RULE_VERSION), {})
 
 
 class MetricTests(Base):
