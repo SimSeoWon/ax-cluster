@@ -323,7 +323,7 @@ _CAUSE_LABEL = {
     "master_home": "마스터 홈 (~)",
     "windows_double_slash": "Windows 이중 구분자",
     "ax_issues": "일감 worktree (.ax-issues) — 체크아웃 밖",
-    "tmp_ax": "레인 임시 디렉터리 (/tmp/ax-*)",
+    "tmp_ax": "레인 임시 디렉터리 (/tmp/ax-* · .ax-worktrees/ax-*)",  # #1194 분류와 일치(#1199)
     "tmp_other": "기타 /tmp",
     "other": "기타 경로",
     "unknown": "원인 모름 — 원본 보존 기간 지남",

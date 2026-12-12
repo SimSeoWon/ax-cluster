@@ -135,7 +135,7 @@ class UsagePageTests(unittest.TestCase):
                  "unmeasured_calls": 0, "failed_calls": 0, "tokens": 1}]
         body = _text(_report(source="session", project="", unassigned=rows))
         self.assertIn("<h2>미분류 세션 — 원인별</h2>", body)
-        self.assertIn("레인 임시 디렉터리 (/tmp/ax-*)", body)
+        self.assertIn("레인 임시 디렉터리 (/tmp/ax-* · .ax-worktrees/ax-*)", body)  # #1199
         self.assertIn("원인 모름 — 원본 보존 기간 지남", body)
         self.assertIn("967", body)
         self.assertNotIn("<b>x</b>", body)
