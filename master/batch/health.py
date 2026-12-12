@@ -205,7 +205,9 @@ def execute(paths: ProjectPaths, *, callers: dict | None = None, file_limit: int
                     name for name in git(paths.repo, "ls-tree", "-rz", "--name-only", head).split("\0")
                     if name and health_check.in_scope(paths, name)
                 }
-                fresh = ()
+                # #1215 — 정적도 같은 내용으로 이미 hc-static 검사된 것은 다시 보지 않는다
+                fresh = health_check.checked_unchanged(paths, [t for t in pending if t in tree], git=git,
+                                                       rule_version=health_check.STATIC_RULE_VERSION)
             else:
                 tree = health_check._tree(paths, head, git)
                 fresh = health_check.checked_unchanged(paths, [t for t in pending if t in tree], git=git)
@@ -223,7 +225,8 @@ def execute(paths: ProjectPaths, *, callers: dict | None = None, file_limit: int
             return {"ok": True, "complete": True, "entries": 0, "baseline": baseline, "revision": head,
                     "checked": 0, "failed": {}, "deferred": {}, "remaining": [], "calls": 0}
 
-        targets = pending[:file_limit]
+        # #1215 — 정적 채점은 LLM 0 · 전체 311개 23.7초라 회당 파일 상한을 두지 않는다
+        targets = list(pending) if static else pending[:file_limit]
         if static:
             result = health_check.run_static(paths, head, targets, git=git)
         else:

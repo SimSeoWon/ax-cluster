@@ -775,9 +775,12 @@ def _same_content(paths: ProjectPaths, now: dict, git=_git):
     return same
 
 
-def checked_unchanged(paths: ProjectPaths, targets, git=_git) -> set:
-    """이 규칙 버전으로 검사한 뒤 내용이 그대로인 대상(`#1137` — 주간 목록에서 다시 검사하지 않는다)."""
-    got = store.latest_checked(paths, RULE_VERSION)
+def checked_unchanged(paths: ProjectPaths, targets, git=_git, rule_version: str | None = None) -> set:
+    """이 규칙 버전으로 검사한 뒤 내용이 그대로인 대상(`#1137` — 주간 목록에서 다시 검사하지 않는다).
+
+    `rule_version` 기본은 LLM 규칙(RULE_VERSION) · 정적 주간 경로는 STATIC_RULE_VERSION 을 준다(`#1215`).
+    """
+    got = store.latest_checked(paths, rule_version or RULE_VERSION)
     want = [t for t in targets if t in got]
     if not want:
         return set()

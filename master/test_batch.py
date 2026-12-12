@@ -637,6 +637,57 @@ def test_health_batch_static_removes_only_stored_results():
                   and health.read_ledger(paths.root)["last_checked"] == "2026-12-05", str(retry))
 
 
+def test_health_batch_static_skips_same_content_without_file_cap_1215():
+    """#1215 — 정적 주간 경로는 같은 내용 hc-static 기록을 빼고, 회당 파일 상한 없이 한 회차에 끝낸다."""
+    from master import diagnostic_store, health_check, layer2_verify
+    from master.batch import health
+    from master.context_search.paths import ProjectPaths, SourceScope
+
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = ProjectPaths(health_check.STATIC_PROJECT, Path(tmp), scope=SourceScope(roots=("pkg",)))
+        pkg = paths.repo / "pkg"
+        pkg.mkdir(parents=True)
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(paths.repo), *args], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        def commit():
+            git("add", "-A")
+            git("-c", "user.name=AX Test", "-c", "user.email=ax@test", "commit", "-qm", "c")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q", "-b", "main")
+        (pkg / "keep.txt").write_text("base\n", encoding="utf-8")
+        base = commit()
+        names = [f"pkg/m{i}.py" for i in range(5)]
+        for i, name in enumerate(names):
+            (paths.repo / name).write_text(f"# TODO: {i}\nx = {i}\n", encoding="utf-8")
+        first_end = commit()
+        week1 = datetime(2026, 12, 5, 2, 30)
+        health.add_range(paths.root, issue=1, base=base, end=first_end, now=week1 - timedelta(days=2))
+
+        with patch.object(layer2_verify, "call_codex_why", side_effect=AssertionError("LLM 호출")), \
+                patch.object(layer2_verify, "call_claude_why", side_effect=AssertionError("LLM 호출")):
+            with patch.object(health, "_now", return_value=week1):
+                first = health.execute_local(paths)
+            check("#1215 정적 주간: 상한 3 을 넘는 5개도 한 회차에 끝난다",
+                  first["complete"] and first["entries"] == 5 and first["checked"] == 5
+                  and first["remaining"] == [] and first["calls"] == 0, str(first))
+
+            (paths.repo / names[2]).write_text("# TODO: 바뀜\nx = 20\n", encoding="utf-8")
+            second_end = commit()
+            week2 = datetime(2026, 12, 12, 2, 30)
+            health.add_range(paths.root, issue=2, base=base, end=second_end, now=week2 - timedelta(days=2))
+            with patch.object(health, "_now", return_value=week2):
+                second = health.execute_local(paths)
+            stored = diagnostic_store.latest_checked(paths, health_check.STATIC_RULE_VERSION)
+            check("#1215 정적 주간: 같은 내용 hc-static 기록 4개는 빼고 바뀐 1개만 채점",
+                  second["complete"] and second["entries"] == 1 and second["checked"] == 1
+                  and stored[names[2]]["revision"] == second_end
+                  and all(stored[n]["revision"] == first_end for n in names if n != names[2]), str(second))
+
+
 def test_candidates_run_last_within_unit_timeout():
     """`#1110` — 남은 시간을 다 쓰는 배치가 맨 뒤이고, 유닛 제한 전에 끝낼 시각을 받는다."""
     last = R.BATCHES[-1]
@@ -705,7 +756,7 @@ def test_health_batch_line_1214():
 
 
 def main() -> int:
-    for fn in (test_health_batch_line_1214, test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout,
+    for fn in (test_health_batch_static_skips_same_content_without_file_cap_1215, test_health_batch_line_1214, test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout,
                test_health_batch_weekly_ledger_1137, test_health_batch_schedule,
                test_health_batch_static_removes_only_stored_results,
                test_recipe_synthesis_batch_is_wired,
