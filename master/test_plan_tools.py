@@ -476,6 +476,46 @@ def test_set_refuses_lightweight_scope_1198():
     check("일반 플랜 편집은 그대로", out["ok"] and out["added"] == ["T3"], str(out))
 
 
+def test_lightweight_stage_gate_1198():
+    """#1198 T2 — 경량 T1·T2 완료는 장부의 최신 실행이 통과 + 「다음」일 때만. 일반 플랜은 그대로."""
+    import json
+    from master import interview_ledger as L
+    qid = "0123456789ab"
+    tasks = [PB.IssuePlanTask("T1", "작업중", "구현", json.dumps(["master/a.py"]), [], ""),
+             PB.IssuePlanTask("T2", "대기", "검증", "", ["T1"], json.dumps([["python3", "t.py"]])),
+             PB.IssuePlanTask("T3", "대기", "마감", "", ["T2"], "")]
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        iss = FakeIssue(PB.append(SPEC, tasks, lightweight=qid))
+        kw = dict(getter=iss.get, updater=iss.update, ledger_root=root)
+        why = _err(lambda: PT.transition(1198, "T1", "완료", "근거", **kw))
+        check("경량 관문: 실행 없음 거절", "기록이 없다" in why and not iss.writes, why)
+        L.record_run(root, {"id": "r1", "issue_id": 1198, "task": "T1", "status": L.RUN_PASS})
+        why = _err(lambda: PT.transition(1198, "T1", "완료", "근거", **kw))
+        check("경량 관문: 검토 전 거절", "검토하지 않았다" in why and not iss.writes, why)
+        pid = L.record_prompt(root, "보완해", session="s")["id"]
+        L.review_run(root, 1198, "r1", "보완", "보완해", pid)
+        why = _err(lambda: PT.transition(1198, "T1", "완료", "근거", **kw))
+        check("경량 관문: 보완 뒤 거절", "보완" in why and not iss.writes, why)
+        L.record_run(root, {"id": "r2", "issue_id": 1198, "task": "T1", "status": L.RUN_PASS})
+        pid = L.record_prompt(root, "다음", session="s")["id"]
+        L.review_run(root, 1198, "r2", "다음", "다음", pid)
+        out = PT.transition(1198, "T1", "완료", "실행 r2 통과·다음", **kw)
+        check("경량 관문: 다음 뒤 완료", out["ok"] and PB.parse(iss.body).tasks[0].state == "완료", str(out))
+        (root / L.STATE_NAME).write_text("{깨짐")
+        PT.transition(1198, "T2", "작업중", **kw)
+        e = None
+        try:
+            PT.transition(1198, "T2", "완료", "근거", **kw)
+        except PB.PlanError as x:
+            e = x
+        check("경량 관문: 장부 못 읽으면 PlanTransportError", isinstance(e, PT.PlanTransportError), repr(e))
+        plain = TK.issue_with_plan(_tasks())
+        PT.transition(1, "T1", "작업중", getter=plain.get, updater=plain.update)
+        out = PT.transition(1, "T1", "완료", "검사 통과", getter=plain.get, updater=plain.update, ledger_root=root)
+        check("일반 플랜 완료는 관문 밖", out["ok"], str(out))
+
+
 def main() -> int:
     for fn in (test_checklist_transitions, test_checklist_pending_live_1060, test_set_requires_spec_area, test_start_interview_hands_materials,
                test_start_materials_failure_is_reported,
@@ -494,7 +534,7 @@ def main() -> int:
                test_read_failure,
                test_start_adds_steps,
                test_transition_lock_gate, test_live_failed_and_verify_1195,
-               test_set_refuses_lightweight_scope_1198):
+               test_set_refuses_lightweight_scope_1198, test_lightweight_stage_gate_1198):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_plan_tools: {PASS}/{total} 통과")

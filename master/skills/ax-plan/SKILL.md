@@ -15,6 +15,7 @@ description: AX 마스터에서 Redmine 일감을 **시작·재개·진행 마�
 - 3-1. 일감 작업 시작·종료 — 브랜치와 리뷰 (`#879`, 마스터 AXCluster 저장소)
 - 3-2. 한 번에 한 일감 — 잠금·보류·취소·완료 관문 (`#883`·`#889`)
 - 4. 진행 마킹 — 시작할 때와 끝낼 때 둘 다
+- 4-1. 경량 플랜 실행 (`#1198`)
 - 5. 이 스킬이 바꾸지 않는 것
 
 ## 개요
@@ -268,6 +269,25 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 
 [주의] 완료는 되돌리지 못한다. 잘못 마킹했으면 사용자에게 알리고 본문을 함께 고친다.
 [주의] 같은 일감을 두 세션이 동시에 마킹하지 않는다 — 나중 쓰기가 앞의 수정을 덮는다.
+
+## 4-1. 경량 플랜 실행 (`#1198`)
+
+플랜 표지에 `lightweight=<질문 ID>` 가 있는 일감(스펙과 함께 승인한 T1 구현 · T2 검증 · T3 마감)의 T1·T2 는 내가
+직접 고치거나 돌리지 않는다 — 승인 범위를 허용 목록으로 건 헤드리스 서브 에이전트가 실행한다. 한 단계마다:
+
+1. `ax-projects:plan_transition_tool` 로 T<n> 을 `작업중` 으로 옮긴다
+2. 운영 저장소(`/home/sim/ax-cluster`)에서 `.venv/bin/python -m master.lightweight_run run <N> T<n>`
+   (보완 지시가 있으면 파일에 써서 `--instruction-file <파일>`) — 일감 worktree 에서 실행하고 JSON 을 낸다
+3. `status`·`reasons`·`changed`·`summary`(T2 는 `checks`)를 사용자에게 그대로 보인다
+4. 보완·재실행·다음을 `ax-projects:interview_ask_tool`(stage=`decision`)로 묻고, 답을 `ax-projects:interview_answer_tool` 로 기록한다
+5. 답 원문을 파일에 써서 `.venv/bin/python -m master.lightweight_run review <N> <run_id> <보완|재실행|다음>
+   --answer-file <파일> --prompt-id <입력 훅의 prompt_id>` — Redmine 에 노트 한 건이 남는다
+6. `다음` 이면 `ax-projects:plan_transition_tool` 로 T<n> `완료`(근거에 run id). 보완·재실행이면 2로 돌아간다
+
+`완료` 전이는 그 태스크의 **최신 실행**이 통과이고 `다음` 이 기록됐을 때만 열린다(`plan_tools` 관문). 이전 실행을
+검토하지 않으면 다음 실행도 거절된다. 🔴 `범위 밖 중단`(권한 거부 · 승인 밖 파일 변경 · 커밋 · 「범위 밖:」 줄)이면
+멈추고 보고한다 — 범위를 넓히지 않는다. 범위를 바꾸려면 스펙 인터뷰에서 다시 승인받는다. 실행 목록은
+`.venv/bin/python -m master.lightweight_run status <N>`.
 
 ## 5. 이 스킬이 바꾸지 않는 것
 

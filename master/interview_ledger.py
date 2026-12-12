@@ -71,14 +71,15 @@ def _now() -> str:
 def _load(root) -> dict:
     p = _path(root)
     if not p.exists():
-        return {"schema": SCHEMA, "questions": [], "prompts": [], "failures": []}
+        return {"schema": SCHEMA, "questions": [], "prompts": [], "failures": [], "runs": []}
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise LedgerError(f"대화 장부를 못 읽었다 ({p}: {type(e).__name__}) — 덮어쓰지 않았다") from e
     if (not isinstance(data, dict) or data.get("schema") != SCHEMA
             or not isinstance(data.get("questions"), list) or not isinstance(data.get("prompts"), list)
-            or not isinstance(data.setdefault("failures", []), list)):
+            or not isinstance(data.setdefault("failures", []), list)
+            or not isinstance(data.setdefault("runs", []), list)):
         raise LedgerError(f"대화 장부 형식이 아니다 ({p}) — 덮어쓰지 않았다")
     return data
 
@@ -87,6 +88,7 @@ def _save(root, data: dict) -> None:
     for key in ("questions", "prompts", "failures"):
         if len(data[key]) > CAP:
             del data[key][:len(data[key]) - CAP]
+    _trim_runs(data.setdefault("runs", []))
     p = _path(root)
     tmp = p.with_name(f"{STATE_NAME}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -351,6 +353,119 @@ def split_failures(failures: list[dict], changed) -> tuple[list[dict], list[dict
     for f in failures:
         (own if f["paths"] and all(p in changed for p in f["paths"]) else foreign).append(f)
     return own, foreign
+
+
+# ── 경량 실행 장부 (#1198 T2) ─────────────────────────────────────────────────
+# 사용자 결정(2026-12-12, 결정 질문 05a0397b636c 1번): 경량 플랜의 T1·T2 는 헤드리스 서브 에이전트가 실행하고,
+# 단계 전진(태스크 → 완료)은 그 태스크의 **최신 실행**에 사람의 결정(보완·재실행·다음)이 기록된 뒤에만 열린다.
+# 「다음」은 통과한 실행에만 받는다. 실행 기록은 질문·입력과 같은 파일·잠금을 쓴다.
+RUN_DECISIONS = ("보완", "재실행", "다음")
+RUN_PASS, RUN_FAIL, RUN_OUT_OF_SCOPE = "통과", "실패", "범위 밖 중단"
+
+
+def _trim_runs(runs: list) -> None:
+    """실행 기록을 CAP 건으로 줄인다 — 일감·태스크마다 최신 실행은 지우지 않는다."""
+    if len(runs) <= CAP:
+        return
+    latest = {}
+    for item in runs:
+        latest[(item.get("issue_id"), item.get("task"))] = item.get("id")
+    keep = set(latest.values())
+    excess = len(runs) - CAP
+    out = []
+    for item in runs:
+        if excess and item.get("id") not in keep:
+            excess -= 1
+            continue
+        out.append(item)
+    runs[:] = out
+
+
+def _latest(data: dict, issue_id: int, task_id: str) -> dict | None:
+    return next((r for r in reversed(data["runs"]) if r["issue_id"] == issue_id and r["task"] == task_id), None)
+
+
+def record_run(root, item: dict) -> dict:
+    """경량 실행 한 건을 남긴다. `id`·`issue_id`·`task`·`status` 가 필요하다. 검토는 비운 채 들어간다."""
+    if not isinstance(item, dict) or not item.get("id") or not item.get("task"):
+        raise LedgerError("실행 기록에는 id·task 가 필요하다")
+    if item.get("status") not in (RUN_PASS, RUN_FAIL, RUN_OUT_OF_SCOPE):
+        raise LedgerError(f"모르는 실행 결과 {item.get('status')!r}")
+    entry = {**item, "issue_id": int(item["issue_id"]), "at": item.get("at") or _now(), "review": None}
+    with _locked(root):
+        data = _load(root)
+        if any(r["id"] == entry["id"] for r in data["runs"]):
+            raise LedgerError(f"실행 {entry['id']} 가 이미 있다")
+        data["runs"].append(entry)
+        _save(root, data)
+    return dict(entry)
+
+
+def latest_run(root, issue_id, task_id: str) -> dict | None:
+    """그 일감·태스크의 가장 최근 실행. 없으면 None."""
+    with _locked(root):
+        data = _load(root)
+    got = _latest(data, int(issue_id), task_id)
+    return dict(got) if got else None
+
+
+def runs_of(root, issue_id) -> list[dict]:
+    """그 일감의 실행 기록(오래된 것부터)."""
+    with _locked(root):
+        data = _load(root)
+    return [dict(r) for r in data["runs"] if r["issue_id"] == int(issue_id)]
+
+
+def review_run(root, issue_id, run_id: str, decision: str, user_answer: str, prompt_id: str, *,
+               on_review=None) -> dict:
+    """최신 실행에 사람의 결정을 남긴다. 거절이면 `LedgerError` — 아무것도 쓰지 않았다.
+
+    `prompt_id` 는 입력 훅이 발급한 현재 턴의 ID이고, 그 원문이 `user_answer` 와 같아야 한다(앞뒤 공백 무시).
+    `on_review(run, review)` 는 검증 뒤·저장 전에 부른다 — 예외가 나면 저장하지 않아 같은 입력으로 다시 부를 수 있다.
+    """
+    n = int(issue_id)
+    if decision not in RUN_DECISIONS:
+        raise LedgerError(f"결정은 {' · '.join(RUN_DECISIONS)} 중 하나다 — 받은 {decision!r}")
+    answer = _text(user_answer, "사용자 답")
+    with _locked(root):
+        data = _load(root)
+        run = next((r for r in data["runs"] if r["id"] == run_id and r["issue_id"] == n), None)
+        if run is None:
+            raise LedgerError(f"#{n} 에 실행 {run_id} 가 없다")
+        latest = _latest(data, n, run["task"])
+        if latest is not run:
+            raise LedgerError(f"실행 {run_id} 는 {run['task']} 의 최신 실행이 아니다(최신 {latest['id']})")
+        if run.get("review"):
+            raise LedgerError(f"실행 {run_id} 는 이미 검토됐다({run['review']['decision']})")
+        if decision == "다음" and run["status"] != RUN_PASS:
+            raise LedgerError(f"실행 {run_id} 는 {run['status']} 이다 — 「다음」은 통과한 실행에만 받는다")
+        prompt = _current_prompt(data, prompt_id)
+        if prompt["text"].strip() != answer:
+            raise LedgerError("사용자 답이 현재 턴의 실제 사용자 입력과 일치하지 않는다")
+        if any((r.get("review") or {}).get("prompt_id") == prompt_id for r in data["runs"]):
+            raise LedgerError("같은 턴의 사용자 입력으로 이미 다른 실행을 검토했다")
+        review = {"decision": decision, "user_answer": answer, "prompt_id": prompt_id,
+                  "session": prompt["session"], "at": _now()}
+        if on_review is not None:
+            on_review(dict(run), dict(review))
+        run["review"] = review
+        _save(root, data)
+    return dict(run)
+
+
+def stage_gate(root, issue_id, task_id: str) -> str:
+    """경량 단계를 「완료」로 옮겨도 되면 "", 아니면 사유 문장."""
+    run = latest_run(root, issue_id, task_id)
+    if run is None:
+        return (f"#{int(issue_id)} {task_id}: 경량 실행 기록이 없다 — master.lightweight_run run 으로 실행하고 "
+                "사람의 결정(다음)을 받은 뒤 완료한다")
+    review = run.get("review")
+    if not review:
+        return f"#{int(issue_id)} {task_id}: 최신 실행 {run['id']}({run['status']})을 아직 검토하지 않았다"
+    if review["decision"] != "다음" or run["status"] != RUN_PASS:
+        return (f"#{int(issue_id)} {task_id}: 최신 실행 {run['id']}({run['status']})의 결정이 "
+                f"「{review['decision']}」이다 — 통과한 실행에 「다음」이 기록돼야 완료한다")
+    return ""
 
 
 # ── 멈춤 판정 (②, T5) ─────────────────────────────────────────────────────────

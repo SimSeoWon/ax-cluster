@@ -377,10 +377,52 @@ def t_lightweight_ask_1198(root):
           str(q))
 
 
+def t_runs_1198(root):
+    """#1198 T2 — 실행 기록은 같은 장부 파일에 들어가고, 옛 장부(runs 없음)도 그대로 읽힌다."""
+    import json
+    old = {"schema": L.SCHEMA, "questions": [], "prompts": []}
+    (root / L.STATE_NAME).write_text(json.dumps(old), encoding="utf-8")
+    check("옛 장부: 실행 없음", L.latest_run(root, 5, "T1") is None and L.runs_of(root, 5) == [])
+    check("옛 장부: 관문은 기록 없음 사유", "기록이 없다" in L.stage_gate(root, 5, "T1"))
+    L.record_prompt(root, "옛 장부에 입력", session="o")
+    check("옛 장부: 기존 동작 유지", len(json.loads((root / L.STATE_NAME).read_text())["prompts"]) == 1)
+    check("실행: 모르는 결과 거절", "모르는 실행 결과" in refused(L.record_run, root, {"id": "r0", "issue_id": 5,
+                                                                         "task": "T1", "status": "?"}))
+    L.record_run(root, {"id": "r1", "issue_id": 5, "task": "T1", "status": L.RUN_FAIL})
+    check("실행: 중복 id 거절", "이미 있다" in refused(L.record_run, root, {"id": "r1", "issue_id": 5, "task": "T1",
+                                                                     "status": L.RUN_PASS}))
+    check("관문: 검토 전", "검토하지 않았다" in L.stage_gate(root, 5, "T1"))
+    pid = L.record_prompt(root, "재실행", session="o")["id"]
+    check("검토: 실패에 다음 거절", "통과한 실행에만" in refused(L.review_run, root, 5, "r1", "다음", "재실행", pid))
+    got = L.review_run(root, 5, "r1", "재실행", "재실행", pid)
+    check("검토 기록", got["review"]["decision"] == "재실행" and got["review"]["session"] == "o", str(got))
+    L.record_run(root, {"id": "r2", "issue_id": 5, "task": "T1", "status": L.RUN_PASS})
+    check("검토: 같은 턴 입력 재사용 거절", "이미 다른 실행" in refused(L.review_run, root, 5, "r2", "재실행", "재실행", pid))
+
+    def boom(run, review):
+        raise L.LedgerError("노트 실패")
+    pid = L.record_prompt(root, "다음", session="o")["id"]
+    check("검토: 콜백 실패면 저장 안 함", "노트 실패" in refused(L.review_run, root, 5, "r2", "다음", "다음", pid,
+                                                           on_review=boom)
+          and not L.latest_run(root, 5, "T1")["review"])
+    L.review_run(root, 5, "r2", "다음", "다음", pid)
+    check("관문: 다음 뒤 통과", L.stage_gate(root, 5, "T1") == "")
+    check("관문: 다른 태스크는 따로", "기록이 없다" in L.stage_gate(root, 5, "T2"))
+    data = json.loads((root / L.STATE_NAME).read_text())
+    for i in range(L.CAP + 5):
+        data["runs"].append({"id": f"x{i}", "issue_id": 9, "task": "T2", "status": L.RUN_PASS, "review": None})
+    L._save(root, data)
+    kept = json.loads((root / L.STATE_NAME).read_text())["runs"]
+    check("상한: CAP 건으로 줄인다", len(kept) == L.CAP, str(len(kept)))
+    check("상한: 일감·태스크별 최신은 남긴다", any(r["id"] == "r2" for r in kept)
+          and kept[-1]["id"] == f"x{L.CAP + 4}", str([r["id"] for r in kept[:3]]))
+
+
 def main() -> int:
     for fn in (t_ask_rules, t_no_question, t_session_answers, t_fabricated_answer, t_unrelated_answer,
                t_choices_and_confidence, t_open_questions, t_record_gate, t_set_plan_gate, t_failures,
-               t_stop_check, t_prestart_stop, t_decision_gate_1057, t_lightweight_ask_1198):
+               t_stop_check, t_prestart_stop, t_decision_gate_1057, t_lightweight_ask_1198,
+               t_runs_1198):
         with tempfile.TemporaryDirectory(prefix="ax-ledger-") as d:
             try:
                 fn(Path(d))

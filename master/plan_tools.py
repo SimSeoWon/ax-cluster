@@ -367,6 +367,20 @@ def _lock_gate(issue_id, lock_root, project: str = "") -> str:
     return ""
 
 
+def _stage_gate(issue_id, task_id: str, ledger_root, project: str) -> None:
+    """`#1198` T2 — 경량 단계 완료 관문. 거절이면 `PlanToolError`, 장부를 못 읽으면 `PlanTransportError`."""
+    from master import interview_ledger as L
+    try:
+        root = ledger_root if ledger_root is not None else L.default_root(project)
+        why = L.stage_gate(root, issue_id, task_id)
+    except L.LedgerError as e:
+        raise PlanTransportError(f"경량 실행 장부를 못 읽었다 — {e}") from e
+    except Exception as e:                              # noqa: BLE001 — 경로 해석 실패도 막는다
+        raise PlanTransportError(f"경량 실행 장부를 못 읽었다 — {type(e).__name__}: {e}") from e
+    if why:
+        raise PlanToolError(why)
+
+
 # `#908` — 「완료」 근거 품질 경고. 해시·검사 결과는 plan_metrics 의 정규식(#865)을 그대로 쓴다.
 OBSERVED_RE = re.compile(r"실측|관측|확인|되읽|라이브|실물|드라이런|reports/|리포트|로그")
 # 「미실행」 단독은 「커밋·push·마감 미실행」 같은 정직한 상태 표기로 흔하다(실측 18건 중 13건이 그 꼴) —
@@ -391,7 +405,7 @@ def evidence_warning(note: str) -> str:
 
 def transition(issue_id, task_id: str, to: str, note: str = "", *, user_answer: str = "", getter=None,
                updater=None, events_path=None, caller: str = "", lock_root=None,
-               project: str = "") -> dict:
+               project: str = "", ledger_root=None) -> dict:
     """태스크 하나의 상태를 바꾸고 같은 갱신에 노트를 남긴다.
 
     `#963` — `task_id` 가 `C<n>` 이면 개발 완료 체크리스트 항목이다(`plan_state.check_transition`):
@@ -399,6 +413,10 @@ def transition(issue_id, task_id: str, to: str, note: str = "", *, user_answer: 
 
     「작업중」 으로 갈 때는 일감 잠금을 본다(`#883` — 모듈 설명). `project` 는 잠금 트윈을 고른다
     (`#884` T6 · 비면 AXCluster).
+
+    `#1198` T2 — 경량 플랜의 T1·T2 를 「완료」로 옮길 때는 대화 장부의 단계 관문(`interview_ledger.stage_gate`)을
+    본다: 그 태스크의 최신 실행이 통과이고 사람이 「다음」을 기록했어야 한다. 장부 위치는 `ledger_root` → 없으면
+    `interview_ledger.default_root(project)`.
     """
     ctx = {"task_id": task_id, "to": to, "note": note or ""}
     injected = getter is not None or updater is not None
@@ -423,7 +441,10 @@ def transition(issue_id, task_id: str, to: str, note: str = "", *, user_answer: 
         else:
             before = plan.task(task_id).state if plan.task(task_id) else ""
             ctx["from"] = before
+            lightweight = bool(plan.lightweight_approval)
             plan = PS.transition(plan, task_id, to, note=note)
+            if lightweight and task_id in PB.LIGHTWEIGHT_STAGES[:2] and to == PS.DONE:
+                _stage_gate(issue_id, task_id, ledger_root, project)
             new_body = PB.replace(body, plan.tasks)
             line = f"플랜 {task_id}: {before} → {to}" + (f" — {note.strip()}" if (note or "").strip() else "")
             warn = evidence_warning(note) if to == PS.DONE else ""
