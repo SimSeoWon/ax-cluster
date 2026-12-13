@@ -133,8 +133,9 @@ def _dynamic_methods(cls, methods):
     return dynamic
 
 
-def _legacy_symbols(path, tree, known, referenced, test_referenced):
-    external = _external_imports(path, tree, known)
+def _legacy_symbols(path, tree, known, referenced, test_referenced, *, external=None):
+    if external is None:
+        external = _external_imports(path, tree, known)
     missing = []
     test_only = 0
     for node in tree.body:

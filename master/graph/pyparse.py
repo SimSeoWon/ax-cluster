@@ -83,6 +83,11 @@ def resolve_imports(rel: str, text: str, known: set) -> list[str]:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return []
+    return resolve_import_nodes(rel, ast.walk(tree), known)
+
+
+def resolve_import_nodes(rel: str, nodes, known: set) -> list[str]:
+    """Resolve existing import nodes against a particular revision's paths."""
     pkg = module_name(rel)
     if not PurePosixPath(rel).name == "__init__.py":
         pkg = pkg.rpartition(".")[0]          # 모듈이면 그 패키지가 상대 import 의 기준이다
@@ -94,7 +99,7 @@ def resolve_imports(rel: str, text: str, known: set) -> list[str]:
                 found.append(c)
                 return
 
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             for a in node.names:
                 add(a.name)
