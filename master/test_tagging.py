@@ -145,7 +145,10 @@ def test_gates_are_actually_wired() -> None:
     [주의] 이번 세션의 실측이 정확히 이 부류였다: `#243` 이 배선됐다고 서술했는데 실제로는
     500 이 나고 있었고, 막은 것은 우리 코드가 아니라 systemd 샌드박스였다.
     """
-    src = (Path(__file__).resolve().parent / "task_queue" / "server.py").read_text(encoding="utf-8")
+    # `#1227` — 라우트는 server.py 와 도메인 모듈(routes_*.py 의 register(app, ctx))에 선언된다
+    pkg = Path(__file__).resolve().parent / "task_queue"
+    src = "".join(p.read_text(encoding="utf-8")
+                  for p in [pkg / "server.py", *sorted(pkg.glob("routes_*.py"))])
     for fn in ("register_work_ep", "claim_ep", "worker_poll_ep"):
         i = src.index(f"def {fn}(")
         body = src[i:i + 1200]
