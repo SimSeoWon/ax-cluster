@@ -1487,6 +1487,75 @@ def _no_real_twin(*a, **k):
     raise AssertionError("테스트가 운영 잠금 위치(default_root)를 불렀다")
 
 
+def _no_code_live(when: str):
+    """`#1241` — verify 분류 · 체크리스트 C1 충족 · C2 「실측 대기 — 실측: <when>」 인 일감의 getter."""
+    ck = checklist_issue(("구현", "실물 확인"))
+    PT.transition(1, "C1", "충족", "커밋 abc1234 · 검사 rc0", getter=ck.get, updater=ck.update)
+    PT.transition(1, "C2", "실측 대기", f"대역 통과 · 실측: {when}", user_answer="1", getter=ck.get, updater=ck.update)
+    note = {"notes": "[ax:interview step=classify category=verify v=1]\n분류", "created_on": "t"}
+
+    def get(iid):
+        got = ck.get(iid)
+        return {**got, "journals": list(got.get("journals") or []) + [note]}
+    return get
+
+
+def t_finish_no_code_live_1241(tmp):
+    """`#1241` — 코드 무변경 마감 본 실행(confirm=True)의 실측 점유 · 인계 · 해제 실패 시 인계 미소비."""
+    hook = lambda n, logf=None: {"ok": True}      # noqa: E731
+
+    sub = tmp / "hold"
+    sub.mkdir()
+    repo, lk = make_repo(sub), sub / "lk"
+    iss = Classified(SPEC + PLAN, "verify")
+    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=_no_code_live("마감 뒤"), review_root=twin(sub),
+                  lock_root=lk, map_hook=hook)
+    held = IL.verifying(lk)
+    check("[중요] #1241 무변경 본 실행 · 마감 뒤 실측 → 실측 점유 · 닫힘", r["ok"] and r.get("no_code") and r["closed"]
+          and r["verify_held"] and not r["lock_released"] and IL.current(lk) is None
+          and [i["id"] for i in held.get(7, {}).get("items", [])] == ["C2"], str((r.get("done"), held))[:400])
+    check("#1241 노트 잠금 문구 = 실측 점유(C2)", "잠금 실측 점유(C2)" in iss.notes[-1][0], iss.notes[-1][0][-300:])
+    b = IL.acquire(lk, 8, branch="issue/8", start_rev="r")
+    check("#1241 실측 점유 중 다른 일감 시작 거절", not b["ok"] and b.get("reason") == "verify_pending"
+          and b.get("holder") == 7, str(b))
+
+    sub = tmp / "handover"
+    sub.mkdir()
+    repo, lk = make_repo(sub), sub / "lk"
+    iss = Classified(SPEC + PLAN, "verify")
+    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
+    IL.note_handover(lk, 7, 1193, [{"id": "C5", "item": "실측", "when": "#7"}])
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=_no_code_live("#1300"), review_root=twin(sub),
+                  lock_root=lk, map_hook=hook)
+    held = IL.verifying(lk)
+    note = iss.notes[-1][0]
+    check("[중요] #1241 무변경 본 실행 · 「실측: #1300」 → 해제 · 넘김 장부", r["ok"] and r["closed"]
+          and r["lock_released"] and not r["verify_held"]
+          and [i["id"] for i in IL.peek_handover(lk, 1300)] == ["C2"], str((r.get("done"), r.get("why")))[:400])
+    check("#1241 넘겨받은 #1193 C5 → #1193 실측 점유 · 넘겨받기 소비", [i["id"] for i in held.get(1193, {}).get("items", [])]
+          == ["C5"] and IL.peek_handover(lk, 7) == [], str(held))
+    check("#1241 노트에 넘김·차례 두 줄", "\n- 실측 넘김: C2 → #1300 마감 때 실측 차례" in note
+          and "\n- #1193 C5 실측 차례" in note, note[-400:])
+
+    sub = tmp / "fail"
+    sub.mkdir()
+    repo, lk = make_repo(sub), sub / "lk"
+    iss = Classified(SPEC + PLAN, "verify")
+    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
+    IL.note_handover(lk, 7, 1193, [{"id": "C5", "item": "실측", "when": "#7"}])
+    with patch.object(IL, "release", lambda *a, **k: {"ok": False, "why": "대역 해제 실패"}):
+        r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(sub),
+                      lock_root=lk, map_hook=hook)
+    note = iss.notes[-1][0]
+    check("[중요] #1241 무변경 본 실행 · 해제 실패 → 열어 둠 · problems", not r["ok"] and not r["closed"]
+          and not r["lock_released"] and "대역 해제 실패" in r["why"] and r["map"] is None, str(r)[:400])
+    check("#1241 노트 「해제 실패」·「열어 둔다」 · 「완료」 아님", "잠금 해제 실패 — 대역 해제 실패" in note
+          and "열어 둔다" in note and iss.notes[-1][1] != "완료", str(iss.notes[-1])[-300:])
+    check("[중요] #1241 해제 실패 → 넘겨받을 실측 미소비 · 잠금 그대로", len(IL.peek_handover(lk, 7)) == 1
+          and IL.verifying(lk) == {} and (IL.current(lk) or {}).get("issue_id") == 7, str(IL.current(lk)))
+
+
 def main() -> int:
     IL.default_root = _no_real_twin       # 대역 실행은 실 트윈 잠금을 절대 건드리지 않는다
     for fn in (t_plan_needed_refuses, t_no_spec_refuses, t_happy_path,
@@ -1500,7 +1569,7 @@ def main() -> int:
                t_finish_tree_never_reverts, t_old_finish_sequence_rewrites_tree,
                t_finish_main_in_other_worktree, t_finish_worktree_query_failure,
                t_finish_switch_failure_preserves_branch,
-               t_finish_no_commits, t_finish_no_code_verify, t_finish_origin_moved, t_finish_push_rejected,
+               t_finish_no_commits, t_finish_no_code_verify, t_finish_no_code_live_1241, t_finish_origin_moved, t_finish_push_rejected,
                t_finish_register_failure_reported, t_finish_injected_without_root,
                t_git_stderr_not_in_value,
                t_start_noter_exception_rolls_back, t_start_getter_exception,
