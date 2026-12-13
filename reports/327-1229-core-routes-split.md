@@ -28,7 +28,7 @@
 - `test_tagging` 343/343 · `test_auth` 93/93 · `test_task_submission` 17/17 · `test_signals` 39/39 · `test_history_issue_link` 8 OK · `test_ontology_proxy` 13 OK · `test_mount_gate` 51/51 — 모두 rc 0.
 - `master.sweep` rc 0 · 272파일 · 14468/14468 · unittest 824/824 · 실패 파일 0 (T1 커밋 전).
 - 공식 통합 rc 0 · 271건 · 실패 0 · 42.6초.
-- `server.py` 323줄(이번 −213) · `routes_core.py` 236줄. #1222 시작 때 1,700줄 안팎이던 파일이다.
+- `server.py` 323줄(이번 −213) · `routes_core.py` 236줄. #1222 첫 커밋 직전(`0d23a29^`)에는 1,803줄이었다.
 
 ## 남은 것
 
