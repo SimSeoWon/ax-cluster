@@ -16,7 +16,7 @@
     진단     python -m master.client plan|check <프로젝트>            ← 클라만 읽기 전용으로 확인
     마운트   set_active_tool(<프로젝트>)                              ← 사람 승인 자리
 
-[중요] **`--confirm` 없이는 아무것도 쓰지 않는다.** 이 저장소의 관례다(`cleanup plan|apply` ·
+[중요] **`onboard`는 `--confirm` 없이는 아무것도 쓰지 않는다.** 이 저장소의 관례다(`cleanup plan|apply` ·
 `finalize_work(confirm=False)` · `handover apply --confirm`).
 
 [중요] 전체 실행은 서버 절이 끝난 뒤 등록된 모든 SSH 작업장에 `deliver`하고 곧바로 **전체
@@ -183,7 +183,7 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update --all   # 등록 
 🔴 2026-10-06 부터 기본은 마운트 하나다(`#655`·`#745`, 사용자 결정) — 등록 전체가 5개 × 3대라 한 번에
 15~20분이 걸렸다. 비마운트 프로젝트는 **마운트 전환 때** 맞춘다: `set_active` 가 그 프로젝트의 기계를
 마스터 버전과 대조해 뒤처진 기계만 재배달한다(기본 `align=True`, 보고만 원하면 `align=False`).
-마운트가 비어 있으면 폴백 없이 멈춘다(rc 2). `--all`은 `Registry.names` 전체에 먼저 배달한 뒤, 배달에 성공한 프로젝트 전부를 다시
+`update`는 배달 전에 프로젝트 레지스트리를 검사한다. 레지스트리 오류가 있거나 등록된 프로젝트가 없으면 rc 1로 멈춘다. 기본 실행에서 마운트가 비어 있으면 폴백 없이 rc 2로 멈추고, 마운트된 이름이 등록 목록에 없으면 rc 1로 멈춘다. `--all`은 `Registry.names` 전체에 먼저 배달한 뒤, 배달에 성공한 프로젝트 전부를 다시
 검사한다. 뒤 프로젝트의 배달이 앞 프로젝트의 전역 설정을 덮는 경우까지 종료 상태에서 확인하기
 위해서다. 신규 프로젝트도 등재되는 순간 자동 포함되며, 한 프로젝트의 배달이 실패해도 나머지는
 시도한다. 하나라도 실패하면 전체 rc=1이다. 신규 프로젝트 최초 구성은 위 §14.1의
@@ -204,6 +204,8 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update --all   # 등록 
 `config.json`의 `checkout.branch`는 해당 프로젝트 레지스트리의 기본 브랜치를 따른다(`#260`).
 배달은 체크아웃 안의 `.agents/skills`와 `.codex/config.toml`도 구성·대조한다(`#699`).
 홈의 동명 스킬만 있는 상태를 정상 배달로 판단하지 않는다.
+Codex MCP는 체크아웃 기준으로 `codex mcp get`을 조회해 등록 내용이 기대값과 같은지 대조한다.
+등록을 찾지 못했거나 설정이 다르면 실패다. 작업장에서 Codex가 감지되지 않으면 해당 등록 검사를 건너뛰고 `[주의]`를 표시한다.
 스킬은 `SKILL.md`와 한 단계 아래 `reference/`·`scripts/` 파일을 포함하는 번들일 수 있다(`#890` T4).
 `plan`·`deliver`·`check`는 같은 파일 목록을 사용하며, `check`는 번들 파일마다 해시를 대조하고
 불일치한 파일 이름을 보고한다. 그 밖의 하위 폴더나 두 단계 이상의 구조는 사양 검증에서 거절한다.
@@ -216,6 +218,9 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update --all   # 등록 
 `.claude/settings.local.json`은 사람 파일이므로 건드리지 않는다.
 `check`는 선언된 관리 훅 항목이 실제 등록됐는지 대조하며, 등록 누락이나 깨진 JSON은 실패다.
 파일 해시가 같다는 사실만으로 훅이 실행된다고 판단하지 않는다.
+완료 감시용 `work_completion.py`는 `PostToolUse`에 등록한다. 실패 신호 뒤에는 다음 도구 호출이
+대기 중인 완료 감시를 재개한다(`#700`). 훅 사양은 `asyncRewake`를 선언한다. 훅이 종료 코드 `2`를
+반환하면 이 옵션으로 유휴 Claude 세션을 깨운다.
 
 `#1040`의 일감 인터뷰·플랜용 관리 훅은 일반 프로젝트와 `kind: code` 프로젝트의 요청자에게
 배달·등록된다. `plan`과 `check`에서 `.claude/settings.json`의 `UserPromptSubmit`에
