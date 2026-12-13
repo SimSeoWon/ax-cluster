@@ -4,6 +4,7 @@ import json
 import csv
 import ntpath
 import os
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -248,10 +249,52 @@ def issue_handoff(*, lock_root=None, workspace=None, run=None):
         return {"error": ISSUE_READ_FAILED}
 
 
-def snapshot(*, issue=None, leftovers=False):
+CLIENT_TAG_FIX = ("AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -m master.client master-local --apply"
+                  " → --check (운영 저장소에서 · 사용자 승인 뒤)")
+
+
+def client_tag(*, mounted=None, config=None):
+    """마운트와 마스터 로컬 ax-client 태그 대조 (`#1197`) — 읽기 전용, 쓰지 않는다.
+
+    `mounted` 는 마운트를 돌려주는 호출 가능한 값(기본 `master_local.mounted_project`), `config` 는 로컬
+    `.ax/config.json` 경로(기본 `Paths.default().root`). 읽기 실패는 `error` 로 싣고 일치·불일치를 단정하지 않는다
+    — 문구에 절대 경로를 싣지 않는다.
+    """
+    out = {"mount": None, "local": None, "match": None, "fix": CLIENT_TAG_FIX}
+    try:
+        from master.client import master_local as ml
+        mount = ((mounted or ml.mounted_project)() or "").strip()
+        if not mount:
+            out["error"] = "마운트(projects.yaml active)가 비어 있다"
+            return out
+        out["mount"] = mount
+        path = Path(config) if config is not None else ml.Paths.default().root / ".ax" / "config.json"
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            out["error"] = "마스터 로컬 ax-client 설정(.ax/config.json)이 없다"
+            return out
+        data = json.loads(text or "{}")
+        local = (data.get("project") if isinstance(data, dict) else None) or ""
+        if not str(local).strip():
+            out["error"] = "마스터 로컬 ax-client 설정에 project 가 없다"
+            return out
+        out["local"] = str(local).strip()
+        out["match"] = out["local"] == mount
+    except Exception as exc:                                  # noqa: BLE001 — 조회 표면은 살아 있어야 한다
+        print(f"[conductor] 클라이언트 태그 조회 실패 — {type(exc).__name__}: {exc}", file=sys.stderr)
+        out["error"] = f"클라이언트 태그 조회 실패 ({type(exc).__name__})"
+        return out
+    if not out["match"]:
+        print(f"[conductor] 클라이언트 태그 불일치 — 마운트 {out['mount']} · 로컬 {out['local']}", file=sys.stderr)
+    return out
+
+
+def snapshot(*, issue=None, leftovers=False, client_tag_check=False):
     """지휘 상태. `leftovers`(`#1193`)는 세션 시작 입구만 켠다 — 웹·ax-mode·set_worker 는 기본값.
 
     True 면 `leftovers.collect()`(워커 SSH 포함 수 초) · 호출 가능한 값이면 그 결과(검사 주입점).
+    `client_tag_check`(`#1197`)도 세션 시작 입구만 켠다 — True 면 `client_tag()`, 호출 가능한 값이면 그 결과.
     """
     selected, source = mode.current()
     out = {"ok": True, "master": master_record(),
@@ -263,6 +306,10 @@ def snapshot(*, issue=None, leftovers=False):
     elif leftovers:
         from . import leftovers as leftovers_mod
         out["leftovers"] = leftovers_mod.collect()
+    if callable(client_tag_check):
+        out["client_tag"] = client_tag_check()
+    elif client_tag_check:
+        out["client_tag"] = client_tag()
     return out
 
 # [DOC] #392 ② (사용자 결정 2026-10-05 · 2026-10-11 A안) — **이 work 만** 지휘자를 바꾼다.

@@ -24,7 +24,7 @@ os.environ.setdefault("AX_PROJECTS_ROOT", str(REPO))
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="conductor.py", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("snapshot", help="마스터 담당·워커 모드·잔재 조회 (읽기, #1193)")
+    sub.add_parser("snapshot", help="마스터 담당·워커 모드·잔재·클라이언트 태그 조회 (읽기, #1193·#1197)")
     rec = sub.add_parser("record-master", help="마스터 담당 기록 — 사용자 지시로 실제 인수한 뒤에만")
     rec.add_argument("agent", choices=("claude", "codex"))
     rec.add_argument("--why", required=True)
@@ -35,7 +35,7 @@ def main(argv=None) -> int:
     from master.work import conductor as c
     try:
         if a.cmd == "snapshot":
-            out = c.snapshot(leftovers=True)
+            out = c.snapshot(leftovers=True, client_tag_check=True)  # `#1197` 세션 시작 입구
         elif a.cmd == "recheck":
             from master.work import leftovers
             out = leftovers.recheck(a.targets)

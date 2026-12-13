@@ -1143,10 +1143,13 @@ def infer_domain_tool(query: str) -> str:
 
 @mcp.tool()
 def get_orchestration_tool() -> str:
-    """마스터 마지막 담당 기록과 워커 모드를 조회한다. 실행 생존 판정은 아니다."""
+    """마스터 마지막 담당 기록과 워커 모드를 조회한다. 실행 생존 판정은 아니다.
+
+    `client_tag`(`#1197`)는 마운트와 마스터 로컬 ax-client 태그 대조다 — `match` 거짓이면 두 값을 보고하고 승인 뒤 `fix`.
+    """
     from ..work import conductor
     try:
-        return json.dumps(conductor.snapshot(leftovers=True), ensure_ascii=False)
+        return json.dumps(conductor.snapshot(leftovers=True, client_tag_check=True), ensure_ascii=False)
     except (ValueError, OSError) as exc:
         return _fail(exc)
 
