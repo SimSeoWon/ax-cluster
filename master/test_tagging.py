@@ -35,10 +35,14 @@ def _routes() -> set:
     소스에서 읽는 편이 이 테스트의 목적(선언 누락 탐지)에 맞다.
     """
     import re
-    src = (Path(__file__).resolve().parent / "task_queue" / "server.py").read_text(encoding="utf-8")
+    pkg = Path(__file__).resolve().parent / "task_queue"
+    # `#1222` — 라우트는 server.py 와 도메인 모듈(routes_*.py 의 register(app, ctx))에 선언된다
+    files = [pkg / "server.py", *sorted(pkg.glob("routes_*.py"))]
     out = set()
-    for m in re.finditer(r'@app\.(get|post|patch|put|delete)\("([^"]+)"\)', src):
-        out.add(f"{m.group(1).upper()} {m.group(2)}")
+    for f in files:
+        src = f.read_text(encoding="utf-8")
+        for m in re.finditer(r'@app\.(get|post|patch|put|delete)\("([^"]+)"\)', src):
+            out.add(f"{m.group(1).upper()} {m.group(2)}")
     return out
 
 
@@ -57,7 +61,8 @@ def test_server_actually_compiles() -> None:
         check("[중요] server.py 가 파싱된다", True)
     except SyntaxError as e:
         check("[중요] server.py 가 파싱된다", False, f"{e.lineno}행: {e.msg}")
-    for mod in ("tagging.py", "models.py", "logic_claim.py"):
+    mods = ["tagging.py", "models.py", "logic_claim.py", *sorted(p.name for p in src.parent.glob("routes_*.py"))]
+    for mod in mods:
         f = src.parent / mod
         try:
             ast.parse(f.read_text(encoding="utf-8"))
