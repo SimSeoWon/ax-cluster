@@ -278,6 +278,56 @@ class StaticCommandTests(Base):
         self.assertEqual(cm.exception.code, 2)
 
 
+class StaticFilesCommandTests(Base):
+    def screen_files(self, rev, *names):
+        """Invoke the explicit-file command with diagnostic writes forbidden."""
+        from master.batch import health
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(hc, "resolve_mounted_only", return_value=self.paths), \
+                patch.object(hc, "default_callers", side_effect=AssertionError("LLM 호출")), \
+                patch.object(health, "screening_input", side_effect=AssertionError("주간 목록")), \
+                patch.object(store, "record", side_effect=AssertionError("진단 장부 기록")), \
+                redirect_stdout(out), redirect_stderr(err):
+            rc = hc.main(["screen-files", hc.STATIC_PROJECT, "--rev", rev, "--paths", *names])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_screen_files_reads_selected_paths_at_requested_commit(self):
+        self.write("pkg/a.py", "# TODO: 확인\n" + SMALL)
+        self.write("pkg/clean.py", "# 설명이다\n")
+        revision = self.commit("검사 리비전")
+        self.write("pkg/a.py", "def ???")
+        self.commit("이후 변경")
+
+        rc, out, err = self.screen_files(revision[:12], "pkg/a.py", "pkg/clean.py", "pkg/a.py")
+
+        self.assertEqual((rc, err), (0, ""))
+        report = json.loads(out)
+        self.assertEqual(report["revision"], revision)
+        self.assertEqual(report["rule_version"], hc.STATIC_RULE_VERSION)
+        self.assertEqual(set(report["checked"]), {"pkg/a.py", "pkg/clean.py"})
+        self.assertTrue(report["checked"]["pkg/a.py"])
+        self.assertEqual(report["checked"]["pkg/clean.py"], [])
+        self.assertEqual(report["unexamined"], {})
+
+    def test_screen_files_reports_unexamined_paths_and_invalid_commit(self):
+        self.write("pkg/bad.py", "def ???")
+        self.write("pkg/test_a.py", SMALL)
+        revision = self.commit("부분 실패")
+        unexamined = ("pkg/bad.py", "pkg/missing.py", "pkg/test_a.py", "docs/x.py", "pkg")
+
+        rc, out, err = self.screen_files(revision, "pkg/a.py", *unexamined)
+
+        self.assertEqual((rc, err), (1, ""))
+        report = json.loads(out)
+        self.assertEqual(set(report["checked"]), {"pkg/a.py"})
+        self.assertEqual(set(report["unexamined"]), set(unexamined))
+
+        rc, out, err = self.screen_files("missing-revision", "pkg/a.py")
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("git rev-parse", err)
+
+
 class MetricTests(Base):
     def test_metrics_are_evidence(self):
         self.assertEqual([(f["metric"], f["value"]) for f in hc.metrics(branchy(50))], [("function_complexity", 51)])

@@ -5,6 +5,7 @@
     python -m master.health_check find AXCluster "작업 큐"      # 주제로 검사할 대상 찾기 (LLM 0)
     python -m master.health_check run AXCluster --all           # 수치가 기준을 넘은 것 전체
     python -m master.health_check screen AXCluster             # 주간 목록 정적 선별 (LLM 0)
+    python -m master.health_check screen-files AXCluster --rev <rev> --paths master/foo.py
 
 목적은 엉망이 된 코드가 다른 에이전트의 컨텍스트를 오염시키는 것을 막는 것이다(사용자 2026-12-05). 결함 찾기는 리뷰의 일이다.
 
@@ -1242,6 +1243,20 @@ def _screen(paths: ProjectPaths, *, screen_all: bool = False, classes=(), git=_g
                       kind="class", git=git)
 
 
+def _screen_files(paths: ProjectPaths, rev: str, names, *, git=_git) -> dict:
+    """Score exact paths at a commit without writing diagnostic records."""
+    revision = git(paths.repo, "rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}").strip()
+    checked = static_scores(paths, revision, names, git=git)
+    unexamined = {}
+    for name in sorted(set(names) - checked.keys()):
+        if name.endswith(".py") and in_scope(paths, name):
+            unexamined[name] = "파싱 실패 또는 리비전에 일반 파일 없음"
+        else:
+            unexamined[name] = "운영 Python 검사 범위 밖"
+    return {"revision": revision, "rule_version": STATIC_RULE_VERSION,
+            "checked": checked, "unexamined": unexamined}
+
+
 def report_static(res: Result, *, limit: int = 0) -> str:
     """Summarize a static screening with suspects by total score (`limit` 0 = all)."""
     marked = sorted(((sum(f["score"] for f in found), path)
@@ -1276,6 +1291,10 @@ def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
     reach.add_argument("--all", dest="screen_all", action="store_true", help="운영 Python 전체 (#1210)")
     reach.add_argument("--class", dest="classes", nargs="+", default=(), metavar="NAME",
                        help="이 이름의 클래스를 정의한 운영 Python 파일 — 정확한 이름 일치 (#1210)")
+    files = sub.add_parser("screen-files", help="지정 파일을 읽기 전용으로 정적 선별 (JSON · LLM 호출 0)")
+    files.add_argument("project", choices=[STATIC_PROJECT], help="마운트된 프로젝트 이름")
+    files.add_argument("--rev", required=True, help="대상 커밋 리비전")
+    files.add_argument("--paths", nargs="+", required=True, help="정확한 저장소 상대 파일 경로")
     a = ap.parse_args(argv)
     try:
         paths = resolve_mounted_only(a.project, registry=registry)
@@ -1287,6 +1306,10 @@ def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
             res = _screen(paths, screen_all=a.screen_all, classes=a.classes)
             print(report_static(res, limit=20 if a.screen_all else 0))
             return int(bool(res.failed))
+        if a.cmd == "screen-files":
+            screening = _screen_files(paths, a.rev, a.paths)
+            print(json.dumps(screening, ensure_ascii=False, indent=2))
+            return int(bool(screening["unexamined"]))
         if a.all:
             head, need, _, _ = find(paths)
             res = run_scope(paths, Scope(head, "", list(need), {}, [], "수치가 기준을 넘은 것 전체"),
