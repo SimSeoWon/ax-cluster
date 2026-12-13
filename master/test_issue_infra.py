@@ -807,10 +807,75 @@ def t_handover_preview_1200(tmp):
           and len((r.get("handover") or {}).get("incoming", [])) == 1, str(r)[:300])
 
 
+def t_release_lock_text_1240(tmp):
+    """`#1240` — 잠금 해제 뒤 처리 공용 함수와 두 마감 경로의 잠금 문구가 종전과 같다."""
+    from master import issue_record as IR
+    log = INF.Log("f", 1240, tag="test")
+    a = tmp / "a"
+    IL.acquire(a, 1240, branch="issue/1240", start_rev=R1)
+    done, problems = [], []
+    ok, txt = IR._release_lock_text(a, 1240, why="w", plain="일반 해제", log=log, done=done, problems=problems,
+                                    by="t", live=[])
+    check("#1240 해제 성공 → (True, plain) · release", ok and txt == "일반 해제" and done == ["release"]
+          and not problems, str((ok, txt, done, problems)))
+
+    b = tmp / "b"
+    IL.acquire(b, 1240, branch="issue/1240", start_rev=R1)
+    done, problems = [], []
+    ok, txt = IR._release_lock_text(b, 1240, why="w", plain="일반 해제", log=log, done=done, problems=problems,
+                                    by="t", live=[{"id": "C5", "item": "재기동", "when": "마감 뒤"}])
+    check("#1240 실측 점유 → VERIFY_LOCK_TEXT · verify", ok and txt == INF.VERIFY_LOCK_TEXT.format(ids="C5")
+          and done == ["verify"], str((ok, txt, done)))
+
+    c = tmp / "c"
+    IL.acquire(c, 1240, branch="issue/1240", start_rev=R1)
+    done, problems = [], []
+    ok, txt = IR._release_lock_text(c, 1240, why="w", plain="일반 해제", log=log, done=done, problems=problems,
+                                    by="t", live=[{"id": "C2", "when": "#1300"}])
+    check("#1240 인계 줄 「\\n- 」 · 장부에 넘겨받기", ok and txt == "일반 해제\n- 실측 넘김: C2 → #1300 마감 때 실측 차례"
+          and len(IL.peek_handover(c, 1300)) == 1, txt)
+
+    d = tmp / "d"
+    IL.acquire(d, 1500, branch="issue/1500", start_rev=R1)
+    IL.note_handover(d, 1241, 1193, [{"id": "C9", "item": "실측", "when": "#1241"}])
+    done, problems = [], []
+    ok, txt = IR._release_lock_text(d, 1241, why="w", plain="일반 해제", log=log, done=done, problems=problems,
+                                    by="t", live=[])
+    check("#1240 해제 실패 → (False, 「해제 실패 — 사유」) · 인계 줄 없음 · 넘겨받기 미소비", not ok
+          and txt.startswith("해제 실패 — ") and "\n- " not in txt and done == [] and len(problems) == 1
+          and len(IL.peek_handover(d, 1241)) == 1, str((ok, txt, done, problems)))
+
+    e = tmp / "e"
+    IL.acquire(e, 1240, branch="issue/1240", start_rev=R1)
+    txt = INF._finish_lock_text(e, 1240, lock_held=True, registered=True, round=2, log=log, done=[], problems=[],
+                                by="t", live=[{"id": "C2", "when": "#1300"}])
+    check("#1240 코드 변경 경로 문구 종전 그대로",
+          txt == "해제(finish) — 다음 일감을 시작할 수 있다\n- 실측 넘김: C2 → #1300 마감 때 실측 차례", txt)
+
+    f = tmp / "f"
+    IL.acquire(f, 1240, branch="issue/1240", start_rev=R1)
+    iss = Issue(SPEC + PLAN)
+    done = []
+    got = INF.finish_no_code_record(1240, category="verify", branch="issue/1240", deleted=True, lroot=f,
+                                    lock_held=True, noter=iss.note, log=log, done=done, problems=[], by="t",
+                                    live=[{"id": "C2", "when": "#1300"}])
+    note = iss.notes[-1][0]
+    check("#1240 코드 무변경 경로 문구 종전 그대로 · 닫힘", got["closed"] and got["lock_released"]
+          and "· 잠금 해제(finish)\n- 실측 넘김: C2 → #1300 마감 때 실측 차례" in note, note[-300:])
+
+    g = tmp / "g"
+    IL.acquire(g, 1500, branch="issue/1500", start_rev=R1)
+    iss = Issue(SPEC + PLAN)
+    got = INF.finish_no_code_record(1241, category="verify", branch="issue/1241", deleted=True, lroot=g,
+                                    lock_held=True, noter=iss.note, log=log, done=[], problems=[], by="t", live=[])
+    check("#1240 코드 무변경 경로 해제 실패 → 열어 둔다", not got["closed"] and not got["lock_released"]
+          and "해제 실패 — " in iss.notes[-1][0] and "열어 둔다" in iss.notes[-1][0], iss.notes[-1][0][-300:])
+
+
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200):
+               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240):
         run(fn)
     t_span_source()
     t_shared_with_local()

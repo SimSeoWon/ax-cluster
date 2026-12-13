@@ -264,6 +264,23 @@ def handover_preview(lroot, n: int, *, live, log: Log) -> dict | None:
     return out
 
 
+def _release_lock_text(lroot, n: int, *, why: str, plain: str, log: Log, done: list, problems: list, by: str,
+                       live=None) -> tuple:
+    """`#1240` — 잠금 해제 뒤 처리 공용: `_release_lock` → 잠금 문구 → 인계 줄. `(해제 성공, 잠금 문구)`.
+
+    해제할지(대역 실행·잠금 기록 없음·등록 실패)는 호출자가 정한다. 실패면 「해제 실패 — 사유」, 실측 점유로
+    옮겼으면 `VERIFY_LOCK_TEXT`, 아니면 호출자의 일반 해제 문구 `plain` 이다. 성공했을 때만 `pass_handover`
+    줄을 「\\n- 」로 붙인다. `_finish_lock_text`·`finish_no_code_record` 공용.
+    """
+    ok, reason = _release_lock(lroot, n, why=why, log=log, done=done, problems=problems, by=by, live=live)
+    if not ok:
+        return False, f"해제 실패 — {reason}"
+    text = (VERIFY_LOCK_TEXT.format(ids=", ".join(i["id"] for i in verify_items(live))) if "verify" in done
+            else plain)
+    extra = pass_handover(lroot, n, live=live, log=log, problems=problems, by=by)
+    return True, text + "".join(f"\n- {x}" for x in extra)
+
+
 def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round, log: Log,  # noqa: A002
                       done: list, problems: list, by: str, live=None) -> str:
     """`finish_record` 의 잠금 단계 — 등록이 성공했을 때만 푼다. 노트의 잠금 문구를 돌려준다."""
@@ -275,14 +292,10 @@ def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round
     if not registered:
         log("release", "[중요] 등록 실패 — 잠금 유지")
         return "유지 — 마감 추적 등록이 실패해 풀지 않았다(리뷰가 이어지지 않은 채 다음으로 가지 않게)"
-    ok, why = _release_lock(lroot, n, why=f"마감 추적 라운드 {round} 등록", log=log, done=done,
-                            problems=problems, by=by, live=live)
-    if not ok:
-        return f"해제 실패 — {why}"
-    text = (VERIFY_LOCK_TEXT.format(ids=", ".join(i["id"] for i in verify_items(live))) if "verify" in done
-            else "해제(finish) — 다음 일감을 시작할 수 있다")
-    extra = pass_handover(lroot, n, live=live, log=log, problems=problems, by=by)
-    return text + "".join(f"\n- {x}" for x in extra)
+    _, text = _release_lock_text(lroot, n, why=f"마감 추적 라운드 {round} 등록",
+                                 plain="해제(finish) — 다음 일감을 시작할 수 있다", log=log, done=done,
+                                 problems=problems, by=by, live=live)
+    return text
 
 
 def _finish_note(state: str, *, base: str, end: str, commits: list, branch: str, deleted: str, track: str,
@@ -405,14 +418,9 @@ def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool
     released = not lock_held or lroot is NO_LOCK
     lock_text = "미사용(대역 실행)" if lroot is NO_LOCK else ("기록 없음" if not lock_held else "")
     if lock_held and lroot is not NO_LOCK:
-        released, why = _release_lock(lroot, n, why=f"코드 무변경 마감(분류 {category})", log=log, done=done,
-                                      problems=problems, by=by, live=live)
-        lock_text = ("해제(finish)" if "verify" not in done
-                     else VERIFY_LOCK_TEXT.format(ids=", ".join(i["id"] for i in verify_items(live)))) \
-            if released else f"해제 실패 — {why}"
-        if released:
-            lock_text += "".join(f"\n- {x}" for x in pass_handover(lroot, n, live=live, log=log, problems=problems,
-                                                                  by=by))
+        released, lock_text = _release_lock_text(lroot, n, why=f"코드 무변경 마감(분류 {category})",
+                                                 plain="해제(finish)", log=log, done=done, problems=problems,
+                                                 by=by, live=live)
 
     note = NO_CODE_NOTE.format(category=category, branch=branch, deleted="" if deleted else " 실패", lock=lock_text)
     closed = False
