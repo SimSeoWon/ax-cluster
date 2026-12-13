@@ -133,12 +133,15 @@ class WikiTests(unittest.TestCase):
 
     def routes(self):
         # Compile the actual registered function bodies, avoiding daemon startup side effects.
-        tree = ast.parse((Path(__file__).parent / "task_queue/server.py").read_text())
+        # `#1225` — 라우트는 server.py 와 도메인 모듈(routes_*.py 의 register(app, ctx))에 선언된다
+        pkg = Path(__file__).parent / "task_queue"
         namespace = {"RedmineWikiReq": RedmineWikiReq, "__package__": "master.task_queue"}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name in ("redmine_wiki_get_ep", "redmine_wiki_put_ep"):
-                node.decorator_list = []
-                exec(compile(ast.Module(body=[node], type_ignores=[]), "server.py", "exec"), namespace)
+        for src in [pkg / "server.py", *sorted(pkg.glob("routes_*.py"))]:
+            tree = ast.parse(src.read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef) and node.name in ("redmine_wiki_get_ep", "redmine_wiki_put_ep"):
+                    node.decorator_list = []
+                    exec(compile(ast.Module(body=[node], type_ignores=[]), src.name, "exec"), namespace)
         return namespace
 
     def test_mcp_dispatch_through_routes_and_redmine_sender(self):
