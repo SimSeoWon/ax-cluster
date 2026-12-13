@@ -564,7 +564,7 @@ def test_issue_routes_declared() -> None:
         i = src.index(f"def {fn}(")
         check(f"{fn} 가 관문을 지난다(_plan_call)", "_plan_call(" in src[i:i + 600])
     check("일감 대행은 _tq_log 한 줄을 남긴다", '_tq_log(f"[issue] {op}' in gates)
-    from master.task_queue import server as S
+    from master.task_queue import routes_issue_plan as S   # `#1226` — 요청 모델은 유일한 표면 곁에 있다
     for n in ("IssueStartReq", "IssueFinishReq", "IssuePauseReq", "IssueCancelReq", "PlanStartReq",
               "PlanSetReq", "PlanTransitionReq", "InterviewStepReq", "InterviewSpecReq", "PlanProposeReq",
               "PlanAutonomyReq"):
