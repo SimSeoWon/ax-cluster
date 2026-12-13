@@ -37,7 +37,7 @@ Python 이 **등록된 문서와 근거 파일 전문**(+ `inventory: true` 문�
 인수인계서(`handoff`)가 대상이면 먼저 운영 스냅샷을 새로 떠서 커밋할지 사용자에게 묻는다(네트워크·SSH 읽기,
 LLM 0). rc 1 이면 `닿지 않았다` 줄을 그대로 보이고 커밋 여부를 다시 묻는다.
 
-    .venv/bin/python -m master.ops_snapshot
+    AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -m master.ops_snapshot
 
     .venv/bin/python -B -m master.doc_sync plan
 
@@ -75,13 +75,13 @@ LLM 0). rc 1 이면 `닿지 않았다` 줄을 그대로 보이고 커밋 여부�
 - diff 의 핵심 주장이 실제 소스와 맞는지 인용 `경로:줄번호` 를 열어 확인하고, 틀린 주장은 지적한다.
 - 미리보기(쓰지 않음):
 
-      .venv/bin/python -B -m master.doc_sync apply --artifact <수정안.json>
+      AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -B -m master.doc_sync apply --artifact <수정안.json>
 
 - 승인 여부를 문서 ID 별로 묻는다. **「응」 같은 짧은 수긍은 물음이 앞에 있었을 때만 승인이다.**
 
 ## 4. 적용 (승인한 ID 만)
 
-    .venv/bin/python -B -m master.doc_sync apply --artifact <수정안.json> \
+    AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -B -m master.doc_sync apply --artifact <수정안.json> \
       --confirm --approve <id> [--approve <id> ...]
 
 - 보호 문서는 기존 계획·사람 동의를 마친 뒤에만 `--allow-protected` 를 붙인다 — 이 옵션이 동의를 대신하지 않는다.

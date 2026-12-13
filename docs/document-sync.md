@@ -13,7 +13,7 @@ README·CLAUDE·AGENTS·온보딩·인수인계서는 각 문서의 역할과 �
 **운영 스냅샷**(#839) — Redmine·서비스 상태는 손으로 돌리는 결정적 명령이 파일로 떠 둔다(live 조회는 기각,
 10-30 사용자 결정: 근거가 커밋에 묶이지 않고 doc_sync 가 네트워크를 다루게 된다).
 
-    .venv/bin/python -m master.ops_snapshot [--project ax-cluster] [--only redmine|ops]
+    AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -m master.ops_snapshot [--project ax-cluster] [--only redmine|ops]
 
 - `docs/snapshots/redmine-open.md`: `ax-cluster` 열린 일감 메타데이터(번호·제목·상태·진척·우선순위·갱신일,
   버전별) · 받은 수와 `total_count` · 아이디어 버킷은 건수만. 공개 읽기 API(키 없음), 마운트를 따르지 않는다.
@@ -61,10 +61,10 @@ AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -B -m master.doc_sync dra
 # Codex 한도가 없을 때: --lane claude · Gemini(agy) 에게 맡길 때: --lane agy
 
 # 현재 등록·원문·근거와 대조하는 읽기 전용 적용 미리보기
-.venv/bin/python -B -m master.doc_sync apply --artifact /tmp/ax-doc-proposal.json
+AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -B -m master.doc_sync apply --artifact /tmp/ax-doc-proposal.json
 
 # diff와 근거를 확인하고 승인한 ID만 적용
-.venv/bin/python -B -m master.doc_sync apply --artifact /tmp/ax-doc-proposal.json \
+AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -B -m master.doc_sync apply --artifact /tmp/ax-doc-proposal.json \
   --confirm --approve readme
 ```
 
