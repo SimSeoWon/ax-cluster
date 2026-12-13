@@ -96,6 +96,7 @@ class InterviewStepReq(_IssueReq):
     divergence: str = ""             # #1040
     divergence_reason: str = ""
     answer_context: dict | None = None
+    inherited_constraints: list | str | None = None   # #1190 — 판정은 interview.record
 
 
 class InterviewSpecReq(_IssueReq):
@@ -227,7 +228,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         return ctx._plan_call("interview_step", req, lambda p: interview.record(
             req.issue_id, req.step, req.result, req.user_answer, category=req.category,
             divergence=req.divergence, divergence_reason=req.divergence_reason, project=p,
-            answer_context=req.answer_context))
+            answer_context=req.answer_context, inherited_constraints=req.inherited_constraints))
 
     @app.post("/api/v1/interview/ask")
     def interview_ask_ep(req: InterviewAskReq):

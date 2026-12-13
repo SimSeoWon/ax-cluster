@@ -1086,6 +1086,8 @@ def tool_interview_step(api, args: dict) -> dict:
     category = str(args.get("category") or "").strip()
     if category:
         payload["category"] = category
+    if args.get("inherited_constraints") is not None:          # #1190 — 판정은 서버(interview.record)가 한다
+        payload["inherited_constraints"] = args["inherited_constraints"]
     return api("POST", "/api/v1/interview/step", _with_divergence(payload, args))
 
 
@@ -2009,13 +2011,23 @@ TOOLS.extend([
                     "reproduce · impact — 순서 고정. result 는 사용자에게 보인 결과, user_answer 는 사용자 확인·답(둘 "
                     "다 필수). category 는 classify 에서만 준다(분류 문서 이름). 순서 건너뜀·분류 문서가 적용하지 않는 "
                     "단계는 거절되고, 적용하지 않는 단계의 건너뜀 노트는 서버가 남긴다. 응답의 next 가 다음 단계다"
-                    "(spec 이면 interview_spec).",
+                    "(spec 이면 interview_spec). investigate 는 inherited_constraints(이어받은 제약 목록 또는 "
+                    "「없음」)가 필수다(#1190).",
      "inputSchema": {"type": "object", "required": ["issue_id", "step", "result", "user_answer"], "properties": {
          "issue_id": {"type": "integer"},
          "step": {"type": "string", "enum": ["classify", "investigate", "specify", "reproduce", "impact"]},
          "result": {"type": "string"},
          "user_answer": {"type": "string"},
          "category": {"type": "string", "description": "classify 에서만 — bug · modify · feature …"},
+         "inherited_constraints": {
+             "description": "#1190 — investigate 에서만, 거기서는 필수. 앞선 일감·결정에서 이어받은 제약 목록 "
+                            "[{source: 근거 출처, forbids: 정확히 무엇을 막나, allows: 일 자체와 겹칠 때 허용 범위(선택)}] "
+                            "또는 이어받은 제약이 없으면 문자열 「없음」. 없거나 형식이 틀리면 거절된다",
+             "oneOf": [{"type": "string", "enum": ["없음"]},
+                       {"type": "array", "minItems": 1, "items": {
+                           "type": "object", "required": ["source", "forbids"], "additionalProperties": False,
+                           "properties": {"source": {"type": "string"}, "forbids": {"type": "string"},
+                                          "allows": {"type": "string"}}}}]},
          "divergence": {"type": "string", "enum": ["none", "add", "revise", "flip"],
                         "description": "#1040 — 답이 추천 1번과 얼마나 어긋나나(관문이 켜진 프로젝트)"},
          "divergence_reason": {"type": "string"},

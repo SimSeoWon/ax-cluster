@@ -34,8 +34,16 @@ def FakeIssue(body: str = "## 문제\n\n본문\n", notes=None):
 CATS = IC.load()
 
 
-def _rec(fi: FakeIssue, step: str, cat: str = "", result: str = "결과", answer: str = "맞다"):
-    return IV.record(1, step, result, answer, category=cat, getter=fi.get, noter=fi.note, cats=CATS)
+_DEFAULT = object()
+
+
+def _rec(fi: FakeIssue, step: str, cat: str = "", result: str = "결과", answer: str = "맞다",
+         constraints=_DEFAULT):
+    """조사 단계는 `#1190` 이어받은 제약이 필수다 — 따로 주지 않으면 「없음」을 싣는다."""
+    if constraints is _DEFAULT:
+        constraints = IV.NO_CONSTRAINTS if step == "investigate" else None
+    return IV.record(1, step, result, answer, category=cat, getter=fi.get, noter=fi.note, cats=CATS,
+                     inherited_constraints=constraints)
 
 
 def _raises(fn, needle: str) -> bool:
@@ -360,12 +368,102 @@ def test_lightweight_spec_1198():
         check("이미 쓴 뒤 재호출은 플랜 있음 거절", _raises(lambda: answer(fi, root, "1", 1), "플랜 영역이 이미"))
 
 
+def test_inherited_constraints_1190():
+    """`#1190` — 조사 단계는 이어받은 제약 목록(또는 「없음」)이 있어야 기록된다."""
+    def at_investigate():
+        fi = FakeIssue()
+        _rec(fi, "classify", "bug")
+        return fi
+
+    fi = at_investigate()
+    before = len(fi.notes)
+    check("#1190 인자 없음 → 거절", _raises(lambda: _rec(fi, "investigate", constraints=None), "이어받은 제약 목록이 없다"))
+    check("#1190 빈 목록 → 거절", _raises(lambda: _rec(fi, "investigate", constraints=[]), "이어받은 제약 목록이 없다"))
+    check("#1190 「없음」 밖 문자열 → 거절", _raises(lambda: _rec(fi, "investigate", constraints="모름"), "아니면 목록"))
+    check("#1190 source 누락 → 거절",
+          _raises(lambda: _rec(fi, "investigate", constraints=[{"forbids": "x"}]), "1번의 source 가 비었다"))
+    check("#1190 forbids 빈칸 → 거절",
+          _raises(lambda: _rec(fi, "investigate", constraints=[{"source": "#838", "forbids": " "}]),
+                  "1번의 forbids 가 비었다"))
+    check("#1190 항목이 객체가 아님 → 거절",
+          _raises(lambda: _rec(fi, "investigate", constraints=["#838"]), "항목(객체)이 아니다"))
+    check("#1190 모르는 칸 → 거절",
+          _raises(lambda: _rec(fi, "investigate", constraints=[{"source": "a", "forbids": "b", "why": "c"}]),
+                  "모르는 칸"))
+    check("#1190 거절은 노트를 안 남긴다", len(fi.notes) == before, str(fi.notes[before:]))
+    check("#1190 거절 뒤에도 다음은 조사", IV.state_of(fi.journals, CATS).next == "investigate")
+
+    out = _rec(fi, "investigate", constraints=" 없음 ")
+    check("#1190 「없음」 → 기록", out["ok"] and out["next"] == "specify", str(out))
+    check("#1190 「없음」 은 노트에 표시", "## 이어받은 제약\n\n없음" in fi.notes[-1], fi.notes[-1])
+
+    fi = at_investigate()
+    items = [{"source": "#838 · f0e8a82", "forbids": "agy 의 저장소 파일 쓰기",
+              "allows": "등록 정본 문서 1개"}, {"source": "리포트 126", "forbids": "커밋·push"}]
+    out = _rec(fi, "investigate", constraints=items)
+    note = fi.notes[-1]
+    check("#1190 목록 → 기록", out["ok"] and out["next"] == "specify", str(out))
+    check("#1190 목록이 노트에 표시",
+          "1. 출처: #838 · f0e8a82 · 금지 대상: agy 의 저장소 파일 쓰기 · 허용 범위: 등록 정본 문서 1개" in note
+          and "2. 출처: 리포트 126 · 금지 대상: 커밋·push" in note and "허용 범위" not in note.split("2. ")[1], note)
+    check("#1190 제약 구획은 결과와 사용자 답 사이",
+          note.index("## 결과") < note.index("## 이어받은 제약") < note.index("## 사용자 답"), note)
+    check("#1190 조사 외 단계에 주면 거절",
+          _raises(lambda: _rec(fi, "specify", constraints="없음"), "조사 단계에서만"))
+    check("#1190 분류 단계에 주면 거절",
+          _raises(lambda: _rec(FakeIssue(), "classify", "bug", constraints=items), "조사 단계에서만"))
+    check("#1190 다른 단계 노트엔 제약 구획 없음", "## 이어받은 제약" not in fi.notes[0], fi.notes[0])
+
+
+def test_inherited_constraints_route_1190():
+    """`#1190` C3 — 실제 8101 앱(TestClient, 소켓 없음)이 인자를 받아 같은 판정을 낸다(Redmine·장부는 대역)."""
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    from master.task_queue import gates as G
+    from master.task_queue import server as SV
+    from master.task_queue.persistence import TaskIndex
+
+    token = "master-" + "m" * 40
+    fi = FakeIssue()
+    _rec(fi, "classify", "bug")
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        with patch.object(SV, "TaskIndex", return_value=TaskIndex(root)), \
+                patch.object(SV, "_bootstrap_log_rotation"), \
+                patch.object(SV, "recover_stuck_works", return_value=[]), \
+                patch.object(SV, "load_token", return_value=token), \
+                patch("master.auth.load_role_token", return_value=""), \
+                patch("threading.Thread.start"), patch("uvicorn.run") as run:
+            SV._run_http_server(root, 0, "127.0.0.1")
+        client = TestClient(run.call_args.args[0])
+        head = {"Authorization": f"Bearer {token}"}
+        base = {"issue_id": 1, "step": "investigate", "result": "조사", "user_answer": "맞다", "project": "AXCluster"}
+        with patch.object(G.ServerContext, "_mount_gate", staticmethod(lambda *a, **k: (None, "AXCluster"))), \
+                patch.object(IV, "_default_getter", fi.get), patch.object(IV, "_default_noter", fi.note), \
+                patch.object(IV, "_ledger", lambda *a, **k: None):
+            no = client.post("/api/v1/interview/step", json=base, headers=head)
+            bad = client.post("/api/v1/interview/step", headers=head,
+                              json={**base, "inherited_constraints": [{"source": "#838"}]})
+            ok = client.post("/api/v1/interview/step", headers=head,
+                             json={**base, "inherited_constraints": [{"source": "#838", "forbids": "쓰기"}]})
+    got = no.json()
+    check("#1190 8101 — 제약 없음 → 200 + interview_refused", no.status_code == 200 and got.get("ok") is False
+          and got.get("status") == "interview_refused" and "이어받은 제약 목록이 없다" in got.get("why", ""), no.text)
+    check("#1190 8101 — forbids 누락 → 거절", bad.json().get("status") == "interview_refused"
+          and "forbids 가 비었다" in bad.json().get("why", ""), bad.text)
+    check("#1190 8101 — 목록 → 기록 + 노트", ok.json().get("ok") is True and ok.json().get("next") == "specify"
+          and "1. 출처: #838 · 금지 대상: 쓰기" in fi.notes[-1], ok.text)
+
+
 def main() -> int:
     for fn in (test_feature_full_flow_with_skip, test_wayfinder_ask_on_feature_classify_982, test_bug_has_reproduce, test_rejections,
                test_redo_latest_wins_and_invalidates_later, test_resume_after_interrupt,
                test_write_failure_is_transport_error, test_foreign_marks_ignored,
                test_missing_skip_note_does_not_deadlock, test_record_decision_1057,
-               test_lightweight_spec_1198):
+               test_lightweight_spec_1198, test_inherited_constraints_1190,
+               test_inherited_constraints_route_1190):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_interview: {PASS}/{total} 통과")

@@ -103,7 +103,8 @@ def spec_ready() -> TK.FakeIssue:
     fi = TK.FakeIssue("## 문제\n\n본문\n", crlf=False)
     cats = IC.load()
     for step, cat in (("classify", "feature"), ("investigate", ""), ("specify", ""), ("impact", "")):
-        IV.record(N, step, "결과", "맞다", category=cat, getter=fi.get, noter=fi.note, cats=cats)
+        IV.record(N, step, "결과", "맞다", category=cat, getter=fi.get, noter=fi.note, cats=cats,
+                  inherited_constraints="없음" if step == "investigate" else None)   # #1190
     return fi
 
 
@@ -197,7 +198,8 @@ def t_reproduce_evidence_1201() -> None:
             steps.append(("reproduce", ""))
         for step, cat in steps:
             result = "운영 main 에서 옛 라벨 출력 — 재현됨" if step == "reproduce" else "결과"
-            IV.record(N, step, result, "1", category=cat, getter=fi.get, noter=fi.note, cats=cats)
+            IV.record(N, step, result, "1", category=cat, getter=fi.get, noter=fi.note, cats=cats,
+                      inherited_constraints="없음" if step == "investigate" else None)   # #1190
         return fi
 
     bug = IF._reproduce_evidence(interview("bug", reproduce=True).get(N))

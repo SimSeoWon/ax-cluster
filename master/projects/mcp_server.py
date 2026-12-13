@@ -1375,7 +1375,8 @@ def plan_transition_tool(issue_id: int, task_id: str, to: str, note: str = "", u
 @mcp.tool()
 def interview_step_tool(issue_id: int, step: str, result: str, user_answer: str, category: str = "",
                         divergence: str = "", divergence_reason: str = "",
-                        answer_context: dict | None = None) -> str:
+                        answer_context: dict | None = None,
+                        inherited_constraints: list[dict] | str | None = None) -> str:
     """착수 전 인터뷰 단계 하나를 일감 노트로 기록한다 (`#960`).
 
     `step`: classify(분류) · investigate(조사) · specify(명세) · reproduce(재현) · impact(파급 측정) — 순서 고정.
@@ -1387,12 +1388,16 @@ def interview_step_tool(issue_id: int, step: str, result: str, user_answer: str,
     보기 선택이면 option(1부터)을 쓴다. followup_required 이면 후속 질문을 등록한다.
     `divergence`·`divergence_reason`(`#1040`): 관문이 켜진 프로젝트에서 `user_answer` 가 질문 장부의 추천 1번과
     얼마나 어긋나는지 — none(어긋남 없음)·add(보강)·revise(수정)·flip(뒤집기)과 그 이유. 확신도는 서버가 계산한다.
+    `inherited_constraints`(`#1190`): investigate 에서만, 거기서는 필수 — 앞선 일감·결정에서 이어받은 제약 목록
+    `[{source: 근거 출처, forbids: 정확히 무엇을 막나, allows: 일 자체와 겹칠 때 허용 범위(선택)}]` 또는 이어받은
+    제약이 없으면 문자열 「없음」. 없거나 형식이 틀리면 거절되고, 기록되면 조사 노트에 목록이 남는다.
     """
     from .. import interview
     try:
         return json.dumps(interview.record(issue_id, step, result, user_answer, category=category,
                                            divergence=divergence, divergence_reason=divergence_reason,
-                                           answer_context=answer_context),
+                                           answer_context=answer_context,
+                                           inherited_constraints=inherited_constraints),
                           ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)

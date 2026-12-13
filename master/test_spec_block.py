@@ -45,7 +45,8 @@ def _raises(fn, needle: str, exc=IV.InterviewError) -> bool:
 
 def _run(fi, steps):
     for s, c in steps:
-        IV.record(1, s, "결과", "맞다", category=c, getter=fi.get, noter=fi.note, cats=CATS)
+        IV.record(1, s, "결과", "맞다", category=c, getter=fi.get, noter=fi.note, cats=CATS,
+                  inherited_constraints="없음" if s == "investigate" else None)   # #1190
 
 
 def _write(fi, content=SIX, answer="승인"):

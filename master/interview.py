@@ -13,6 +13,10 @@ Python 이 거쳤는지 체크한다.** 질문 내용은 고정하지 않는다 
       [ax:interview step=investigate category=bug v=1]
 
 - 거절: 모르는 단계 · 순서 건너뜀 · 결과/사용자 답 빈칸 · 분류 전 다른 단계 · 플랜이 이미 있는 일감.
+- `#1190` — 조사 단계는 **이어받은 제약 목록**(`inherited_constraints`)이 있어야 기록된다. 앞선 일감·결정의
+  거절 근거를 금지 대상 확인 없이 전제로 옮기는 일을 막는다(사례 #1178). 항목마다 `source`(근거 출처)·
+  `forbids`(정확히 무엇을 막나)가 필수, `allows`(일 자체와 겹칠 때 허용 범위)는 선택이다. 이어받은 제약이 없으면
+  문자열 「없음」을 명시한다 — 빠뜨린 것과 없는 것을 가른다. 다른 단계에 주면 거절한다(조용히 버리지 않는다).
 - 이미 거친 단계를 다시 기록할 수 있다(사용자가 「다르다」고 했을 때). 그러면 **최신 노트가 기준**이고,
   그 뒤 단계의 기록은 무효가 된다(앞 단계가 바뀌면 그 위에 쌓은 것도 다시 한다).
 - 진행 상태는 **노트에서만** 복원한다 — 중단돼도 노트를 읽어 이어 간다(사용자: 「중간에 중단되어도
@@ -45,6 +49,8 @@ LABELS = {"classify": "분류", "investigate": "조사", "specify": "명세", "r
 SPEC = "spec"                         # 모든 단계 뒤에 오는 자리 — 스펙 영역 기록(T3)
 VERSION = 1
 MARK = re.compile(r"^\[ax:interview ([^\]]*)\]")
+INVESTIGATE = "investigate"
+NO_CONSTRAINTS = "없음"                # `#1190` — 이어받은 제약이 없음을 명시하는 값
 
 
 class InterviewError(ValueError):
@@ -87,13 +93,54 @@ def _attrs(line: str) -> dict | None:
 
 
 def render(step: str, category: str, *, result: str = "", user_answer: str = "", skip_reason: str = "",
-           confidence: str = "") -> str:
+           confidence: str = "", constraints: str = "") -> str:
     head = f"[ax:interview step={step} category={category}{' skipped=1' if skip_reason else ''} v={VERSION}]"
     title = f"착수 전 인터뷰 — {LABELS[step]}"
     if skip_reason:
         return f"{head}\n{title} · 건너뜀\n\n사유: {skip_reason}"
-    out = f"{head}\n{title}\n\n## 결과\n\n{result.strip()}\n\n## 사용자 답\n\n{user_answer}"
+    out = f"{head}\n{title}\n\n## 결과\n\n{result.strip()}"
+    if constraints:
+        out += f"\n\n## 이어받은 제약\n\n{constraints}"
+    out += f"\n\n## 사용자 답\n\n{user_answer}"
     return out + (f"\n\n## 확신도\n\n{confidence}" if confidence else "")
+
+
+def constraints_text(step: str, value) -> str:
+    """`#1190` — 이어받은 제약 입력을 검사해 노트에 실을 글로 바꾼다. 조사 밖 단계는 ""(값이 있으면 거절).
+
+    조사 단계: 문자열 「없음」 또는 항목 목록(`source`·`forbids` 필수 · `allows` 선택). 그 밖은 거절한다.
+    """
+    given = value not in (None, "", [])
+    if step != INVESTIGATE:
+        if given:
+            raise InterviewError(f"{LABELS.get(step, step)}: 이어받은 제약(inherited_constraints)은 조사 단계에서만 받는다")
+        return ""
+    hint = ("항목 목록 [{source: 근거 출처, forbids: 정확히 무엇을 막나, allows: 일 자체와 겹칠 때 허용 범위(선택)}]"
+            f" 또는 이어받은 제약이 없으면 「{NO_CONSTRAINTS}」")
+    if not given:
+        raise InterviewError(f"조사: 이어받은 제약 목록이 없다 — {hint}")
+    if isinstance(value, str):
+        if value.strip() == NO_CONSTRAINTS:
+            return NO_CONSTRAINTS
+        raise InterviewError(f"조사: 이어받은 제약은 문자열 「{NO_CONSTRAINTS}」 아니면 목록이다 — {hint}")
+    if not isinstance(value, list):
+        raise InterviewError(f"조사: 이어받은 제약 형식 {type(value).__name__} — {hint}")
+    lines = []
+    for i, item in enumerate(value, 1):
+        if not isinstance(item, dict):
+            raise InterviewError(f"조사: 이어받은 제약 {i}번이 항목(객체)이 아니다 — {hint}")
+        extra = sorted(set(item) - {"source", "forbids", "allows"})
+        if extra:
+            raise InterviewError(f"조사: 이어받은 제약 {i}번에 모르는 칸 {extra} — {hint}")
+        for key in ("source", "forbids"):
+            if not isinstance(item.get(key), str) or not item[key].strip():
+                raise InterviewError(f"조사: 이어받은 제약 {i}번의 {key} 가 비었다 — {hint}")
+        allows = item.get("allows", "")
+        if not isinstance(allows, str):
+            raise InterviewError(f"조사: 이어받은 제약 {i}번의 allows 는 문자열이다 — {hint}")
+        line = f"{i}. 출처: {item['source'].strip()} · 금지 대상: {item['forbids'].strip()}"
+        lines.append(line + (f" · 허용 범위: {allows.strip()}" if allows.strip() else ""))
+    return "\n".join(lines)
 
 
 def _invalidate_after(records: dict[str, Record], step: str) -> None:
@@ -218,10 +265,12 @@ def status(issue_id, *, getter=None, cats=None) -> dict:
 
 def record(issue_id, step: str, result: str, user_answer: str, *, category: str = "",
            getter=None, noter=None, cats=None, divergence: str = "", divergence_reason: str = "",
-           project: str = "", ledger_root=None, gate=None, answer_context: dict | None = None) -> dict:
+           project: str = "", ledger_root=None, gate=None, answer_context: dict | None = None,
+           inherited_constraints=None) -> dict:
     """단계 하나를 기록한다. 적용하지 않는 뒤 단계는 건너뜀 노트로 이어서 남긴다.
 
     `category` 는 분류 단계에서만 받는다(다른 단계는 노트의 분류를 쓴다).
+    `inherited_constraints`(`#1190`)는 조사 단계에서만 받고, 거기서는 필수다 — `constraints_text`.
     """
     log: list[str] = []
     getter, noter = getter or _default_getter, noter or _default_noter
@@ -258,13 +307,14 @@ def record(issue_id, step: str, result: str, user_answer: str, *, category: str 
         log.append(f"[interview] #{issue_id} 분류 변경 {st.category} → {cat} — 뒤 단계 기록 무효")
     elif redo:
         log.append(f"[interview] #{issue_id} {step} 재기록 — 최신 노트가 기준, 뒤 단계 기록 무효")
+    constraints = constraints_text(step, inherited_constraints)    # 장부 판정 전에 거절 — 답을 소비하지 않는다
     written = [step]
     judged = _ledger(issue_id, step, user_answer, divergence, divergence_reason, project, ledger_root,
                      gate if gate is not None else (None if getter is _default_getter else False), answer_context)
     if judged and judged["status"] != "answered":
         return {**judged, "issue_id": issue_id, "step": step, "next": step, "written": []}
     _note(issue_id, render(step, cat, result=result, user_answer=user_answer,
-                           confidence=judged["note_line"] if judged else ""), noter)
+                           confidence=judged["note_line"] if judged else "", constraints=constraints), noter)
     log.append(f"[interview] #{issue_id} {step} 기록 (분류 {cat})")
     # 기록 뒤 상태 — 적용하지 않는 단계를 건너뜀 노트로 남긴다
     records = dict(st.records)

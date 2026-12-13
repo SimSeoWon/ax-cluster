@@ -57,7 +57,7 @@ description: Redmine 일감(`#N`) 하나를 이 기계에서 구현할 때 쓴�
     ax-client:plan_start(issue_id)                                 시작 판정 + 7단계 표 (읽기)
     ax-client:interview_ask(issue_id, stage, question, recommended, confidence, alternatives, gaps)   묻기 전 질문 장부 (#1040)
     ax-client:interview_answer(issue_id, user_answer, answer_context, divergence, divergence_reason)   decision 답 기록 (#1057)
-    ax-client:interview_step(issue_id, step, result, user_answer, category, divergence, divergence_reason)   착수 전 인터뷰 단계 노트 (#960)
+    ax-client:interview_step(issue_id, step, result, user_answer, category, divergence, divergence_reason, inherited_constraints)   착수 전 인터뷰 단계 노트 (#960·#1190)
     ax-client:interview_spec(issue_id, content, user_answer)       인터뷰 끝 — 스펙 영역(ax:spec) 기록 (#960)
     ax-client:plan_propose(issue_id, tasks, checklist, why, autonomy)   플랜 제안 노트 — 태스크·완료 체크리스트·자율성 (#963)
     ax-client:plan_set(issue_id, tasks, why, user_answer)          등록 — 최신 제안과 같은 목록 + 사용자 동의 (#963)
@@ -120,7 +120,8 @@ PowerShell 기준 변수(체크아웃 루트에서):
         스펙 영역   여섯 항목 요약을 보이고 명시 승인을 받은 뒤 `ax-client:interview_spec`
 
    단계마다 결과를 보이고 사용자 확인을 받은 뒤 `ax-client:interview_step` 으로 기록한다(`result`·`user_answer`
-   필수, `category` 는 분류 단계에서만). 「다르다」면 그 단계를 다시 기록한다 — 최신 노트가 기준이다. 응답의
+   필수, `category` 는 분류 단계에서만, 조사 단계는 `inherited_constraints` 필수 — 이어받은 제약 목록
+   `[{source, forbids, allows(선택)}]` 또는 「없음」, `#1190`). 「다르다」면 그 단계를 다시 기록한다 — 최신 노트가 기준이다. 응답의
    `next` 가 다음 단계다. 질문은 한 턴에 하나, 가설·추정 답을 먼저 보인다. 스펙 영역을 쓴 턴은 거기서 멈춘다.
    🔴 `#1040` — 묻기 **전에** `ax-client:interview_ask` 로 질문을 등록한다(stage · 추천 1번 필수 · 대안 0~3 ·
    확신도 0~100, 70 미만이면 gaps). 관문이 켜져 있으면 현재 입력 훅의 `prompt_id` 로 질문을 등록한다.

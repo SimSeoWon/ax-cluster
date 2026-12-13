@@ -40,7 +40,7 @@ description: AX 마스터에서 Redmine 일감을 **시작·재개·진행 마�
     ax-projects:plan_start_tool(issue_id)                       시작 판정 + 7단계 표 (읽기)
     ax-projects:interview_ask_tool(issue_id, stage, question, recommended, confidence, alternatives, gaps)   묻기 전 질문 장부 (#1040)
     ax-projects:interview_answer_tool(issue_id, user_answer, answer_context, divergence, divergence_reason)   decision 답 기록 (#1057)
-    ax-projects:interview_step_tool(issue_id, step, result, user_answer, category, divergence, divergence_reason)   착수 전 인터뷰 단계 노트 (#960)
+    ax-projects:interview_step_tool(issue_id, step, result, user_answer, category, divergence, divergence_reason, inherited_constraints)   착수 전 인터뷰 단계 노트 (#960·#1190)
     ax-projects:interview_spec_tool(issue_id, content, user_answer)   인터뷰 끝 — 스펙 영역(ax:spec) 기록 (#960)
     ax-projects:plan_propose_tool(issue_id, tasks, checklist, why, autonomy, strategy)   플랜 제안 노트 — 태스크·완료 체크리스트·자율성·전략 (#963·#1107)
     ax-projects:health_suspects_tool(project)                   코드베이스 의심 목록 — 저장된 진단만 읽는다 (#1107)
@@ -94,6 +94,10 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 
 - 단계마다 **결과 제시 → 사용자 확인 → `ax-projects:interview_step_tool`** 로 끝낸다. `result` 는 보인 결과,
   `user_answer` 는 사용자의 확인·답이다(둘 다 필수). `category` 는 분류 단계에서만 준다.
+- 🔴 `#1190` — 조사 단계 기록은 `inherited_constraints` 가 필수다: 앞선 일감·결정에서 이어받은 제약 목록
+  `[{source: 근거 출처, forbids: 정확히 무엇을 막나, allows: 일 자체와 겹칠 때 허용 범위(선택)}]` 또는 「없음」.
+  옛 거절 근거를 금지 대상 확인 없이 전제로 옮기지 않게 하는 칸이다(#1178) — 무엇을 찾는지는 분류 문서 조사 절.
+  다른 단계에 주면 거절된다.
 - 사용자가 「다르다」고 하면 그 단계를 다시 기록한다 — 최신 노트가 기준이고 뒤 단계는 다시 한다.
 - 응답의 `next` 가 다음 단계다. 단계를 고르는 것은 그 값이지 내 짐작이 아니다.
 - 분류 응답에 `wayfinder_ask` 가 실려 오면(머리말 `wayfinder_ask: true` 인 분류 — 지금은 신규 기능) 조사 단계 전에
