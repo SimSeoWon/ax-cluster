@@ -723,6 +723,28 @@ def test_demote_homonym_rows_1166():
     check("#1166 다시 돌려도 더 내릴 것이 없다", RG.demote_homonym_rows(out, hom) == (out, 0))
 
 
+def test_demote_keeps_unrelated_defects_1251():
+    """#1251 — 강등은 설명·권장 칸의 동명 표현이 있는 행만: 경로 칸의 이름(R847-1)·이름만 나오는 결함(R847-2)은 유지."""
+    sep = "\n|---|---|---|---|---|\n"
+
+    def body(row):
+        return ("### m\n\n## 1. 변경분 코딩 컨벤션\n" + RG._CONV_HEADER + sep + "\n## 2. 변경분 버그·안전성\n"
+                + RG._SAFETY_HEADER + sep + row + "\n\n## 3. 영향 분석\n없음\n")
+    cpp = {"AFoo": ["Source/M/AFoo.cpp", "Source/X/AFoo.cpp"]}
+    py = {"Scope": ["master.commit_scope.Scope", "master.review_scope.Scope"]}
+    check("#1251 R847-1 경로 칸의 이름만으로 강등하지 않는다",
+          RG.demote_homonym_rows(body("| Source/M/AFoo.cpp | 높음 | 3 | 0으로 나눔 | 분모 검사 |"), cpp)[1] == 0)
+    check("#1251 R847-2 동명 표현 없는 결함 행은 이름이 있어도 유지", RG.demote_homonym_rows(
+        body("| master/commit_scope.py | 높음 | 30 | Scope.files 가 None 일 때 역참조 | None 검사 |"), py)[1] == 0)
+    check("#1251 위험도와 무관 — 중간으로 쓴 단순 동명도 강등", RG.demote_homonym_rows(
+        body("| master/commit_scope.py | 중간 | 1 | Scope 가 다른 모듈과 같은 이름 | 개명 검토 |"), py)[1] == 1)
+    check("#1251 권장 칸의 개명 표현으로도 동명 행이다", RG.demote_homonym_rows(
+        body("| master/commit_scope.py | 낮음 | 1 | Scope 정의가 둘 | Scope 개명 |"), py)[1] == 1)
+    check("#1251 두 전체 이름을 적은 충돌 행은 표현이 있어도 유지", RG.demote_homonym_rows(body(
+        "| master/a.py | 높음 | 9 | master.commit_scope.Scope 대신 master.review_scope.Scope 를 import 해 혼동 | import 수정 |"),
+        py)[1] == 0)
+
+
 def main() -> int:
     for fn in (test_serial_travels_to_journal, test_excluded_files_are_named_in_prompt_970,
                test_trivial_detection, test_author_exclusion_skips_before_llm,
@@ -734,7 +756,8 @@ def main() -> int:
                test_intent_section_only_when_pseudo_removed, test_intent_format_is_fail_closed,
                test_scope_rules, test_diff_cap_is_opt_out,
                test_issue_context_injection, test_review_commit_passes_context,
-               test_drop_python_conventions_1184, test_demote_homonym_rows_1166):
+               test_drop_python_conventions_1184, test_demote_homonym_rows_1166,
+               test_demote_keeps_unrelated_defects_1251):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_review_gen: {PASS}/{total} 통과")

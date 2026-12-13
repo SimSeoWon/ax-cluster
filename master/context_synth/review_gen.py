@@ -106,13 +106,19 @@ _SAFETY_HEADER = "| 파일 | 위험도 | 라인 | 설명 | 권장 수정 |"
 _SAFETY_TITLE = "## 2. 변경분 버그·안전성"
 _IMPACT_TITLE = "## 3. 영향 분석"
 HOMONYM_DEMOTED = "[동명 — 버그·안전성 표에서 내림 #1166]"
+# `#1251` — 동명 때문에 쓴 행인지 가르는 표현. 설명·권장 칸에 이 중 하나가 있어야 강등 대상이다
+#    (R847-2: 이름만 나오는 실제 결함 행 — 「Scope.files 가 None 일 때 역참조」 — 이 강등되던 것을 막는다).
+_HOMONYM_TALK = re.compile(
+    r"동명|같은\s*(?:짧은\s*)?이름|이름이\s*같|이름\s*충돌|혼동|헷갈|개명|이름\s*(?:을\s*)?(?:변경|바꾸|바꿀|구분)"
+    r"|네임스페이스|namespace|homonym|shadow|섀도|가린다|가려", re.I)
 
 
 def demote_homonym_rows(body: str, homonyms: dict | None) -> tuple[str, int]:
     """`#1166` — 동명 클래스만으로 쓴 2절(버그·안전성) 행을 같은 모듈 절의 3절(영향 분석) 줄로 내린다.
 
-    `homonyms` 는 `{짧은 이름: [모듈 포함 전체 이름, ...]}` 이다(리뷰 프롬프트 고지와 같은 재료). 2절 행이 그
-    이름을 언급하면서 전체 이름을 **둘 이상** 적지 않았으면 실행 충돌 근거가 없는 단순 동명으로 보고 내린다 —
+    `homonyms` 는 `{짧은 이름: [모듈 포함 전체 이름, ...]}` 이다(리뷰 프롬프트 고지와 같은 재료). 2절 행의
+    설명·권장 칸이 그 이름과 동명 관련 표현(`_HOMONYM_TALK`, `#1251`)을 함께 담으면서 전체 이름을 **둘 이상**
+    적지 않았으면 실행 충돌 근거가 없는 단순 동명으로 보고 내린다 — 파일·위험도·라인 칸은 보지 않는다.
     두 선언 모듈을 적은 행(실제 오귀속·참조 충돌 지적)은 그대로 둔다. 헤더·다른 행·다른 절은 그대로라
     형식 판정(`format_ok`)은 바뀌지 않는다. 내린 줄은 표 행이 아니라서 R 번호가 생기지 않는다.
     프롬프트가 같은 규칙을 지시하지만 모델이 어길 수 있으므로 저장 직전에 코드가 강제한다(#1184 와 같은 자리).
@@ -124,7 +130,11 @@ def demote_homonym_rows(body: str, homonyms: dict | None) -> tuple[str, int]:
         return body, 0
 
     def simple_homonym(cells: list) -> bool:
-        text = " ".join(cells)
+        # `#1251` — 설명·권장 칸만 본다(R847-1: 파일 경로 칸의 이름으로 강등하지 않는다).
+        #    그 칸에 동명 관련 표현이 없으면 동명 행이 아니다(R847-2). 위험도는 보지 않는다.
+        text = " ".join(cells[3:])
+        if not _HOMONYM_TALK.search(text):
+            return False
         for pat, full in pats.values():
             if pat.search(text) and sum(1 for f in full if f in text) < 2:
                 return True
