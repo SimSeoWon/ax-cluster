@@ -278,17 +278,20 @@ def test_request_surface_gate() -> None:
         _i = routes_src.index(f"def {_fn}(")
         check(f"[중요] {_fn} 이 마운트 게이트를 쓴다",
               "_mounted_paths(" in routes_src[_i:_i + 1800], _fn)
-    check("[중요] thesaurus 표면이 게이트를 쓴다", src.count("_mounted_paths(req.project)") >= 2,
-          str(src.count("_mounted_paths(req.project)")))
+    # `#1228` — thesaurus 라우트도 도메인 모듈로 옮겨지므로 아래 소스 확인은 routes_src 에서 한다
+    check("[중요] thesaurus 표면이 게이트를 쓴다", routes_src.count("_mounted_paths(req.project)") >= 2,
+          str(routes_src.count("_mounted_paths(req.project)")))
     # [주의] **`_paths_for` 의 `resolve(proj or "")` 는 남아 있어야 한다** — `#210` 의 의도된
     #    예외다(work 스탬프). 칸을 「전부 금지」로 쓰면 그 예외까지 잡아 거짓 실패가 난다.
     #    금지 대상은 **요청자가 고르는 태그**를 검사 없이 따르는 형태다.
-    # `#1223`·`#1227` — 끝 표지는 server.py 의 다음 줄이다(anti_patterns_notify_ep·history_search_ep 는 도메인 모듈로 옮겨짐)
-    body = src.split("def thesaurus_alias_ep")[1].split("routes_fixes.register(app, ctx)")[0]
+    # `#1228` — alias·not-a-class 구간: 시작 함수부터 not-a-class 함수 끝(그 함수의 마지막 return)까지
+    _a = routes_src.index("def thesaurus_alias_ep(")
+    _n = routes_src.index("def thesaurus_not_a_class_ep(", _a)
+    body = routes_src[_a:routes_src.index('"term": req.term, "project": paths.name}', _n)]
     check("[주의] thesaurus 표면에 검사 없는 resolve 가 없다",
           'resolve(req.project or "")' not in body)
-    check("거부가 200 + ok:false 다", '"ok": False, "status": "not_mounted"' in src)
-    check("사유를 담는다", '"reason": str(e)' in src)
+    check("거부가 200 + ok:false 다", '"ok": False, "status": "not_mounted"' in routes_src)
+    check("사유를 담는다", '"reason": str(e)' in routes_src)
     # [중요] work 해석은 **의도된 예외**다 (#210) — 강제하면 미종결 work 산출물이 엉뚱한 곳으로
     gates = (Path(__file__).resolve().parent / "task_queue" / "gates.py").read_text(encoding="utf-8")
     check("[중요] work 스탬프 경로는 예외로 남긴다",
