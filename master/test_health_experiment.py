@@ -1,5 +1,6 @@
 """Regression checks for isolated incremental Python health screening."""
 
+import ast
 from hashlib import sha256
 from pathlib import Path
 import sys
@@ -91,6 +92,25 @@ class IncrementalHealthTests(unittest.TestCase):
         self.assertNotIn("flat.py", result["structure"])
         self.assertEqual(result["structure"]["mixed.py"][0]["components"], 3)
         self.assertIn("mixed.py", result["notices"])
+
+    def test_long_function_counts_logical_lines_only(self):
+        """Ignore text and nested definitions when sizing a long function."""
+        limit = health_experiment.LOGICAL_FUNCTION_LINES
+        padded = (
+            "def padded():\n"
+            '    """Doc.\n' + "    text\n" * 40 + '    """\n'
+            + "    # note\n" * 20 + "\n" * 10
+            + "    def helper():\n" + "        x = 1\n" * 60
+            + "".join(f"    y{index} = {index}\n" for index in range(limit - 1))
+        )
+        dense = "def dense():\n" + "".join(
+            f"    y{index} = {index}\n" for index in range(limit + 40)
+        )
+        padded_findings = health_experiment._tier_two(ast.parse(padded), padded)
+        dense_findings = health_experiment._tier_two(ast.parse(dense), dense)
+        self.assertNotIn("padded", [f.get("function") for f in padded_findings])
+        self.assertEqual(dense_findings[0]["function"], "dense")
+        self.assertEqual(dense_findings[0]["logical"], limit + 41)
 
     def test_growth_warning_respects_new_file_grace(self):
         """Require a history span before using repeated net additions as a warning."""

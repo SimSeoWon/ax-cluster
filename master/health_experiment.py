@@ -17,7 +17,9 @@ from .context_search.paths import ProjectPaths, scope_of
 from .graph import pyparse
 
 
-RULE_VERSION = 1
+RULE_VERSION = 2
+# Logical lines exclude blank, comment-only and multi-line string lines and nested definitions.
+LOGICAL_FUNCTION_LINES = 85
 HISTORY_DAYS = 30
 GRACE_DAYS = 14
 DAY = 86400
@@ -128,7 +130,7 @@ class Experiment:
                 bloat.add(path)
             if selected:
                 candidates.add(path)
-                findings = _tier_two(entry.tree)
+                findings = _tier_two(entry.tree, texts[path])
                 if findings:
                     structure[path] = findings
             if missing or path in cyclic or path in structure:
@@ -194,14 +196,43 @@ def _method_groups(methods):
     return components, writes
 
 
-def _tier_two(tree):
+def _logical_lines(node, lines):
+    """Count a function's own code lines, leaving out text and nested definitions."""
+    first, last = node.lineno, node.end_lineno or node.lineno
+    excluded = set()
+    stack = list(ast.iter_child_nodes(node))
+    while stack:
+        child = stack.pop()
+        if isinstance(child, health_static._FUNCTIONS + (ast.ClassDef,)):
+            start = min([child.lineno] + [item.lineno for item in child.decorator_list])
+            excluded.update(range(start, (child.end_lineno or child.lineno) + 1))
+            continue
+        if isinstance(child, ast.JoinedStr) or (
+            isinstance(child, ast.Constant) and isinstance(child.value, str)
+        ):
+            if (child.end_lineno or child.lineno) > child.lineno:
+                excluded.update(range(child.lineno, child.end_lineno + 1))
+            continue
+        stack.extend(ast.iter_child_nodes(child))
+    count = 0
+    for number in range(first, last + 1):
+        text = lines[number - 1].strip() if number <= len(lines) else ""
+        if number not in excluded and text and not text.startswith("#"):
+            count += 1
+    return count
+
+
+def _tier_two(tree, source):
     """Report long functions and large classes with fragmented shared state."""
     findings = []
+    lines = source.splitlines()
     for node in ast.walk(tree):
         if isinstance(node, health_static._FUNCTIONS):
             span = (node.end_lineno or node.lineno) - node.lineno + 1
             if span > health_check.LIMITS["function_lines"]:
-                findings.append({"function": node.name, "lines": span})
+                logical = _logical_lines(node, lines)
+                if logical > LOGICAL_FUNCTION_LINES:
+                    findings.append({"function": node.name, "lines": span, "logical": logical})
         if isinstance(node, ast.ClassDef):
             methods = [item for item in node.body if isinstance(item, health_static._FUNCTIONS)]
             if len(methods) > 20:
