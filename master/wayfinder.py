@@ -1133,12 +1133,51 @@ def propose_node(root_id, title, type, parent, *, deps=(), summary="", graduates
     grad = p["proposal"]["graduates"]
     if p["proposal"]["basis"] is not None:
         log(_basis_note("제안", p["proposal"]["basis"]))
+    if p["proposal"]["parent"] not in (None, MB.GOAL):     # 🔴 `#1236` — 등록 조건을 미리 알린다(쓰기 0)
+        p["parent_check"] = PARENT_CHECK
+        log(f"부모 {MB.label(p['proposal']['parent'])} — {PARENT_CHECK}")
     log(f"제안 Root #{rid} 「{p['proposal']['title']}」 — 중복 후보 {len(p['duplicates'])}건 · "
         f"재검증 예정 {p['reverify'] or '없음'} · 안개 졸업 {grad if grad is not None else '없음'} · 쓰기 0건")
     return {"ok": True, **p, "log": log.lines}
 
 
-def register_node(root_id, proposal, *, user_answer, project="", rm=None, logf=None) -> dict:
+PARENT_CHECK = ("부모가 노드다 — 등록 때 prompt_id(현재 턴 입력 ID)가 필요하고, 그 턴의 사용자 입력 원문에 부모 표기"
+                "(#N·N·P<n>)가 있어야 등록된다(#1236). 사용자가 고르지 않았으면 부모를 Root 로 다시 제안한다")
+
+
+def _mentions(text: str, parent) -> bool:
+    """`#1236` — 사용자 원문이 그 부모를 가리키는가: 번호는 `#N`·`N`(앞뒤가 숫자 아님), 예정 키는 `P<n>`."""
+    if isinstance(parent, str) and MB.is_planned(parent):
+        pattern = rf"(?<![A-Za-z0-9]){re.escape(parent)}(?!\d)"
+        return re.search(pattern, text, re.IGNORECASE) is not None
+    return re.search(rf"(?<!\d){int(parent)}(?!\d)", text) is not None
+
+
+def _parent_consent(parent, user_answer, prompt_id, prompts) -> str | None:
+    """`#1236` — 노드 부모를 사용자가 골랐다는 근거를 입력 장부와 대조한다. 통과면 None, 아니면 거절 사유."""
+    if parent is None or parent == MB.GOAL:
+        return None
+    name = MB.label(parent)
+    tail = " — Root 로 다시 제안하거나 사용자에게 부모를 물어라"
+    if not str(prompt_id or "").strip():
+        return f"부모 {name} 은 사용자가 고른 근거가 없다 (prompt_id 없음){tail}"
+    if prompts is None:
+        from master import interview_ledger as IL
+
+        def prompts(pid):
+            return IL.current_prompt(IL.default_root(), pid)
+    try:
+        text = str(prompts(prompt_id).get("text") or "")
+    except Exception as e:                               # noqa: BLE001 — 조회 실패는 근거 없음으로 막는다
+        return f"부모 {name} 은 사용자가 고른 근거가 없다 (입력 장부 조회 실패: {e}){tail}"
+    if text != str(user_answer):
+        return f"부모 {name} 은 사용자가 고른 근거가 없다 (user_answer 가 현재 턴 입력 원문과 다르다){tail}"
+    if not _mentions(text, parent):
+        return f"부모 {name} 은 사용자가 고른 근거가 없다 (입력 원문에 {name} 표기가 없다){tail}"
+    return None
+
+def register_node(root_id, proposal, *, user_answer, prompt_id="", prompts=None, project="", rm=None,
+                  logf=None) -> dict:
     """제안을 등록한다. `user_answer` 가 있어야 돈다. 대조에 차이가 있으면 거절.
 
     `#1036` — **Redmine 일감은 만들지 않는다.** 새 노드는 예정 키(P<n>)로 지도에만 오르고, 선행도 지도에만
@@ -1147,6 +1186,9 @@ def register_node(root_id, proposal, *, user_answer, project="", rm=None, logf=N
     중복 후보·재검증 대상은 **지금 지도로 다시 계산한다**(제안 뒤 지도가 바뀌었을 수 있다).
     `proposal["graduates"]` 가 있으면 지금 안개에서 **글 그대로** 다시 찾는다 — 사라졌으면 쓰기 0건으로
     거절하고, 있으면 노드 줄과 **같은 Root 쓰기**에서 안개에서 걷는다(노트 「안개 졸업: <글> → #<새>」).
+    🔴 `#1236` — 부모가 Root·목적지가 아닌 **노드**면 `prompt_id`(현재 턴 입력 ID)가 있어야 한다. 입력 장부의 그 턴
+    원문이 `user_answer` 와 같고 원문에 그 부모 표기(`#N`·`N`·`P<n>`)가 있어야 등록한다 — 아니면 쓰기 0 거절.
+    `prompts` 는 `prompt_id → {"text", ...}` 조회(기본 `interview_ledger.current_prompt`, 검사 대역용).
     """
     log, rm = _log_of(logf), _port(rm)
     rid = _issue_id(root_id, "Root")
@@ -1175,6 +1217,9 @@ def register_node(root_id, proposal, *, user_answer, project="", rm=None, logf=N
     except WayfinderError as e:
         _fail(log, str(e))
     pr = p["proposal"]
+    why = _parent_consent(pr["parent"], user_answer, prompt_id, prompts)
+    if why:
+        return _refuse(log, why, parent=MB.label(pr["parent"]))
     nid = _next_key(block)
     log(f"예정 노드 {nid} 「{pr['title']}」 — 일감은 선점 때 만든다(#1036)")
     for n in block.nodes:

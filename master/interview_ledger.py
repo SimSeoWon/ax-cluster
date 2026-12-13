@@ -228,6 +228,16 @@ def _current_prompt(data: dict, prompt_id: str) -> dict:
     raise LedgerError("입력 장부에서 해당 세션의 현재 사용자 입력을 확인할 수 없다")
 
 
+def current_prompt(root, prompt_id: str) -> dict:
+    """Return the recorded user input of the current turn for ``prompt_id`` (`#1236`).
+
+    The entry must be the latest input of its session, as for answers.  Raise
+    ``LedgerError`` when the id is empty or is not that latest input.  Read only.
+    """
+    with _locked(root):
+        data = _load(root)
+    return dict(_current_prompt(data, prompt_id))
+
 def assess_answer(root, issue_id, stage: str, user_answer: str, *, prompt_id: str, action: str,
                   divergence: str, divergence_reason: str, option: int = 0,
                   spec_content: str = "", on_lightweight=None) -> dict:

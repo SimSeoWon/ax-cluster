@@ -194,7 +194,7 @@ def _build(rm, destination, specs, *, fog=(), out_of_scope=(), logf=None):
         parent = MB.ROOT if x.get("parent", MB.ROOT) == MB.ROOT else c[x["parent"]]
         pr = WF.propose_node(ROOT, x["title"], x["type"], parent, deps=[c[d] for d in x["deps"]],
                              summary=x.get("summary", ""), rm=rm, logf=logf)
-        reg = WF.register_node(ROOT, pr["proposal"], user_answer="응", rm=rm, logf=logf)
+        reg = WF.register_node(ROOT, pr["proposal"], **_consent(pr["proposal"], "응"), rm=rm, logf=logf)
         assert reg["ok"], reg
         c[x["key"]] = reg["id"]
     return c
@@ -226,6 +226,15 @@ def _legacy(rm, destination, specs, *, fog=(), out_of_scope=()):
 FIRST = [x for x in SPECS if not x["deps"]]                       # 첫 노드(선행 없음) — pre 하나
 FIRST2 = FIRST + [{"key": "sav", "title": "저장 형식 조사", "type": "프리필", "parent": "Root", "deps": [],
                    "summary": "저장 범위"}]                        # 서로 의존 없는 첫 노드 둘
+
+
+def _consent(proposal, answer="응"):
+    """`#1236` — 노드 부모 등록에는 그 턴 입력 원문에 부모 표기가 있어야 한다. 검사용 입력 대역을 싣는다."""
+    parent = proposal.get("parent")
+    if not str(answer).strip() or parent is None or parent == MB.GOAL:
+        return {"user_answer": answer}
+    text = f"{answer} — 부모 {MB.label(parent)}"
+    return {"user_answer": text, "prompt_id": "p1236", "prompts": lambda _pid: {"text": text}}
 
 
 def _made(rm=None):
@@ -628,9 +637,9 @@ def test_register_node():
     p = WF.propose_node(ROOT, "체력 회복", "작업", c["A1a"], deps=[c["A1a"]], rm=rm, logf=_quiet()[1])
     n = len(rm.writes())
     lines, logf = _quiet()
-    out = WF.register_node(ROOT, p["proposal"], user_answer="", rm=rm, logf=logf)
+    out = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], ""), rm=rm, logf=logf)
     check("답 없으면 거절", not out["ok"] and out["refused"] and len(rm.writes()) == n)
-    out = WF.register_node(ROOT, p["proposal"], user_answer="등록해", rm=rm, logf=logf)
+    out = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "등록해"), rm=rm, logf=logf)
     check("등록 ok", out["ok"], str(out))
     new = out["id"]
     check("예정 키 · 등록 시 일감 없음", MB.is_planned(new) and new not in rm.issues)
@@ -646,7 +655,7 @@ def test_register_node():
     check("등록 뒤 대조 통과", WF.check(ROOT, rm=rm, logf=_quiet()[1])["ok"])
     rm.issues[c["A3"]]["parent"] = None
     n = len(rm.writes())
-    out = WF.register_node(ROOT, p["proposal"], user_answer="응", rm=rm, logf=logf)
+    out = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=logf)
     check("대조 실패면 거절", not out["ok"] and out["differences"] and len(rm.writes()) == n)
 
 
@@ -665,10 +674,64 @@ def test_claim():
     check("빈 담당", _raises(lambda: WF.claim(ROOT, c["ver"], "", rm=rm, logf=logf), "담당"))
 
 
+def test_parent_consent_1236():
+    """🔴 `#1236` — 노드 부모는 그 턴 사용자 입력 원문에 부모 표기가 있을 때만 등록된다(쓰기 0 거절)."""
+    rm, c = _tree()
+    lg = _quiet()[1]
+    parent = c["A1a"]
+    p = WF.propose_node(ROOT, "재현 노드", "작업", parent, deps=[parent], rm=rm, logf=lg)
+    check("#1236 제안은 쓰기 0 · 등록 조건 고지", p["ok"] and "prompt_id" in p.get("parent_check", ""), str(p))
+
+    def reg(answer, **kw):
+        n = len(rm.writes())
+        out = WF.register_node(ROOT, p["proposal"], user_answer=answer, rm=rm, logf=lg, **kw)
+        return out, len(rm.writes()) - n
+
+    def said(text):
+        return lambda _pid: {"text": text}
+
+    out, w = reg("응")
+    check("#1236 재현 — 근거 없는 노드 부모 등록 거절(prompt_id 없음) · 쓰기 0",
+          not out["ok"] and out.get("refused") and "prompt_id 없음" in out["why"] and w == 0, str(out))
+    out, w = reg("응", prompt_id="x", prompts=said("다른 말"))
+    check("#1236 원문 불일치 거절 · 쓰기 0", not out["ok"] and "원문과 다르다" in out["why"] and w == 0, str(out))
+    out, w = reg("응", prompt_id="x", prompts=said("응"))
+    check("#1236 원문에 부모 표기 없으면 거절 · 쓰기 0",
+          not out["ok"] and "표기가 없다" in out["why"] and out["parent"] == f"#{parent}" and w == 0, str(out))
+    out, w = reg(f"{parent}0 으로", prompt_id="x", prompts=said(f"{parent}0 으로"))
+    check("#1236 다른 번호(앞뒤 숫자)는 표기로 안 친다", not out["ok"] and w == 0, str(out))
+
+    def broken(_pid):
+        raise ValueError("장부 없음")
+
+    out, w = reg("응", prompt_id="x", prompts=broken)
+    check("#1236 장부 조회 실패면 거절 · 쓰기 0", not out["ok"] and "조회 실패" in out["why"] and w == 0, str(out))
+    text = f"#{parent} 아래로 등록해"
+    out, w = reg(text, prompt_id="x", prompts=said(text))
+    check("#1236 원문에 부모 표기 있으면 등록", out["ok"] and w > 0, str(out))
+
+    rm2, c2 = _tree()
+    q = WF.propose_node(ROOT, "루트 노드", "프리필", "Root", rm=rm2, logf=lg)
+    check("#1236 Root 부모는 고지 없음", q["ok"] and "parent_check" not in q)
+    out = WF.register_node(ROOT, q["proposal"], user_answer="응", rm=rm2, logf=lg)
+    check("#1236 Root 부모는 prompt_id 없이 등록", out["ok"], str(out))
+    q = WF.propose_node(ROOT, "생략 노드", "프리필", None, rm=rm2, logf=lg)
+    out = WF.register_node(ROOT, q["proposal"], user_answer="응", rm=rm2, logf=lg)
+    check("#1236 부모 생략도 prompt_id 없이 등록", out["ok"], str(out))
+    q = WF.propose_node(ROOT, "골 노드", "프리필", MB.GOAL, rm=rm2, logf=lg)
+    out = WF.register_node(ROOT, q["proposal"], user_answer="응", rm=rm2, logf=lg)
+    check("#1236 목적지 부모도 prompt_id 없이 등록", q["ok"] and out["ok"], str(out))
+    planned = out["id"]
+    q = WF.propose_node(ROOT, "예정 키 아래", "프리필", planned, rm=rm2, logf=lg)
+    low = f"{planned.lower()} 아래로"
+    out = WF.register_node(ROOT, q["proposal"], user_answer=low, prompt_id="x", prompts=said(low), rm=rm2, logf=lg)
+    check("#1236 예정 키 부모는 P<n> 표기(대소문자 무관)로 등록", out["ok"], str(out))
+
+
 def test_mark_verified():
     rm, c = _tree()
     p = WF.propose_node(ROOT, "체력 회복", "작업", c["A1a"], deps=[c["A1a"]], rm=rm, logf=_quiet()[1])
-    WF.register_node(ROOT, p["proposal"], user_answer="응", rm=rm, logf=_quiet()[1])
+    WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=_quiet()[1])
     lines, logf = _quiet()
     out = WF.mark_verified(ROOT, c["A1"], "", rm=rm, logf=logf)
     check("근거 없으면 거절", not out["ok"] and "근거" in out["why"])
@@ -733,7 +796,7 @@ def test_end_to_end_direct():
         ok &= WF.sync(ROOT, closed_node=c[k], rm=rm, logf=log.append)["ok"]
     ok &= [f["id"] for f in WF.frontier(ROOT, rm=rm)["frontier"]] == [c["ver"]]
     p = WF.propose_node(ROOT, "HUD 애니메이션", "작업", c["pre"], deps=[c["hud"]], rm=rm, logf=log.append)
-    reg = WF.register_node(ROOT, p["proposal"], user_answer="응", rm=rm, logf=log.append)
+    reg = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=log.append)
     ok &= reg["ok"] and set(reg["reverify"]) == {c["pre"], c["hud"], c["inv"]}
     for i in reg["reverify"]:
         ok &= WF.mark_verified(ROOT, i, "재확인", rm=rm, logf=log.append)["ok"]
@@ -794,7 +857,7 @@ def test_graduate_register():
     rm, c = _fogged()
     p = WF.propose_node(ROOT, "저장 포맷 정하기", "프리필", "Root", graduates=1, rm=rm, logf=_quiet()[1])
     n_root = sum(1 for x in rm.writes() if x[0] == "update_issue" and x[1] == ROOT)
-    out = WF.register_node(ROOT, p["proposal"], user_answer="졸업시켜", rm=rm, logf=_quiet()[1])
+    out = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "졸업시켜"), rm=rm, logf=_quiet()[1])
     check("졸업 등록 ok", out["ok"] and _ft1(out["graduated"]) == "저장 형식", str(out))
     root_writes = [x for x in rm.writes() if x[0] == "update_issue" and x[1] == ROOT]
     check("Root 쓰기 한 번", len(root_writes) == n_root + 1)
@@ -809,7 +872,7 @@ def test_graduate_register():
     WF.apply_edit(ROOT, e["proposal"], user_answer="응", rm=rm, logf=_quiet()[1])
     n = len(rm.writes())
     lines, logf = _quiet()
-    out = WF.register_node(ROOT, p["proposal"], user_answer="응", rm=rm, logf=logf)
+    out = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=logf)
     check("졸업 줄 사라짐 → 거절 · 쓰기 0건", not out["ok"] and out.get("refused")
           and len(rm.writes()) == n and "네트워크 동기화" in out["why"], str(out))
     check("졸업 거절 로그", any(x.startswith("거절") for x in lines))
@@ -927,7 +990,7 @@ def test_fog_cleared_close_root():
     rm, c = _fogged()
     lg = _quiet()[1]
     p = WF.propose_node(ROOT, "저장 포맷 정하기", "프리필", "Root", graduates="저장 형식", rm=rm, logf=lg)
-    reg = WF.register_node(ROOT, p["proposal"], user_answer="응", rm=rm, logf=lg)
+    reg = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=lg)
     ok = reg["ok"]
     for op, tgt, why in (("fog_resolve", "네트워크 동기화", "단일 플레이"), ("fog_to_out", 1, "다음 마일스톤")):
         e = WF.propose_edit(ROOT, op, target=tgt, reason=why, rm=rm, logf=lg)
@@ -1064,7 +1127,7 @@ def test_node_out_changed_between():
     rm, c = _out_ready()
     p = WF.propose_edit(ROOT, "node_out", target=c["ver"], reason="x", rm=rm, logf=_quiet()[1])["proposal"]
     q = WF.propose_node(ROOT, "결합 검증 보조", "작업", c["ver"], basis=BASIS, rm=rm, logf=_quiet()[1])
-    reg = WF.register_node(ROOT, q["proposal"], user_answer="응", rm=rm, logf=_quiet()[1])
+    reg = WF.register_node(ROOT, q["proposal"], **_consent(q["proposal"], "응"), rm=rm, logf=_quiet()[1])
     assert reg["ok"], reg
     n = len(rm.writes())
     out = WF.apply_edit(ROOT, p, user_answer="응", rm=rm, logf=_quiet()[1])
@@ -1849,12 +1912,12 @@ def test_work_node_basis_1079():
     check("#1079 propose — 선행이 프리필이면 통과", out["ok"], str(out))
     out = WF.propose_node(ROOT, "새 작업", "작업", "Root", basis=BASIS, rm=rm, logf=_quiet()[1])
     check("#1079 propose — 근거 있으면 통과 · 제안에 실린다", out["ok"] and out["proposal"]["basis"] == BASIS, str(out))
-    reg = WF.register_node(ROOT, out["proposal"], user_answer="응", rm=rm, logf=_quiet()[1])
+    reg = WF.register_node(ROOT, out["proposal"], **_consent(out["proposal"], "응"), rm=rm, logf=_quiet()[1])
     note = rm.issues[ROOT]["journals"][-1]["notes"]
     check("#1079 register — Root 노트에 근거 줄", reg["ok"] and "근거 P" in note and "무엇을 만들까" in note, note)
     stripped = {**out["proposal"], "basis": None}
     before = len(rm.writes())
-    reg = WF.register_node(ROOT, stripped, user_answer="응", rm=rm, logf=_quiet()[1])
+    reg = WF.register_node(ROOT, stripped, **_consent(stripped, "응"), rm=rm, logf=_quiet()[1])
     check("#1079 register — 근거를 뺀 제안은 거절 · 쓰기 0", reg.get("refused") and len(rm.writes()) == before,
           str(reg))
 
@@ -1974,7 +2037,7 @@ def test_bidirectional_1091():
     p = WF.propose_node(ROOT, "골 직전 통합", "작업", "P1", deps=["F1"], rm=rm, logf=lg)
     check("#1091 골 쪽 작업 노드 — 선행에 안개 키 · 부모 사슬 골 프리필이라 근거 불요",
           p["ok"] and p["proposal"]["deps"] == ["F1"], str(p))
-    reg = WF.register_node(ROOT, p["proposal"], user_answer="응", rm=rm, logf=lg)
+    reg = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=lg)
     gid = reg["id"]
     check("#1091 안개를 기다리는 노드는 차단", _map(rm).node(gid).state == "차단", str(_map(rm).node(gid)))
     check("#1091 대조 — 안개 키는 blocks 대상 아님", WF.check(ROOT, rm=rm, logf=lg)["ok"])
@@ -1988,7 +2051,7 @@ def test_bidirectional_1091():
 
     lines, lg2 = _quiet()
     p = WF.propose_node(ROOT, "데이터 형식 정하기", "프리필", "P2", graduates="F1", rm=rm, logf=lg2)
-    reg2 = WF.register_node(ROOT, p["proposal"], user_answer="응", rm=rm, logf=lg2)
+    reg2 = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=lg2)
     blk = _map(rm)
     check("#1091 만남 — 안개 졸업 시 골 쪽 노드 선행이 새 노드로 바뀐다",
           blk.node(gid).deps == [reg2["id"]] and blk.fog == [], str(blk.node(gid)))
@@ -1998,7 +2061,7 @@ def test_bidirectional_1091():
     rm = _fresh()                                   # 안개가 노드 없이 걷히면 기다리던 선행을 푼다
     WF.create_map(ROOT, "목적", first, fog=["모르는 것"], confirm=True, user_answer="응", rm=rm, logf=lg)
     p = WF.propose_node(ROOT, "골 직전", "작업", "P1", deps=["F1"], rm=rm, logf=lg)
-    gid = WF.register_node(ROOT, p["proposal"], user_answer="응", rm=rm, logf=lg)["id"]
+    gid = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=lg)["id"]
     e = WF.propose_edit(ROOT, "fog_resolve", target="F1", reason="이미 정해짐", rm=rm, logf=lg)
     check("#1091 fog_resolve 미리보기에 선행 해제", any("선행 F1 해제" in x for x in e.get("unlinks", [])) or
           "unlinks" in str(e), str(e))
@@ -2149,7 +2212,7 @@ def test_write_verdict_1174():
     check("#1221 프리필 마감 동기화", synced.get("ok") and synced.get("changed"), str(synced))
     proposal = WF.propose_node(ROOT, "판정에 따른 작업", "작업", "Root",
                                deps=[floor], rm=rm, logf=lg)
-    added = WF.register_node(ROOT, proposal["proposal"], user_answer="응", rm=rm, logf=lg)
+    added = WF.register_node(ROOT, proposal["proposal"], **_consent(proposal["proposal"], "응"), rm=rm, logf=lg)
     root_body = rm.issues[ROOT]["description"]
     block = MB.parse(root_body)
     check("#1221 판정표 의존 노드는 재검증 동안 차단",
@@ -2181,7 +2244,7 @@ def main() -> int:
                test_fog_cleared_close_root, test_fake_refuses_blocked_close, test_node_out_propose,
                test_node_out_apply, test_node_out_close_fails, test_node_out_changed_between,
                test_distributed_node_display_and_guards, test_distributed_dispatch_preflight,
-               test_distributed_review_1050):
+               test_distributed_review_1050, test_parent_consent_1236):
         try:
             fn()
         except Exception as e:                       # noqa: BLE001

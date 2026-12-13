@@ -1634,6 +1634,8 @@ def wayfinder_propose_tool(root_id: int, title: str, type: str, parent: str,  # 
     `graduates`(`#1000`) — 이 노드가 졸업시킬 안개 줄(글 그대로 또는 1부터 센 번호). 등록 때 노드와 함께 안개에서 걷힌다.
 
     `type` 은 프리필·작업·검증, `parent` 는 "Root"·"목적지"(골 쪽, `#1091`) 또는 노드 번호·예정 키 P<n>.
+    🔴 `#1236` — 기본은 "Root"(골 쪽은 "목적지")다. 노드 부모는 사용자가 고른 경우만 — 응답 `parent_check` 가 등록
+    조건(그 턴 입력 원문에 부모 표기 · `prompt_id`)을 알린다.
     `deps` 는 번호·예정 키와 안개 키 F<n>(아직 모르는 중간 — 걷힐 때까지 차단)를 받는다. 그 안개를 `graduates` 로
     졸업시키는 노드가 등록되면 F<n> 를 기다리던 선행이 새 노드로 바뀐다. `basis` 가 바닥 판정표 대상이면 맞음만 통과.
     응답의 `duplicates` 는 붙는 자리에서 Root 까지
@@ -1685,16 +1687,20 @@ def wayfinder_edit_apply_tool(root_id: int, proposal: dict, user_answer: str) ->
 
 
 @mcp.tool()
-def wayfinder_register_tool(root_id: int, proposal: dict, user_answer: str) -> str:
+def wayfinder_register_tool(root_id: int, proposal: dict, user_answer: str, prompt_id: str = "") -> str:
     """제안한 노드를 등록한다 (`#982`) — 사람 게이트.
 
     `proposal` 은 `wayfinder_propose_tool` 응답의 `proposal`, `user_answer` 는 제안을 보인 뒤 받은 사용자 동의
     원문(필수, 비면 거절). 중복 후보·재검증 대상은 지금 지도로 다시 계산하고, 대조에 차이가 있으면 거절한다.
     지도에만 예정 키 P<n>으로 등록한다. 응답 `id`는 예정 키이며 Redmine 일감은 선점 때 만든다(`#1036`).
+    🔴 `#1236` — 부모가 Root·목적지가 아닌 **노드**면 `prompt_id`(현재 턴 입력 훅의 ID)가 필요하다. 그 턴의 사용자
+    입력 원문이 `user_answer` 와 같고 원문에 부모 표기(`#N`·`N`·`P<n>`)가 있어야 등록된다 — 아니면 쓰기 0 거절
+    (`refused`). 사용자가 부모를 고르지 않았으면 부모를 "Root" 로 다시 제안한다.
     """
     from .. import wayfinder
     try:
-        return json.dumps(wayfinder.register_node(root_id, proposal, user_answer=user_answer), ensure_ascii=False)
+        return json.dumps(wayfinder.register_node(root_id, proposal, user_answer=user_answer, prompt_id=prompt_id),
+                          ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 
