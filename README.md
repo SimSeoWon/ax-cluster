@@ -228,6 +228,9 @@ ax-cluster/
 │   ├── map_block.py            Root 본문 지도 영역(ax:map)·노드 표지(ax:node) 파서/렌더러. 일감 번호와 예정 키 지원 (#982·#1036)
 │   ├── map_diagram.py          노드 표의 선행 관계 깊이별 ASCII 박스 다이어그램(<pre>) 생성 (#982)
 │   ├── wayfinder_dispatch.py   웨이파인더 분산 사이클에서 발주할 노드와 워커 선택
+│   ├── wayfinder_branches.py   웨이파인더 분산 사이클의 git 브랜치 — Root 원격 브랜치·사이클별 자식·시험 머지·Root 머지·main 반영 (#1068)
+│   ├── wayfinder_checks.py     웨이파인더 요청자 검수 검사 — 시험 머지 트리에서 AXCluster 공식 통합 검사 (#1068)
+│   ├── verdict_block.py        웨이파인더 바닥 쪽 상태 체크의 판정표 영역(노드 일감 본문) (#1091·#1174)
 │   ├── interview.py            착수 전 인터뷰 단계 판정·분류별 가이드·wayfinder 발동 질문 (#960·#982)
 │   ├── spec_block.py           이슈 본문 스펙 영역(ax:spec, #911 6항목) 읽기/쓰기 (#960)
 │   ├── plan_proposal.py        플랜 제안 → 동의 → 등록 및 자율성(autonomy)·완료 체크리스트 (#963)
