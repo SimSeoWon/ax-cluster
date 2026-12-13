@@ -582,6 +582,7 @@ def test_issue_routes_live() -> None:
     from unittest.mock import patch
     from master import issue_infra as INF
     from master import issue_lock as IL
+    from master import issue_remote as IR
     from master import plan_tools as PT
     from master.context_synth import issue_track as IT
     tmp = Path(tempfile.mkdtemp(prefix="test_issue_routes_"))
@@ -618,7 +619,9 @@ def test_issue_routes_live() -> None:
         (twin / "config.yaml").write_text(
             f"version: 1\nname: AXCluster\ntrack:\n  bare_path: {tmp / 'bare' / '.git'}\n  branch: main\n",
             encoding="utf-8")
+        # #1239 — 원격 진입점은 issue_remote 에서 기본값을 찾는다(본문은 issue_infra 의 body_reader 도 쓴다) — 둘 다 바꾼다
         with patch.object(INF, "default_getter", getter), patch.object(INF, "default_noter", noter), \
+                patch.object(IR, "default_getter", getter), patch.object(IR, "default_noter", noter), \
                 patch.object(PT, "_default_getter", getter), patch.object(PT, "_default_updater", updater):
             c, _m, req_t, wrk_t = _live_queue(tmp)
             H = {"Authorization": f"Bearer {req_t}"}

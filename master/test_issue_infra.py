@@ -434,7 +434,8 @@ def t_requester(tmp):
             os.environ.pop("AX_PROJECTS_ROOT", None)
         else:
             os.environ["AX_PROJECTS_ROOT"] = old
-    src = Path(INF.__file__).read_text(encoding="utf-8")
+    from master import issue_remote                     # #1239 — 원격 공통 준비는 issue_remote 로 옮겼다
+    src = Path(issue_remote.__file__).read_text(encoding="utf-8")
     i = src.index("def _remote_setup(")
     body = src[i:src.index("\ndef ", i + 10) if "\ndef " in src[i + 10:] else len(src)]
     check("🔴 #931 운영 실행(대역 아님)의 기본 판정은 requester_is_master 다",
