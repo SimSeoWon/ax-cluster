@@ -193,7 +193,7 @@ _TOKEN = "master-" + "m" * 40
 def test_server_hook_lays_signal_only_on_merged():
     """실제 PATCH 라우트 — merged 1건 · rejected 0건 · 적재가 죽어도 종결은 성립한다."""
     from unittest.mock import patch
-    from master.task_queue import server as SV
+    from master.task_queue import routes_works as RW     # `#1227` — PATCH /works 본문이 사는 모듈
     from master.task_queue.logic import register_work
 
     root = Path(tempfile.mkdtemp(prefix="ax-sg-queue-"))
@@ -209,7 +209,7 @@ def test_server_hook_lays_signal_only_on_merged():
     with patch("master.context_search.paths.resolve", lambda name="": twin), \
             patch("master.context_synth.history_gen.record_work_terminal",
                   lambda *a, **k: "history.md"), \
-            patch.object(SV, "_tq_log", lambda m, *_a, **_k: logs.append(m)):
+            patch.object(RW, "_tq_log", lambda m, *_a, **_k: logs.append(m)):
         w1 = new_work("신호 배선 검사 — merged")
         check("(준비) work 등재", bool(w1), w1)
         r = client.patch(f"/api/v1/works/{w1}", headers=hdr,

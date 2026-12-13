@@ -606,3 +606,11 @@ class TaskIndex:
                         # 본문에만 있어서 API·화면이 「왜」를 몰랐다. 레코드 값이 우선.
                         for k, v in parse_fail_reason(body).items():
                             meta.setdefault(k, v)
+
+
+# `#1227` — server.py 와 routes_works.py 가 함께 쓴다(server 에서 옮겨 왔다)
+def _tasks_snapshot(idx, work_id: str | None = None) -> list:
+    """`#970` D15 — 큐 잠금 안에서 만든 태스크 목록 사본. 요청 스레드가 잠금 없이 `idx.tasks.values()` 를
+    돌면 다른 요청의 변경과 겹쳐 「dictionary changed size during iteration」 이 날 수 있다."""
+    with idx.lock:
+        return [t for t in idx.tasks.values() if work_id is None or t.get("work_id") == work_id]

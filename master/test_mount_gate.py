@@ -283,8 +283,8 @@ def test_request_surface_gate() -> None:
     # [주의] **`_paths_for` 의 `resolve(proj or "")` 는 남아 있어야 한다** — `#210` 의 의도된
     #    예외다(work 스탬프). 칸을 「전부 금지」로 쓰면 그 예외까지 잡아 거짓 실패가 난다.
     #    금지 대상은 **요청자가 고르는 태그**를 검사 없이 따르는 형태다.
-    # `#1223` — 끝 표지는 server.py 의 다음 함수다(anti_patterns_notify_ep 는 routes_fixes.py 로 옮겨짐)
-    body = src.split("def thesaurus_alias_ep")[1].split("def history_search_ep")[0]
+    # `#1223`·`#1227` — 끝 표지는 server.py 의 다음 줄이다(anti_patterns_notify_ep·history_search_ep 는 도메인 모듈로 옮겨짐)
+    body = src.split("def thesaurus_alias_ep")[1].split("routes_fixes.register(app, ctx)")[0]
     check("[주의] thesaurus 표면에 검사 없는 resolve 가 없다",
           'resolve(req.project or "")' not in body)
     check("거부가 200 + ok:false 다", '"ok": False, "status": "not_mounted"' in src)

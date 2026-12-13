@@ -56,7 +56,10 @@ def test_stamp_on_register():
 def test_resolution_rule():
     # server.py `_paths_for` 의 규칙: work_meta.project → 그 프로젝트, 없으면 활성("")
     # 여기서는 규칙의 핵심(스탬프 우선)을 소스에서 확인한다 — 클로저를 뜯지 않고 계약을 못박는다.
-    src = (Path(__file__).parent / "task_queue" / "server.py").read_text(encoding="utf-8")
+    # `#1227` — 라우트는 server.py 와 도메인 모듈(routes_*.py 의 register(app, ctx))에 선언된다
+    pkg = Path(__file__).parent / "task_queue"
+    src = "".join(p.read_text(encoding="utf-8")
+                  for p in [pkg / "server.py", *sorted(pkg.glob("routes_*.py"))])
     check("[중요] 종결 기록이 _paths_for(스탬프) 를 쓴다 — resolve(\"\") 아님",
           '_paths_for(r.get("work"))' in src)
     # `#763` — `usage` 대행도 같은 규칙으로 푼다 (history·signals·usage = 3)
