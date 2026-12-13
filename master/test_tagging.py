@@ -549,7 +549,10 @@ def test_issue_routes_declared() -> None:
         k = f"POST {r}"
         check(f"{k} 는 MOUNT", T.POLICY.get(k) == T.MOUNT, str(T.POLICY.get(k)))
         check(f"{k} 는 태그 필수", k in T.REQUIRE_TAG)
-    src = (Path(__file__).resolve().parent / "task_queue" / "server.py").read_text(encoding="utf-8")
+    # `#1226` — 라우트는 server.py 와 도메인 모듈(routes_*.py 의 register(app, ctx))에 선언된다
+    pkg = Path(__file__).resolve().parent / "task_queue"
+    src = "".join(p.read_text(encoding="utf-8")
+                  for p in [pkg / "server.py", *sorted(pkg.glob("routes_*.py"))])
     gates = (Path(__file__).resolve().parent / "task_queue" / "gates.py").read_text(encoding="utf-8")
     i = gates.index("def _issue_gate(")
     check("[중요] 일감 관문이 마운트를 강제한다", "_mount_gate(req.project, require=True)" in gates[i:i + 400])
