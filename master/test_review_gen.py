@@ -687,6 +687,42 @@ def test_drop_python_conventions_1184():
             diff=_GOLD_DIFF, files=["x.cpp"], commit="abcdef1234567890", kind="unreal"))
 
 
+def test_demote_homonym_rows_1166():
+    """#1166 — 동명만으로 쓴 2절 행은 같은 모듈 절의 3절 줄로 내리고, 두 선언 모듈을 적은 행·무관한 행은 그대로."""
+    hom = {"Scope": ["master.commit_scope.Scope", "master.review_scope.Scope"],
+           "Result": ["master.a.Result", "master.b.Result"]}
+    sep = "\n|---|---|---|---|---|\n"
+    body = ("### master\n\n## 1. 변경분 코딩 컨벤션\n" + RG._CONV_HEADER + sep + "\n"
+            "## 2. 변경분 버그·안전성\n" + RG._SAFETY_HEADER + sep +
+            "| master/commit_scope.py | 낮음 | 12 | Scope 가 다른 모듈의 Scope 와 이름이 같아 혼동 | 이름 변경 검토 |\n"
+            "| master/a.py | 중간 | 30 | master.a.Result 를 기대한 곳에 master.b.Result 를 import 해 필드가 없다 | import 수정 |\n"
+            "| master/a.py | 높음 | 40 | None 역참조 | 검사 추가 |\n\n"
+            "## 3. 영향 분석\n호출부 영향 없음.\n\n"
+            "### client\n\n## 1. 변경분 코딩 컨벤션\n" + RG._CONV_HEADER + sep + "\n"
+            "## 2. 변경분 버그·안전성\n" + RG._SAFETY_HEADER + sep +
+            "| client/x.py | 낮음 | 3 | Result 동명 — master.a.Result 와 충돌 가능 | 개명 |\n")
+    before = RG.parseable_rows(body)
+    out, n = RG.demote_homonym_rows(body, hom)
+    check("#1166 단순 동명 2행 강등(한 모듈만 적은 행 포함)", n == 2, str(n))
+    check("#1166 강등 표지가 3절에 실린다", out.count(RG.HOMONYM_DEMOTED) == 2, out)
+    check("#1166 소비자 행 수가 2 줄었다", RG.parseable_rows(out) == before - 2,
+          f"{before} → {RG.parseable_rows(out)}")
+    check("#1166 두 모듈을 적은 충돌 행·무관한 행 유지",
+          "필드가 없다 | import 수정" in out and "None 역참조 | 검사 추가" in out)
+    check("#1166 강등 줄은 같은 모듈 절의 3절 안", out.index(RG.HOMONYM_DEMOTED) > out.index("호출부 영향 없음.")
+          and out.index(RG.HOMONYM_DEMOTED) < out.index("### client"), out)
+    tail = out.split("### client", 1)[1]
+    check("#1166 3절이 없던 모듈 절에는 3절을 만든다", "## 3. 영향 분석" in tail and RG.HOMONYM_DEMOTED in tail, tail)
+    check("#1166 형식 판정 유지", RG.format_ok(out))
+    check("#1166 동명 고지가 없으면 그대로", RG.demote_homonym_rows(body, None) == (body, 0)
+          and RG.demote_homonym_rows(body, {}) == (body, 0))
+    check("#1166 선언이 하나뿐인 이름은 대상 아님",
+          RG.demote_homonym_rows(body, {"Scope": ["master.commit_scope.Scope"]}) == (body, 0))
+    check("#1166 이름 경계 — ScopeGuard 는 Scope 가 아니다", RG.demote_homonym_rows(
+        body.replace("Scope 가 다른 모듈의 Scope 와", "ScopeGuard 가"), {"Scope": hom["Scope"]})[1] == 0)
+    check("#1166 다시 돌려도 더 내릴 것이 없다", RG.demote_homonym_rows(out, hom) == (out, 0))
+
+
 def main() -> int:
     for fn in (test_serial_travels_to_journal, test_excluded_files_are_named_in_prompt_970,
                test_trivial_detection, test_author_exclusion_skips_before_llm,
@@ -698,7 +734,7 @@ def main() -> int:
                test_intent_section_only_when_pseudo_removed, test_intent_format_is_fail_closed,
                test_scope_rules, test_diff_cap_is_opt_out,
                test_issue_context_injection, test_review_commit_passes_context,
-               test_drop_python_conventions_1184):
+               test_drop_python_conventions_1184, test_demote_homonym_rows_1166):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_review_gen: {PASS}/{total} 통과")

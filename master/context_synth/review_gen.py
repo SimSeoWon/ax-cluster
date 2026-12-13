@@ -103,6 +103,73 @@ def drop_python_conventions(body: str) -> tuple[str, int]:
         out.append(ln)
     return "\n".join(out) + ("\n" if body.endswith("\n") else ""), dropped
 _SAFETY_HEADER = "| 파일 | 위험도 | 라인 | 설명 | 권장 수정 |"
+_SAFETY_TITLE = "## 2. 변경분 버그·안전성"
+_IMPACT_TITLE = "## 3. 영향 분석"
+HOMONYM_DEMOTED = "[동명 — 버그·안전성 표에서 내림 #1166]"
+
+
+def demote_homonym_rows(body: str, homonyms: dict | None) -> tuple[str, int]:
+    """`#1166` — 동명 클래스만으로 쓴 2절(버그·안전성) 행을 같은 모듈 절의 3절(영향 분석) 줄로 내린다.
+
+    `homonyms` 는 `{짧은 이름: [모듈 포함 전체 이름, ...]}` 이다(리뷰 프롬프트 고지와 같은 재료). 2절 행이 그
+    이름을 언급하면서 전체 이름을 **둘 이상** 적지 않았으면 실행 충돌 근거가 없는 단순 동명으로 보고 내린다 —
+    두 선언 모듈을 적은 행(실제 오귀속·참조 충돌 지적)은 그대로 둔다. 헤더·다른 행·다른 절은 그대로라
+    형식 판정(`format_ok`)은 바뀌지 않는다. 내린 줄은 표 행이 아니라서 R 번호가 생기지 않는다.
+    프롬프트가 같은 규칙을 지시하지만 모델이 어길 수 있으므로 저장 직전에 코드가 강제한다(#1184 와 같은 자리).
+    돌려주는 수는 내린 행 수다. 동명이 없으면 본문을 바꾸지 않는다.
+    """
+    pats = {name: (re.compile(r"(?<![\w.])" + re.escape(name) + r"(?!\w)"), set(full or ()))
+            for name, full in (homonyms or {}).items() if name and len(set(full or ())) > 1}
+    if not pats:
+        return body, 0
+
+    def simple_homonym(cells: list) -> bool:
+        text = " ".join(cells)
+        for pat, full in pats.values():
+            if pat.search(text) and sum(1 for f in full if f in text) < 2:
+                return True
+        return False
+
+    out, moved, section, n = [], [], "", 0
+
+    def flush_moved() -> None:
+        """내린 줄을 지금 모듈 절의 3절 끝에 붙인다 — 3절이 없으면 만든다. 뒤에 빈 줄 하나."""
+        if not moved:
+            return
+        while out and not out[-1].strip():
+            out.pop()
+        if section != _IMPACT_TITLE:
+            out.extend(["", _IMPACT_TITLE])
+        out.extend(moved)
+        out.append("")
+        moved.clear()
+
+    for ln in body.splitlines():
+        s = ln.strip()
+        if s.startswith("### "):
+            flush_moved()
+            section = ""
+        elif s.startswith("## "):
+            if section == _IMPACT_TITLE:
+                flush_moved()
+            section = _IMPACT_TITLE if s.startswith(_IMPACT_TITLE) else (
+                _SAFETY_TITLE if s.startswith(_SAFETY_TITLE) else s)
+        elif section == _SAFETY_TITLE and s.startswith("|"):
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if len(cells) == 5 and cells[0] not in ("파일", "") and "---" not in cells[0] and simple_homonym(cells):
+                f, _risk, line, desc, rec = cells
+                moved.append(f"- {HOMONYM_DEMOTED} `{f}`:{line} — {desc}" + (f" · 권장: {rec}" if rec else ""))
+                n += 1
+                continue
+        out.append(ln)
+    flush_moved()
+    while out and not out[-1].strip():
+        out.pop()
+    if not n:
+        return body, 0
+    return "\n".join(out) + ("\n" if body.endswith("\n") else ""), n
+
+
 # `#815` ④ — 골조 지시 이행 (사용자 결정 2026-10-18: 층2 차단이 아니라 리뷰 큐 지적으로 모은다).
 #    구분은 둘 — `불이행`(지시를 안 따랐다) · `골조 모순`(지시가 동결 선언·다른 지시와 충돌, 코드는 한쪽을 따랐다)
 _INTENT_HEADER = "| 파일 | 지시([PSEUDO]) | 실제 구현 | 라인 | 구분 |"
@@ -666,8 +733,10 @@ def review_commit(paths, commit: str, files: list, *,
                   provenance: dict | None = None,
                   diff_max_chars: int | None = DIFF_MAX_CHARS,
                   message: str = "", issue_context: str = "",
-                  issue_tasks: bool = False) -> ReviewResult:
+                  issue_tasks: bool = False, homonyms: dict | None = None) -> ReviewResult:
     """커밋 하나의 변경분을 리뷰해 `reviews/<작성자>/` 에 쓴다.
+
+    `homonyms` (`#1166`) — `{짧은 이름: [모듈 포함 전체 이름]}`. 저장 직전 `demote_homonym_rows` 재료.
 
     `message` · `issue_context` (`#946` T3) — 커밋 메시지 원문과 일감·태스크 컨텍스트 절. **수집은 호출자
     몫이다**(리뷰 큐 소비자 `review_runner.run_once` 가 커밋당 한 번 모은다) — 이 함수는 Redmine 을 모른다.
@@ -750,6 +819,9 @@ def review_commit(paths, commit: str, files: list, *,
         body, dropped = drop_python_conventions(body)
         if dropped:
             log("review", f"{commit[:8]} Python 컨벤션 행 {dropped}건 제외 — 리뷰 대상 아님 (#1184)")
+    body, demoted = demote_homonym_rows(body, homonyms)
+    if demoted:
+        log("review", f"{commit[:8]} 동명 행 {demoted}건 영향 분석으로 강등 — 실행 충돌 근거 없음 (#1166)")
 
     from datetime import datetime
     ts = datetime.now()
@@ -914,8 +986,10 @@ def review_range(paths, issue_id, base: str, end: str, files: list, *,
                  provenance: dict | None = None, commits: int = 0,
                  issue_round: int = 0, findings: list | None = None,
                  uncovered: list | None = None, issue_context: str = "",
-                 issue_tasks: bool = False) -> ReviewResult:
+                 issue_tasks: bool = False, homonyms: dict | None = None) -> ReviewResult:
     """일감 범위 `base..end` 의 합친 변경분을 리뷰해 `reviews/_range/` 에 쓴다.
+
+    `homonyms` (`#1166`) — 커밋 리뷰와 같다(저장 직전 동명 행 강등).
 
     커밋 리뷰(`review_commit`)와 같은 프롬프트·형식 검증·1회 재시도를 쓴다. 작성자 제외·trivial·
     머지 갈래는 없다 — 사람이 일감을 마치며 **요청한** 리뷰라서 거르지 않는다.
@@ -985,6 +1059,9 @@ def review_range(paths, issue_id, base: str, end: str, files: list, *,
         body, dropped = drop_python_conventions(body)
         if dropped:
             log("review", f"{subject} Python 컨벤션 행 {dropped}건 제외 — 리뷰 대상 아님 (#1184)")
+    body, demoted = demote_homonym_rows(body, homonyms)
+    if demoted:
+        log("review", f"{subject} 동명 행 {demoted}건 영향 분석으로 강등 — 실행 충돌 근거 없음 (#1166)")
 
     from datetime import datetime
     ts = datetime.now()

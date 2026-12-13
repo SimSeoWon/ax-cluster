@@ -253,10 +253,44 @@ def draft(diff: str, decls: str = "", *, model: str = DRAFT_MODEL,
 
 HOMONYM_HEADER = "## 동명 클래스 (실측 — 클래스 그래프)"
 HOMONYM_ASK = (
-    "위 이름은 프로젝트의 여러 파일에 같은 이름으로 선언돼 있어 문서·검색·리뷰에서 서로 혼동될 수 있다. "
-    "변경분 버그·안전성 표에 「낮음」 행으로 이름마다 한 줄씩 남겨 "
-    "구체적인 이름으로 바꿀지 사람이 판단하게 한다(이름 개선 검토 권고 — 자동 개명·차단 대상이 아니다)."
+    "위 이름은 프로젝트의 여러 모듈에 같은 짧은 이름으로 선언돼 있다 — 모듈이 다르면 실행상 다른 클래스다. "
+    "이름이 같다는 사실만으로는 결함이 아니므로 「## 3. 영향 분석」에 이름마다 한 줄로 남겨 "
+    "구체적인 이름으로 바꿀지 사람이 판단하게 한다(이름 개선 검토 권고 — 자동 개명·차단 대상이 아니다). "
+    "변경분 버그·안전성 표에는 diff 에서 한 모듈의 클래스를 다른 모듈의 것으로 잘못 가져오거나 참조한 줄이 "
+    "보일 때만 쓰고, 그 행의 설명에 두 선언의 전체 이름(위 목록 그대로)과 충돌한 줄을 함께 적는다 — "
+    "전체 이름 둘이 없는 동명 행은 저장 전에 영향 분석 줄로 옮겨진다."
 )
+
+
+def _qualified(name: str, file: str) -> str:
+    """선언 하나의 전체 이름 (`#1166`) — 파이썬은 `모듈.이름`, 그 밖의 파일은 선언 파일 경로."""
+    if file.endswith(".py"):
+        from ..graph.pyparse import module_name                    # noqa: PLC0415
+        return f"{module_name(file)}.{name}"
+    return file
+
+
+def _homonym_decls(class_files: dict | None, files: list) -> list:
+    """`[(짧은 이름, 선언 파일 목록, 이 변경 파일 집합)]` — 선언 둘 이상이고 그중 하나가 이 변경인 것만."""
+    changed = {str(f).replace("\\", "/") for f in files or []}
+    out = []
+    for name in sorted(class_files or {}):
+        decl = sorted(class_files[name] or ())
+        if len(decl) > 1 and any(f in changed for f in decl):
+            out.append((name, decl, changed))
+    return out
+
+
+def homonym_names(paths, files: list, *, class_files: dict | None = None) -> dict:
+    """변경 파일이 선언한 동명 클래스의 `{짧은 이름: [선언마다 전체 이름]}` (`#1166`).
+
+    `homonym_notice` 와 같은 재료·같은 선별이다. 저장 직전 `review_gen.demote_homonym_rows` 가 이 값으로
+    동명만으로 쓴 버그·안전성 행을 가린다. 동명이 없으면 빈 사전.
+    """
+    if class_files is None:
+        from .synth import homonym_class_files                     # noqa: PLC0415
+        class_files = homonym_class_files(paths)
+    return {name: [_qualified(name, f) for f in decl] for name, decl, _ in _homonym_decls(class_files, files)}
 
 
 def homonym_notice(paths, files: list, *, class_files: dict | None = None, logf=None) -> str:
@@ -264,19 +298,17 @@ def homonym_notice(paths, files: list, *, class_files: dict | None = None, logf=
 
     재료는 합성 폴백과 같은 `synth.homonym_class_files`(그래프의 모듈 접두 전체 이름)다. 고지만 한다 —
     자동 개명·일감 생성·차단은 없다. 그래프가 없거나 동명이 없으면 빈 문자열(종전 프롬프트 그대로).
+    `#1166` — 선언마다 전체 이름을 함께 싣고, 단순 동명은 영향 분석 한 줄로 쓰게 한다(`HOMONYM_ASK`).
     """
     log = logf or (lambda m: None)
     if class_files is None:
         from .synth import homonym_class_files                     # noqa: PLC0415
         class_files = homonym_class_files(paths)
-    changed = {str(f).replace("\\", "/") for f in files or []}
     rows = []
-    for name in sorted(class_files or {}):
-        decl = sorted(class_files[name] or ())
-        mine = [f for f in decl if f in changed]
-        if len(decl) > 1 and mine:
-            shown = " · ".join(f"{f} (이 변경)" if f in changed else f for f in decl)
-            rows.append(f"- `{name}`: {shown}")
+    for name, decl, changed in _homonym_decls(class_files, files):
+        shown = " · ".join((f"`{_qualified(name, f)}` — {f}" if f.endswith(".py") else f)
+                           + (" (이 변경)" if f in changed else "") for f in decl)
+        rows.append(f"- `{name}`: {shown}")
     if not rows:
         return ""
     log(f"[리뷰큐] 동명 클래스 고지 {len(rows)}건 — "
@@ -627,7 +659,10 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
         return res
 
     decls = declarations(repo, src, commit)
-    homonyms = homonym_notice(paths, src, logf=log)                # `#971` 퇴고에만 싣는다
+    from .synth import homonym_class_files                          # noqa: PLC0415
+    class_files = homonym_class_files(paths)
+    homonyms = homonym_notice(paths, src, class_files=class_files, logf=log)   # `#971` 퇴고에만 싣는다
+    homonym_map = homonym_names(paths, src, class_files=class_files)           # `#1166` 저장 직전 강등
     existing = find_draft(paths, commit)
     final = find_final_review(paths, commit)
     if final:
@@ -718,7 +753,7 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
                 paths, commit, files, chat=ask, grounding=grounding_text(body, decls, homonyms),
                 provenance=provenance,
                 diff_max_chars=None, message=message, issue_context=issue_section,
-                issue_tasks=issue_tasks,
+                issue_tasks=issue_tasks, homonyms=homonym_map,
                 logf=lambda _kind, msg: log(f"[리뷰큐] {label} {msg}"))
     if reviewed.error or not reviewed.written or not reviewed.format_ok:
         if reviewed.written and not reviewed.format_ok:
@@ -1102,7 +1137,10 @@ def run_range(paths, item: dict, res: RunnerResult, *, logf=None,
         notify_range(paths, item["id"], noter=range_noter, logf=log)
         return res
     decls = declarations(repo, src, end)
-    homonyms = homonym_notice(paths, src, logf=log)                # `#971`
+    from .synth import homonym_class_files                          # noqa: PLC0415
+    class_files = homonym_class_files(paths)
+    homonyms = homonym_notice(paths, src, class_files=class_files, logf=log)   # `#971`
+    homonym_map = homonym_names(paths, src, class_files=class_files)           # `#1166`
     # `#946` T4 — 일감 스펙·플랜·커밋별 T# 대응. 수집기가 없거나 실패하면 빈 절(종전 그대로)
     issue_section, issue_tasks = range_context(paths, issue, base, end, context_collect, logf=log)
 
@@ -1137,7 +1175,7 @@ def run_range(paths, item: dict, res: RunnerResult, *, logf=None,
                 paths, issue, base, end, files, chat=ask, grounding=grounding_text("", decls, homonyms),
                 provenance=provenance, commits=len(commits),
                 issue_round=rnum, findings=findings, uncovered=uncovered,
-                issue_context=issue_section, issue_tasks=issue_tasks,
+                issue_context=issue_section, issue_tasks=issue_tasks, homonyms=homonym_map,
                 logf=lambda _kind, msg: log(f"[리뷰큐] {label} {msg}"))
     if reviewed.error or not reviewed.written or not reviewed.format_ok:
         if reviewed.written and not reviewed.format_ok:

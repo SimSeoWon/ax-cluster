@@ -544,13 +544,31 @@ def test_range_drops_python_conventions_1184():
     shutil.rmtree(root, ignore_errors=True)
 
 
+def test_range_demotes_homonym_rows_1166():
+    """#1166 — 범위 리뷰도 저장 직전에 동명만으로 쓴 안전성 행을 영향 분석으로 내린다(결함 행은 그대로)."""
+    root, base, end = make_repo()
+    enqueue_range(root, base, end)
+    graph = {"AFoo": {"Source/M/A.cpp", "Source/X/Other.cpp"}}
+    row = "| Source/M/A.cpp | 낮음 | 1 | AFoo 동명 — 이름 혼동 가능 | 개명 검토 |\n"
+    i = BODY.index("0으로 나눔")
+    j = BODY.index("\n", i) + 1
+    body = BODY[:j] + row + BODY[j:]
+    with patch("master.context_synth.synth.homonym_class_files", return_value=graph):
+        r = R.run_once(Paths(root), range_noter=noter, review_call=lambda p, **kw: body)
+    text = Path(r.written).read_text(encoding="utf-8") if r and r.written else ""
+    check("#1166 범위 저장본: 동명 행이 표에서 빠지고 3절에", text and "이름 혼동 가능 | 개명 검토" not in text
+          and RG.HOMONYM_DEMOTED in text, text[-500:])
+    check("#1166 범위 저장본: 결함 행·형식 유지", "0으로 나눔" in text and RG.format_ok(text, verdict=False))
+    shutil.rmtree(root, ignore_errors=True)
+
+
 def main() -> int:
     for fn in (test_range_homonym_notice_971, test_enqueue_contract, test_run_range, test_bad_range_is_deterministic,
                test_end_not_yet_in_mirror_is_transient, test_notify_issue,
                test_drain_waits_across_runs,
                test_commit_prompt_unchanged, test_verdict_contract,
                test_range_issue_context, test_range_note_retry_cap, test_range_excluded_files_970,
-               test_range_drops_python_conventions_1184):
+               test_range_drops_python_conventions_1184, test_range_demotes_homonym_rows_1166):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_review_range: {PASS}/{total} 통과")

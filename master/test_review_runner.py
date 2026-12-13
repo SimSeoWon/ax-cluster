@@ -1164,6 +1164,36 @@ def test_동명_클래스_고지_971():
     shutil.rmtree(root)
 
 
+def test_동명_단순행_강등_1166():
+    """`#1166` — 고지에 전체 이름 · 단순 동명은 영향 분석 지시 · 저장본에서 동명만으로 쓴 안전성 행은 3절로 내린다."""
+    pyg = {"Scope": {"master/commit_scope.py", "master/review_scope.py"}}
+    notice = R.homonym_notice(None, ["master/commit_scope.py"], class_files=pyg)
+    check("1166 고지에 선언마다 모듈 포함 전체 이름", "`master.commit_scope.Scope` — master/commit_scope.py (이 변경)"
+          in notice and "`master.review_scope.Scope` — master/review_scope.py" in notice, notice)
+    check("1166 지시: 단순 동명은 3절 영향 분석 한 줄", "「## 3. 영향 분석」에 이름마다 한 줄" in notice
+          and "이름 개선 검토 권고" in notice and "「낮음」 행으로" not in notice, notice)
+    check("1166 강등 재료 = 전체 이름 목록", R.homonym_names(None, ["master/commit_scope.py"], class_files=pyg)
+          == {"Scope": ["master.commit_scope.Scope", "master.review_scope.Scope"]})
+    check("1166 변경과 무관하면 강등 재료 없음", R.homonym_names(None, ["x.py"], class_files=pyg) == {})
+
+    graph = {"AFoo": {"Source/M/A.cpp", "Source/X/Other.cpp"}}
+    body = _review_body().replace("| Source/M/A.cpp | 높음 | 3 | 0으로 나눔 | 분모 검사 |\n",
+                                  "| Source/M/A.cpp | 높음 | 3 | 0으로 나눔 | 분모 검사 |\n"
+                                  "| Source/M/A.cpp | 낮음 | 1 | AFoo 가 다른 파일과 이름이 같아 혼동 | 개명 검토 |\n")
+    root, head = make_repo()
+    Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
+    logs = []
+    with patch("master.context_synth.synth.homonym_class_files", return_value=graph):
+        r = R.run_once(Paths(root), draft_call=lambda p: "없음", review_call=lambda p: body, logf=logs.append)
+    text = Path(r.written).read_text(encoding="utf-8") if r.written else ""
+    impact = text.split("## 3. 영향 분석", 1)[-1]
+    check("1166 커밋 저장본: 동명 행은 3절로", r.state == "done" and "혼동 | 개명 검토" not in text
+          and "AFoo 가 다른 파일과 이름이 같아 혼동" in impact, text[-500:])
+    check("1166 커밋 저장본: 실제 결함 행 유지", "0으로 나눔 | 분모 검사" in text and RG.format_ok(text))
+    check("1166 강등 로그", any("동명 행 1건 영향 분석으로 강등" in x for x in logs), str(logs[-6:]))
+    shutil.rmtree(root)
+
+
 AGY_SIGNIN = ("Antigravity 실패 — agy model policy: RuntimeError: agy models rc=1: Fetching available models...\n"
               "Error: Please sign in to view available models. Launch the CLI without arguments to sign in.")
 
@@ -1296,7 +1326,7 @@ def test_인증_만료면_교차_계열_대체_1072():
 
 
 if __name__ == "__main__":
-    for fn in (test_인증_만료면_교차_계열_대체_1072, test_동명_클래스_고지_971, test_로컬뒤_antigravity가_퇴고한다, test_커밋_리뷰도_범위밖_파일을_싣는다_970, test_range_context_annotation_970,
+    for fn in (test_인증_만료면_교차_계열_대체_1072, test_동명_클래스_고지_971, test_동명_단순행_강등_1166, test_로컬뒤_antigravity가_퇴고한다, test_커밋_리뷰도_범위밖_파일을_싣는다_970, test_range_context_annotation_970,
                test_로컬_없음이어도_antigravity가_본다,
                test_초안_실패여도_antigravity가_마무리한다,
                test_기존_초안_재사용과_실패_보존,
