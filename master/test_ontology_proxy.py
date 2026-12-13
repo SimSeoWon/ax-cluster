@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from master.context_search.paths import ProjectPaths
 from master.projects.config import ConfigError
-from master.task_queue import server
+from master.task_queue import routes_ontology, server
 from master.ontology import yaml_io
 
 TOKEN = "master-" + "m" * 40
@@ -38,6 +38,7 @@ class OntologyProxyTests(unittest.TestCase):
         with patch.object(server, "TaskIndex", return_value=idx), \
                 patch.object(server, "_bootstrap_log_rotation"), \
                 patch.object(server, "_tq_log"), \
+                patch.object(routes_ontology, "_tq_log"), \
                 patch.object(server, "recover_stuck_works", return_value=[]), \
                 patch.object(server, "load_token", return_value=TOKEN), \
                 patch("master.auth.load_role_token", side_effect=lambda role: {
@@ -58,8 +59,12 @@ class OntologyProxyTests(unittest.TestCase):
         self.resolve.start()
         self.log = patch.object(server, "_tq_log")
         self.log.start()
+        # `#1228` — thesaurus 라우트 본문은 routes_ontology 의 _tq_log 를 부른다
+        self.route_log = patch.object(routes_ontology, "_tq_log")
+        self.route_log.start()
 
     def tearDown(self):
+        self.route_log.stop()
         self.log.stop()
         self.resolve.stop()
         self.data.cleanup()

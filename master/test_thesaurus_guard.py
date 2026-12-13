@@ -110,10 +110,9 @@ def test_queue_route_does_not_bypass_the_guard():
     문턱값이 바뀔 때 갈라진다 — 그래서 라우트는 얇아야 하고, 문턱 상수가 거기 있으면
     그것이 곧 복제의 증거다.
     """
-    src = (Path(__file__).resolve().parent / "task_queue" / "server.py").read_text(encoding="utf-8")
+    # `#1228` — thesaurus 라우트는 routes_ontology.py 에 선언된다. alias·not-a-class 가 그 파일의 마지막 두 라우트라 구간 끝은 파일 끝이다
+    src = (Path(__file__).resolve().parent / "task_queue" / "routes_ontology.py").read_text(encoding="utf-8")
     seg = src[src.index('@app.post("/api/v1/thesaurus/alias")'):]
-    # `#1223`·`#1227` — 뒤의 fixes·history/search 가 도메인 모듈로 옮겨져 끝 표지는 다음 줄이다(같은 alias·not-a-class 구간)
-    seg = seg[:seg.index('routes_fixes.register(app, ctx)')]
     assert "th.register(" in seg, "라우트가 register 를 타지 않는다"
     assert "th.ignore(" in seg, "not-a-class 가 ignore 를 타지 않는다"
     for dup in ("GUARD_MIN_CHARS", "GUARD_DF_RATIO", "0.025"):
