@@ -104,7 +104,10 @@ def test_public_prefix_and_policy():
                 "POST /fixes/candidates/dismiss", "POST /fixes/review-tickets"):
         check(f"② 태그 정책 선언: {key}", tagging.POLICY.get(key) == tagging.MOUNT,
               str(tagging.POLICY.get(key)))
-    src = (Path(__file__).parent / "task_queue" / "server.py").read_text(encoding="utf-8")
+    # `#1223` — 라우트는 server.py 와 도메인 모듈(routes_*.py 의 register(app, ctx))에 선언된다
+    pkg = Path(__file__).parent / "task_queue"
+    src = "".join(p.read_text(encoding="utf-8")
+                  for p in (pkg / "server.py", *sorted(pkg.glob("routes_*.py"))))
     for deco in ('@app.get("/fixes")', '@app.get("/fixes/{serial}")',
                  '@app.post("/fixes/{item}/status")', '@app.post("/fixes/candidates/dismiss")',
                  '@app.post("/fixes/review-tickets")'):

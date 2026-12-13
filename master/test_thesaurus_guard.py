@@ -112,7 +112,8 @@ def test_queue_route_does_not_bypass_the_guard():
     """
     src = (Path(__file__).resolve().parent / "task_queue" / "server.py").read_text(encoding="utf-8")
     seg = src[src.index('@app.post("/api/v1/thesaurus/alias")'):]
-    seg = seg[:seg.index('@app.post("/api/v1/anti_patterns/notify")')]
+    # `#1223` — 바로 뒤 fixes 묶음이 routes_fixes.py 로 옮겨져 끝 표지는 다음 라우트다(같은 alias·not-a-class 구간)
+    seg = seg[:seg.index('@app.post("/api/v1/history/search")')]
     assert "th.register(" in seg, "라우트가 register 를 타지 않는다"
     assert "th.ignore(" in seg, "not-a-class 가 ignore 를 타지 않는다"
     for dup in ("GUARD_MIN_CHARS", "GUARD_DF_RATIO", "0.025"):
