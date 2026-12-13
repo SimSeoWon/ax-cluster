@@ -269,18 +269,22 @@ def test_request_surface_gate() -> None:
     # 엔드포인트가 그 함수를 쓰고 **200 + ok:false** 로 답하는지 (형태가 계약이다)
     src = (Path(__file__).resolve().parent / "task_queue" / "server.py").read_text(
         encoding="utf-8")
+    # `#1223` — recipes_ep 등 도메인 모듈(routes_*.py 의 register(app, ctx))로 옮긴 라우트도 함께 본다
+    _pkg = Path(__file__).resolve().parent / "task_queue"
+    routes_src = src + "".join(p.read_text(encoding="utf-8") for p in sorted(_pkg.glob("routes_*.py")))
     # [주의] **셈이 아니라 자리로 잰다** — `_mounted_paths` 를 쓰는 표면이 늘면(`#267` 레시피
     #    검색) 셈은 깨지지만 계약은 그대로다. 물어야 할 것은 *"그 엔드포인트가 게이트를 쓰나"* 다.
     for _fn in ("thesaurus_alias_ep", "thesaurus_not_a_class_ep", "recipes_ep"):
-        _i = src.index(f"def {_fn}(")
+        _i = routes_src.index(f"def {_fn}(")
         check(f"[중요] {_fn} 이 마운트 게이트를 쓴다",
-              "_mounted_paths(" in src[_i:_i + 1800], _fn)
+              "_mounted_paths(" in routes_src[_i:_i + 1800], _fn)
     check("[중요] thesaurus 표면이 게이트를 쓴다", src.count("_mounted_paths(req.project)") >= 2,
           str(src.count("_mounted_paths(req.project)")))
     # [주의] **`_paths_for` 의 `resolve(proj or "")` 는 남아 있어야 한다** — `#210` 의 의도된
     #    예외다(work 스탬프). 칸을 「전부 금지」로 쓰면 그 예외까지 잡아 거짓 실패가 난다.
     #    금지 대상은 **요청자가 고르는 태그**를 검사 없이 따르는 형태다.
-    body = src.split("def thesaurus_alias_ep")[1].split("def anti_patterns_notify_ep")[0]
+    # `#1223` — 끝 표지는 server.py 의 다음 함수다(anti_patterns_notify_ep 는 routes_fixes.py 로 옮겨짐)
+    body = src.split("def thesaurus_alias_ep")[1].split("def history_search_ep")[0]
     check("[주의] thesaurus 표면에 검사 없는 resolve 가 없다",
           'resolve(req.project or "")' not in body)
     check("거부가 200 + ok:false 다", '"ok": False, "status": "not_mounted"' in src)

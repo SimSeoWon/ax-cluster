@@ -510,6 +510,21 @@ class FixCandidatesDismissReq(BaseModel):
     by: str = ""
 
 
+class FixReviewTicketsReq(BaseModel):
+    """고른 R 항목 → 리뷰 문서당 Redmine 일감 하나 (`#1177`). 기본은 미리보기다.
+
+    [중요] `confirm` 은 형 변환 없이 받는다 — JSON 불리언 `true` 만 쓰기이고 `"true"`·`1` 은
+    미리보기다(코어 `create_review_tickets` 가 `is True` 로 판정한다). 모르는 키는 422 다.
+    `#1183` — `milestone` 은 생성 때 필수다(코어가 열린 버전인지 대조해 아니면 쓰기 0 거절).
+    """
+    model_config = ConfigDict(extra="forbid")
+    project: str = ""
+    items: list[str]
+    confirm: object = False
+    by: str = ""
+    milestone: str = ""
+
+
 class AntiPatternNotifyReq(BaseModel):
     """리더가 머지한 새 안티패턴 엔트리 알림.
 
