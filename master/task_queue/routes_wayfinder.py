@@ -80,7 +80,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
 
     @app.post("/api/v1/wayfinder/issue/{issue_id}/submit")
     def node_ticket_submit_ep(request: Request, issue_id: int, req: NodeTicketSubmitReq):
-        from .. import issue_infra, issue_lock
+        from .. import issue_lock, issue_span
         from ..redmine import update_issue
 
         summary = req.summary.strip()
@@ -96,8 +96,8 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             if rc != 0 or len(end) != 40:
                 raise HTTPException(409, f"branch {branch} is not pushed")
             try:
-                span = issue_infra.verify_span(git, base=assignment["start_rev"], end=end, branch=branch)
-            except issue_infra.SpanError as error:
+                span = issue_span.verify_span(git, base=assignment["start_rev"], end=end, branch=branch)
+            except issue_span.SpanError as error:
                 raise HTTPException(409 if error.kind == "mismatch" else 502, f"node range rejected: {error.why}")
             commits = "\n".join(f"- `{h[:12]}` {s}" for h, s in zip(span["hashes"], span["subjects"]))
             result = update_issue(issue_id, notes=(
