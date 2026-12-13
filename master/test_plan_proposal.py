@@ -348,13 +348,104 @@ def test_static_notice_does_not_ask_strategy_1211():
     check("정적 의심만으로 등록이 막히지 않는다", _set(iss)["ok"])
 
 
+DEFER_SPEC = ("### 문제\n\n맥락 — 플랜에서 볼 것(문제 절이라 대상 아님)\n\n### 열린 결정\n\n"
+              "- 워커 도구 입출력과 재시도 계약은 구현 플랜에서 확인한다.\n"
+              "- 없음. 구현 세부는 플랜에서 구체화한다.\n"
+              "- 받아들인 트레이드오프: 속도를 받고 플랜에서 단순함을 얻는다.\n"
+              "- 결과를 보고 사용자가 정한다.\n"
+              "- 정확한 문구는 구현 태스크에서 보이고 동의받는다.\n")
+
+
+def test_deferred_lines_1056():
+    """#1056 — 열린 결정 절의 미룬 줄만 센다: 「없음」 시작·트레이드오프·결과 뒤 결정·다른 절은 빠진다."""
+    from master import spec_block as SB
+    got = SB.deferred_decisions(DEFER_SPEC)
+    check("미룬 줄 둘(플랜으로 미룸 · 묻는 자리 적힘)", got == ["워커 도구 입출력과 재시도 계약은 구현 플랜에서 확인한다.",
+                                               "정확한 문구는 구현 태스크에서 보이고 동의받는다."], str(got))
+    check("열린 결정 절이 없으면 빈 목록", SB.deferred_decisions("### 문제\n\n플랜에서 정한다") == [])
+    check("「없음」만 있으면 빈 목록", SB.deferred_decisions("### 열린 결정\n\n없음") == [])
+    check("CRLF 본문에서도 같다", PP.deferred(TK.spec_body(content=DEFER_SPEC).replace("\n", "\r\n")) == got)
+
+
+def test_open_decisions_gate_1056():
+    """#1056 — 미룬 줄마다 처리 지정이 없으면 새 플랜 등록을 거절(쓰기 0), 지정하면 등록된다."""
+    iss = TK.FakeIssue(TK.spec_body(content=DEFER_SPEC))
+    prop = lambda **kw: PP.propose(1, TASKS, ["c"], "근거", getter=iss.get, noter=iss.note, **kw)  # noqa: E731
+    out = prop()
+    ask = out.get("open_decisions_ask") or {}
+    check("지정 없이 제안 → 묻기 목록 D1·D2", [i["id"] for i in ask.get("items", [])] == ["D1", "D2"], str(out))
+    check("제안 노트는 남고 미지정 표시", "처리 미지정(등록 거절 대상)" in iss.notes[-1])
+    before = iss.body
+    msg = _err(lambda: _set(iss))
+    check("등록 거절 — D1·D2 를 짚는다", "처리 지정 없는 미룬 결정 2건(D1, D2)" in msg, msg)
+    check("거절은 본문을 안 바꾼다", iss.body == before)
+    prop(open_decisions=[{"id": "D1", "how": "plan", "answer": "파일 입출력 · 재시도 1회"}])
+    msg = _err(lambda: _set(iss))
+    check("일부만 지정하면 남은 D2 로 거절", "1건(D2)" in msg, msg)
+    for bad, want in ((["x"], "객체"), ([{"id": "D9", "how": "plan", "answer": "a"}], "모르는 미룬 결정 D9"),
+                      ([{"id": "D1", "how": "plan"}], "answer"), ([{"id": "D1", "how": "task", "task": "T7"}], "T7"),
+                      ([{"id": "D1", "how": "later"}], "how 는"), ("D1", "목록"),
+                      ([{"id": "D1", "how": "plan", "answer": "a"}, {"id": "d1", "how": "task", "task": "T1"}], "두 번")):
+        check(f"오입력 거절 — {want}", want in _err(lambda bad=bad: prop(open_decisions=bad)))
+    out = prop(open_decisions=[{"id": "d1", "how": "plan", "answer": "파일 입출력 · 재시도 1회"},
+                               {"id": "D2", "how": "task", "task": "t2"}])
+    check("다 지정하면 묻지 않는다", "open_decisions_ask" not in out and any("지정 2 · 미지정 0" in x for x in out["log"]),
+          str(out))
+    check("노트에 처리가 남는다", "이 플랜에서 정함 — 파일 입출력 · 재시도 1회" in iss.notes[-1]
+          and "T2 에서 묻고 정함" in iss.notes[-1])
+    check("재제안은 직전 지정을 이어받는다", "open_decisions_ask" not in prop())
+    check("지정 뒤 등록", _set(iss)["ok"] and PB.parse(iss.body) is not None)
+
+
+def test_open_decisions_spec_changed_1056():
+    """#1056 — 제안 뒤 스펙의 미룬 줄이 바뀌면 다시 제안해야 한다."""
+    from master import spec_block as SB
+    iss = TK.FakeIssue(TK.spec_body(content=DEFER_SPEC))
+    PP.propose(1, TASKS, [], "근거", getter=iss.get, noter=iss.note,
+               open_decisions=[{"id": "D1", "how": "plan", "answer": "a"}, {"id": "D2", "how": "task", "task": "T1"}])
+    iss.body = SB.put(iss.body, DEFER_SPEC + "- 헬퍼 위치 — 플랜에서 정한다.\n")
+    check("미룬 줄이 늘면 거절", "최신 제안과 다르다" in _err(lambda: _set(iss)))
+    nodefer = TK.FakeIssue(TK.spec_body())
+    check("미룬 줄 없는 스펙에 지정을 실으면 알린다", "모르는 미룬 결정 D1" in _err(lambda: PP.propose(
+        1, TASKS, [], "근거", getter=nodefer.get, noter=nodefer.note,
+        open_decisions=[{"id": "D1", "how": "plan", "answer": "a"}])))
+
+
+def test_open_decisions_existing_plan_and_autonomy_1056():
+    """#1056 — 이미 플랜이 있는 일감은 소급하지 않고, 자율성 재제안은 지정을 이어받는다(빠진 태스크 지정은 버린다)."""
+    from master import spec_block as SB
+    legacy = TK.FakeIssue(SB.put(PB.append(TK.BARE, [PB.IssuePlanTask("T1", "대기", "옛 목표")]), DEFER_SPEC))
+    out = PT.set_plan(1, [{"id": "T1", "goal": "옛 목표(고침)"}], "옛 편집", getter=legacy.get, updater=legacy.update)
+    check("제안 노트 없는 옛 플랜 편집은 지금처럼", out["ok"])
+    flowed = TK.FakeIssue(SB.put(PB.append(TK.BARE, [PB.IssuePlanTask("T1", "대기", "목표")]), DEFER_SPEC))
+    more = [{"id": "T1", "goal": "목표"}, {"id": "T2", "goal": "더"}]
+    got = PP.propose(1, more, [], "편집", getter=flowed.get, noter=flowed.note)
+    check("기존 플랜 재제안은 묻지 않고 기록만", "open_decisions_ask" not in got
+          and any("기존 플랜 재제안 — 기록만" in x for x in got["log"]), str(got))
+    check("기존 플랜 편집은 지정 없이 등록", PT.set_plan(1, more, "편집", user_answer="동의", getter=flowed.get,
+                                                 updater=flowed.update)["ok"])
+    iss = TK.FakeIssue(TK.spec_body(content=DEFER_SPEC))
+    PP.propose(1, TASKS, ["c"], "근거", getter=iss.get, noter=iss.note,
+               open_decisions=[{"id": "D1", "how": "plan", "answer": "a"}, {"id": "D2", "how": "task", "task": "T2"}])
+    _set(iss)
+    PP.change_autonomy(1, 0.8, "더 크게", getter=iss.get, noter=iss.note)
+    check("자율성 재제안이 지정을 이어받는다", [d["id"] for d in PP.latest(iss.journals)["open_decisions"]] == ["D1", "D2"])
+    PP.change_autonomy(1, 0.6, "다시 묶기", tasks=[TASKS[0], {"id": "T4", "goal": "합침", "deps": ["T1"]}],
+                       getter=iss.get, noter=iss.note)
+    left = PP.latest(iss.journals)
+    check("빠진 태스크(T2)에 건 지정은 버린다", [d["id"] for d in left["open_decisions"]] == ["D1"]
+          and PP.missing_decisions(left) == ["D2"], str(left.get("open_decisions")))
+
+
 def main() -> int:
     for fn in (test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
                test_strategy_required_for_suspects, test_static_notice_does_not_ask_strategy_1211, test_strategy_ask_carries_notes_1132, test_strategy_carries_over,
                test_set_requires_proposal_and_consent,
                test_latest_proposal_wins, test_edit_after_flow_needs_new_proposal_and_keeps_states,
                test_legacy_plan_edit_unchanged, test_broken_latest_proposal, test_proposal_missing_keys_is_broken, test_blank_checklist_id_falls_back_970,
-               test_change_autonomy_replans_waiting_only, test_diag_mismatch_stops_proposal_1167):
+               test_change_autonomy_replans_waiting_only, test_diag_mismatch_stops_proposal_1167,
+               test_deferred_lines_1056, test_open_decisions_gate_1056, test_open_decisions_spec_changed_1056,
+               test_open_decisions_existing_plan_and_autonomy_1056):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_plan_proposal: {PASS}/{total} 통과")

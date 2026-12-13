@@ -1030,6 +1030,10 @@ def tool_plan_propose(api, args: dict) -> dict:
         if not isinstance(args["strategy"], dict):
             raise ClientError("strategy 는 객체다 — choice·why·how")
         payload["strategy"] = args["strategy"]
+    if args.get("open_decisions") is not None:        # #1056 — 스펙 열린 결정의 미룬 줄 처리 지정
+        if not isinstance(args["open_decisions"], list):
+            raise ClientError("open_decisions 는 배열이다 — [{id, how: plan|task, answer|task}]")
+        payload["open_decisions"] = args["open_decisions"]
     return api("POST", "/api/v1/plan/propose", payload)
 
 
@@ -1983,7 +1987,9 @@ TOOLS.extend([
      "description": "플랜 확정의 첫 칸 — 태스크 목록·개발 완료 체크리스트·자율성 값(0~1, 비우면 지금 값 또는 0.5)을 "
                     "일감에 제안 노트로 남긴다. 본문은 바뀌지 않는다. 사용자가 동의하면 같은 목록과 user_answer 로 "
                     "plan_set 을 부른다. 고치면 다시 제안하고 최신 제안이 기준이다. 응답에 diagnostics.strategy_ask "
-                    "가 있으면 사용자에게 묻고 고른 전략을 strategy 로 실어 다시 제안한다.",
+                    "가 있으면 사용자에게 묻고 고른 전략을 strategy 로 실어 다시 제안한다. 응답에 open_decisions_ask "
+                    "가 있으면 스펙 열린 결정에서 플랜·구현으로 미룬 줄(D1..Dn)이다 — 줄마다 이 플랜에서 정할지(답) "
+                    "어느 태스크에서 정할지 사용자에게 묻고 open_decisions 로 실어 다시 제안한다(없으면 새 플랜 등록 거절).",
      "inputSchema": {"type": "object", "required": ["issue_id", "tasks", "checklist", "why"], "properties": {
          "issue_id": {"type": "integer"},
          "tasks": {"type": "array", "items": {"type": "object", "required": ["id", "goal"]}},
@@ -1995,7 +2001,13 @@ TOOLS.extend([
              "why": {"type": "string", "description": "고른 이유"},
              "how": {"type": "string", "description": "플랜에 반영할 내용"},
              "tasks": {"type": "array", "items": {"type": "string"},
-                       "description": "선행 구조 개선일 때 구조 개선 태스크 id"}}}}}},
+                       "description": "선행 구조 개선일 때 구조 개선 태스크 id"}}},
+         "open_decisions": {"type": "array", "description": "미룬 결정 처리 지정 (#1056)", "items": {
+             "type": "object", "required": ["id", "how"], "properties": {
+                 "id": {"type": "string", "description": "open_decisions_ask 의 D<n>"},
+                 "how": {"type": "string", "enum": ["plan", "task"]},
+                 "answer": {"type": "string", "description": "how=plan — 사용자가 정한 답"},
+                 "task": {"type": "string", "description": "how=task — 묻고 정할 태스크 T<n>"}}}}}}},
     {"name": "plan_autonomy",
      "description": "자율성 값(0~1)을 바꾸고 대기 태스크만 다시 짠 플랜 제안을 남긴다. 시작된 태스크·근거·개발 완료 "
                     "체크리스트는 그대로다. 본문은 동의 뒤 plan_set 이 바꾼다. tasks 를 비우면 지금 대기 태스크를 그대로 "

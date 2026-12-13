@@ -201,16 +201,20 @@ def _strategy_paths() -> None:
         (root / "projects.yaml").write_text("version: 1\nactive: AXCluster\nprojects:\n- AXCluster\n",
                                             encoding="utf-8")
         with patch.dict(os.environ, {"AX_PROJECTS_ROOT": str(root)}), \
-                patch.object(pp, "propose", lambda *a, **kw: seen.append(kw["strategy"]) or {"ok": True}):
+                patch.object(pp, "propose", lambda *a, **kw: seen.append((kw["strategy"], kw.get("open_decisions")))
+                             or {"ok": True}):
             client, _m, token, _w = _live_queue(Path(d))
 
             def api(method, path, payload=None):
                 return client.request(method, path, json={**payload, "project": "AXCluster"},
                                       headers={"Authorization": f"Bearer {token}"}).json()
-            args = {"issue_id": 7, "tasks": [{"id": "T1", "goal": "g"}], "why": "x", "strategy": _strategy}
+            decide = [{"id": "D1", "how": "task", "task": "T1"}]
+            args = {"issue_id": 7, "tasks": [{"id": "T1", "goal": "g"}], "why": "x", "strategy": _strategy,
+                    "open_decisions": decide}
             cm.dispatch_tool("plan_propose", args, api=api, root=Path(d))
-            pj.plan_propose_tool(7, args["tasks"], [], "x", strategy=_strategy)
-    check("  #1107 두 경로 모두 전략이 제안까지 간다", seen == [_strategy, _strategy], str(seen))
+            pj.plan_propose_tool(7, args["tasks"], [], "x", strategy=_strategy, open_decisions=decide)
+    check("  #1107·#1056 두 경로 모두 전략·미룬 결정 지정이 제안까지 간다",
+          seen == [(_strategy, decide), (_strategy, decide)], str(seen))
 
 
 _strategy_paths()

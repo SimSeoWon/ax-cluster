@@ -90,3 +90,28 @@ def put(body: str, content: str) -> str:
     if seg.startswith("#") and "\n" not in seg:
         cut = start
     return body[:cut] + block + nl + nl + body[cut:]
+
+
+# `#1056` — 「열린 결정」 절에서 플랜·구현으로 미룬 줄. 플랜 제안·등록 관문(`plan_proposal`)이 처리 지정을 요구한다.
+#   사용자 결정(2026-12-14): 「없음」으로 시작하는 줄은 결정이 없다는 선언이라 빼고, 묻는 자리를 적은 줄
+#   (「구현 태스크에서 보이고 동의받는다」)은 넣는다. 받아들인 트레이드오프 줄은 결정이 끝난 것이라 뺀다.
+DEFER_RE = re.compile(r"플랜\s*(?:에서|때|으로)|구현\s*(?:중|에서|태스크에서|단계에서)")
+_OPEN_HEAD_RE = re.compile(r"^\s*#+\s*(?:열린\s*(?:결정|질문)|미정)")
+_BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+_SKIP_HEADS = ("없음", "받아들인 트레이드오프")
+
+
+def deferred_decisions(content: str) -> list[str]:
+    """스펙 글(영역 안)의 「열린 결정」 절에서 플랜·구현으로 미룬 줄을 순서대로 돌려준다(글머리표 제거)."""
+    out, inside = [], False
+    for line in (content or "").splitlines():
+        if line.lstrip().startswith("#"):
+            inside = bool(_OPEN_HEAD_RE.match(line))
+            continue
+        if not inside:
+            continue
+        text = _BULLET_RE.sub("", line).strip()
+        if not text or text.startswith(_SKIP_HEADS) or not DEFER_RE.search(text):
+            continue
+        out.append(text)
+    return out

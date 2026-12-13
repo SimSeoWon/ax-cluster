@@ -141,6 +141,9 @@ PowerShell 기준 변수(체크아웃 루트에서):
    태스크와 함께 **개발 완료 체크리스트**(스펙 영역의 완료 조건에서)를 사용자와 정한다 — 모호하면 묻는다.
    **제안**: `ax-client:plan_propose(issue_id, tasks, checklist, why, autonomy)` 로 제안 노트를 남기고 표를 보인다
    (자율성은 비우면 지금 값·없으면 0.5 · 바꾸는 것은 `ax-autonomy` 스킬). 고치면 다시 제안한다 — 최신 제안이 기준이다.
+   응답에 `open_decisions_ask`(`#1056`)가 있으면 스펙 열린 결정에서 플랜·구현으로 미룬 줄(`D1`..)이다 — 줄마다 이 플랜에서
+   정할지(답) 어느 태스크에서 묻고 정할지 묻고 `open_decisions=[{id, how: plan|task, answer|task}]` 로 실어 다시 제안한다
+   (빠지면 새 플랜 등록 거절).
    **등록**: 동의를 받으면 그 목록 그대로 `ax-client:plan_set(…, user_answer=동의 원문)`. `state`·`evidence` 는
    넣지 않는다. 제안과 다른 목록·빈 동의는 거절된다. 새 플랜은 스펙 영역이 없으면 거절된다 — 그때는 1-0 부터다.
 

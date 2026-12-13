@@ -1208,7 +1208,8 @@ def plan_start_tool(issue_id: int, project: str = "") -> str:
 
 @mcp.tool()
 def plan_propose_tool(issue_id: int, tasks: list[dict], checklist: list, why: str,
-                      autonomy: float | None = None, strategy: dict | None = None) -> str:
+                      autonomy: float | None = None, strategy: dict | None = None,
+                      open_decisions: list[dict] | None = None) -> str:
     """플랜 확정의 첫 칸 — 태스크 목록 + 개발 완료 체크리스트 + 자율성 값을 **제안 노트**로 남긴다 (`#963`).
 
     `tasks` 는 plan_set 과 같은 항목(id·goal 필수 · target·deps·check·steps). `checklist` 는 항목 문자열 목록
@@ -1218,11 +1219,15 @@ def plan_propose_tool(issue_id: int, tasks: list[dict], checklist: list, why: st
     `#1107` — 응답에 `diagnostics.strategy_ask` 가 있으면 지적과 함께 보이고 사용자가 고른 전략을 `strategy` 로 실어
     다시 제안한다(없으면 등록이 거절된다): `{choice, why, how}`. `choice` 는 기존 구조 유지 · 국소 개선 · 선행 구조 개선,
     선행 구조 개선은 `tasks`(구조 개선 태스크 ID 목록)도 싣는다.
+    `#1056` — 응답에 `open_decisions_ask` 가 있으면 스펙 열린 결정에서 플랜·구현으로 미룬 줄(D1..Dn)이다. 줄마다
+    이 플랜에서 정할지(`{id, how: "plan", answer}`) 어느 태스크에서 묻고 정할지(`{id, how: "task", task}`) 사용자에게
+    묻고 `open_decisions` 로 실어 다시 제안한다 — 없으면 새 플랜 등록이 거절된다.
     """
     from .. import plan_proposal
     try:
         return json.dumps(plan_proposal.propose(issue_id, tasks, checklist, why, autonomy=autonomy,
-                                                strategy=strategy), ensure_ascii=False)
+                                                strategy=strategy, open_decisions=open_decisions),
+                          ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 

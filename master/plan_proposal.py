@@ -36,6 +36,9 @@ STRATEGIES = {
 }
 STRATEGY_ID = "C0"                  # 체크리스트의 전략 항목 — 서버가 쓴다
 
+# `#1056` — 스펙 「열린 결정」에서 플랜·구현으로 미룬 줄(D1..Dn)의 처리. 새 플랜 등록은 줄마다 지정이 있어야 한다.
+DECIDE_HOW = {"plan": "이 플랜에서 정함(answer = 사용자 답)", "task": "태스크에서 묻고 정함(task = T<n>)"}
+
 
 def _diag_findings(diag) -> tuple[dict, list]:
     """`#1167` — 진단 응답을 검증한 뒤 `(suspected, asks)` 를 **한 번에** 만든다.
@@ -151,13 +154,71 @@ def normalize_strategy(raw, tasks: list[dict]) -> dict:
     return {**out, "tasks": sorted(first)}
 
 
+def deferred(body: str) -> list[str]:
+    """본문 스펙 영역에서 플랜·구현으로 미룬 열린 결정 줄(`#1056`). 영역이 없으면 빈 목록."""
+    return SB.deferred_decisions(SB.parse(body or "") or "")
+
+
+def normalize_open_decisions(raw, lines: list[str], tasks: list[dict]) -> list[dict]:
+    """미룬 줄 처리 지정을 검증한다 — 빠진 줄은 여기서 막지 않는다(`missing_decisions` 가 센다)."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ProposalError(f"open_decisions 는 목록이다([{{id, how, answer|task}}]): {raw!r}")
+    ids, task_ids, out = {f"D{i}" for i in range(1, len(lines) + 1)}, {t["id"] for t in tasks}, {}
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ProposalError(f"open_decisions 항목은 객체다(id·how·answer|task): {item!r}")
+        did = str(item.get("id") or "").strip().upper()
+        how = str(item.get("how") or "").strip()
+        if did not in ids:
+            raise ProposalError(f"모르는 미룬 결정 {did or '(빈 id)'} — 이 스펙의 미룬 줄은 "
+                                f"{', '.join(sorted(ids, key=lambda x: int(x[1:]))) or '없음'}")
+        if did in out:
+            raise ProposalError(f"미룬 결정 {did} 가 두 번 지정됐다")
+        if how not in DECIDE_HOW:
+            raise ProposalError(f"{did}: how 는 {' · '.join(f'{k}({v})' for k, v in DECIDE_HOW.items())}")
+        if how == "plan":
+            answer = " ".join(str(item.get("answer") or "").split())
+            if not answer:
+                raise ProposalError(f"{did}: how=plan 이면 answer(사용자가 정한 답)가 필요하다")
+            out[did] = {"id": did, "how": how, "answer": answer}
+        else:
+            task = str(item.get("task") or "").strip().upper()
+            if task not in task_ids:
+                raise ProposalError(f"{did}: how=task 의 task {task or '(빈 값)'} 가 제안 태스크에 없다")
+            out[did] = {"id": did, "how": how, "task": task}
+    return [out[k] for k in sorted(out, key=lambda x: int(x[1:]))]
+
+
+def missing_decisions(prop: dict) -> list[str]:
+    """제안의 미룬 줄 중 처리 지정이 없는 것의 ID."""
+    done = {d["id"] for d in prop.get("open_decisions") or []}
+    return [f"D{i}" for i in range(1, len(prop.get("deferred") or []) + 1) if f"D{i}" not in done]
+
+
 def _proposal(tasks: list[dict], checklist: list[dict], autonomy: float, *, strategy=None, suspected=(),
-              prev: dict | None = None) -> dict:
-    """제안 객체. 새 의심이 없으면 직전 제안의 전략을 이어받고, 전략은 체크리스트 항목으로도 싣는다."""
+              prev: dict | None = None, lines=(), open_decisions=None) -> dict:
+    """제안 객체. 새 의심이 없으면 직전 제안의 전략을 이어받고, 전략은 체크리스트 항목으로도 싣는다.
+
+    `#1056` — 미룬 줄(`lines`)이 직전 제안과 같으면 `open_decisions` 를 비워도 직전 지정을 이어받는다(태스크가
+    빠진 지정은 버린다 — 다시 지정할 대상이 된다).
+    """
     prev = prev or {}
+    lines = list(lines)
+    if lines:
+        if open_decisions is None and prev.get("deferred") == lines:
+            ids = {t["id"] for t in tasks}
+            open_decisions = [d for d in prev.get("open_decisions") or []
+                              if isinstance(d, dict) and (d.get("how") != "task" or d.get("task") in ids)]
     if strategy is None and set(suspected) <= set(prev.get("suspected") or []):
         strategy = prev.get("strategy")
     prop = {"tasks": tasks, "checklist": [c for c in checklist if c["id"] != STRATEGY_ID], "autonomy": autonomy}
+    if lines:
+        prop["deferred"] = lines
+        prop["open_decisions"] = normalize_open_decisions(open_decisions, lines, tasks)
+    elif open_decisions:                               # 미룬 줄이 없는데 지정을 실었다 — 오입력은 알린다
+        normalize_open_decisions(open_decisions, [], tasks)
     if suspected:
         prop["suspected"] = list(suspected)
     if strategy is not None:
@@ -201,7 +262,23 @@ def render_note(prop: dict, why: str) -> str:
     data = json.dumps(prop, ensure_ascii=False, indent=1)
     return (f"{MARK}\n플랜 제안 — 태스크 {len(prop['tasks'])} · 체크리스트 {len(prop['checklist'])} · "
             f"자율성 {prop['autonomy']:g}\n\n사유: {why.strip()}\n\n" + "\n".join(rows)
-            + "\n\n개발 완료 체크리스트\n\n" + "\n".join(checks) + f"\n\n```json\n{data}\n```")
+            + "\n\n개발 완료 체크리스트\n\n" + "\n".join(checks) + _decisions_text(prop)
+            + f"\n\n```json\n{data}\n```")
+
+
+def _decisions_text(prop: dict) -> str:
+    """제안 노트의 「미룬 결정 처리」 절(`#1056`). 미룬 줄이 없으면 빈 글."""
+    lines = prop.get("deferred") or []
+    if not lines:
+        return ""
+    got = {d["id"]: d for d in prop.get("open_decisions") or []}
+    rows = []
+    for i, text in enumerate(lines, 1):
+        d = got.get(f"D{i}")
+        how = ("처리 미지정(등록 거절 대상)" if d is None else
+               f"이 플랜에서 정함 — {d['answer']}" if d["how"] == "plan" else f"{d['task']} 에서 묻고 정함")
+        rows.append(f"- D{i} {text} → {how}")
+    return "\n\n미룬 결정 처리 (#1056)\n\n" + "\n".join(rows)
 
 
 def proposals(journals) -> list[dict]:
@@ -253,7 +330,7 @@ def _default_diagnose(project: str, targets: list[str]) -> dict | None:
 
 
 def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None, noter=None,
-            project: str = "", diagnose=None, strategy: dict | None = None) -> dict:
+            project: str = "", diagnose=None, strategy: dict | None = None, open_decisions=None) -> dict:
     """플랜 제안을 노트로 남긴다. `autonomy` 를 비우면 지금 플랜 값(없으면 0.5).
 
     `#1106` — 태스크 대상 파일의 기존 건강도 진단을 응답 `diagnostics` 에 싣는다(`ask` 가 있으면 사용자에게
@@ -261,6 +338,9 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
     `#1107`·`#1111` — 대상에 코드베이스 의심 기록이 있으면 사용자가 고른 `strategy`(choice·why·how, 선행 개선은 tasks)가 있어야
     등록된다. 없으면 제안은 남고 `diagnostics.strategy_ask` 로 묻는다.
     `project` 를 비우면 마운트된 프로젝트. 대역 호출(getter·noter 주입)은 `diagnose` 를 줄 때만 조회한다.
+    `#1056` — 스펙 「열린 결정」에 플랜·구현으로 미룬 줄(D1..Dn)이 있으면 새 플랜은 줄마다 처리 지정
+    `open_decisions=[{id, how: plan, answer} | {id, how: task, task}]` 이 있어야 등록된다. 빠지면 제안은 남고
+    응답 `open_decisions_ask` 로 묻는다. 이미 플랜이 있는 일감의 재제안은 지정을 기록만 한다(소급 없음).
     """
     if diagnose is None and getter is None and noter is None:
         diagnose = _default_diagnose
@@ -289,9 +369,12 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
             diag = {"error": f"건강도 진단을 조회하지 못했다 — {type(e).__name__}: {e}"}
         else:
             suspected, asks = _diag_findings(diag)       # `#1167` — 오입력은 여기서 멈춘다(쓰기 0)
-    prop = _proposal(norm, cl, value, strategy=strategy, suspected=suspected, prev=latest(got.get("journals")))
+    lines = deferred(body)
+    prop = _proposal(norm, cl, value, strategy=strategy, suspected=suspected, prev=latest(got.get("journals")),
+                     lines=lines, open_decisions=open_decisions)
     cl = prop["checklist"]
     _draft(body, norm, cl, value)                     # 형식·선행 규칙을 지금 판정한다
+    gap = missing_decisions(prop) if current is None else []
     if suspected and "strategy" not in prop:
         diag["strategy_ask"] = " · ".join(asks) + " — 어떻게 진행할까요? " + " / ".join(STRATEGIES)
     out = str(noter(issue_id, render_note(prop, why)))
@@ -308,6 +391,17 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
     if suspected or "strategy" in prop:
         res["log"].append(f"[plan_proposal] #{issue_id} 전략 — 의심 {len(suspected)}건 · "
                           + (prop["strategy"]["choice"] if "strategy" in prop else "미선택(등록 거절 대상)"))
+    if lines:
+        if gap:
+            res["open_decisions_ask"] = {
+                "items": [{"id": d, "line": lines[int(d[1:]) - 1]} for d in gap],
+                "say": f"스펙 열린 결정에 플랜·구현으로 미룬 줄 {len(gap)}건 — 줄마다 이 플랜에서 정할지(답) "
+                       f"어느 태스크에서 묻고 정할지 사용자에게 묻고 open_decisions 로 실어 다시 제안한다",
+                "how": DECIDE_HOW}
+        res["log"].append(f"[plan_proposal] #{issue_id} 미룬 결정 — {len(lines)}건 · 지정 "
+                          f"{len(prop['open_decisions'])} · 미지정 {len(gap)}"
+                          + (" (등록 거절 대상)" if gap else "")
+                          + (" · 기존 플랜 재제안 — 기록만" if current is not None else ""))
     return res
 
 
@@ -328,6 +422,15 @@ def gate(journals, body: str, tasks, user_answer: str) -> dict | None:
     if prop.get("suspected") and not prop.get("strategy"):
         raise ProposalError(f"코드베이스 의심 기록이 있는데 전략이 없다({', '.join(prop['suspected'])}) — 사용자에게 "
                             f"{' · '.join(STRATEGIES)} 중 무엇으로 할지 묻고 strategy 를 실어 다시 제안한다 (#1107)")
+    if current is None:                                # #1056 — 새 플랜만(이미 플랜이 있는 일감은 소급 없음)
+        lines = deferred(body)
+        if lines and prop.get("deferred") != lines:
+            raise ProposalError("스펙 열린 결정의 미룬 줄이 최신 제안과 다르다 — 다시 제안해 D1..Dn 처리를 지정한다 (#1056)")
+        gap = missing_decisions(prop) if lines else []
+        if gap:
+            raise ProposalError(f"처리 지정 없는 미룬 결정 {len(gap)}건({', '.join(gap)}) — 스펙 열린 결정에서 플랜·구현으로 "
+                                f"미룬 줄마다 이 플랜에서 정할지 어느 태스크에서 정할지 사용자에게 묻고 open_decisions 를 "
+                                f"실어 다시 제안한다 (#1056)")
     if not (user_answer or "").strip():
         raise ProposalError("사용자 답이 비었다 — 최신 제안에 대한 사용자 동의를 user_answer 로 싣는다")
     norm = normalize_tasks(tasks)
@@ -380,7 +483,8 @@ def change_autonomy(issue_id, value, why: str, *, tasks=None, getter=None, noter
         raise ProposalError("태스크가 하나도 없다 — 대기 태스크 목록을 준다")
     cl = [{"id": c.id, "item": c.item} for c in plan.checklist]
     prev = latest(got.get("journals")) or {}
-    prop = _proposal(full, cl, new_value, suspected=prev.get("suspected") or [], prev=prev)
+    prop = _proposal(full, cl, new_value, suspected=prev.get("suspected") or [], prev=prev,
+                     lines=deferred(body))
     cl = prop["checklist"]
     _draft(body, full, cl, new_value)                 # 선행·ID 규칙 판정(시작된 태스크 상태 보존 포함)
     old_value = plan.autonomy

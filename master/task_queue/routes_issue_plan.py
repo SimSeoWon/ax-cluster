@@ -80,6 +80,7 @@ class PlanProposeReq(_IssueReq):
     why: str
     autonomy: float | None = None
     strategy: dict | None = None     # #1107 — 코드베이스 의심 기록이 있을 때 사용자가 고른 전략
+    open_decisions: list | None = None   # #1056 — 스펙 열린 결정의 미룬 줄(D1..Dn) 처리 지정
 
 
 class PlanAutonomyReq(_IssueReq):
@@ -204,7 +205,8 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         """플랜 제안 노트(`#963`) — 등록은 동의 뒤 plan/set."""
         from .. import plan_proposal
         return ctx._plan_call("propose", req, lambda p: plan_proposal.propose(
-            req.issue_id, req.tasks, req.checklist, req.why, autonomy=req.autonomy, project=p, strategy=req.strategy))
+            req.issue_id, req.tasks, req.checklist, req.why, autonomy=req.autonomy, project=p, strategy=req.strategy,
+            open_decisions=req.open_decisions))
 
     @app.post("/api/v1/plan/autonomy")
     def plan_autonomy_ep(req: PlanAutonomyReq):
