@@ -340,6 +340,79 @@ def t_finish_preview_writes_nothing(tmp):
           and "범위 리뷰 등재" not in r["next"], r["next"])
 
 
+def t_finish_structure_1138(tmp):
+    """`#1138` — 구조 증감 훅: 미리보기·승인 반환과 마감 노트에 싣는다 · 범위·worktree·본문 읽기가 넘어간다."""
+    repo, iss, base, end = started(tmp)
+    seen = []
+
+    def hook(n, *, repo, base, end, body_get):
+        seen.append((n, repo, base, end, body_get(n) if body_get else None))
+        return {"ok": True, "summary": "구조 증감(LLM 0) 대역 — 신규 1", "text": "구조 증감(LLM 0) 대역 — 신규 1\n- 신규 x"}
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp), structure_hook=hook)
+    check("#1138 미리보기 → structure 구획", (r.get("structure") or {}).get("summary") == "구조 증감(LLM 0) 대역 — 신규 1",
+          str(r)[:400])
+    check("#1138 훅 인자 — 일감·저장소·범위·본문", seen and seen[0][:4] == (7, repo, base, end)
+          and "ax:plan:begin" in (seen[0][4] or ""), str(seen)[:300])
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp),
+                  structure_hook=hook)
+    note = iss.notes[-1][0]
+    check("#1138 승인 → 마감 노트에 구조 증감 구획 · 닫힘", r.get("closed") is True and r.get("structure")
+          and "구조 증감(LLM 0) 대역 — 신규 1\n- 신규 x" in note, note[-300:])
+
+
+def t_finish_structure_failure_1138(tmp):
+    """`#1138` — 훅 예외·형식 오류는 생략 한 줄이고 마감은 그대로(ok·closed · problems 에 넣지 않는다)."""
+    repo, iss, base, end = started(tmp)
+
+    def boom(n, **kw):
+        raise RuntimeError("진단 DB 가 없다")
+    r = IF.finish(7, repo=repo, noter=iss.note, review_root=twin(tmp), structure_hook=boom)
+    check("#1138 예외 → 미리보기 ok · 생략 한 줄", r["ok"] and r["structure"]["ok"] is False
+          and r["structure"]["text"] == "구조 증감 생략 — RuntimeError: 진단 DB 가 없다", str(r.get("structure")))
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, review_root=twin(tmp), structure_hook=boom)
+    check("#1138 예외 → 마감 ok · closed · 노트에 생략 한 줄", r["ok"] and r.get("closed") is True
+          and "구조 증감 생략 — RuntimeError" in iss.notes[-1][0] and "구조 증감" not in (r.get("why") or ""),
+          str(r)[:400])
+    repo2 = make_repo(tmp / "two")
+    iss2 = Issue(SPEC + PLAN)
+    IF.start(7, repo=repo2, getter=iss2.get, noter=iss2.note)
+    (repo2 / "b.txt").write_text("b")
+    sh(repo2, "add", "b.txt")
+    sh(repo2, "commit", "-q", "-m", "b")
+    r = IF.finish(7, repo=repo2, noter=iss2.note, review_root=tmp / "two" / "twin",
+                  structure_hook=lambda n, **kw: {"ok": True})
+    check("#1138 형식 오류 → 생략 한 줄", r["ok"] and r["structure"]["text"].startswith("구조 증감 생략 — TypeError"),
+          str(r.get("structure")))
+    r = IF.finish(7, repo=repo2, noter=iss2.note, review_root=tmp / "two" / "twin")
+    check("#1138 대역 주입 실행에 훅이 없으면 구획도 없다(운영 트윈을 읽지 않는다)", "structure" not in r, str(r)[:300])
+
+
+def t_finish_structure_default_hook_1138(tmp):
+    """`#1138` — 기본 훅: AXCluster 트윈을 마운트와 무관하게 resolve 하고 플랜 대상 칸을 계획 근거로 넘긴다."""
+    from master import health_delta as HD
+    from master import issue_record as REC
+    from master.context_search import paths as P
+    repo, iss, base, end = started(tmp)
+    got = {}
+
+    def fake_delta(paths, repo_, base_, end_, *, planned=()):
+        got.update(paths=paths, repo=repo_, planned=list(planned))
+        return {"base": base_, "end": end_, "files": 0, "new": [], "existing": 0, "accepted": [], "skipped": {}}
+    body = SPEC + PLAN.replace("| x |", "| master/foo.py · master/bar.py |")
+    with patch.object(P, "resolve", lambda name="", **kw: ("resolved", name)), \
+            patch.object(HD, "structure_delta", fake_delta):
+        out = REC.default_structure_hook(7, repo=repo, base=base, end=end, body_get=lambda n: body)
+        first = list(got["planned"])
+        bad = REC.default_structure_hook(7, repo=repo, base=base, end=end,
+                                         body_get=lambda n: (_ for _ in ()).throw(RuntimeError("x")))
+    check("#1138 기본 훅 → AXCluster 를 resolve(마운트 무관)", got.get("paths") == ("resolved", "AXCluster"), str(got))
+    check("#1138 기본 훅 → 플랜 대상 칸 파일이 계획 근거", first == ["master/bar.py", "master/foo.py"], str(first))
+    check("#1138 기본 훅 → 요약·구획", out["ok"] and out["text"].startswith("구조 증감(LLM 0)")
+          and "신규 0 · 기존 위반 0 · 확정 H 변경 0" in out["summary"], str(out))
+    check("#1138 기본 훅 → 본문 읽기 실패는 계획 판정 없음 표시", "플랜 대상 칸을 읽지 못함" in bad["text"]
+          and got.get("planned") == [], str(bad))
+
+
 def _live_issue(category: str = ""):
     """`#1200` — 체크리스트 C1 충족 · C2 「실측: #1300」 인 일감(분류를 주면 인터뷰 분류 노트도 단다)."""
     ck = checklist_issue(("구현", "실물 확인"))
@@ -1670,7 +1743,8 @@ def main() -> int:
                t_wt_full_cycle, t_wt_refusals, t_wt_redmine_failure_undoes, t_wt_cancel_removes_worktree, t_wt_cancel_detached_refuses, t_wt_pause_remove_failure_reports_worktree_970,
                t_workspace_operational_refusals, t_start_requires_mcp_client,
                t_authors_reach_track_round, t_unknown_client_warns,
-               t_finish_lightweight_1198, t_finish_lightweight_note_failure_1198):
+               t_finish_lightweight_1198, t_finish_lightweight_note_failure_1198,
+               t_finish_structure_1138, t_finish_structure_failure_1138, t_finish_structure_default_hook_1138):
         run(fn)
     for tpl in _TPL:
         shutil.rmtree(tpl, ignore_errors=True)

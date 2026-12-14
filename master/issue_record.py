@@ -35,6 +35,45 @@ def default_health_hook(root, issue_id, *, base: str, end: str) -> dict:
     return health.add_range(root, issue=issue_id, base=base, end=end)
 
 
+def default_structure_hook(issue_id, *, repo, base: str, end: str, body_get=None) -> dict:
+    """Report the LLM-free structure delta of the closing range (`#1138`).
+
+    Read AXCluster's twin regardless of the mounted project: it reads this
+    flow's own diagnostics only. A plan-body read failure leaves every
+    accepted H as unplanned and says so.
+    """
+    from master import health_check as hc
+    from master import health_delta as hd
+    from master.context_search.paths import resolve
+    planned, note = [], ""
+    if body_get is not None:
+        try:
+            planned = hc.plan_target_files(body_get(issue_id))
+        except Exception as e:                          # noqa: BLE001 — 판정 근거만 빠진다
+            note = f" (플랜 대상 칸을 읽지 못함 — {type(e).__name__}: 계획 포함 판정 없음)"
+    delta = hd.structure_delta(resolve("AXCluster"), repo, base, end, planned=planned)
+    return {"ok": True, "summary": hd.summary(delta) + note, "text": hd.render(delta) + note, "delta": delta}
+
+
+def structure_report(hook, issue_id, *, repo, base: str, end: str, body_get, log: Log) -> dict | None:
+    """Run the structure hook and never let it block the closing (`#1138`).
+
+    Return None without a hook. Turn an exception or a malformed result
+    into a one-line skip notice.
+    """
+    if hook is None:
+        return None
+    try:
+        got = hook(issue_id, repo=repo, base=base, end=end, body_get=body_get)
+        if not isinstance(got, dict) or not got.get("text"):
+            raise TypeError(f"반환 형식 오류 {got!r}"[:200])
+    except Exception as e:                              # noqa: BLE001 — 마감을 막지 않는다
+        got = {"ok": False, "summary": f"구조 증감 생략 — {type(e).__name__}: {e}"[:300]}
+        got["text"] = got["summary"]
+    log("structure", got["summary"] if got.get("summary") else got["text"].splitlines()[0])
+    return got
+
+
 def default_register(root, issue_id, **kw) -> dict:
     from master.context_synth import issue_track as it
     return it.register(root, issue_id, **kw)
@@ -48,7 +87,7 @@ def default_link(root, issue_id, **kw) -> dict:
 def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bool, base: str, end: str,
                   commits: list, branch: str, deleted: str, register, link, noter, log: Log,
                   done: list, problems: list, by: str, map_hook=None, health_hook=None, fixes_hook=None,
-                  body_get=None, live=None) -> dict:
+                  body_get=None, live=None, structure=None) -> dict:
     """종료의 기록 쪽 — 마감 추적 등록 → 리뷰 연결 → 잠금 해제(등록 성공 시만) → 「리뷰 요청」 노트 + 닫기.
 
     `#982` T5 — `map_hook(issue_id, logf=)` 를 주면 **닫기가 성공한 뒤에만** 부른다(웨이파인더 노드면 그
@@ -80,7 +119,7 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
     lock_text = _finish_lock_text(lroot, n, lock_held=lock_held, registered=registered, round=track_round,
                                   log=log, done=done, problems=problems, by=by, live=live)
     note = partial(_finish_note, base=base, end=end, commits=commits, branch=branch, deleted=deleted,
-                   track=track_text, lock=lock_text, fixes=fixes, live=live)
+                   track=track_text, lock=lock_text, fixes=fixes, live=live, structure=structure)
     closed, res = _close_or_note(noter, issue_id, close=registered, note=note, log=log, done=done,
                                  problems=problems)
     map_result = _run_map(map_hook, n, log=log, done=done, unchanged=True) if closed else None
@@ -299,7 +338,7 @@ def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round
 
 
 def _finish_note(state: str, *, base: str, end: str, commits: list, branch: str, deleted: str, track: str,
-                 lock: str, fixes, live=None) -> str:
+                 lock: str, fixes, live=None, structure=None) -> str:
     """`finish_record` 의 「리뷰 요청」 노트 — `state` 문단만 닫기 결과에 따라 다르다."""
     from master import plan_checklist as PC
     lines = "\n".join(f"- `{c[:12]}` {c[41:]}" for c in commits)
@@ -307,7 +346,8 @@ def _finish_note(state: str, *, base: str, end: str, commits: list, branch: str,
     return FINISH_NOTE.format(base=base, end=end, n=len(commits), end12=end[:12], branch=branch,
                               deleted=deleted, commits=lines, track=track, lock=lock, state=state) \
         + (f"\n{fixes['line']}" if fixes and fixes.get("line") else "") \
-        + (f"\n{pending}" if pending else "")
+        + (f"\n{pending}" if pending else "") \
+        + (f"\n{structure['text']}" if structure and structure.get("text") else "")
 
 
 def _close_or_note(noter, issue_id, *, close: bool, note, log: Log, done: list, problems: list) -> tuple:

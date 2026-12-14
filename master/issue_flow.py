@@ -60,6 +60,7 @@ import sys
 from pathlib import Path
 
 from master import issue_infra as INF
+from master import issue_record as REC
 
 MAIN = "main"
 REMOTE = "origin"
@@ -648,7 +649,7 @@ def _span(repo: Path, branch: str) -> tuple[str, str, list]:
 def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=None, register=None, link=None,
            review_root=None, events_path=None, logf=None, fetch: bool = True,
            lock_root=None, project: str = REVIEW_PROJECT, worktree_root=None, map_hook=None,
-           fixes_hook=None, ledger_root=None, merge_main: bool = False) -> dict:
+           fixes_hook=None, ledger_root=None, merge_main: bool = False, structure_hook=None) -> dict:
     """일감 작업을 마친다. `confirm=False` 면 보고만 한다(쓰기 0).
 
     `#982` T5 — 닫기가 성공하면 `map_hook`(기본 `wayfinder.on_node_closed`)이 노드 표지 있는 일감의 Root 맵을
@@ -677,6 +678,9 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     🔴 `#907` worktree 방식(운영 호출): 운영 저장소는 깨끗한 main, `<root>/<N>` worktree 는 깨끗한
     `issue/<N>` 이어야 한다. push 뒤 운영 main 을 끝 커밋으로 fast-forward(= 서비스 코드 반영) →
     worktree 제거 → `branch -d`.
+
+    `#1138` — `structure_hook(N, repo=, base=, end=, body_get=)`(기본 `issue_record.default_structure_hook`)이 범위의
+    구조 증감(LLM 0)을 낸다. 미리보기·승인 반환의 `structure` 와 마감 노트에 싣고, 실패는 생략 한 줄이다(마감은 그대로).
 
     `#1198` T3 — 경량 플랜 일감은 쓰기 전에 T1·T2 가 완료이고 각 최신 실행이 통과·「다음」인지 본다(`_lightweight_gate`).
     결과의 `lightweight` 구획이 승인 범위와 단계별 근거를 보이고, 승인 시 push 뒤 `[ax:lightweight-close]` 노트 한 건을
@@ -801,6 +805,13 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     if light is not None:
         summary["lightweight"] = light
     log("span", f"범위 {base[:12]}..{end[:12]} · 커밋 {len(commits)}건 · 파일 {len(files)}")
+    body_get = INF.body_reader(getter, injected)
+    # `#1138` — 구조 증감(LLM 0)은 사실 보고다: 미리보기와 마감 노트에 싣고 마감은 막지 않는다
+    structure = REC.structure_report(structure_hook if (structure_hook is not None or injected)
+                                     else REC.default_structure_hook, n, repo=wt or repo, base=base, end=end,
+                                     body_get=body_get, log=log)
+    if structure is not None:
+        summary["structure"] = structure
 
     if not confirm:
         ho = INF.handover_preview(lroot, n, live=found.get("live"), log=log)     # #1200 — 넘김을 승인 전에 보인다
@@ -887,7 +898,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                             map_hook=map_hook if (map_hook is not None or injected) else _default_map_hook,
                             health_hook=None if injected else INF.default_health_hook,
                             fixes_hook=fixes_hook if (fixes_hook is not None or injected) else _default_fixes_hook(repo),
-                            body_get=INF.body_reader(getter, injected), live=found.get("live"))
+                            body_get=body_get, live=found.get("live"), structure=structure)
     if light is not None:                               # #1198 T3 — 별도 리포트 대신 이 노트가 근거다
         posted = INF.call_redmine(noter, n, notes=lightweight_note(light))
         if posted.startswith("[주의]"):
