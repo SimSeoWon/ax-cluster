@@ -611,6 +611,33 @@ def _behind_refusal(issue_id, repo: Path, branch: str, remote: str, end: str, lo
                    incoming=inc, merge_offer=offer)
 
 
+def _merge_main(issue_id, target: Path, branch: str, remote: str, end: str, confirm: bool, log) -> dict:
+    """`#1058` — 승인된 머지 안: 일감 작업 트리에 `origin/main` 머지 커밋만 만든다(push 0).
+
+    겹치는 파일이 있으면 거절한다(해결은 사람). 머지가 실패하면 `merge --abort` 로 되돌리고 거절한다.
+    머지 뒤에는 검사를 다시 돌리고 평소처럼 미리보기 → `confirm=True` 로 마친다 — 그래서 confirm 과 함께 받지 않는다.
+    """
+    if confirm:
+        return _refuse(log, "merge", "merge_main 은 confirm 과 함께 쓰지 않는다 — 머지 → 검사 → 미리보기 → confirm 순서다")
+    try:
+        inc = _incoming(target, remote, end)
+    except IssueFlowError as e:
+        return _refuse(log, "merge", f"들어온 커밋을 못 읽었다({e}) — 머지는 사람이 정한다")
+    if inc["overlap"]:
+        return _refuse(log, "merge", f"일감과 겹치는 파일 {len(inc['overlap'])}개({', '.join(inc['overlap'][:5])}) — "
+                                     "머지는 사람이 정한다", incoming=inc)
+    msg = (f"merge: {REMOTE}/{MAIN} 을 {branch} 에 합친다 (#{issue_id} merge_main · #1058)\n\n"
+           "들어온 커밋(겹치는 파일 없음):\n" + "\n".join(f"- {c}" for c in inc["commits"]))
+    rc, out = _git(target, "merge", "--no-ff", "--no-edit", "-m", msg, remote)
+    if rc != 0:
+        _git(target, "merge", "--abort")
+        return _refuse(log, "merge", f"머지 실패(rc={rc}) — merge --abort 로 되돌렸다: {out[-300:]}", incoming=inc)
+    head = _git_ok(target, "rev-parse", "HEAD")
+    log("merge", f"{branch} ← {REMOTE}/{MAIN} {remote[:12]} 머지 커밋 {head[:12]} (push 0)")
+    return {"ok": True, "issue_id": issue_id, "step": "merge", "merged": head, "incoming": inc,
+            "next": f"검사를 다시 돌린 뒤 finish({issue_id}) 미리보기 → 승인 시 confirm=True", "log": log.lines}
+
+
 def _span(repo: Path, branch: str) -> tuple[str, str, list]:
     base = _git_ok(repo, "merge-base", MAIN, branch)
     end = _git_ok(repo, "rev-parse", branch)
@@ -621,7 +648,7 @@ def _span(repo: Path, branch: str) -> tuple[str, str, list]:
 def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=None, register=None, link=None,
            review_root=None, events_path=None, logf=None, fetch: bool = True,
            lock_root=None, project: str = REVIEW_PROJECT, worktree_root=None, map_hook=None,
-           fixes_hook=None, ledger_root=None) -> dict:
+           fixes_hook=None, ledger_root=None, merge_main: bool = False) -> dict:
     """일감 작업을 마친다. `confirm=False` 면 보고만 한다(쓰기 0).
 
     `#982` T5 — 닫기가 성공하면 `map_hook`(기본 `wayfinder.on_node_closed`)이 노드 표지 있는 일감의 Root 맵을
@@ -757,7 +784,12 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
         return _refuse(log, "base", f"로컬 {MAIN} {local_main[:12]} ≠ {REMOTE}/{MAIN} {remote[:12]} — "
                                     "동기화는 사람이 정한다")
     if _git(repo, "merge-base", "--is-ancestor", remote, end)[0] != 0:
+        if merge_main:                                   # `#1058` — 승인된 머지 안만 실행한다
+            return _merge_main(issue_id, wt or repo, branch, remote, end, confirm, log)
         return _behind_refusal(issue_id, repo, branch, remote, end, log)
+    if merge_main:
+        return _refuse(log, "merge", f"{REMOTE}/{MAIN} 이 이미 {branch} 의 조상이다 — 머지할 것이 없다, "
+                                     "merge_main 없이 마친다")
     try:
         files = _git_ok(repo, "diff", "--name-only", base, end).splitlines()
     except IssueFlowError as e:

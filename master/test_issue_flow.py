@@ -740,6 +740,50 @@ def t_finish_behind_1058(tmp):
                   and sh(repo, "rev-parse", "origin/main") == sh(repo, "rev-parse", "main"))
 
 
+def t_finish_merge_main_1058(tmp):
+    from unittest.mock import patch
+    root = tmp / "free"
+    root.mkdir()
+    repo, iss, base, end = started(root)
+    r = IF.finish(7, repo=repo, noter=iss.note, review_root=twin(root), merge_main=True)
+    check("#1058 ff 가능 → merge_main 거절(머지할 것 없음)", not r["ok"] and r["step"] == "merge"
+          and sh(repo, "rev-parse", "issue/7") == end, str(r)[:300])
+    _origin_advances(root, repo, "z.txt", "direct")
+    remote = sh(repo, "rev-parse", "origin/main")
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, review_root=twin(root), merge_main=True)
+    check("#1058 merge_main + confirm → 거절 · 쓰기 0", not r["ok"] and r["step"] == "merge"
+          and sh(repo, "rev-parse", "issue/7") == end, str(r)[:300])
+    r = IF.finish(7, repo=repo, noter=iss.note, review_root=twin(root), merge_main=True)
+    merged = sh(repo, "rev-parse", "issue/7")
+    parents = sh(repo, "rev-list", "--parents", "-n", "1", merged).split()[1:]
+    check("#1058 merge_main → 일감 브랜치에 머지 커밋만 · push 0", r["ok"] and r["merged"] == merged
+          and parents == [end, remote] and sh(repo, "rev-parse", "origin/main") == remote
+          and sh(repo, "ls-remote", "origin", "refs/heads/main").split()[0] == remote, str(r)[:300])
+    r = IF.finish(7, repo=repo, noter=iss.note, review_root=twin(root))
+    subjects = [c.split(" ", 1)[1] for c in r.get("commits", [])]
+    check("#1058 머지 뒤 미리보기 범위 = 일감 커밋 + 머지 커밋(들어온 커밋 제외)", r["ok"] and r["confirmed"] is False
+          and len(subjects) == 3 and "direct z.txt" not in subjects and r["files"] == 2, str(r)[:400])
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, review_root=twin(root))
+    check("#1058 머지 뒤 confirm → 평소 마감(fast-forward push)", "push" in r.get("done", [])
+          and sh(repo, "ls-remote", "origin", "refs/heads/main").split()[0] == merged, str(r)[:400])
+
+    root = tmp / "clash"
+    root.mkdir()
+    repo, iss, base, end = started(root)
+    _origin_advances(root, repo, "b.txt", "direct")
+    r = IF.finish(7, repo=repo, noter=iss.note, review_root=twin(root), merge_main=True)
+    check("#1058 겹침 → merge_main 거절 · 쓰기 0", not r["ok"] and r["step"] == "merge"
+          and (r.get("incoming") or {}).get("overlap") == ["b.txt"] and sh(repo, "rev-parse", "issue/7") == end,
+          str(r)[:300])
+    fake = {"commits": ["x direct b.txt"], "files": ["b.txt"], "overlap": []}
+    with patch.object(IF, "_incoming", return_value=fake):      # 겹침 판정을 비켜 실제 충돌을 낸다
+        r = IF.finish(7, repo=repo, noter=iss.note, review_root=twin(root), merge_main=True)
+    status = sh(repo, "status", "--porcelain")
+    check("#1058 충돌 → merge --abort 원상 · 거절", not r["ok"] and r["step"] == "merge" and "merge --abort" in r["why"]
+          and sh(repo, "rev-parse", "issue/7") == end and status == ""
+          and not (repo / ".git" / "MERGE_HEAD").exists(), f"{status!r} {str(r)[:300]}")
+
+
 def t_finish_push_rejected(tmp):
     repo, iss, base, end = started(tmp)
     hook = tmp / "origin.git" / "hooks" / "pre-receive"
@@ -1607,7 +1651,7 @@ def main() -> int:
                t_finish_tree_never_reverts, t_old_finish_sequence_rewrites_tree,
                t_finish_main_in_other_worktree, t_finish_worktree_query_failure,
                t_finish_switch_failure_preserves_branch,
-               t_finish_no_commits, t_finish_no_code_verify, t_finish_no_code_live_1241, t_finish_origin_moved, t_finish_behind_1058, t_finish_push_rejected,
+               t_finish_no_commits, t_finish_no_code_verify, t_finish_no_code_live_1241, t_finish_origin_moved, t_finish_behind_1058, t_finish_merge_main_1058, t_finish_push_rejected,
                t_finish_register_failure_reported, t_finish_injected_without_root,
                t_git_stderr_not_in_value,
                t_start_noter_exception_rolls_back, t_start_getter_exception,

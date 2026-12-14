@@ -1818,7 +1818,7 @@ def issue_start_tool(issue_id: int, ctx: Context) -> str:
 
 
 @mcp.tool()
-def issue_finish_tool(issue_id: int, confirm: bool = False) -> str:
+def issue_finish_tool(issue_id: int, confirm: bool = False, merge_main: bool = False) -> str:
     """일감 작업을 **마친다** (`#879`). [중요] `confirm=False`(기본)는 범위·커밋 목록만 보여 주고 아무것도
     바꾸지 않는다 — 사용자 승인을 받은 뒤에만 `confirm=True`.
 
@@ -1831,10 +1831,13 @@ def issue_finish_tool(issue_id: int, confirm: bool = False) -> str:
     1회의 결과가 같은 일감에 노트로만 남는다(닫힌 뒤에도). 등록이 실패하면 잠금이 남고 일감은 열린 채다.
     실패 단계는 `why`, 끝난 단계는 `done`, 닫혔는지는 `closed` 다.
     `.33` 요청자는 같은 기록을 `ax-client` 의 `issue_finish`(8101)로 한다(`ax-issue` 스킬).
+    `#1058` — `origin/main` 이 앞서 나가면 base 거절에 들어온 커밋·겹침(`incoming`)이 실리고, 겹치지 않으면
+    `merge_offer` 가 나온다. 사용자 승인 뒤 `merge_main=True`(confirm 없이)가 일감 worktree 에 머지 커밋만
+    만든다(push 0) — 그 뒤 검사를 다시 돌리고 미리보기 → `confirm=True`.
     """
     from .. import issue_flow
     try:
-        return json.dumps(issue_flow.finish(issue_id, confirm=confirm), ensure_ascii=False)
+        return json.dumps(issue_flow.finish(issue_id, confirm=confirm, merge_main=merge_main), ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 

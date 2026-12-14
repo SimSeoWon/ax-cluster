@@ -201,6 +201,9 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
   (범위의 해시 전부)·색인기 리뷰 연결·**잠금 해제**·Redmine 「리뷰 요청」 노트와 **「완료」·100 닫기**를
   이어서 한다(`#884`·`#889` — main 적용 = 마감). worktree 방식에서는 push 뒤 **운영 `main` 을 끝 커밋으로
   fast-forward**(= oneshot 서비스가 그 코드를 쓰기 시작)하고 worktree 를 지운다. 상주 서비스 재기동은 §1.9 재기동 정책(신선도 판정된 것만 · oneshot 확인)을 따른다. 기존 remote·쓰기 가드가 거절하면 우회하지 않고 보고한다.
+  `#1058` — `origin/main` 이 앞서 나가 base 단계에서 거절되면 응답의 `incoming`(들어온 커밋·겹친 파일)을 보인다.
+  `merge_offer` 가 있으면(겹침 없음) 머지 커밋 안을 묻고, 승인 뒤 `ax-projects:issue_finish_tool(N, merge_main=True)` →
+  검사 다시 → 미리보기 → `confirm=True`. 겹치면 해결을 사람에게 묻는다(rebase·강제 push 안 함).
   🔴 `#1075` — 웨이파인더 노드 일감이면 마감 응답의 `map.next` 가 그 Root 의 **다음 행동**이다(`kind`·`say`·`options`).
   완료 보고에 `say` 를 그대로 보이고 그 행동을 사용자에게 묻는다(`ax-wayfinder` §3.5) — 다음 노드는 제안·동의 뒤에만
   등록한다. `map.skipped`(노드 표지 없음)면 해당 없다.
