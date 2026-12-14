@@ -1081,6 +1081,38 @@ def _impact_candidates(block: MB.MapBlock, cid, rm=None) -> list:
     return out
 
 
+GOAL_CHANGE = "목적지 변경"
+
+
+def _goal_candidates(block: MB.MapBlock, rm) -> list:
+    """🔴 `#1096` — 목적지가 바뀌면 옛 골 기준으로 만든 완료물 세 묶음을 판정 대기 후보로 낸다.
+
+    ① 골 쪽 완료 노드(부모 사슬이 「목적지」) ② 판정표가 있는 완료 바닥 프리필 ③ 판정 「맞음」을 basis 로 삼은
+    완료 작업 노드(노드 일감 근거 줄). 노드마다 한 줄(먼저 잡힌 까닭)."""
+    out: list = []
+    seen: set = set()
+
+    def add(nid, why):
+        if nid not in seen:
+            seen.add(nid)
+            out.append(MB.Pending(nid, GOAL_CHANGE, why))
+
+    nodes = sorted(block.nodes, key=lambda x: MB.id_key(x.id))
+    for n in nodes:
+        if n.state == DONE and side_of(block, n.id) == "goal":
+            add(n.id, "골 쪽")
+    verdicts = map_verdicts(block, get=rm.get_issue)
+    for _target, (_verdict, by) in sorted(verdicts.items()):
+        add(by, "판정표")
+    agreed = {t for t, (v, _by) in verdicts.items() if v == "맞음"}
+    for n in nodes:
+        if n.state == DONE and n.type == WORK and n.id not in seen:
+            basis = node_basis(rm, n.id)
+            if basis and basis["material"] in agreed:
+                add(n.id, "basis 의존")
+    return out
+
+
 def pending_gate_why(block: MB.MapBlock) -> str:
     """🔴 `#1096` 선점·분산 발주 관문의 거절 사유 — 영향 판정 대기 줄과 쓸 도구."""
     rows = " / ".join(MB.pending_text(p) for p in block.pending)
@@ -1608,11 +1640,16 @@ def apply_edit(root_id, proposal, *, user_answer, rm=None, logf=None, lock_root=
         new = compute_states(plan["block"])
     except WayfinderError as e:
         _fail(log, str(e))
+    queued: list = []
+    if op == DESTINATION:                          # 🔴 #1096 — 골이 바뀌면 골 기준으로 만든 완료물을 판정 대기에
+        queued = _goal_candidates(new, rm)
+        _add_pending(new, queued, log)
     notes = (f"Wayfinder 맵 편집 — {label}\n"
              f"전: {_fmt_sections(plan['before'])}\n"
              f"후: {_fmt_sections(plan['after'])}\n"
              f"근거: {plan['reason'] or '없음'}\n"
              + (f"선행 해제: {' · '.join(plan['unlinks'])}\n" if plan["unlinks"] else "")
+             + ("영향 판정 대기: " + " / ".join(MB.pending_text(p) for p in queued) + "\n" if queued else "")
              + f"사용자 답: {user_answer}")
     log(f"편집 적용 Root #{rid} {label} — 사용자 답: {user_answer}")
     if op == NODE_OUT:
@@ -1621,7 +1658,8 @@ def apply_edit(root_id, proposal, *, user_answer, rm=None, logf=None, lock_root=
         _write_root(rm, rid, body, new, notes, log)
     except WayfinderTransportError as e:
         return _stopped(log, "Root 본문", str(e), [])
-    return {"ok": True, "op": op, "before": plan["before"], "after": plan["after"], "log": log.lines}
+    return {"ok": True, "op": op, "before": plan["before"], "after": plan["after"],
+            "pending": [MB.pending_text(p) for p in queued], "next": next_action(new), "log": log.lines}
 
 
 def _apply_node_out(rm, rid: int, body: str, new: MB.MapBlock, plan: dict, notes: str, log: _Log) -> dict:

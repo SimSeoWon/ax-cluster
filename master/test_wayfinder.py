@@ -2459,6 +2459,38 @@ def test_close_basis_candidate_1096():
     check("#1096 basis 대상 프리필이 후보", MB.Pending(c["pre"], f"#{c['inv']} 마감", "basis 대상") in cand, str(cand))
 
 
+def test_goal_change_buckets_1096():
+    """🔴 `#1096` T6 — 목적지 편집 적용이 골 의존 3버킷(골 쪽 · 판정표 · basis 의존)을 영향 판정 대기에 올린다."""
+    rm, c = _made()
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    for k in ("pre", "hud", "inv", "ver"):
+        blk.node(c[k]).state = "완료"
+        rm.issues[c[k]]["status"] = "완료"
+    blk.node(c["ver"]).parent = MB.GOAL                 # 골 쪽 완료 노드
+    rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
+    rm.issues[c["hud"]]["description"] += "\n\n" + MB.basis_line("hud.py", "HUD 진입점")
+    rm.issues[c["inv"]]["description"] += "\n\n" + MB.basis_line("inv.py", "인벤토리 진입점")
+    orig = WF.map_verdicts
+    WF.map_verdicts = lambda block, get=None: {"hud.py": ("맞음", c["pre"]), "inv.py": ("틀림", c["pre"])}
+    try:
+        e = WF.propose_edit(ROOT, "fog_add", text="새 안개", reason="조사 중 드러남", rm=rm, logf=_quiet()[1])
+        out = WF.apply_edit(ROOT, e["proposal"], user_answer="응", rm=rm, logf=_quiet()[1])
+        check("#1096 목적지 외 편집은 대기 없음", out["ok"] and out["pending"] == []
+              and MB.parse(rm.issues[ROOT]["description"]).pending == [], str(out))
+        e = WF.propose_edit(ROOT, "destination", text="HUD 와 인벤토리를 한 화면에", reason="골 변경",
+                            rm=rm, logf=_quiet()[1])
+        out = WF.apply_edit(ROOT, e["proposal"], user_answer="응 바꿔", rm=rm, logf=_quiet()[1])
+    finally:
+        WF.map_verdicts = orig
+    pend = MB.parse(rm.issues[ROOT]["description"]).pending
+    want = [MB.Pending(c["ver"], "목적지 변경", "골 쪽"), MB.Pending(c["pre"], "목적지 변경", "판정표"),
+            MB.Pending(c["hud"], "목적지 변경", "basis 의존")]
+    check("#1096 목적지 변경 3버킷 대기", out["ok"] and pend == want, str(pend))
+    check("#1096 판정 「틀림」 근거 노드는 basis 의존 아님", all(p.node != c["inv"] for p in pend))
+    check("#1096 목적지 변경 next = judge", out["next"]["kind"] == "judge", str(out["next"]))
+    check("#1096 목적지 변경 노트에 대기", "영향 판정 대기:" in rm.issues[ROOT]["journals"][-1]["notes"])
+
+
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
                test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
@@ -2474,7 +2506,8 @@ def main() -> int:
                test_distributed_review_1050, test_parent_consent_1236,
                test_linear_root_map_no_reverify_1096, test_pending_section_1096,
                test_judge_impact_1096, test_close_queues_impact_1096, test_impact_gate_1096,
-               test_basis_on_claim_1096, test_close_basis_candidate_1096):
+               test_basis_on_claim_1096, test_close_basis_candidate_1096,
+               test_goal_change_buckets_1096):
         try:
             fn()
         except Exception as e:                       # noqa: BLE001
