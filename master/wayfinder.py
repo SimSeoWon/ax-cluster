@@ -326,7 +326,7 @@ def _recommend(block: MB.MapBlock, frontier: list[dict]) -> dict:
 def next_action(block: MB.MapBlock) -> dict:
     """🔴 `#1075` — 지금 지도에서 **다음 행동**. 노드 마감 응답·상태 조회가 함께 싣는다(쓰기 0, 순수 계산).
 
-    우선순위: 재검증 → Frontier → 작업중만 남음 → 대기·차단 → 열린 노드 0. `kind` 로 갈래를, `say` 로 사람에게 보일
+    우선순위: 영향 판정 대기(`#1096`) → 재검증 → Frontier → 작업중만 남음 → 대기·차단 → 열린 노드 0. `kind` 로 갈래를, `say` 로 사람에게 보일
     한 줄을, `options` 로 쓸 도구를 준다. 열린 노드가 0 이면 목적지 도달을 코드가 판정할 수 없으므로 「다음 노드
     제안(4절)」과 「Root 마감 미리보기」를 **사람에게 묻게** 한다 — 노드를 스스로 등록하지 않는다(#1075 비범위).
     """
@@ -336,6 +336,13 @@ def next_action(block: MB.MapBlock) -> dict:
     reverify, frontier, working = pick(REVERIFY), pick(FRONTIER), pick(WORKING)
     stuck = pick(WAITING, BLOCKED)
     labels = lambda xs: ", ".join(f"{MB.label(x['id'])} {x['title']}" for x in xs)  # noqa: E731
+    if block.pending:                              # 🔴 #1096 — 판정 전에는 선점·발주가 거절된다
+        rows = [MB.pending_text(p) for p in block.pending]
+        return {"kind": "judge", "nodes": [_brief(block.node(p.node)) for p in block.pending],
+                "pending": rows, "fog": fog, "options": ["wayfinder_impact_tool"],
+                "say": "영향 판정 대기: " + " / ".join(rows) + " — 방금 끝난 결과가 이 완료 노드의 결론을 흔드는지 "
+                       "사용자와 판정해 wayfinder_impact_tool 로 기록한다(영향 없음+근거 · 흔들림+다시 볼 노드+사유). "
+                       "판정 전에는 선점·분산 발주가 거절된다"}
     if reverify:
         return {"kind": "reverify", "nodes": reverify, "fog": fog, "options": ["wayfinder_verified_tool"],
                 "say": f"재검증할 노드가 있다: {labels(reverify)} — 결과가 아직 맞는지 확인하고 근거와 함께 "
@@ -988,7 +995,10 @@ def _sync(rid: int, closed_node, note: str, rm, log: _Log) -> dict:
             return _refuse(log, f"#{cid} 의 Redmine 상태가 「{status}」다 — 「{DONE}」일 때만 완료로 옮긴다")
         if n.state != DONE:
             log(f"#{cid} 상태 {n.state} → {DONE}")
+            fresh = n.state != REVERIFY
             n.state = DONE
+            if fresh:
+                _add_pending(block, _impact_candidates(block, cid, rm), log)
     new = compute_states(block)
     new_body = _map_call(MB.put, body, new)
     changed = new_body != body
@@ -1009,6 +1019,36 @@ def _sync(rid: int, closed_node, note: str, rm, log: _Log) -> dict:
                            + " (등록은 제안·동의 뒤, wayfinder_propose_tool·wayfinder_edit_propose_tool fog_add)")
     log(f"다음 행동({nxt['kind']}) — {nxt['say']}")
     return {"ok": True, "changed": changed, "frontier": _frontier_list(new), "next": nxt, "log": log.lines}
+
+
+def _impact_candidates(block: MB.MapBlock, cid, rm=None) -> list:
+    """🔴 `#1096` — 노드 마감이 흔들 수 있는 완료 노드: 그 노드의 선행 · 부모 사슬(Root·목적지 전까지).
+
+    Root 직속 형제 전체는 보지 않는다 — 결론이 이어진 자리(선행·부모)만 후보다. 각 후보는 (노드, 까닭)."""
+    n = block.node(cid)
+    trigger = f"{MB.label(cid)} 마감"
+    out: list = []
+    for d in n.deps:
+        if not MB.is_fog_key(d) and block.node(d) is not None and block.node(d).state == DONE:
+            out.append(MB.Pending(d, trigger, "선행"))
+    cur = n.parent
+    while cur is not None and cur != MB.GOAL:
+        p = block.node(cur)
+        if p.state == DONE and all(x.node != cur for x in out):
+            out.append(MB.Pending(cur, trigger, "부모 사슬"))
+        cur = p.parent
+    return out
+
+
+def _add_pending(block: MB.MapBlock, rows: list, log: _Log) -> None:
+    """대기 줄을 더한다 — 같은 (노드·계기)는 한 번만."""
+    have = {(p.node, p.trigger) for p in block.pending}
+    for p in rows:
+        if (p.node, p.trigger) in have:
+            continue
+        block.pending.append(p)
+        have.add((p.node, p.trigger))
+        log(f"영향 판정 대기 + {MB.pending_text(p)}")
 
 
 def sync(root_id, *, closed_node=None, note="", rm=None, logf=None) -> dict:

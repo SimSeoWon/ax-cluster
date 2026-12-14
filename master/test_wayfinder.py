@@ -2326,6 +2326,50 @@ def test_judge_impact_1096():
           and blk.pending == [] and got["reverify"] == [], str(got))
 
 
+def test_close_queues_impact_1096():
+    """🔴 `#1096` T3 — 노드 마감은 그 노드의 선행·부모 사슬 완료 노드만 영향 판정 대기에 올리고 next 가 판정을 요구한다."""
+    specs = [{"key": f"n{i}", "title": f"라우트 묶음 {i} 분리", "type": "작업", "parent": "Root",
+              "deps": [f"n{i - 1}"] if i > 1 else [], "summary": f"묶음 {i}"} for i in range(1, 5)]
+    rm = _fresh()
+    c = _legacy(rm, "server.py 라우트 분리", specs)
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    for k in ("n1", "n2", "n3"):
+        blk.node(c[k]).state = "완료"
+        rm.issues[c[k]]["status"] = "완료"
+    rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
+    rm.issues[c["n4"]]["status"] = "완료"
+    out = WF.on_node_closed(c["n4"], rm=rm, logf=_quiet()[1])
+    pend = MB.parse(rm.issues[ROOT]["description"]).pending
+    check("#1096 선형 지도 마감 — 대기는 직전 선행 하나", out["ok"]
+          and pend == [MB.Pending(c["n3"], f"#{c['n4']} 마감", "선행")], str(pend))
+    check("#1096 마감 next = judge", out["next"]["kind"] == "judge" and "wayfinder_impact_tool" in out["next"]["options"]
+          and out["next"]["pending"] == [f"#{c['n3']} ← #{c['n4']} 마감 — 선행"], str(out["next"]))
+    again = WF.sync(ROOT, closed_node=c["n4"], rm=rm, logf=_quiet()[1])
+    check("#1096 다시 sync 해도 대기 겹치지 않음", again["ok"] and not again["changed"]
+          and len(MB.parse(rm.issues[ROOT]["description"]).pending) == 1, str(again))
+
+    rm, c = _tree()                                     # A1a(부모 A1 ← A) 아래 노드를 붙여 마감
+    p = WF.propose_node(ROOT, "체력 회복", "작업", c["A1a"], deps=[c["A1a"]], rm=rm, logf=_quiet()[1])
+    reg = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=_quiet()[1])
+    got = WF.claim(ROOT, reg["id"], "claude", rm=rm, logf=_quiet()[1])
+    rm.issues[got["id"]]["status"] = "완료"
+    out = WF.on_node_closed(got["id"], rm=rm, logf=_quiet()[1])
+    pend = MB.parse(rm.issues[ROOT]["description"]).pending
+    want = [MB.Pending(c["A1a"], f"#{got['id']} 마감", "선행"), MB.Pending(c["A1"], f"#{got['id']} 마감", "부모 사슬"),
+            MB.Pending(c["A"], f"#{got['id']} 마감", "부모 사슬")]
+    check("#1096 파생 나무 마감 — 선행 + 부모 사슬(형제 제외)", pend == want, str(pend))
+    check("#1096 형제(A2·B)는 후보 아님", all(x.node not in (c["A2"], c["B"]) for x in pend))
+
+    rm, c = _made()                                     # 재검증 노드가 다시 완료될 때는 대기를 만들지 않는다
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    blk.node(c["pre"]).state = "완료"
+    blk.node(c["hud"]).state = "재검증"
+    rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
+    rm.issues[c["pre"]]["status"] = rm.issues[c["hud"]]["status"] = "완료"
+    WF.sync(ROOT, closed_node=c["hud"], rm=rm, logf=_quiet()[1])
+    check("#1096 재검증 → 완료 sync 는 대기 없음", MB.parse(rm.issues[ROOT]["description"]).pending == [])
+
+
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
                test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
@@ -2340,7 +2384,7 @@ def main() -> int:
                test_distributed_node_display_and_guards, test_distributed_dispatch_preflight,
                test_distributed_review_1050, test_parent_consent_1236,
                test_linear_root_map_no_reverify_1096, test_pending_section_1096,
-               test_judge_impact_1096):
+               test_judge_impact_1096, test_close_queues_impact_1096):
         try:
             fn()
         except Exception as e:                       # noqa: BLE001
