@@ -615,6 +615,23 @@ def _marker_text(marker: NodeMarker) -> str:
     return f"<!-- ax:node v={NODE_VERSION} root={marker.root} type={marker.type} -->"
 
 
+BASIS_LINE_RE = re.compile(r"^근거\(basis\): (\S.*?) — 답하는 질문: (\S.*)$", re.M)
+
+
+def basis_line(material: str, question: str) -> str:
+    """`#1096` 노드 일감 본문의 근거 줄 — 선점 때 등록 제안의 basis 를 남긴다(골 변경 때 basis 의존 노드 추적)."""
+    line = f"근거(basis): {material} — 답하는 질문: {question}"
+    if "\n" in line or "\r" in line or not BASIS_LINE_RE.fullmatch(line):
+        raise MapError(f"근거 줄은 한 줄이다: {line[:80]!r}")
+    return line
+
+
+def parse_basis(body: str) -> dict | None:
+    """`#1096` 노드 일감 본문의 근거 줄 → {material, question}. 없으면 None."""
+    m = BASIS_LINE_RE.search((body or "").replace("\r\n", "\n"))
+    return {"material": m.group(1), "question": m.group(2)} if m else None
+
+
 def parse_node(body: str) -> NodeMarker | None:
     """노드 일감 본문의 표지. 없으면 None, 둘 이상이거나 값이 어긋나면 `MapError`."""
     span = _marker_span(body or "")

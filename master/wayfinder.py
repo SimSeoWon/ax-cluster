@@ -769,9 +769,15 @@ def _created_id(got) -> tuple[int | None, str, list[str]]:
 
 
 def _create_node_issue(rm, *, root_id: int, title: str, type_: str, summary: str,
-                       parent_id: int, version: str, project: str, log: _Log):
-    """노드 일감 하나를 만든다 → (id, 사유). 부모가 안 붙으면 실패로 본다(지도와 어긋나므로)."""
-    desc = _map_call(MB.put_node, summary, MB.NodeMarker(root_id, type_))
+                       parent_id: int, version: str, project: str, log: _Log, basis: dict | None = None):
+    """노드 일감 하나를 만든다 → (id, 사유). 부모가 안 붙으면 실패로 본다(지도와 어긋나므로).
+
+    🔴 `#1096` — `basis` 가 있으면 본문에 근거 줄을 남긴다(골 변경 때 basis 의존 노드를 노드 일감에서 읽는다)."""
+    text = summary
+    if basis:
+        line = _map_call(MB.basis_line, basis["material"], basis["question"])
+        text = f"{summary}\n\n{line}" if summary else line
+    desc = _map_call(MB.put_node, text, MB.NodeMarker(root_id, type_))
     kwargs = {"fixed_version": version, "parent_issue_id": parent_id}
     if project:
         kwargs["project"] = project
@@ -819,6 +825,35 @@ def _basis_missing_why(names: list[str]) -> str:
 
 def _basis_note(label: str, basis: dict) -> str:
     return f"근거 {label}: {basis['material']} — 답하는 질문: {basis['question']}"
+
+
+def _registered_basis(root: dict, key, title: str) -> dict | None:
+    """🔴 `#1096` — 예정 노드 `key` 를 등록한 **가장 최근** Root 노트에서 그 노드의 근거 줄을 읽는다.
+
+    예정 키는 선점 뒤 다시 쓰일 수 있어(`_next_key`) 최근 등록 노트 하나만 본다 — 노드 등록이면 제목까지 같아야
+    하고, 지도 등록(`create_map`)이면 그 노트가 키를 담아야 한다. 그 노트에 근거 줄이 없으면 None."""
+    if not MB.is_planned(key):
+        return None
+    line_re = re.compile(rf"^근거 {re.escape(key)}: (\S.*?) — 답하는 질문: (\S.*)$", re.M)
+    for j in reversed(root.get("journals") or []):
+        note = (j.get("notes") or "").replace("\r\n", "\n")
+        mine = (note.startswith(f"예정 노드 {key} 「{title}」")
+                or (note.startswith("Wayfinder 지도 등록") and re.search(rf"\b{re.escape(key)}\b", note.split("\n", 1)[0])))
+        if not mine:
+            continue
+        m = line_re.search(note)
+        return {"material": m.group(1), "question": m.group(2)} if m else None
+    return None
+
+
+def node_basis(rm, node_id) -> dict | None:
+    """🔴 `#1096` — 노드 일감 본문의 근거 줄(선점 때 남김). 예정 노드·읽기 실패·근거 없음은 None."""
+    if MB.is_planned(node_id):
+        return None
+    got = rm.get_issue(node_id)
+    if not isinstance(got, dict) or got.get("error"):
+        return None
+    return MB.parse_basis(got.get("description") or "")
 
 
 def _validate_specs(nodes, log: _Log) -> list[dict]:
@@ -1022,9 +1057,10 @@ def _sync(rid: int, closed_node, note: str, rm, log: _Log) -> dict:
 
 
 def _impact_candidates(block: MB.MapBlock, cid, rm=None) -> list:
-    """🔴 `#1096` — 노드 마감이 흔들 수 있는 완료 노드: 그 노드의 선행 · 부모 사슬(Root·목적지 전까지).
+    """🔴 `#1096` — 노드 마감이 흔들 수 있는 완료 노드: 그 노드의 선행 · 부모 사슬(Root·목적지 전까지) ·
+    basis 대상(노드 일감 근거 줄의 자료가 바닥 판정표에 있으면 그 프리필 노드).
 
-    Root 직속 형제 전체는 보지 않는다 — 결론이 이어진 자리(선행·부모)만 후보다. 각 후보는 (노드, 까닭)."""
+    Root 직속 형제 전체는 보지 않는다 — 결론이 이어진 자리만 후보다. 각 후보는 `MB.Pending`."""
     n = block.node(cid)
     trigger = f"{MB.label(cid)} 마감"
     out: list = []
@@ -1037,6 +1073,11 @@ def _impact_candidates(block: MB.MapBlock, cid, rm=None) -> list:
         if p.state == DONE and all(x.node != cur for x in out):
             out.append(MB.Pending(cur, trigger, "부모 사슬"))
         cur = p.parent
+    basis = node_basis(rm, cid) if rm is not None else None
+    if basis:
+        hit = map_verdicts(block, get=rm.get_issue).get(basis["material"])
+        if hit and hit[1] != cid and all(x.node != hit[1] for x in out):
+            out.append(MB.Pending(hit[1], trigger, "basis 대상"))
     return out
 
 
@@ -1675,9 +1716,12 @@ def claim(root_id, node_id, owner="", *, prepare_only=False, project="", rm=None
         if planned_deps:                              # Frontier 면 선행은 완료 — 예정 노드는 완료일 수 없다
             return _refuse(log, f"{nid} 의 선행에 아직 일감이 없는 예정 노드가 있다: {', '.join(planned_deps)}")
         root = _get(rm, rid)
+        basis = _registered_basis(root, nid, n.title)
+        if basis:
+            log(f"근거 {nid}: {basis['material']} — 노드 일감 본문에 남긴다(#1096)")
         new_id, why = _create_node_issue(rm, root_id=rid, title=n.title, type_=n.type, summary=n.summary,
                                          parent_id=rid, version=root.get("fixed_version") or "",
-                                         project=project, log=log)
+                                         project=project, log=log, basis=basis)
         if new_id is not None:
             created.append(new_id)
         if why:

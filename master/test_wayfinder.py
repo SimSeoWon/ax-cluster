@@ -2408,6 +2408,57 @@ def test_impact_gate_1096():
     check("#1096 판정 뒤 선점 통과", got["ok"], str(got))
 
 
+def test_basis_on_claim_1096():
+    """🔴 `#1096` T5 — 선점 때 등록 제안의 basis 를 노드 일감 본문에 남기고, 마감 때 basis 대상 프리필을 후보로 올린다."""
+    rm = _fresh()
+    out = WF.create_map(ROOT, "HUD", [{"key": "w", "title": "HUD 바로 착수", "type": "작업", "parent": "Root",
+                                       "deps": [], "summary": "HUD",
+                                       "basis": {"material": "hud.py", "question": "HUD 진입점은 어디인가"}}],
+                        confirm=True, user_answer="좋아", rm=rm, logf=_quiet()[1])
+    check("#1096 지도 등록 ok", out["ok"], str(out))
+    got = WF.claim(ROOT, "P1", "claude", rm=rm, logf=_quiet()[1])
+    body = rm.issues[got["id"]]["description"]
+    check("#1096 지도 등록 노드 — 선점 때 근거 줄", MB.parse_basis(body) == {"material": "hud.py",
+          "question": "HUD 진입점은 어디인가"} and MB.parse_node(body) is not None, body)
+    check("#1096 node_basis 왕복", WF.node_basis(rm, got["id"])["material"] == "hud.py")
+
+    rm, c = _tree()
+    p = WF.propose_node(ROOT, "체력 회복", "작업", "Root", deps=[c["A1a"]],
+                        basis={"material": "potion.py", "question": "회복량 공식"}, rm=rm, logf=_quiet()[1])
+    WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=_quiet()[1])
+    got = WF.claim(ROOT, "P1", "claude", rm=rm, logf=_quiet()[1])
+    check("#1096 노드 등록 — 선점 때 근거 줄", WF.node_basis(rm, got["id"]) == {"material": "potion.py",
+          "question": "회복량 공식"}, rm.issues[got["id"]]["description"])
+    check("#1096 근거 없는 옛 노드는 None", WF.node_basis(rm, c["A1a"]) is None)
+    root = {"journals": [{"notes": "예정 노드 P1 「다른 제목」 추가(일감은 선점 때)\n근거 P1: x.py — 답하는 질문: q"},
+                         {"notes": "예정 노드 P1 「체력 회복」 추가(일감은 선점 때)\n사용자 답: 응"}]}
+    check("#1096 최근 등록 노트에 근거가 없으면 None(옛 노트로 거슬러 가지 않는다)",
+          WF._registered_basis(root, "P1", "체력 회복") is None)
+    check("#1096 근거 줄 형식 거절", _raises(lambda: MB.basis_line("a\nb", "q"), "한 줄", MB.MapError))
+
+
+def test_close_basis_candidate_1096():
+    """🔴 `#1096` T5 — 마감 노드의 basis 자료가 완료 바닥 프리필 판정표에 있으면 그 프리필이 영향 후보다."""
+    rm, c = _made()
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    blk.node(c["pre"]).state = "완료"
+    rm.issues[c["pre"]]["status"] = "완료"
+    rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
+    orig = WF.map_verdicts
+    WF.map_verdicts = lambda block, get=None: {"hud.py": ("맞음", c["pre"])}
+    try:
+        rm.issues[c["inv"]]["description"] += "\n\n" + MB.basis_line("hud.py", "HUD 진입점")
+        blk = MB.parse(rm.issues[ROOT]["description"])
+        blk.node(c["inv"]).deps = []                   # 선행·부모 후보와 겹치지 않게 basis 만 본다
+        blk.node(c["inv"]).parent = None
+        blk.node(c["inv"]).state = "작업중"
+        rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
+        cand = WF._impact_candidates(MB.parse(rm.issues[ROOT]["description"]), c["inv"], rm)
+    finally:
+        WF.map_verdicts = orig
+    check("#1096 basis 대상 프리필이 후보", MB.Pending(c["pre"], f"#{c['inv']} 마감", "basis 대상") in cand, str(cand))
+
+
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
                test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
@@ -2422,7 +2473,8 @@ def main() -> int:
                test_distributed_node_display_and_guards, test_distributed_dispatch_preflight,
                test_distributed_review_1050, test_parent_consent_1236,
                test_linear_root_map_no_reverify_1096, test_pending_section_1096,
-               test_judge_impact_1096, test_close_queues_impact_1096, test_impact_gate_1096):
+               test_judge_impact_1096, test_close_queues_impact_1096, test_impact_gate_1096,
+               test_basis_on_claim_1096, test_close_basis_candidate_1096):
         try:
             fn()
         except Exception as e:                       # noqa: BLE001
