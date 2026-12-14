@@ -1,0 +1,156 @@
+"""health_delta 검사 — 임시 트윈·실제 git·실제 SQLite, LLM 은 부르면 실패 (`#1138`)."""
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from master import health_check as hc
+from master import health_delta as hd
+from master import test_health_check as th
+
+CLASS_FILE = "class Foo:\n    def a(self):\n        return 1\n\n    def b(self):\n        return 2\n\n\ndef outside():\n    return 3\n"
+
+
+def no_llm(*a, **kw):
+    raise AssertionError("구조 증감은 모델을 부르면 안 된다")
+
+
+class DeltaBase(th.Base):
+    def delta(self, base, end=None, planned=()):
+        with patch.object(hc, "judge", no_llm), patch.object(hc, "default_callers", no_llm):
+            return hd.structure_delta(self.paths, self.repo, base, end or self.git("rev-parse", "HEAD"),
+                                      planned=planned)
+
+
+class NewVersusExistingTests(DeltaBase):
+    def test_existing_only_is_counted_not_new(self):
+        """① 기존 위반만 남은 변경 — 신규 0 · 기존 N."""
+        self.write("pkg/a.py", th.branchy(50))
+        self.write("pkg/x.py", th.dup_block("one"))
+        self.write("pkg/y.py", th.dup_block("two"))
+        base = self.commit("기존 위반")
+        self.write("pkg/a.py", th.branchy(50) + "# 주석만\n")
+        self.write("pkg/x.py", th.dup_block("one") + "# 주석만\n")
+        self.commit("주석만")
+        got = self.delta(base)
+        self.assertEqual(got["new"], [])
+        self.assertEqual(got["existing"], 2)
+        self.assertEqual((got["files"], got["accepted"], got["skipped"]), (2, [], {}))
+        self.assertIn("신규 0 · 기존 위반 2 · 확정 H 변경 0", hd.summary(got))
+
+    def test_value_change_of_same_violation_is_existing(self):
+        self.write("pkg/a.py", th.branchy(50))
+        base = self.commit("기존")
+        self.write("pkg/a.py", th.branchy(55))
+        self.commit("더 커짐")
+        got = self.delta(base)
+        self.assertEqual((got["new"], got["existing"]), ([], 1))
+
+    def test_new_threshold_and_new_duplicate(self):
+        """② 신규 초과·신규 중복 — 신규에 파일:줄·지표로 잡힌다."""
+        base = self.c0
+        self.write("pkg/b.py", th.branchy(50))
+        self.write("pkg/a.py", th.dup_block("one"))
+        self.write("pkg/c.py", th.dup_block("two"))
+        self.commit("신규 위반")
+        got = self.delta(base)
+        seen = sorted((f["path"], f["metric"]) for f in got["new"])
+        self.assertEqual(seen, [("pkg/a.py", "duplicate_block"), ("pkg/b.py", "function_complexity"),
+                                ("pkg/c.py", "duplicate_block")])
+        self.assertEqual(got["existing"], 0)
+        dup = next(f for f in got["new"] if f["path"] == "pkg/a.py")
+        self.assertIn("pkg/c.py:", dup["detail"])
+        self.assertEqual(dup["line"], 2)
+        text = hd.render(got)
+        self.assertIn("- 신규 pkg/b.py:1 function_complexity 51", text)
+
+    def test_copy_of_unchanged_file_is_new_duplicate(self):
+        """중복은 저장소 전체 기준 — 바뀌지 않은 파일을 베낀 것도 신규다."""
+        self.write("pkg/x.py", th.dup_block("one"))
+        base = self.commit("원본")
+        self.write("pkg/a.py", th.dup_block("copy"))
+        self.commit("복사")
+        got = self.delta(base)
+        self.assertEqual([(f["path"], f["metric"]) for f in got["new"]], [("pkg/a.py", "duplicate_block")])
+
+    def test_out_of_scope_and_parse_failure(self):
+        base = self.c0
+        self.write("docs/x.py", th.branchy(50))
+        self.write("pkg/test_a.py", th.branchy(50))
+        self.assertEqual(self.delta(base, self.commit("경계 밖"))["files"], 0)
+        self.write("pkg/bad.py", "def broken(:\n")
+        got = self.delta(base, self.commit("깨짐"))
+        self.assertIn("pkg/bad.py", got["skipped"])
+        self.assertIn("측정 못 함 pkg/bad.py", hd.render(got))
+
+    def test_many_new_are_folded(self):
+        base = self.c0
+        for i in range(hd.SHOW + 2):
+            self.write(f"pkg/m{i:02}.py", th.branchy(50))
+        got = self.delta(base, self.commit("많음"))
+        self.assertEqual(len(got["new"]), hd.SHOW + 2)
+        self.assertIn(f"- 신규 2건 더", hd.render(got))
+
+
+class AcceptedZoneTests(DeltaBase):
+    scan = th.SuspectsTests.scan
+    list = th.SuspectsTests.list
+
+    def setUp(self):
+        super().setUp()
+        self.write("pkg/k.py", CLASS_FILE)
+        self.write("pkg/w.py", th.SMALL)
+        self.base_rev = self.commit("클래스")
+        self.scan("pkg/k.py", th.unit(0.2), th.unit(0.8, name="Foo", reason="Foo 가 여러 일을 섞는다"))
+        self.scan("pkg/w.py", th.unit(0.8))
+        labels = {(f["path"], x["unit"]): x["label"] for f in self.list()["files"] for x in f["findings"]}
+        self.foo, self.whole = labels[("pkg/k.py", "Foo")], labels[("pkg/w.py", "")]
+        for label in (self.foo, self.whole):
+            self.assertTrue(th.quiet(hc.set_state, self.paths, label, "accepted", note="확정", by="사용자")["ok"])
+
+    def test_change_inside_class_names_h_and_plan(self):
+        """③ 확정 H 구역 변경 — H 번호 · 계획 포함/밖."""
+        self.write("pkg/k.py", CLASS_FILE.replace("return 2", "return 22"))
+        self.commit("클래스 안")
+        out = self.delta(self.base_rev)
+        self.assertEqual([(a["label"], a["unit"], a["planned"], a["where"]) for a in out["accepted"]],
+                         [(self.foo, "Foo", False, "k.py:6")])
+        self.assertIn("계획 밖", hd.render(out))
+        self.assertIn("확정 H 변경 1(계획 밖 1)", hd.summary(out))
+        planned = self.delta(self.base_rev, planned=["./pkg/k.py"])
+        self.assertTrue(planned["accepted"][0]["planned"])
+        self.assertIn("계획 포함", hd.render(planned))
+
+    def test_change_outside_class_is_not_a_hit(self):
+        self.write("pkg/k.py", CLASS_FILE.replace("return 3", "return 33"))
+        self.commit("클래스 밖")
+        self.assertEqual(self.delta(self.base_rev)["accepted"], [])
+
+    def test_whole_file_unit_and_deletion(self):
+        self.write("pkg/w.py", th.SMALL + "# 바뀜\n")
+        self.commit("파일 전체")
+        got = self.delta(self.base_rev)["accepted"]
+        self.assertEqual([(a["label"], a["unit"], a["where"]) for a in got], [(self.whole, "파일 전체", "파일 변경")])
+        (self.repo / "pkg/k.py").unlink()
+        self.commit("삭제")
+        where = {a["path"]: a["where"] for a in self.delta(self.base_rev)["accepted"]}
+        self.assertEqual(where["pkg/k.py"], "파일 삭제")
+
+    def test_only_accepted_counts_and_state_is_untouched(self):
+        th.quiet(hc.set_state, self.paths, self.foo, "dismissed", note="오판", by="사용자")
+        before = hc.store.marks(self.paths)
+        self.write("pkg/k.py", CLASS_FILE.replace("return 2", "return 22"))
+        self.commit("클래스 안")
+        self.assertEqual(self.delta(self.base_rev)["accepted"], [])
+        self.assertEqual(hc.store.marks(self.paths), before)
+
+
+class NoChangeTests(DeltaBase):
+    def test_same_revision(self):
+        got = self.delta(self.c0, self.c0)
+        self.assertEqual((got["files"], got["new"], got["existing"]), (0, [], 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
