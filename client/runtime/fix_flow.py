@@ -6,6 +6,7 @@
     py .ax/lib/axmaster/clientside/fix_flow.py prepare R12      ④ 적용 자리 — 기본은 **이 체크아웃**에 fix/R12
     py .ax/lib/axmaster/clientside/fix_flow.py prepare R12 --mode worktree   사람이 고치던 중일 때만 옆으로
     py .ax/lib/axmaster/clientside/fix_flow.py diff R12        ⑤ 고친 것 확인 → diff.patch · 요지는 flow.log
+                                                              · 구조 증감(LLM 0, 마스터 계산) → structure.md (#1259)
     py .ax/lib/axmaster/clientside/fix_flow.py commit R12 --items R12-1,R12-3 --message "…"   ⑤ fix/R12 에만
     py .ax/lib/axmaster/clientside/fix_flow.py release R12     ⑥ 브랜치 점유를 푼다 (worktree 모드)
     py .ax/lib/axmaster/clientside/fix_flow.py status R12-3 applied --branch fix/R12 --commit <sha> --note "…"
@@ -459,7 +460,7 @@ def _stage(tree: Path, *args: str) -> None:
     git(tree, "reset", "-q", "--", FIXES_REL.parts[0])
 
 
-def cmd_diff(root: Path, serial: str) -> dict:
+def cmd_diff(root: Path, serial: str, *, api=None) -> dict:
     s = doc_serial(serial)
     wt = _fix_tree(root, s)
     # 새 파일도 diff 에 보이게 — 내용은 스테이징하지 않는다.
@@ -480,7 +481,49 @@ def cmd_diff(root: Path, serial: str) -> dict:
     log(root, s, f"diff — 파일 {len(files)}개 · {short.strip() or '변경 없음'} → "
                  f"{out.relative_to(root).as_posix()}"
                  + (f" ({', '.join(files[:5])})" if files else ""))
-    return {"files": files, "shortstat": short.strip(), "patch": str(out)}
+    structure = _structure(root, s, wt, api=api)
+    return {"files": files, "shortstat": short.strip(), "patch": str(out), "structure": structure}
+
+
+def _structure(root: Path, s: str, wt: Path, *, api=None) -> dict:
+    """Ask the master for the structure delta of this fix, LLM 0 (`#1259`).
+
+    The range is the branch point (`merge-base HEAD origin/main`) to the
+    working tree, so committed and uncommitted edits both count. Facts only:
+    any failure leaves a one-line skip notice and `diff` still succeeds.
+    """
+    skipped = 0
+    try:
+        rc, mb = git(wt, "merge-base", "HEAD", BASE)
+        if rc != 0 or not mb.strip():
+            raise FlowError(f"갈래점을 찾지 못했다 (HEAD · {BASE})")
+        base = mb.strip()
+        _, names = git(wt, "diff", "--name-status", "--no-renames", base)
+        files: dict = {}
+        for line in names.splitlines():
+            st, _, name = line.partition("\t")
+            if not name or name.split("/")[0] == FIXES_REL.parts[0]:
+                continue
+            if st.startswith("D"):
+                files[name] = None
+                continue
+            try:
+                files[name] = (wt / name).read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                skipped += 1
+        got = _call(_mcp().tool_fix_structure, _api(root, api), s, base, files)
+        if not isinstance(got, dict) or not got.get("text"):
+            raise FlowError(f"응답 형식이 다르다: {str(got)[:120]}")
+        ok, text = bool(got.get("ok")), str(got["text"])
+    except Exception as e:                                   # noqa: BLE001 — 보고는 diff 를 막지 않는다
+        ok, text = False, f"구조 증감 생략 — {e}"[:300]
+    if skipped:
+        text += f"\n(UTF-8 이 아닌 파일 {skipped}개는 보내지 않았다)"
+    out = work_dir(root, s) / "structure.md"
+    out.write_bytes((text + "\n").encode("utf-8"))
+    head = text.splitlines()[0]
+    log(root, s, f"{head} → {out.relative_to(root).as_posix()}")
+    return {"ok": ok, "summary": head, "text": text, "skipped": skipped, "path": str(out)}
 
 
 def cmd_commit(root: Path, serial: str, items: list, message: str = "") -> dict:

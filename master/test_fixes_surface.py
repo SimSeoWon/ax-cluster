@@ -649,6 +649,81 @@ def test_flow_diff_and_commit():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_flow_diff_structure_1259():
+    """#1259 — diff 가 갈래점..작업 트리 본문을 보내 structure.md 를 남긴다 · 실패해도 diff 는 그대로."""
+    import io
+    from contextlib import redirect_stdout
+    tmp = Path(tempfile.mkdtemp(prefix="ax-1259-diff-"))
+    old_mcp = FF._mcp
+    calls = []
+
+    class FakeMcp:
+        def __init__(self, reply):
+            self.reply = reply
+
+        def tool_fix_structure(self, api, serial, base, files):
+            calls.append((serial, base, dict(files)))
+            if isinstance(self.reply, Exception):
+                raise self.reply
+            return self.reply
+    try:
+        work, _ = _repo(tmp)
+        wt = Path(FF.cmd_prepare(work, "R1", mode="worktree")["path"])
+        fork = _git(wt, "merge-base", "HEAD", "origin/main")
+        (wt / "Source" / "B.cpp").write_text("int B = 1;\n", encoding="utf-8")
+        _git(wt, "commit", "-qam", "커밋분")
+        (wt / "Source" / "A.cpp").write_text("void A() {}\n", encoding="utf-8")
+        (wt / "Source" / "N.cpp").write_text("int N = 0;\n", encoding="utf-8")
+        (wt / "Source" / "Bin.cpp").write_bytes("int 가 = 0;\n".encode("cp949"))
+        (wt / "Source" / "E.cpp").unlink()
+        FF._mcp = lambda: FakeMcp({"ok": True, "summary": "구조 증감(LLM 0) a..b — 신규 0",
+                                   "text": "구조 증감(LLM 0) a..b — 신규 0 · 기존 위반 1 · 확정 H 변경 0"})
+        with redirect_stdout(io.StringIO()):
+            d = FF.cmd_diff(work, "R1", api=lambda *a, **k: None)
+        serial, base, files = calls[-1]
+        check("⑤ #1259 base = 갈래점", (serial, base) == ("R1", fork), str((serial, base, fork)))
+        check("⑤ #1259 커밋분+미커밋분+새 파일+삭제", files.get("Source/B.cpp") == "int B = 1;\n"
+              and files.get("Source/A.cpp") == "void A() {}\n" and "Source/N.cpp" in files
+              and "Source/E.cpp" in files and files["Source/E.cpp"] is None, str(sorted(files)))
+        check("⑤ #1259 비UTF-8 은 안 보내고 수만", "Source/Bin.cpp" not in files and d["structure"]["skipped"] == 1,
+              str(d["structure"]))
+        check("⑤ #1259 .ax/ 는 보내지 않는다", not any(k.startswith(".ax/") for k in files), str(sorted(files)))
+        sm = (work / ".ax/fixes/R1/structure.md").read_text(encoding="utf-8")
+        check("⑤ #1259 structure.md", sm.startswith("구조 증감(LLM 0) a..b") and "UTF-8 이 아닌 파일 1개" in sm, sm)
+        log = (work / ".ax/fixes/R1/flow.log").read_text(encoding="utf-8")
+        check("⑤ #1259 flow.log 한 줄", "구조 증감(LLM 0) a..b" in log, log)
+        for reply, want in ((RuntimeError("404 Not Found"), "구조 증감 생략 — 404 Not Found"),
+                            ({"ok": False}, "구조 증감 생략 — 응답 형식이 다르다")):
+            FF._mcp = lambda r=reply: FakeMcp(r)
+            with redirect_stdout(io.StringIO()):
+                d = FF.cmd_diff(work, "R1", api=lambda *a, **k: None)
+            check(f"⑤ #1259 실패에도 diff 성공 · {want[:24]}",
+                  d["structure"]["text"].startswith(want) and (work / ".ax/fixes/R1/diff.patch").is_file()
+                  and "Source/A.cpp" in d["files"], str(d["structure"]))
+        FF._mcp = lambda: FakeMcp({"ok": True, "text": "x"})
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = FF.main(["diff", "R9"])
+        check("⑤ #1259 CLI diff 의 적용 자리 거절은 종전대로 rc 1", rc == 1, buf.getvalue()[-200:])
+    finally:
+        FF._mcp = old_mcp
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_client_fix_structure_tool():
+    calls = []
+    M.tool_fix_structure(lambda *a: calls.append(a) or {}, "H12", "abc", {"a.py": "x", "b.py": None})
+    check("④ #1259 fix_structure → POST /fixes/H12/structure",
+          calls[-1] == ("POST", "/fixes/H12/structure", {"base": "abc", "files": {"a.py": "x", "b.py": None}}),
+          str(calls[-1]))
+    for bad in (("", "abc"), ("R1", "")):
+        try:
+            M.tool_fix_structure(lambda *a: {}, bad[0], bad[1], {})
+            check(f"④ #1259 빈 값 거절 {bad}", False)
+        except M.ClientError:
+            check(f"④ #1259 빈 값 거절 {bad}", True)
+
+
 def test_flow_fetch_and_status_with_fake_api():
     tmp = Path(tempfile.mkdtemp(prefix="fixapi-"))
     try:
@@ -1047,7 +1122,8 @@ if __name__ == "__main__":
                test_flow_worktree_leaves_checkout_alone, test_flow_diff_and_commit,
                test_flow_fetch_and_status_with_fake_api,
                test_delivery, test_flow_config_root, test_dismiss_endpoint_live,
-               test_structure_endpoint_live, test_structure_plan_files, test_fixes_filter_live, test_review_tickets_endpoint_live,
+               test_structure_endpoint_live, test_structure_plan_files,
+               test_flow_diff_structure_1259, test_client_fix_structure_tool, test_fixes_filter_live, test_review_tickets_endpoint_live,
                test_health_review_endpoint_live):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")

@@ -819,6 +819,19 @@ def tool_get_fix(api, serial: str) -> dict:
     return api("GET", "/fixes/" + urllib.parse.quote(s, safe=""))
 
 
+def tool_fix_structure(api, serial: str, base: str, files: dict) -> dict:
+    """Send unpushed fix bodies for the master's structure delta, LLM 0 (`#1259`).
+
+    Only `fix_flow diff` calls this; it is not an MCP tool. `files` maps
+    repo-relative paths to text, or `None` for a deleted file.
+    """
+    s = (serial or "").strip()
+    if not s or not str(base or "").strip():
+        raise ClientError("serial 과 base(갈래점 커밋)가 필요하다")
+    return api("POST", "/fixes/" + urllib.parse.quote(s, safe="") + "/structure",
+               {"base": str(base).strip(), "files": dict(files)})
+
+
 def tool_update_fix_status(api, args: dict) -> dict:
     """항목 결정 기록 — **사용자가 정한 뒤에만** 부른다."""
     item = str(args.get("item") or "").strip()
