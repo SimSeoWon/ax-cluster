@@ -1079,7 +1079,7 @@ def _proposal(block: MB.MapBlock, rid: int, title, type_, parent, deps, summary,
     end = cur                                     # None(Root) 또는 GOAL — 이 나무의 끝
     containers: list = [*path, end]               # 각 단계의 형제 묶음(부모) — 마지막은 Root 또는 목적지
     me = f"{title} {summary}"
-    duplicates, reverify = [], set(i for i in path if block.node(i).state == DONE)
+    duplicates = []
     for level, cont in enumerate(containers):
         for n in block.nodes:
             if n.parent != cont:
@@ -1087,8 +1087,6 @@ def _proposal(block: MB.MapBlock, rid: int, title, type_, parent, deps, summary,
             score = _score(me, f"{n.title} {n.summary}")
             if score > 0:
                 duplicates.append({"id": n.id, "title": n.title, "level": level, "score": score})
-            if n.state == DONE:
-                reverify.add(n.id)
     duplicates.sort(key=lambda x: (-x["score"], x["level"], MB.id_key(x["id"])))
     basis = _basis(basis, "제안")
     # 🔴 #1079 — 작업 노드는 부모 사슬·선행에 프리필이 있거나, 기존 자료가 그 질문에 답한다는 근거가 있어야 한다.
@@ -1104,7 +1102,7 @@ def _proposal(block: MB.MapBlock, rid: int, title, type_, parent, deps, summary,
                                basis_verdict={"target": basis["material"], "verdict": got, "node": by})
     return {"proposal": {"root": rid, "title": title, "type": type_, "parent": parent_id,
                          "deps": dep_ids, "summary": summary, "graduates": grad, "basis": basis},
-            "duplicates": duplicates, "reverify": sorted(reverify, key=MB.id_key), "path": [*path, rid]}
+            "duplicates": duplicates, "path": [*path, rid]}
 
 
 def propose_node(root_id, title, type, parent, *, deps=(), summary="", graduates=None,  # noqa: A002
@@ -1117,7 +1115,7 @@ def propose_node(root_id, title, type, parent, *, deps=(), summary="", graduates
 
     `parent` = "Root" 또는 노드 번호. 중복 후보는 붙는 자리에서 Root 까지 **모든 단계의 형제**
     (각 조상의 직속 자식, Root 직속 포함)와 비교한 점수(>0)를 높은 순으로 낸다 — 판정하지 않는다.
-    `reverify` = 그 경로의 조상과 각 단계 형제 가운데 완료인 것(형제의 하위 나무는 보지 않는다).
+    🔴 `#1096` — 노드 추가는 재검증을 걸지 않는다. 재검증 후보는 노드 마감·목적지 변경 때 「영향 판정 대기」로 오른다.
     `path` = 붙는 자리부터 Root 까지의 번호.
     """
     log, rm = _log_of(logf), _port(rm)
@@ -1137,7 +1135,7 @@ def propose_node(root_id, title, type, parent, *, deps=(), summary="", graduates
         p["parent_check"] = PARENT_CHECK
         log(f"부모 {MB.label(p['proposal']['parent'])} — {PARENT_CHECK}")
     log(f"제안 Root #{rid} 「{p['proposal']['title']}」 — 중복 후보 {len(p['duplicates'])}건 · "
-        f"재검증 예정 {p['reverify'] or '없음'} · 안개 졸업 {grad if grad is not None else '없음'} · 쓰기 0건")
+        f"안개 졸업 {grad if grad is not None else '없음'} · 쓰기 0건")
     return {"ok": True, **p, "log": log.lines}
 
 
@@ -1181,9 +1179,9 @@ def register_node(root_id, proposal, *, user_answer, prompt_id="", prompts=None,
     """제안을 등록한다. `user_answer` 가 있어야 돈다. 대조에 차이가 있으면 거절.
 
     `#1036` — **Redmine 일감은 만들지 않는다.** 새 노드는 예정 키(P<n>)로 지도에만 오르고, 선행도 지도에만
-    적힌다(일감·blocks 는 선점 `claim` 때). 순서: 재검증 표시 + 상태 재계산 → Root 본문
-    → 재검증 대상 노드마다 노트 「#<새> 추가로 재검증 대상 — 맵 Root #<root>」.
-    중복 후보·재검증 대상은 **지금 지도로 다시 계산한다**(제안 뒤 지도가 바뀌었을 수 있다).
+    적힌다(일감·blocks 는 선점 `claim` 때). 순서: 상태 재계산 → Root 본문.
+    🔴 `#1096` — 노드 추가는 완료 노드를 「재검증」으로 바꾸지 않는다(종전 #982 B 는 Root 직속 지도에서 완료 노드
+    전부를 매번 재검증으로 보냈다). 중복 후보는 **지금 지도로 다시 계산한다**(제안 뒤 지도가 바뀌었을 수 있다).
     `proposal["graduates"]` 가 있으면 지금 안개에서 **글 그대로** 다시 찾는다 — 사라졌으면 쓰기 0건으로
     거절하고, 있으면 노드 줄과 **같은 Root 쓰기**에서 안개에서 걷는다(노트 「안개 졸업: <글> → #<새>」).
     🔴 `#1236` — 부모가 Root·목적지가 아닌 **노드**면 `prompt_id`(현재 턴 입력 ID)가 있어야 한다. 입력 장부의 그 턴
@@ -1222,10 +1220,6 @@ def register_node(root_id, proposal, *, user_answer, prompt_id="", prompts=None,
         return _refuse(log, why, parent=MB.label(pr["parent"]))
     nid = _next_key(block)
     log(f"예정 노드 {nid} 「{pr['title']}」 — 일감은 선점 때 만든다(#1036)")
-    for n in block.nodes:
-        if n.id in p["reverify"]:
-            log(f"{MB.label(n.id)} 상태 {n.state} → {REVERIFY} ({MB.label(nid)} 추가)")
-            n.state = REVERIFY
     block.nodes.append(MB.MapNode(nid, pr["title"], pr["type"], pr["parent"], WAITING,
                                   list(pr["deps"]), "", pr["summary"]))
     if pr["graduates"] is not None:
@@ -1241,23 +1235,17 @@ def register_node(root_id, proposal, *, user_answer, prompt_id="", prompts=None,
         new = compute_states(block)
     except WayfinderError as e:
         return _stopped(log, "상태 계산", str(e), [nid])
-    rv = "·".join(f"#{i}" for i in p["reverify"]) or "없음"
     grad_note = f"\n안개 졸업: {pr['graduates']} → {MB.label(nid)}" if pr["graduates"] is not None else ""
     basis_note = f"\n{_basis_note(nid, pr['basis'])}" if pr["basis"] is not None else ""
     if basis_note:
         log(basis_note.strip())
-    notes = (f"예정 노드 {nid} 「{pr['title']}」 추가(일감은 선점 때) — 재검증 대상 {rv}{grad_note}{basis_note}\n"
+    notes = (f"예정 노드 {nid} 「{pr['title']}」 추가(일감은 선점 때){grad_note}{basis_note}\n"
              f"사용자 답: {user_answer}")
     try:
         _write_root(rm, rid, body, new, notes, log)
     except WayfinderTransportError as e:
         return _stopped(log, "Root 본문", str(e), [nid])
-    for i in p["reverify"]:
-        out = rm.update_issue(i, notes=f"{MB.label(nid)} 추가로 재검증 대상 — 맵 Root #{rid}")
-        if str(out).startswith("[주의]"):
-            return _stopped(log, f"재검증 노트 #{i}", str(out), [nid])
-        log(f"쓰기 — #{i} 재검증 노트")
-    return {"ok": True, "id": nid, "reverify": p["reverify"], "duplicates": p["duplicates"],
+    return {"ok": True, "id": nid, "duplicates": p["duplicates"],
             "graduated": pr["graduates"], "frontier": _frontier_list(new), "log": log.lines}
 
 

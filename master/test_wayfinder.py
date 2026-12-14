@@ -237,6 +237,14 @@ def _consent(proposal, answer="응"):
     return {"user_answer": text, "prompt_id": "p1236", "prompts": lambda _pid: {"text": text}}
 
 
+def _set_reverify(rm, *ids):
+    """노드를 지도에서 「재검증」으로 둔다 — `#1096` 부터 노드 등록은 재검증을 걸지 않으므로 검사가 직접 깐다."""
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    for i in ids:
+        blk.node(i).state = "재검증"
+    rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
+
+
 def _made(rm=None):
     """번호만 있는 기존 모양의 지도(하위 호환) — 노드 4개 · blocks 4개 · 안개 하나."""
     rm = rm or _fresh()
@@ -610,10 +618,7 @@ def test_propose_node():
                           rm=rm, logf=logf)
     check("제안 쓰기 0건", out["ok"] and len(rm.writes()) == n)
     check("경로", out["path"] == [c["A1a"], c["A1"], c["A"], ROOT], str(out["path"]))
-    want = sorted([c["A1a"], c["A1"], c["A"], c["A2"], c["B"]])
-    check("재검증 = 조상 + 각 단계 형제(완료)", out["reverify"] == want, f"{out['reverify']} ≠ {want}")
-    check("형제의 자식 제외", c["A2x"] not in out["reverify"] and c["Bx"] not in out["reverify"])
-    check("완료 아닌 형제 제외", c["A3"] not in out["reverify"])
+    check("#1096 제안은 재검증 목록을 내지 않는다", "reverify" not in out, str(out.get("reverify")))
     dup = {d["id"]: d for d in out["duplicates"]}
     # 단계 = 형제 묶음의 깊이 — 0 은 새 노드의 형제(A1a 의 자식, 없음), 1 은 A1 의 자식(A1a),
     # 2 는 A 의 자식(A1·A2·A3), 3 은 Root 직속(A·B)
@@ -626,8 +631,7 @@ def test_propose_node():
     check("점수 > 0 만", all(d["score"] > 0 for d in out["duplicates"]))
     check("제안 로그", any("쓰기 0건" in x for x in lines))
     out2 = WF.propose_node(ROOT, "새 축", "프리필", "Root", rm=rm, logf=logf)
-    check("Root 직속 제안 경로", out2["path"] == [ROOT]
-          and out2["reverify"] == sorted([c["A"], c["B"]]))
+    check("Root 직속 제안 경로", out2["path"] == [ROOT] and "reverify" not in out2)
     check("모르는 부모", _raises(lambda: WF.propose_node(ROOT, "x", "작업", 9999, rm=rm, logf=logf), "부모"))
     check("제목 검사", _raises(lambda: WF.propose_node(ROOT, "x|y", "작업", "Root", rm=rm, logf=logf), "제목"))
 
@@ -647,11 +651,11 @@ def test_register_node():
     nb = MB.parse(rm.issues[ROOT]["description"]).node(new)
     check("파생 부모·선행은 지도 표에", nb.parent == c["A1a"] and nb.deps == [c["A1a"]])
     st = {x.id: x.state for x in MB.parse(rm.issues[ROOT]["description"]).nodes}
-    check("재검증 표시", all(st[i] == "재검증" for i in p["reverify"]))
-    check("하위 나무 유지", st[c["A2x"]] == "완료" and st[c["Bx"]] == "완료")
-    check("새 노드 차단(선행 재검증)", st[new] == "차단")
-    notes = {i: [j["notes"] for j in rm.issues[i]["journals"]] for i in p["reverify"]}
-    check("재검증 노트", all(f"{new} 추가로 재검증 대상 — 맵 Root #{ROOT}" in v for v in notes.values()))
+    done = ("A", "B", "A1", "A2", "A1a", "A2x", "Bx")
+    check("#1096 등록은 완료 노드를 재검증으로 바꾸지 않는다", all(st[c[k]] == "완료" for k in done), str(st))
+    check("#1096 새 노드는 선행이 완료라 Frontier", st[new] == "Frontier", st[new])
+    notes = [j["notes"] for k in done for j in rm.issues[c[k]]["journals"]]
+    check("#1096 재검증 노트 없음", not any("재검증" in x for x in notes), str(notes))
     check("등록 뒤 대조 통과", WF.check(ROOT, rm=rm, logf=_quiet()[1])["ok"])
     rm.issues[c["A3"]]["parent"] = None
     n = len(rm.writes())
@@ -732,6 +736,7 @@ def test_mark_verified():
     rm, c = _tree()
     p = WF.propose_node(ROOT, "체력 회복", "작업", c["A1a"], deps=[c["A1a"]], rm=rm, logf=_quiet()[1])
     WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=_quiet()[1])
+    _set_reverify(rm, c["A1"])
     lines, logf = _quiet()
     out = WF.mark_verified(ROOT, c["A1"], "", rm=rm, logf=logf)
     check("근거 없으면 거절", not out["ok"] and "근거" in out["why"])
@@ -797,9 +802,7 @@ def test_end_to_end_direct():
     ok &= [f["id"] for f in WF.frontier(ROOT, rm=rm)["frontier"]] == [c["ver"]]
     p = WF.propose_node(ROOT, "HUD 애니메이션", "작업", c["pre"], deps=[c["hud"]], rm=rm, logf=log.append)
     reg = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "응"), rm=rm, logf=log.append)
-    ok &= reg["ok"] and set(reg["reverify"]) == {c["pre"], c["hud"], c["inv"]}
-    for i in reg["reverify"]:
-        ok &= WF.mark_verified(ROOT, i, "재확인", rm=rm, logf=log.append)["ok"]
+    ok &= reg["ok"] and "reverify" not in reg           # #1096 — 등록은 재검증을 걸지 않는다
     for k in ("ver",):
         rm.issues[c[k]]["status"] = "완료"
         ok &= WF.sync(ROOT, closed_node=c[k], rm=rm, logf=log.append)["ok"]
@@ -1003,7 +1006,7 @@ def test_fog_cleared_close_root():
     ok &= claimed["ok"]
     rm.issues[claimed["id"]]["status"] = "완료"
     ok &= WF.on_node_closed(claimed["id"], rm=rm, logf=lg)["ok"]
-    for n in _map(rm).nodes:                      # 졸업 노드가 Root 직속이라 재검증된 완료 노드를 되돌린다
+    for n in _map(rm).nodes:                      # #1096 뒤로는 등록이 재검증을 걸지 않는다 — 남은 재검증만 되돌린다
         if n.state == "재검증":
             ok &= WF.mark_verified(ROOT, n.id, "재확인", rm=rm, logf=lg)["ok"]
     pv = WF.close_root(ROOT, rm=rm, logf=lg)
@@ -2213,6 +2216,7 @@ def test_write_verdict_1174():
     proposal = WF.propose_node(ROOT, "판정에 따른 작업", "작업", "Root",
                                deps=[floor], rm=rm, logf=lg)
     added = WF.register_node(ROOT, proposal["proposal"], **_consent(proposal["proposal"], "응"), rm=rm, logf=lg)
+    _set_reverify(rm, floor)                      # #1096 — 재검증은 등록이 아니라 판정으로 걸린다
     root_body = rm.issues[ROOT]["description"]
     block = MB.parse(root_body)
     check("#1221 판정표 의존 노드는 재검증 동안 차단",
@@ -2232,6 +2236,36 @@ def test_write_verdict_1174():
     refused_no_write("재검증을 마친 완료 노드", floor, rows, "이미 완료")
 
 
+def test_linear_root_map_no_reverify_1096():
+    """🔴 `#1096` C1 — #1217 모양(Root 직속 선형 지도)에서 새 노드를 등록해도 완료 노드가 「재검증」이 되지 않는다.
+
+    변경 전에는 Root 밑 완료 노드 전부가 재검증으로 바뀌었다(#1217 노드 9개에 재검증 완료 45회).
+    """
+    specs = [{"key": f"n{i}", "title": f"라우트 묶음 {i} 분리", "type": "작업", "parent": "Root",
+              "deps": [f"n{i - 1}"] if i > 1 else [], "summary": f"묶음 {i}"} for i in range(1, 5)]
+    rm = _fresh()
+    c = _legacy(rm, "server.py 라우트 분리", specs)
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    for k in ("n1", "n2", "n3"):
+        blk.node(c[k]).state = "완료"
+        rm.issues[c[k]]["status"] = "완료"
+    rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
+    p = WF.propose_node(ROOT, "라우트 묶음 5 분리", "작업", "Root", deps=[c["n4"]], summary="묶음 5",
+                        basis={"material": "server.py", "question": "남은 라우트는 무엇인가"},
+                        rm=rm, logf=_quiet()[1])
+    check("#1096 제안 ok", p["ok"], str(p))
+    check("#1096 제안에 재검증 예정 없음", not p.get("reverify"), str(p.get("reverify")))
+    out = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "등록해"), rm=rm, logf=_quiet()[1])
+    check("#1096 등록 ok", out["ok"], str(out))
+    st = {n.id: n.state for n in MB.parse(rm.issues[ROOT]["description"]).nodes}
+    check("#1096 등록 뒤 완료 노드는 완료 그대로", all(st[c[k]] == "완료" for k in ("n1", "n2", "n3")), str(st))
+    check("#1096 등록 응답에 재검증 없음", not out.get("reverify"), str(out.get("reverify")))
+    notes = [j["notes"] for k in ("n1", "n2", "n3") for j in rm.issues[c[k]]["journals"]]
+    check("#1096 완료 노드에 재검증 노트 없음", not any("재검증" in x for x in notes), str(notes))
+    root_notes = [j["notes"] for j in rm.issues[ROOT]["journals"]]
+    check("#1096 Root 노트에 재검증 대상 없음", not any("재검증 대상" in x for x in root_notes), str(root_notes[-1:]))
+
+
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
                test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
@@ -2244,7 +2278,8 @@ def main() -> int:
                test_fog_cleared_close_root, test_fake_refuses_blocked_close, test_node_out_propose,
                test_node_out_apply, test_node_out_close_fails, test_node_out_changed_between,
                test_distributed_node_display_and_guards, test_distributed_dispatch_preflight,
-               test_distributed_review_1050, test_parent_consent_1236):
+               test_distributed_review_1050, test_parent_consent_1236,
+               test_linear_root_map_no_reverify_1096):
         try:
             fn()
         except Exception as e:                       # noqa: BLE001
