@@ -150,6 +150,25 @@ def _accepted_hit(repo, base, end, target, unit, files, deleted, end_texts, git)
     return None
 
 
+def report(project: str, repo, base: str, end: str, *, planned=(), resolve=None, git=hc._git) -> dict:
+    """Compute one range's structure delta for a closing path and never raise (`#1258`).
+
+    Resolve the project's twin by name regardless of the mounted project: it
+    reads that twin's diagnostics only. Return `{ok, summary, text, delta}`;
+    on any failure return a one-line skip notice instead.
+    """
+    try:
+        if not project:
+            raise ValueError("프로젝트를 모른다")
+        if resolve is None:
+            from .context_search.paths import resolve
+        delta = structure_delta(resolve(project), repo, base, end, planned=planned, git=git)
+        return {"ok": True, "summary": summary(delta), "text": render(delta), "delta": delta}
+    except Exception as e:                              # noqa: BLE001 — 보고는 흐름을 막지 않는다
+        line = f"구조 증감 생략 — {type(e).__name__}: {e}"[:300]
+        return {"ok": False, "summary": line, "text": line}
+
+
 def summary(delta: dict) -> str:
     """한 줄 요약 — 미리보기·노트 머리."""
     acc = delta["accepted"]

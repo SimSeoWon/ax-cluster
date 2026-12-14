@@ -146,6 +146,37 @@ class AcceptedZoneTests(DeltaBase):
         self.assertEqual(hc.store.marks(self.paths), before)
 
 
+class ReportTests(DeltaBase):
+    """`#1258` — 흐름용 진입점: 이름으로 트윈을 찾고, 실패는 생략 한 줄로 바꾼다."""
+
+    def test_report_resolves_by_project_name(self):
+        seen = []
+
+        def resolve(name):
+            seen.append(name)
+            return self.paths
+        self.write("pkg/b.py", th.branchy(50))
+        end = self.commit("신규")
+        with patch.object(hc, "judge", no_llm), patch.object(hc, "default_callers", no_llm):
+            got = hd.report("AX", self.repo, self.c0, end, planned=["pkg/b.py"], resolve=resolve)
+        self.assertEqual(seen, ["AX"])
+        self.assertTrue(got["ok"])
+        self.assertIn("신규 1", got["summary"])
+        self.assertTrue(got["text"].startswith(got["summary"]))
+        self.assertEqual(got["delta"]["new"][0]["path"], "pkg/b.py")
+
+    def test_report_failures_are_one_line(self):
+        def boom(name):
+            raise RuntimeError("등록되지 않은 프로젝트다")
+        got = hd.report("Nope", self.repo, self.c0, self.c0, resolve=boom)
+        self.assertEqual((got["ok"], got["text"]), (False, "구조 증감 생략 — RuntimeError: 등록되지 않은 프로젝트다"))
+        got = hd.report("", self.repo, self.c0, self.c0, resolve=lambda n: self.paths)
+        self.assertEqual(got["text"], "구조 증감 생략 — ValueError: 프로젝트를 모른다")
+        got = hd.report("AX", self.repo, self.c0, "없는리비전", resolve=lambda n: self.paths)
+        self.assertFalse(got["ok"])
+        self.assertTrue(got["text"].startswith("구조 증감 생략 — HealthError"), got["text"])
+
+
 class NoChangeTests(DeltaBase):
     def test_same_revision(self):
         got = self.delta(self.c0, self.c0)
