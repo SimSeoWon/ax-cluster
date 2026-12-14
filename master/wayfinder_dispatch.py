@@ -149,15 +149,34 @@ def preview(root_id: int, node_ids) -> dict:
     return result
 
 
+def _worker_pool(lock_root, facts, mode: str) -> list:
+    """발주 후보 워커 — 실행 중 배정이 없고 SSH 로 닿으며 지휘자 모드를 지원하는 워커(예약·가용 확인 공용)."""
+    running = {rec["worker"].casefold() for rec in issue_lock.node_assignments(lock_root).values()
+               if rec["state"] == issue_lock.NODE_RUNNING}
+    return [worker for worker in facts if worker.host.casefold() not in running
+            and worker.driven == "ssh" and getattr(worker, mode)]
+
+
+def available_worker(lock_root, facts, *, mode: str, clean=None) -> dict:
+    """🔴 `#1094` — 예약 없이 지금 배정할 수 있는 워커가 있는지 본다(판정은 `reserve_worker` 와 같다).
+
+    자식 브랜치를 만들기 전에 부른다 — 워커가 없어 대기로 갈 노드에 빈 원격 브랜치를 남기지 않는다.
+    """
+    pool = _worker_pool(lock_root, facts, mode)
+    if not pool:
+        return {"ok": False, "why": "배정 가능한 등록 워커가 없다"}
+    pick = runner.pick_worker(pool, clean=clean, need_agent=False)
+    if pick.chosen is None:
+        return {"ok": False, "why": pick.summary}
+    return {"ok": True, "worker": pick.chosen}
+
+
 def reserve_worker(lock_root, root_id: int, issue_id: int, facts, *, mode: str, clean=None, child=None,
                    cycle: int = 0) -> dict:
     """가용 워커를 고르고 P2의 원자 예약을 사용한다. 경쟁으로 찬 워커는 다음 후보로 넘긴다."""
     if mode not in runner.SESSION1_MODES:
         return {"ok": False, "why": f"티켓 발주를 지원하는 워커 지휘자 모드가 아니다 ({mode})"}
-    running = {rec["worker"].casefold() for rec in issue_lock.node_assignments(lock_root).values()
-               if rec["state"] == issue_lock.NODE_RUNNING}
-    pool = [worker for worker in facts if worker.host.casefold() not in running
-            and worker.driven == "ssh" and getattr(worker, mode)]
+    pool = _worker_pool(lock_root, facts, mode)
     while pool:
         pick = runner.pick_worker(pool, clean=clean, need_agent=False)
         if pick.chosen is None:
@@ -295,6 +314,11 @@ def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_ro
     checked["root_branch"] = {"branch": root_made.branch, "tip": root_made.tip, "created": root_made.created}
     reservations = []
     for node in checked["ready"]:
+        # `#1094` 가용 워커를 먼저 본다 — 예약 못 할 노드에 빈 자식 브랜치를 만들지 않는다.
+        free = available_worker(lock_root, workers, mode=worker_mode, clean=clean)
+        if not free["ok"]:
+            checked["waiting"].append({"id": node["id"], "why": free["why"]})
+            continue
         try:
             child = branches.ensure_child(checked["root_id"], cycle, node["id"])
         except WB.BranchError as error:

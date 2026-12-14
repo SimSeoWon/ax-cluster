@@ -2491,6 +2491,45 @@ def test_goal_change_buckets_1096():
     check("#1096 목적지 변경 노트에 대기", "영향 판정 대기:" in rm.issues[ROOT]["journals"][-1]["notes"])
 
 
+def test_dispatch_branch_only_reserved_1094():
+    """🔴 `#1094` — 워커 1대·준비 노드 2건: 자식 브랜치는 예약될 노드에만 만들고 둘째는 브랜치 없이 waiting."""
+    from tempfile import TemporaryDirectory
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from master import wayfinder_dispatch as dispatch
+    from master.client.bundle import HostFacts
+
+    made = []
+
+    class Branches:                              # #1068 — 운영 Gitea 에 push 하지 않는 대역
+        def ensure_root(self, root_id):
+            made.append(("root", root_id))
+            return SimpleNamespace(branch=f"wayfinder/{root_id}/root", tip="c" * 40, created=True)
+
+        def ensure_child(self, root_id, cycle, issue_id):
+            made.append(("child", root_id, cycle, issue_id))
+            return SimpleNamespace(branch=f"wayfinder/{root_id}/r{cycle}/n{issue_id}", tip="c" * 40, created=True)
+
+    ready = {"ok": True, "root_id": ROOT, "cycle": 1, "ready": [{"id": 9001}, {"id": 9002}], "waiting": []}
+    facts = [HostFacts("worker-a", "sim", "/repo", "ssh", codex="codex 1", checkout_ok=True)]
+
+    def handoff(lock_root, rm, reserved, mode):
+        return {"id": reserved["record"]["issue_id"], "rc": 0, "state": "검수 대기", "redmine": "ok"}
+
+    with TemporaryDirectory() as tmp, patch.object(dispatch, "candidates", return_value=ready), \
+            patch.object(dispatch, "_run_and_handoff", side_effect=handoff):
+        out = dispatch.dispatch_cycle(ROOT, [9001, 9002], "발주해", rm=object(), lock_root=tmp, workers=facts,
+                                      worker_mode="codex", branches=Branches())
+        assigned = dispatch.issue_lock.node_assignments(tmp)
+    children = [m for m in made if m[0] == "child"]
+    check("#1094 자식 브랜치는 예약될 노드에만(ensure_child 1회)", children == [("child", ROOT, 1, 9001)], str(made))
+    check("#1094 워커가 모자란 둘째 노드는 브랜치 없이 waiting · 사유 워커 부족",
+          [w["id"] for w in out["waiting"]] == [9002] and "워커" in out["waiting"][0]["why"], str(out["waiting"]))
+    check("#1094 예약 기록에 자식 브랜치·기준(원격 착수 계약 불변)",
+          assigned[9001].get("child_branch") == f"wayfinder/{ROOT}/r1/n9001"
+          and assigned[9001].get("child_base") == "c" * 40 and 9002 not in assigned, str(assigned))
+
+
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
                test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
@@ -2502,7 +2541,7 @@ def main() -> int:
                test_graduate_propose, test_graduate_register, test_edit_ops, test_edit_refusals,
                test_fog_cleared_close_root, test_fake_refuses_blocked_close, test_node_out_propose,
                test_node_out_apply, test_node_out_close_fails, test_node_out_changed_between,
-               test_distributed_node_display_and_guards, test_distributed_dispatch_preflight,
+               test_distributed_node_display_and_guards, test_distributed_dispatch_preflight, test_dispatch_branch_only_reserved_1094,
                test_distributed_review_1050, test_parent_consent_1236,
                test_linear_root_map_no_reverify_1096, test_pending_section_1096,
                test_judge_impact_1096, test_close_queues_impact_1096, test_impact_gate_1096,
