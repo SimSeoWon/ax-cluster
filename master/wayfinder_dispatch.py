@@ -70,6 +70,9 @@ def candidates(root_id: int, node_ids, *, rm=None, lock_root=None, registered_wo
     if differences:
         return {"ok": False, "root_id": root_id, "why": "지도와 Redmine 대조 결과에 차이가 있다",
                 "differences": differences}
+    if block.pending:                              # 🔴 #1096 — 영향 판정 전에는 발주하지 않는다
+        return {"ok": False, "root_id": root_id, "why": wayfinder.pending_gate_why(block),
+                "pending": [map_block.pending_text(p) for p in block.pending]}
 
     active, paused, assignments = issue_lock.snapshot(lock_root)
     cycle = issue_lock.wayfinder_cycle(lock_root, root_id)

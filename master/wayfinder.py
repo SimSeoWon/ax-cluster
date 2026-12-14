@@ -1040,6 +1040,13 @@ def _impact_candidates(block: MB.MapBlock, cid, rm=None) -> list:
     return out
 
 
+def pending_gate_why(block: MB.MapBlock) -> str:
+    """🔴 `#1096` 선점·분산 발주 관문의 거절 사유 — 영향 판정 대기 줄과 쓸 도구."""
+    rows = " / ".join(MB.pending_text(p) for p in block.pending)
+    return (f"영향 판정 미기록 — 대기: {rows}. wayfinder_impact_tool 로 판정(영향 없음+근거 · 흔들림+대상+사유)한 뒤 "
+            "다음 노드를 선점·발주한다")
+
+
 def _add_pending(block: MB.MapBlock, rows: list, log: _Log) -> None:
     """대기 줄을 더한다 — 같은 (노드·계기)는 한 번만."""
     have = {(p.node, p.trigger) for p in block.pending}
@@ -1651,6 +1658,8 @@ def claim(root_id, node_id, owner="", *, prepare_only=False, project="", rm=None
     n = block.node(nid)
     if n is None:
         return _refuse(log, f"{MB.label(nid)} 는 Root #{rid} 지도의 노드가 아니다")
+    if block.pending:                              # 🔴 #1096 — 영향 판정 전에는 다음 노드를 집지 않는다
+        return _refuse(log, pending_gate_why(block), pending=[MB.pending_text(p) for p in block.pending])
     if n.state != FRONTIER:
         return _refuse(log, f"{MB.label(nid)} 는 Frontier 가 아니다 (지금 {n.state}) — 선점하지 않는다")
     if prepare_only:

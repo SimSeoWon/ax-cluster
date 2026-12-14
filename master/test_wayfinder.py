@@ -245,6 +245,13 @@ def _set_reverify(rm, *ids):
     rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
 
 
+def _judge_none(rm, why="결론 그대로 — 검사 재확인"):
+    """`#1096` — 마감 뒤 영향 판정 대기가 있으면 「영향 없음」으로 닫는다(선점 전 흐름)."""
+    if MB.parse(rm.issues[ROOT]["description"]).pending:
+        assert WF.judge_impact(ROOT, "영향 없음", why, rm=rm, logf=_quiet()[1])["ok"]
+    return True
+
+
 def _made(rm=None):
     """번호만 있는 기존 모양의 지도(하위 호환) — 노드 4개 · blocks 4개 · 안개 하나."""
     rm = rm or _fresh()
@@ -806,6 +813,7 @@ def test_end_to_end_direct():
     for k in ("ver",):
         rm.issues[c[k]]["status"] = "완료"
         ok &= WF.sync(ROOT, closed_node=c[k], rm=rm, logf=log.append)["ok"]
+    ok &= _judge_none(rm)                              # #1096 — 마감 뒤 영향 판정을 먼저 기록한다
     claimed = WF.claim(ROOT, reg["id"], "claude", rm=rm, logf=log.append)
     ok &= claimed["ok"]
     rm.issues[claimed["id"]]["status"] = "완료"
@@ -1002,6 +1010,7 @@ def test_fog_cleared_close_root():
     for k in ("pre", "hud", "inv", "ver"):
         rm.issues[c[k]]["status"] = "완료"
         ok &= WF.sync(ROOT, closed_node=c[k], rm=rm, logf=lg)["ok"]
+    ok &= _judge_none(rm)                              # #1096 — 마감 뒤 영향 판정을 먼저 기록한다
     claimed = WF.claim(ROOT, reg["id"], "claude", rm=rm, logf=lg)
     ok &= claimed["ok"]
     rm.issues[claimed["id"]]["status"] = "완료"
@@ -2370,6 +2379,35 @@ def test_close_queues_impact_1096():
     check("#1096 재검증 → 완료 sync 는 대기 없음", MB.parse(rm.issues[ROOT]["description"]).pending == [])
 
 
+def test_impact_gate_1096():
+    """🔴 `#1096` T4 — 영향 판정 대기가 남으면 선점·분산 발주 거절(쓰기 0), 판정 뒤 통과."""
+    from tempfile import TemporaryDirectory
+    from master import wayfinder_dispatch as dispatch
+
+    rm, c = _made()
+    _pend(rm, (c["pre"], f"#{c['hud']} 마감", "선행"))
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    blk.node(c["pre"]).state = "완료"
+    rm.issues[c["pre"]]["status"] = "완료"
+    rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
+    n0 = len(rm.writes())
+    got = WF.claim(ROOT, c["hud"], "claude", rm=rm, logf=_quiet()[1])
+    check("#1096 대기 중 선점 거절", got.get("refused") and "영향 판정 미기록" in got["why"]
+          and got["pending"] == [f"#{c['pre']} ← #{c['hud']} 마감 — 선행"], str(got))
+    got = WF.claim(ROOT, c["hud"], prepare_only=True, rm=rm, logf=_quiet()[1])
+    check("#1096 대기 중 분산 준비 선점도 거절", got.get("refused") and "영향 판정 미기록" in got["why"], str(got))
+    with TemporaryDirectory() as tmp:
+        pv = dispatch.candidates(ROOT, [c["hud"]], rm=rm, lock_root=tmp)
+        check("#1096 대기 중 분산 발주 후보 거절", not pv["ok"] and "영향 판정 미기록" in pv["why"]
+              and pv["pending"], str(pv))
+        out = dispatch.dispatch_cycle(ROOT, [c["hud"]], "발주해", rm=rm, lock_root=tmp)
+        check("#1096 대기 중 분산 발주 거절", not out["ok"] and "영향 판정 미기록" in out["why"], str(out))
+    check("#1096 관문 거절은 쓰기 0", len(rm.writes()) == n0, str(rm.writes()[n0:]))
+    assert WF.judge_impact(ROOT, "영향 없음", "pre 결론은 hud 구현과 맞다", rm=rm, logf=_quiet()[1])["ok"]
+    got = WF.claim(ROOT, c["hud"], "claude", rm=rm, logf=_quiet()[1])
+    check("#1096 판정 뒤 선점 통과", got["ok"], str(got))
+
+
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
                test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
@@ -2384,7 +2422,7 @@ def main() -> int:
                test_distributed_node_display_and_guards, test_distributed_dispatch_preflight,
                test_distributed_review_1050, test_parent_consent_1236,
                test_linear_root_map_no_reverify_1096, test_pending_section_1096,
-               test_judge_impact_1096, test_close_queues_impact_1096):
+               test_judge_impact_1096, test_close_queues_impact_1096, test_impact_gate_1096):
         try:
             fn()
         except Exception as e:                       # noqa: BLE001
