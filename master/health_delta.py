@@ -13,8 +13,11 @@ git 은 넘겨받은 `repo`(일감 worktree)에서 읽는다 — `paths.repo`(�
 from __future__ import annotations
 
 import ast
+import os
 import re
-from pathlib import PurePosixPath
+import subprocess
+from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
 
 from . import diagnostic_store as store
 from . import health_check as hc
@@ -167,6 +170,57 @@ def report(project: str, repo, base: str, end: str, *, planned=(), resolve=None,
     except Exception as e:                              # noqa: BLE001 — 보고는 흐름을 막지 않는다
         line = f"구조 증감 생략 — {type(e).__name__}: {e}"[:300]
         return {"ok": False, "summary": line, "text": line}
+
+
+def _plumb(repo: Path, *args: str, env=None, data: bytes | None = None) -> str:
+    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, input=data,
+                       env={**os.environ, **(env or {})})
+    if p.returncode != 0:
+        raise hc.HealthError(f"git {args[0]} 실패: {p.stderr.decode(errors='replace').strip()[:200]}")
+    return p.stdout.decode()
+
+
+def _clean_path(name: str) -> str:
+    p = PurePosixPath(str(name).replace("\\", "/"))
+    if not str(name) or p.is_absolute() or ".." in p.parts or p.parts[:1] == (".git",):
+        raise ValueError(f"저장소 상대 경로가 아니다: {name!r}")
+    return p.as_posix().removeprefix("./")
+
+
+def files_delta(paths, base: str, files: dict, *, planned=(), git=hc._git) -> dict:
+    """Return the structure delta of `base` → `base + files` for unpushed work (`#1259`).
+
+    `files` maps repo-relative paths to new text, or `None` for a deleted
+    file. The end commit lives in a scratch bare repository that borrows the
+    twin mirror's objects through alternates, so the mirror gains no object
+    and no ref. Errors propagate; callers turn them into a skip line.
+    """
+    mirror = Path(paths.repo)
+    objects = Path(_plumb(mirror, "rev-parse", "--path-format=absolute", "--git-path", "objects").strip())
+    with TemporaryDirectory(prefix="ax-delta-") as d:
+        tmp = Path(d) / "r.git"
+        _plumb(Path(d), "init", "-q", "--bare", str(tmp))
+        (tmp / "objects" / "info" / "alternates").write_text(f"{objects}\n", encoding="utf-8")
+        try:
+            base = _plumb(tmp, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").strip()
+        except hc.HealthError:
+            raise hc.HealthError(f"base {str(base)[:12]} 가 마스터 미러에 없다 — 미러가 뒤처졌을 수 있다") from None
+        env = {"GIT_INDEX_FILE": str(tmp / "ax-index"), "GIT_AUTHOR_NAME": "ax", "GIT_AUTHOR_EMAIL": "ax@local",
+               "GIT_COMMITTER_NAME": "ax", "GIT_COMMITTER_EMAIL": "ax@local"}
+        _plumb(tmp, "read-tree", base, env=env)
+        rows = []                                       # bare 저장소라 --index-info 로만 넣고 뺀다
+        for name, text in sorted(files.items()):
+            name = _clean_path(name)
+            if text is None:
+                rows.append(f"0 {'0' * 40}\t{name}")
+                continue
+            blob = _plumb(tmp, "hash-object", "-w", "--stdin", data=str(text).encode("utf-8")).strip()
+            mode = (_plumb(tmp, "ls-files", "-s", "--", name, env=env).split() or ["100644"])[0]
+            rows.append(f"{mode} {blob}\t{name}")
+        _plumb(tmp, "update-index", "--index-info", env=env, data="".join(r + "\n" for r in rows).encode("utf-8"))
+        tree = _plumb(tmp, "write-tree", env=env).strip()
+        end = _plumb(tmp, "commit-tree", tree, "-p", base, "-m", "ax structure delta", env=env).strip()
+        return structure_delta(paths, tmp, base, end, planned=planned, git=git)
 
 
 def summary(delta: dict) -> str:

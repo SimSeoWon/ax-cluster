@@ -177,6 +177,53 @@ class ReportTests(DeltaBase):
         self.assertTrue(got["text"].startswith("구조 증감 생략 — HealthError"), got["text"])
 
 
+class FilesDeltaTests(DeltaBase):
+    """`#1259` — push 되지 않은 본문 묶음을 미러의 base 위 임시 저장소에서 잰다."""
+
+    def files_delta(self, base, files, planned=()):
+        with patch.object(hc, "judge", no_llm), patch.object(hc, "default_callers", no_llm):
+            return hd.files_delta(self.paths, base, files, planned=planned)
+
+    def mirror_state(self):
+        refs = self.git("for-each-ref", "--format=%(refname) %(objectname)")
+        return refs, self.git("count-objects", "-v")
+
+    def test_new_existing_and_delete_without_touching_mirror(self):
+        self.write("pkg/a.py", th.branchy(50))
+        base = self.commit("기존 위반")
+        before = self.mirror_state()
+        got = self.files_delta(base, {"pkg/b.py": th.branchy(50), "pkg/a.py": th.branchy(50) + "# 주석\n",
+                                      "./pkg/gone.py": None})
+        self.assertEqual([(f["path"], f["metric"]) for f in got["new"]], [("pkg/b.py", "function_complexity")])
+        self.assertEqual((got["existing"], got["files"]), (1, 3))
+        self.assertEqual(self.mirror_state(), before)
+        self.assertEqual(self.git("rev-parse", "HEAD"), base)
+
+    def test_base_missing_and_bad_paths(self):
+        with self.assertRaisesRegex(hc.HealthError, "미러에 없다"):
+            self.files_delta("0" * 40, {"pkg/a.py": "x = 1\n"})
+        for bad in ("../x.py", "/etc/x.py", ".git/config"):
+            with self.assertRaisesRegex(ValueError, "상대 경로"):
+                self.files_delta(self.c0, {bad: "x = 1\n"})
+
+
+class FilesAcceptedTests(AcceptedZoneTests):
+    """`#1259` — 본문 묶음으로도 확정 H 계획 포함/밖이 갈린다."""
+
+    def test_files_hit_accepted_class(self):
+        files = {"pkg/k.py": CLASS_FILE.replace("return 2", "return 22")}
+        with patch.object(hc, "judge", no_llm), patch.object(hc, "default_callers", no_llm):
+            off = hd.files_delta(self.paths, self.base_rev, files)
+            on = hd.files_delta(self.paths, self.base_rev, files, planned=["pkg/k.py"])
+        self.assertEqual([(a["label"], a["planned"], a["where"]) for a in off["accepted"]], [(self.foo, False, "k.py:6")])
+        self.assertTrue(on["accepted"][0]["planned"])
+
+    test_change_inside_class_names_h_and_plan = None
+    test_change_outside_class_is_not_a_hit = None
+    test_whole_file_unit_and_deletion = None
+    test_only_accepted_counts_and_state_is_untouched = None
+
+
 class NoChangeTests(DeltaBase):
     def test_same_revision(self):
         got = self.delta(self.c0, self.c0)
