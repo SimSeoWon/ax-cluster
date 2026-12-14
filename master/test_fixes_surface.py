@@ -101,7 +101,8 @@ def test_public_prefix_and_policy():
     check("② /reviews 는 8103 공개 화면이다", "/reviews" in PREFIXES, str(PREFIXES))
     check("② [중요] /fixes 는 8103 공개 접두에 없다", not any(p.startswith("/fixes") for p in PREFIXES))
     for key in ("GET /fixes", "GET /fixes/{serial}", "POST /fixes/{item}/status",
-                "POST /fixes/candidates/dismiss", "POST /fixes/review-tickets"):
+                "POST /fixes/candidates/dismiss", "POST /fixes/review-tickets",
+                "POST /fixes/{serial}/structure"):
         check(f"② 태그 정책 선언: {key}", tagging.POLICY.get(key) == tagging.MOUNT,
               str(tagging.POLICY.get(key)))
     # `#1223` — 라우트는 server.py 와 도메인 모듈(routes_*.py 의 register(app, ctx))에 선언된다
@@ -110,7 +111,7 @@ def test_public_prefix_and_policy():
                   for p in (pkg / "server.py", *sorted(pkg.glob("routes_*.py"))))
     for deco in ('@app.get("/fixes")', '@app.get("/fixes/{serial}")',
                  '@app.post("/fixes/{item}/status")', '@app.post("/fixes/candidates/dismiss")',
-                 '@app.post("/fixes/review-tickets")'):
+                 '@app.post("/fixes/review-tickets")', '@app.post("/fixes/{serial}/structure")'):
         check(f"② 서버 라우트가 정책 키와 같은 글자다: {deco}", deco in src)
 
 
@@ -744,6 +745,83 @@ def test_dismiss_endpoint_live():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_structure_endpoint_live():
+    """#1259 — 실물 앱: 본문 묶음 → 구조 증감(LLM 0) · 거절 경로 · 미러 무변경 · 스코프."""
+    import os
+    from unittest.mock import patch
+    from master import health_check as HC
+    from master.test_health_check import CONFIG, branchy
+    from master.test_tagging import _live_queue
+    tmp = Path(tempfile.mkdtemp(prefix="ax-1259-"))
+    old = os.environ.get("AX_PROJECTS_ROOT")
+
+    def git(*a):
+        return subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def no_llm(*a, **k):
+        raise AssertionError("구조 증감은 모델을 부르면 안 된다")
+    try:
+        proots = tmp / "projects"
+        for n in ("AXCluster", "NS"):
+            (proots / n).mkdir(parents=True)
+        (proots / "AXCluster" / "config.yaml").write_text(CONFIG, encoding="utf-8")
+        repo = proots / "AXCluster" / "repo"
+        (repo / "pkg").mkdir(parents=True)
+        git("init", "-q", "-b", "main")
+        git("config", "user.email", "t@t")
+        git("config", "user.name", "t")
+        (repo / "pkg/a.py").write_text(branchy(50), encoding="utf-8")
+        (repo / "pkg/gone.py").write_text("def ok(x):\n    return x\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "c0")
+        base = git("rev-parse", "HEAD")
+        (proots / "projects.yaml").write_text(
+            "version: 1\nactive: AXCluster\nprojects:\n- AXCluster\n- NS\n", encoding="utf-8")
+        os.environ["AX_PROJECTS_ROOT"] = str(proots)
+        c, _m, req_t, wrk_t = _live_queue(tmp)
+        H = {"Authorization": f"Bearer {req_t}"}
+        r = "/fixes/R9/structure"
+        body = {"project": "AXCluster", "base": base,
+                "files": {"pkg/b.py": branchy(50), "pkg/a.py": branchy(50) + "# 주석\n", "pkg/gone.py": None}}
+        check("⑨ #1259 [중요] 워커 토큰 → 403",
+              c.post(r, json=body, headers={"Authorization": f"Bearer {wrk_t}"}).status_code == 403)
+        check("⑨ #1259 무토큰 → 401", c.post(r, json=body).status_code == 401)
+        before = (git("for-each-ref"), git("count-objects", "-v"))
+        with patch.object(HC, "judge", no_llm), patch.object(HC, "default_callers", no_llm):
+            j = c.post(r, json=body, headers=H).json()
+            check("⑨ #1259 신규 1 · 기존 1 · 삭제 포함 3파일",
+                  j.get("ok") is True and "신규 1 · 기존 위반 1" in j.get("summary", "")
+                  and "pkg/b.py" in j.get("text", ""), str(j)[:300])
+            check("⑨ #1259 없는 번호면 계획 칸만 비고 계산은 한다",
+                  j.get("planned") == [] and "계획 대상을 읽지 못함" in j.get("text", ""), str(j)[:300])
+            check("⑨ #1259 [중요] 미러 ref·객체 무변경", (git("for-each-ref"), git("count-objects", "-v")) == before)
+            j = c.post(r, json={**body, "base": "0" * 40}, headers=H).json()
+            check("⑨ #1259 base 없음 → ok:false 생략 한 줄",
+                  j.get("ok") is False and j.get("text", "").startswith("구조 증감 생략 —") and "미러에 없다" in j["text"],
+                  str(j)[:300])
+            j = c.post(r, json={**body, "files": {"../x.py": "x"}}, headers=H).json()
+            check("⑨ #1259 잘못된 경로 → ok:false", j.get("ok") is False and "상대 경로" in j.get("text", ""), str(j)[:300])
+            j = c.post(r, json={**body, "project": "NS"}, headers=H).json()
+            check("⑨ #1259 비마운트 → not_mounted · 생략 한 줄",
+                  j.get("status") == "not_mounted" and j.get("text", "").startswith("구조 증감 생략"), str(j)[:200])
+            check("⑨ #1259 모르는 키 → 422", c.post(r, json={**body, "x": 1}, headers=H).status_code == 422)
+    finally:
+        if old is None:
+            os.environ.pop("AX_PROJECTS_ROOT", None)
+        else:
+            os.environ["AX_PROJECTS_ROOT"] = old
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_structure_plan_files():
+    """#1259 — 번호 문서의 대상 파일이 계획 칸이 된다(P·R·H 모양 모두)."""
+    from master.task_queue.routes_fixes import _doc_files
+    check("⑨ #1259 P target_file 쉼표", _doc_files({"target_file": "a.h, `b.cpp`"}) == ["a.h", "b.cpp"])
+    check("⑨ #1259 R 항목 file", _doc_files({"items_detail": [{"file": "x.py"}, {"file": "x.py"}, {}]}) == ["x.py"])
+    check("⑨ #1259 H path+target_file", _doc_files({"path": "k.h", "target_file": "k.h,k.cpp"}) == ["k.h", "k.cpp"])
+
+
 def test_flow_config_root():
     """#1180 — fix_flow --config-root: 큐 호출은 설정 루트로 · 체크아웃과 갈리면 적용 단계 거절."""
     import io
@@ -968,7 +1046,8 @@ if __name__ == "__main__":
                test_flow_prepare_inplace_is_the_default,
                test_flow_worktree_leaves_checkout_alone, test_flow_diff_and_commit,
                test_flow_fetch_and_status_with_fake_api,
-               test_delivery, test_flow_config_root, test_dismiss_endpoint_live, test_fixes_filter_live, test_review_tickets_endpoint_live,
+               test_delivery, test_flow_config_root, test_dismiss_endpoint_live,
+               test_structure_endpoint_live, test_structure_plan_files, test_fixes_filter_live, test_review_tickets_endpoint_live,
                test_health_review_endpoint_live):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")

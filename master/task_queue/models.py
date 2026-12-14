@@ -499,6 +499,17 @@ class FixStatusReq(BaseModel):
     review: HealthReviewPayload | None = None
 
 
+class FixStructureReq(BaseModel):
+    """`#1259` — push 되지 않은 수정 본문의 구조 증감(LLM 0). 읽기 계산이며 트윈에 쓰지 않는다.
+
+    `files` 는 저장소 상대 경로 → 새 본문, 지운 파일은 `null` 이다. `base` 는 갈래점 커밋이다.
+    """
+    model_config = ConfigDict(extra="forbid")
+    project: str = ""
+    base: str
+    files: dict[str, str | None]
+
+
 class FixCandidatesDismissReq(BaseModel):
     """기각 후보 일괄 기각 (`#967`) — 사람이 표에서 고른 번호만 온다.
 

@@ -307,6 +307,8 @@ REQUESTER_SCOPE: tuple = (
     #    쓰기는 항목 상태 기록 하나뿐이고 코드·브랜치는 건드리지 않는다.
     ("GET", "/fixes"),
     ("POST", "/fixes/", "/status"),
+    # `#1259` — fix_flow diff 의 본문 → 구조 증감(LLM 0). 읽기 계산이다(트윈에 쓰지 않는다).
+    ("POST", "/fixes/", "/structure"),
     # `#967` — 기각 후보 일괄 기각. 정확 일치다(하위 경로가 열리지 않게).
     ("POST", "/fixes/candidates/dismiss", "", "exact"),
     # `#1177` — 고른 R 항목 → 리뷰 문서당 Redmine 일감(기본 미리보기). 정확 일치다.

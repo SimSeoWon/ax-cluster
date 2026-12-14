@@ -342,9 +342,9 @@ def test_http_route_contract() -> None:
             check("실물 API 라우트와 정책 선언 일치", set(routes) == set(T.POLICY))
             # Baseline captured from issue/1220 before any server changes.
             signature = sha256("\n".join(routes).encode()).hexdigest()
-            check("실물 API 경로·메서드 스냅샷 90개",
-                  len(routes) == 90
-                  and signature == "71905720fbea89c2173d5830a53571e130e98fa99b632bbc61044409b7befd2a",
+            check("실물 API 경로·메서드 스냅샷 91개",
+                  len(routes) == 91
+                  and signature == "aa0e04f3e8e7bae0b57bb0c137f393cd0c06ab2c10202881aa78b3083a20029b",
                   f"{len(routes)}개 {signature}")
 
             headers = {"Authorization": f"Bearer {token}"}

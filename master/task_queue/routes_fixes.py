@@ -12,13 +12,25 @@ from fastapi import FastAPI
 from .gates import ServerContext
 from .models import (
     AntiPatternNotifyReq, FixCandidatesDismissReq, FixReviewTicketsReq,
-    FixStatusReq, RecipeSearchReq,
+    FixStatusReq, FixStructureReq, RecipeSearchReq,
 )
 from .persistence import _tq_log
 
 
+def _doc_files(doc: dict) -> list:
+    """Return the files a fix number targets — plan files for the structure delta (`#1259`)."""
+    out = []
+    names = [*str(doc.get("target_file") or "").split(","), doc.get("path") or "",
+             *(it.get("file") or "" for it in doc.get("items_detail") or [])]
+    for n in names:
+        n = str(n).strip().strip("`")
+        if n and n not in out:
+            out.append(n)
+    return out
+
+
 def register(app: FastAPI, ctx: ServerContext) -> None:
-    """Declare the eight fix, anti-pattern and recipe routes on `app`."""
+    """Declare the nine fix, anti-pattern and recipe routes on `app`."""
     # 옮겨 온 본문이 글자 그대로 쓰는 이름 — 로그 기록 위치(#1223 ⓐ)
     root = ctx.root
 
@@ -202,6 +214,45 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             _tq_log(f"[fix] 리뷰 대응 일감 {mode} ok={out.get('ok')} 거절 {len(out.get('rejected') or [])}건"
                     f"{' — ' + str(out['reason']) if out.get('reason') else ''} ({paths.name})", root)
         return {**out, "project": paths.name}
+
+    @app.post("/fixes/{serial}/structure")
+    def fixes_structure_ep(serial: str, req: FixStructureReq):
+        """Report the structure delta of unpushed fix work, LLM 0 (`#1259`).
+
+        The requester sends changed file bodies on top of the branch point; the
+        master measures them against the mounted twin's mirror without writing
+        to it. Planned files are that number's targets. Every failure is
+        200 + `ok:false` with a one-line skip notice — fix_flow never blocks.
+        """
+        from .. import health_check, health_delta
+        from ..context_synth import fix_index as FX
+        from ..projects.config import ConfigError
+        try:
+            paths = ctx._mounted_paths(req.project)
+        except ConfigError as e:
+            _tq_log(f"[fix] 구조 증감 거부 {serial} — {e}", root)
+            return {"ok": False, "status": "not_mounted", "reason": str(e), "project": req.project,
+                    "text": f"구조 증감 생략 — 마운트 거부: {e}"[:300]}
+        try:
+            doc = health_check.get(paths, serial) if serial.strip().upper().startswith("H") \
+                else FX.get_doc(paths.root, serial)
+        except Exception as e:                               # noqa: BLE001 — 계획 칸만 비운다
+            doc = {"ok": False, "reason": f"{type(e).__name__}: {e}"}
+        planned = _doc_files(doc) if doc.get("ok") else []
+        try:
+            delta = health_delta.files_delta(paths, req.base, req.files, planned=planned)
+        except Exception as e:                               # noqa: BLE001 — 보고는 흐름을 막지 않는다
+            line = f"구조 증감 생략 — {type(e).__name__}: {e}"[:300]
+            _tq_log(f"[fix] {serial} {line} ({paths.name})", root)
+            return {"ok": False, "status": "structure_error", "reason": line, "summary": line, "text": line,
+                    "project": paths.name}
+        text = health_delta.render(delta)
+        if not doc.get("ok"):
+            text += f"\n(계획 대상을 읽지 못함 — {str(doc.get('reason'))[:120]})"
+        out = {"ok": True, "summary": health_delta.summary(delta), "text": text, "planned": planned,
+               "project": paths.name}
+        _tq_log(f"[fix] {serial} {out['summary']} · 받은 파일 {len(req.files)} ({paths.name})", root)
+        return out
 
     @app.post("/fixes/{item}/status")
     def fixes_status_ep(item: str, req: FixStatusReq):

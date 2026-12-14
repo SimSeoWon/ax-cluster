@@ -157,6 +157,7 @@ POLICY = {
     "POST /fixes/{item}/status":                    MOUNT,
     "POST /fixes/candidates/dismiss":               MOUNT,      # 기각 후보 일괄 기각 (#967)
     "POST /fixes/review-tickets":                   MOUNT,      # R 항목 → 리뷰 대응 일감 (#1177)
+    "POST /fixes/{serial}/structure":               MOUNT,      # 수정 본문 구조 증감 — 읽기 계산 (#1259)
 
     # 🔴 일감 흐름·플랜 대행 (`#884` T6) — `.33` 요청자 세션이 마스터와 같은 흐름을 쓴다. 잠금·마감 추적은
     #    **프로젝트 트윈**에 쓰므로 `MOUNT` 이고 태그가 필수다(태그 없이 가정하면 남의 잠금을 건드린다).
