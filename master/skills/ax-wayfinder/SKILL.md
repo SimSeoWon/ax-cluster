@@ -13,7 +13,7 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
 - 2. 맵 만들기
 - 3. 진행 — Frontier 와 노드 처리
 - 4. 새 노드 — 제안 → 동의 → 등록
-- 5. 재검증
+- 5. 영향 판정과 재검증
 - 6. Root 마감
 - 7. 어긋남·거절
 - 8. 안개·범위 밖·목적지 편집
@@ -70,6 +70,7 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
     ax-projects:wayfinder_propose_tool(root_id, title, type, parent, deps, summary, graduates)   새 노드 제안 (쓰기 0)
     ax-projects:wayfinder_register_tool(root_id, proposal, user_answer)   제안 등록 (사람 게이트)
     ax-projects:wayfinder_claim_tool(root_id, node_id, owner, prepare_only)   Frontier 선점 또는 분산 인터뷰용 티켓 준비
+    ax-projects:wayfinder_impact_tool(root_id, decision, why, targets)   영향 판정 대기 판정 (#1096)
     ax-projects:wayfinder_verified_tool(root_id, node_id, evidence)    재검증 노드 완료 (근거 필수)
     ax-projects:wayfinder_verdict_tool(node_id, rows)                   바닥 쪽 프리필 본문 판정표 쓰기 (#1174)
     ax-projects:wayfinder_close_tool(root_id, confirm, user_answer)    Root 마감 미리보기·마감 (사람 게이트)
@@ -110,7 +111,7 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
 1. `ax-projects:wayfinder_status_tool(root_id)` 로 Frontier 와 대조 결과를 본다. `check.ok` 가 false 면 7로 간다.
    Frontier 가 여럿이면 `next.recommend`(`#1091`)가 추천 노드와 이유를 준다 — 골 리서치가 안 끝났으면 골 쪽 먼저,
    그다음 바닥 상태 판정. 추천과 이유를 사용자에게 보이고 고르게 한다.
-   응답의 `next`(`#1075`)가 지금 지도의 다음 행동이다 — `kind` reverify·frontier·working·blocked·decide 와
+   응답의 `next`(`#1075`)가 지금 지도의 다음 행동이다 — `kind` judge·reverify·frontier·working·blocked·decide 와
    `say`(사람에게 보일 한 줄)·`options`(쓸 도구). 그 `say` 를 사용자에게 보이고 거기서 시작한다.
 2. 사용자에게 단독 처리와 분산 발주 중 어떤 방식으로 진행할지 묻는다. 이 작업의 방식을 이미 정했으면 그 답을 따른다.
 3. 단독 처리에서는 Frontier가 여럿이면 어느 노드를 집을지 묻는다. 한 건씩 선점, 인터뷰, 플랜, 구현, 검증을 진행한다.
@@ -127,7 +128,7 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
    경유지) · **모름 → 안개 후보**가 실린다 — 등록은 4절·8절의 제안·동의 뒤에만 한다.
    `decide`(열린 노드 0)면 남은 안개와 함께 「다음 노드 제안(4절) 또는 Root 마감 미리보기(6절)」를 묻고,
    `next.retro`(`#1189`)가 있으면 세 번째 선택지로 「회고 노드 열기(9절)」를 함께 보인다 — 강제가 아니다.
-   `frontier` 면 착수할 노드를, `blocked` 면 막힌 노드와 남은 선행을, `reverify` 면 재검증(5절)을 안내한다.
+   `frontier` 면 착수할 노드를, `blocked` 면 막힌 노드와 남은 선행을, `judge`·`reverify` 면 5절을 안내한다.
    🔴 `#1079` — 사용자가 Root 에서 조사·구현을 요청해도 Root 번호로 실행하지 않는다. 그 일을 노드로 제안(4절) →
    동의 → 등록 → 선점한 뒤 **그 노드 일감**에서 `ax-plan` 으로 한다. 검색도 노드 번호로 건다.
 6. 분산 발주는 사이클마다 반복한다(`#1068`, 사용자 정본 2026-11-29). git 은 이렇게 간다 —
@@ -173,16 +174,27 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
    등록 도구가 그 턴의 입력 원문에 부모 표기(`#N`·`N`·`P<n>`)가 있는지 대조하고 없으면 거절한다(응답 `parent_check`).
    이 노드가 안개 한 줄을 구체화한 것이면 `graduates` 에 그 줄(글 또는
    1부터 센 번호)을 준다 — 등록 때 노드와 함께 안개에서 걷힌다(졸업).
-2. 응답을 보인다 — `duplicates`(붙는 자리에서 Root 까지 **모든 단계의 형제**와 비교한 중복 후보 점수, 판정 아님)와
-   `reverify`(이 노드가 추가되면 다시 확인해야 할 완료 노드) 둘 다.
+2. 응답의 `duplicates`(붙는 자리에서 Root 까지 **모든 단계의 형제**와 비교한 중복 후보 점수, 판정 아님)를 보인다.
+   🔴 `#1096` — 노드 추가는 완료 노드를 재검증으로 바꾸지 않는다. 다시 볼지는 노드 마감·목적지 변경 뒤 5절에서 정한다.
 3. 사용자에게 묻는다 — 새 노드로 등록 · 기존 형제 노드에 합치기 · 하지 않기.
 4. 등록에 동의하면 `ax-projects:wayfinder_register_tool(root_id, proposal, user_answer, prompt_id)` — `proposal` 은
    1의 응답 그대로, `user_answer` 는 동의 원문, `prompt_id` 는 그 동의를 받은 턴의 입력 훅 ID(노드 부모일 때 필수)다. 합치기로 하면 등록하지 않고 그 형제 노드의 범위 안에서 처리한다.
    응답 `id` 는 새 예정 키다. 일감·blocks는 만들지 않으며 선점할 때 번호가 생긴다.
 
-## 5. 재검증
+## 5. 영향 판정과 재검증
 
-새 노드 등록으로 `재검증` 상태가 된 노드는 그 노드의 검사·확인을 다시 돌린다. 결과가 맞으면
+🔴 `#1096` (사용자 2026-12-14 — 코드 강제). 재검증은 **노드 추가 때 자동으로 걸리지 않는다**. 계기는 둘이다:
+
+    노드 마감      그 노드의 선행 · 부모 사슬(Root·목적지 전까지) · basis 대상 프리필 중 완료 노드
+    목적지 변경    골 쪽 완료 노드 · 판정표가 있는 완료 바닥 프리필 · 판정 맞음을 basis 로 삼은 완료 작업 노드
+
+이 후보가 지도의 「영향 판정 대기」 절에 오르고 `next.kind` 가 `judge` 가 된다. **판정 전에는 선점·분산 발주가
+거절된다.** 대기 줄(`next.pending`)을 보이고 방금 끝난 결과·바뀐 골이 그 결론을 흔드는지 사용자와 정한 뒤
+`ax-projects:wayfinder_impact_tool(root_id, decision, why, targets)` 로 기록한다 — 「영향 없음」(`why` = 근거) 또는
+「흔들림」(`targets` = 다시 볼 대기 노드 · `why` = 사유). 대기 줄 전부가 한 번에 닫히고, 흔들림 대상만 `재검증`이 된다.
+basis 는 선점 때 노드 일감 본문 근거 줄로 남는다(목적지 변경의 basis 의존 추적).
+
+`재검증` 상태가 된 노드는 그 노드의 검사·확인을 다시 돌린다. 결과가 맞으면
 `ax-projects:wayfinder_verified_tool(root_id, node_id, evidence)` 로 완료로 되돌린다 — `evidence` 는 다시 돌린
 검사 이름과 결과(커밋 해시·통과 줄)다. 결과가 틀리면 완료로 되돌리지 않고 사용자에게 보고한다.
 
@@ -212,7 +224,7 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
     「○○는 이번엔 안 해」               fog_to_out(target, reason)
     「□□ 노드는 이번 범위 아니야」        node_out(target=노드 번호 또는 예정 키, reason)
     「△△도 아직 모르겠어」              fog_add(text) — 쓰기 때 키 F<n> 를 받는다
-    목적지 문구 바꾸기                  destination(text)
+    목적지 문구 바꾸기                  destination(text) — 적용 때 골 의존 완료물이 영향 판정 대기에 오른다(5절)
     범위 밖 줄 고치기 · 다시 안개로       out_edit(target, text) · out_to_fog(target)
 
 1. `ax-projects:wayfinder_edit_propose_tool(root_id, op, target, text, reason)` — `target` 은 줄 글 그대로 또는
