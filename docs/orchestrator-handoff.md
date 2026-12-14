@@ -1,9 +1,15 @@
 # 현재 AX 작업 인수인계
 
-> **2026-12-14 #1094 마감 뒤 체크포인트.** 운영 `main`과 `origin/main`에 `7214713` 반영 · #1094 wrapup 재기동(ax-task-queue·ax-projects 23:22, 재기동 뒤 판정 깨끗) · 이 커밋 직후 배달(결과는 Redmine 마감 노트). 마운트 AXCluster · 마스터 로컬 ax-client 태그 AXCluster(일치). **실측 점유 없음.** 마지막 마스터 담당 기록 `claude`, 워커 전역 모드 `claude`(저장 상태 — 말하기 전에 재조회).
+> **2026-12-14 #1093 마감 뒤 체크포인트.** 운영 `main`과 `origin/main`에 `5b92981` 반영 · #1093 wrapup 재기동(ax-task-queue·ax-projects 23:36, 재기동 뒤 판정 깨끗) · 이 커밋 직후 배달(결과는 Redmine 마감 노트). 마운트 AXCluster · 마스터 로컬 ax-client 태그 AXCluster(일치). **실측 점유 없음.** 마지막 마스터 담당 기록 `claude`, 워커 전역 모드 `claude`(저장 상태 — 말하기 전에 재조회).
 
 ## 바로 이어서 할 일
 
+0. [완료] [#1093](http://192.168.0.57:8080/issues/1093) 웨이파인더 Root 지도 쓰기를 Root 단위 잠금으로 직렬화(커밋 `c42d179`, 리포트 342, 「완료」로 닫힘).
+   `wayfinder._root_lock` = `<트윈>/.root_locks/<Root>` flock(같은 스레드 재진입 통과). `@_root_locked` 8함수(create_map·sync·register_node·apply_edit·
+   claim·mark_verified·judge_impact·close_root) + on_node_closed 의 sync 구간 · 모두 `lock_root` 키워드. 순서 node_guard → Root → 상태 잠금 —
+   Root 잠금 안에서 node_guard 를 잡지 않는다. review 는 기본 마감 반영 훅에 자기 lock_root 를 넘긴다.
+   [주의] 규약(사용자 D1): 검사 대역(rm 주입)에 lock_root 가 없으면 잠그지 않는다 — 새 운영 호출자가 rm 을 넘기면 lock_root 도 함께 넘겨야 잠긴다.
+   비범위: Redmine ETag · 웹 UI 수동 편집 경합.
 0. [완료] [#1094](http://192.168.0.57:8080/issues/1094) 웨이파인더 사이클 발주는 예약될 노드에만 자식 브랜치(커밋 `b31844a`, 리포트 341, 「완료」로 닫힘).
    `dispatch_cycle` 이 노드마다 `available_worker`(예약 없이 `reserve_worker` 와 같은 판정, 후보 풀 `_worker_pool` 공용)로 가용 워커를 먼저 보고,
    없으면 브랜치 없이 waiting, 있으면 `ensure_child` → `reserve_worker`. 받아들인 트레이드오프: 확인~예약 사이 같은 Root 동시 발주로 예약이 실패하면 그 브랜치가 남는다(마감 prune 이 정리).
