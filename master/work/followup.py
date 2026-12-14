@@ -629,6 +629,7 @@ class Followup:
     pushed: bool = False
     log: list = field(default_factory=list)
     scope_report: dict = field(default_factory=dict)
+    structure: dict = field(default_factory=dict)  # `#1258` — {ok, summary, text}
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -675,6 +676,41 @@ def check_counts(res) -> dict:
     passed = sum(1 for i in items if i["ok"])
     return {"passed": passed, "failed": len(items) - passed, "items": items}
 
+def planned_files(rtasks) -> list:
+    """Return the files this round's pieces own (`target_file`, `header_file`) — `#1258`."""
+    out = []
+    for t in rtasks or ():
+        for key in ("target_file", "header_file"):
+            for p in str(t.get(key) or "").split(","):
+                p = p.strip()
+                if p and p not in out:
+                    out.append(p)
+    return out
+
+
+def structure_report(project: str, tree, before: str, head: str, rtasks, *,
+                     report=None, log=None) -> dict:
+    """Report the integrated tree's structure delta as facts; never raise (`#1258`).
+
+    The twin is resolved by the work's project name, not the mount (read only).
+    Return `{ok, summary, text}`; a failure becomes a one-line skip notice.
+    """
+    try:
+        if report is None:
+            from ..health_delta import report                       # noqa: PLC0415 (무거운 import 지연)
+        got = report(project, tree, before, head, planned=planned_files(rtasks))
+        if not isinstance(got, dict) or not got.get("text"):
+            raise TypeError(f"결과 형식이 다르다: {type(got).__name__}")
+        out = {"ok": bool(got.get("ok")), "summary": str(got.get("summary") or got["text"]),
+               "text": str(got["text"])}
+    except Exception as e:                                         # noqa: BLE001 — 보고는 게이트를 막지 않는다
+        line = f"구조 증감 생략 — {type(e).__name__}: {e}"[:300]
+        out = {"ok": False, "summary": line, "text": line}
+    if log is not None:
+        log("structure", out["summary"])
+    return out
+
+
 def _round_tasks(work: dict, tasks) -> list:
     """`advance_work` 와 **같은** 라운드 거르기 — 정본은 `workmodel.round_filter` (`#363`)."""
     return WM.round_filter(work, tasks)
@@ -719,12 +755,14 @@ def prepare_round(repo, work_id: str, *, api=None, kind: str | None = None, proj
                   build_fn=None, start_dir: str = "", pattern: str = "", python: str = "",
                   ue5_cmd: str = "", remote: str = R.DEFAULT_REMOTE,
                   expect_round: int | None = None,
-                  fetch=None, advance=None, logf=None) -> Followup:
+                  fetch=None, advance=None, logf=None, structure=None) -> Followup:
     """라운드 종결 뒤 ⑦ 준비. 요청자 세션(CLI) 또는 `ax-followup.timer` 가 부른다 — 큐 서버는 부르지 않는다.
 
     [중요] `advance_work` 에는 **언제나 `confirm=False`** 다(인자로 열지 않는다). 그래서 이
     함수는 push 하지 않고 `main` 을 만지지 않는다. 사람의 답 뒤의 전진은 `ax-advance` §5 의
     별도 호출이다. `fetch`·`advance` 는 테스트 주입 자리다.
+    `#1258` — 통합 트리의 구조 증감(LLM 0)을 `fu.structure` 에 싣는다. 실패는 생략 한 줄이고
+    게이트·상태는 바꾸지 않는다. `structure` 는 `health_delta.report` 주입 자리다.
     """
     log = _Log(logf)
     fu = Followup(work_id=work_id)
@@ -827,6 +865,8 @@ def prepare_round(repo, work_id: str, *, api=None, kind: str | None = None, proj
             fu.scope_report = collect_scope_report(fu.tree, fu.before, fu.head)
         except Exception as e:
             log("scope", f"범위 검사 예외 — {e}")
+        fu.structure = structure_report(fu.project or project, fu.tree, fu.before, fu.head, rtasks,
+                                        report=structure, log=log)
     if fu.rework:
         fu.rework_evidence = list(getattr(a, "rework_evidence", []) or [])
         fu.missing_results = list(getattr(a, "missing_results", []) or [])
@@ -1032,6 +1072,9 @@ def render(facts: dict, *, origin: str = "", at: float | None = None) -> str:
                 parts = [f"{k} {v}" for k, v in (scope.get("by_kind") or {}).items() if v > 0]
                 line = f"범위 밖 변경 덩어리 {scope['out_of_scope_count']}건" + (f" ({' · '.join(parts)})" if parts else "")
             out.append(f"  {line}")
+        structure = f.get("structure") or {}
+        if structure.get("text"):                                  # `#1258` — 구조 증감(LLM 0)
+            out.extend("  " + ln for ln in str(structure["text"]).splitlines())
     checks = f.get("checks") or {}
     bp = f.get("build_passed")
     verdict = "통과" if bp is True else "실패" if bp is False else "미측정"

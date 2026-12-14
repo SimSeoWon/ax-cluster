@@ -1514,6 +1514,115 @@ def test_scope_report_rendered_at_gate():
     check("render: 범위 이탈 없으면 줄 없음", "범위 밖 변경" not in txt_clean, txt_clean)
 
 
+# ── `#1258` 구조 증감(LLM 0) ────────────────────────────────────────────────
+
+def _advance_on(tree: Path, before: str, head: str):
+    def adv(repo, **kw):
+        a = R.Advance(work_id=kw["work_id"], target_branch="task/w1/base", before=before, head=head,
+                      tree=str(tree), merged=["task/w1/r1/t1"])
+        a.build_passed, a.build_note, a.ok = True, "통합 OK", True
+        return a
+    return adv
+
+
+def _delta_case(cls_name: str):
+    """`test_health_delta` 의 임시 트윈·저장소를 그대로 빌린다 (실물 git · 대역 LLM)."""
+    from master import test_health_delta as TD
+    case = getattr(TD, cls_name)("run")
+    case.run = None
+    case.setUp()
+    return TD, case
+
+
+def _real_report(TD, case):
+    def report(project, repo, base, end, *, planned=()):
+        with patch.object(TD.hc, "judge", TD.no_llm), patch.object(TD.hc, "default_callers", TD.no_llm):
+            return TD.hd.report(project, repo, base, end, planned=planned, resolve=lambda n: case.paths)
+    return report
+
+
+IMPERATIVES = ("하세요", "하라", "해라", "할 것", "하십시오")
+
+
+def test_structure_new_and_existing_1258():
+    """① 신규 위반 라운드 → 신규 · ② 기존만 → 신규 0 — 실물 저장소로 ⑦ 준비를 돈다."""
+    TD, case = _delta_case("DeltaBase")
+    try:
+        th = TD.th
+        case.write("pkg/a.py", th.branchy(50))
+        base = case.commit("기존 위반")
+        case.write("pkg/b.py", th.branchy(50))
+        head = case.commit("워커 본문 — 신규 위반")
+        tasks = [dict(t, target_file="pkg/b.py") for t in TASKS_DONE]
+        fu = F.prepare_round(case.repo, "w1", fetch=_fetch(WORK_READY, tasks), build_fn=_bfn,
+                             advance=_advance_on(case.repo, base, head),
+                             structure=_real_report(TD, case))
+        check("① at_gate 유지", fu.state == "at_gate", f"{fu.state} {fu.reason}")
+        check("① 신규 1", "신규 1 · 기존 위반 0" in fu.structure.get("summary", ""), str(fu.structure))
+        txt = F.render(fu.facts())
+        check("① render 에 파일:줄·지표", "pkg/b.py" in txt and "구조 증감(LLM 0)" in txt, txt)
+        check("① 명령형 없음", not any(w in txt for w in IMPERATIVES), txt)
+        check("① 로그 한 줄", any("[structure]" in ln for ln in fu.log), str(fu.log))
+
+        case.write("pkg/a.py", th.branchy(50) + "# 주석만\n")
+        head2 = case.commit("주석만")
+        fu = F.prepare_round(case.repo, "w1", fetch=_fetch(WORK_READY, TASKS_DONE), build_fn=_bfn,
+                             advance=_advance_on(case.repo, head, head2),
+                             structure=_real_report(TD, case))
+        check("② 기존만 → 신규 0 · 기존 1", "신규 0 · 기존 위반 1" in fu.structure.get("summary", ""),
+              str(fu.structure))
+    finally:
+        case.doCleanups()
+
+
+def test_structure_accepted_h_planned_1258():
+    """③ 확정 H 를 건드린 조각 — 조각 대상 파일이면 계획 포함, 아니면 계획 밖."""
+    TD, case = _delta_case("AcceptedZoneTests")
+    try:
+        case.write("pkg/k.py", TD.CLASS_FILE.replace("return 2", "return 22"))
+        head = case.commit("클래스 안")
+        for target, want in (("pkg/k.py", "계획 포함"), ("pkg/other.py", "계획 밖")):
+            tasks = [dict(TASKS_DONE[0], target_file="", header_file=target), TASKS_DONE[1]]
+            fu = F.prepare_round(case.repo, "w1", fetch=_fetch(WORK_READY, tasks), build_fn=_bfn,
+                                 advance=_advance_on(case.repo, case.base_rev, head),
+                                 structure=_real_report(TD, case))
+            txt = F.render(fu.facts())
+            check(f"③ {target} → {want}", case.foo in txt and want in txt, txt)
+    finally:
+        case.doCleanups()
+
+
+def test_structure_args_and_failure_1258():
+    """계획 근거·이름 인자 · ④ 예외에도 at_gate·질문 유지, 생략 한 줄."""
+    seen = []
+
+    def spy(project, repo, base, end, *, planned=()):
+        seen.append((project, repo, base, end, list(planned)))
+        return {"ok": True, "summary": "구조 증감(LLM 0) s", "text": "구조 증감(LLM 0) s\n  - x"}
+    tasks = [dict(TASKS_DONE[0], target_file="A.cpp, B.cpp", header_file="A.h"),
+             dict(TASKS_DONE[1], target_file="A.cpp")]
+    fu = F.prepare_round(Path("/r"), "w1", fetch=_fetch(dict(WORK_READY, project="Game"), tasks),
+                         advance=AdvanceSpy(), build_fn=_bfn, structure=spy)
+    check("이름 = work 프로젝트 · 범위 = before..head",
+          seen and seen[0][:4] == ("Game", "/x/ax-advance-w1", "a" * 40, "b" * 40), str(seen))
+    check("계획 = 조각 target_file·header_file", seen and seen[0][4] == ["A.cpp", "B.cpp", "A.h"], str(seen))
+    check("render 에 구획 줄", "  - x" in F.render(fu.facts()), F.render(fu.facts()))
+
+    def boom(*a, **k):
+        raise RuntimeError("트윈 없음")
+    for bad, want in ((boom, "구조 증감 생략 — RuntimeError: 트윈 없음"),
+                      (lambda *a, **k: None, "구조 증감 생략 — TypeError: 결과 형식이 다르다: NoneType")):
+        fu = F.prepare_round(Path("/r"), "w1", fetch=_fetch(WORK_READY, TASKS_DONE),
+                             advance=AdvanceSpy(), build_fn=_bfn, structure=bad)
+        check(f"④ {want[:20]}… at_gate 유지", fu.state == "at_gate" and bool(fu.question), fu.state)
+        check(f"④ 생략 한 줄 {want}", fu.structure.get("text") == want, str(fu.structure))
+        check("④ render 에 생략 줄", want in F.render(fu.facts()))
+    fu = F.prepare_round(Path("/r"), "w1", fetch=_fetch(dict(WORK_READY, merge_status="in_progress"),
+                                                       TASKS_DONE), advance=AdvanceSpy(), build_fn=_bfn,
+                         structure=boom)
+    check("게이트 전 갈래에선 계산 안 함", fu.structure == {}, str(fu.structure))
+
+
 def _share_mypy_cache():
     """`#965` — 이 프로세스의 mypy 호출이 캐시 디렉터리를 공유한다(운영 `mypy_check` 는 호출마다 새 임시).
 
@@ -1579,7 +1688,10 @@ def main() -> int:
                test_wait_baseline_ends_first_poll,
                test_wait_cli_exit_codes,
                test_register_tool_carries_wait_command,
-               test_scope_report_rendered_at_gate):
+               test_scope_report_rendered_at_gate,
+               test_structure_new_and_existing_1258,
+               test_structure_accepted_h_planned_1258,
+               test_structure_args_and_failure_1258):
         fn()
     _restore_mypy()
     total = PASS + FAIL
