@@ -1,9 +1,14 @@
 # 현재 AX 작업 인수인계
 
-> **2026-12-14 #1093 마감 뒤 체크포인트.** 운영 `main`과 `origin/main`에 `5b92981` 반영 · #1093 wrapup 재기동(ax-task-queue·ax-projects 23:36, 재기동 뒤 판정 깨끗) · 이 커밋 직후 배달(결과는 Redmine 마감 노트). 마운트 AXCluster · 마스터 로컬 ax-client 태그 AXCluster(일치). **실측 점유 없음.** 마지막 마스터 담당 기록 `claude`, 워커 전역 모드 `claude`(저장 상태 — 말하기 전에 재조회).
+> **2026-12-14 #1058 마감 뒤 체크포인트.** 운영 `main`과 `origin/main`에 `ac3077b` 반영 · #1058 wrapup 재기동(ax-task-queue·ax-projects 23:46, 재기동 뒤 판정 깨끗) · 이 커밋 직후 배달(결과는 Redmine 마감 노트). 마운트 AXCluster · 마스터 로컬 ax-client 태그 AXCluster(일치). **실측 점유 없음.** 마지막 마스터 담당 기록 `claude`, 워커 전역 모드 `claude`(저장 상태 — 말하기 전에 재조회).
 
 ## 바로 이어서 할 일
 
+0. [완료] [#1058](http://192.168.0.57:8080/issues/1058) 마감 base 거절에 겹침 계산·머지 커밋 안, 승인 뒤 `merge_main`(커밋 `de39ac4`·`f457d47`, 리포트 343, 「완료」로 닫힘).
+   origin/main 이 앞서 나가면 base 거절 응답에 `incoming`(들어온 커밋·파일·겹침). 겹치면 사람이 정하고, 겹치지 않으면 `merge_offer` →
+   승인 뒤 `issue_finish_tool(N, merge_main=True)`(worktree 에 머지 커밋만, push 0 · confirm 동반·ff 가능·겹침이면 거절 · 충돌은 merge --abort)
+   → 검사 다시 → 미리보기 → `confirm=True`. 머지 뒤 범위에 들어온 커밋은 빠지고 머지 커밋 1개만 더해진다.
+   [주의] 로컬 main ≠ origin/main 거절이 먼저다 — 다른 클론에서 push 된 경우엔 안 나온다. 후보 2(잠금 중 main 직접 커밋 경로)는 범위 밖.
 0. [완료] [#1093](http://192.168.0.57:8080/issues/1093) 웨이파인더 Root 지도 쓰기를 Root 단위 잠금으로 직렬화(커밋 `c42d179`, 리포트 342, 「완료」로 닫힘).
    `wayfinder._root_lock` = `<트윈>/.root_locks/<Root>` flock(같은 스레드 재진입 통과). `@_root_locked` 8함수(create_map·sync·register_node·apply_edit·
    claim·mark_verified·judge_impact·close_root) + on_node_closed 의 sync 구간 · 모두 `lock_root` 키워드. 순서 node_guard → Root → 상태 잠금 —
