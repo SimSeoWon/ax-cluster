@@ -589,6 +589,84 @@ def test_on_node_closed():
     check("마감 노트", rm.issues[ROOT]["journals"][-1]["notes"] == f"노드 #{c['pre']} 마감 — 맵 갱신")
 
 
+def _race_root(rm, calls, lock_root, timeout=1.0):
+    """`#1093` — 각 호출이 Root 본문을 읽은 뒤 쓰기 직전에 서로를 기다리게 맞물려 스레드로 돌린다."""
+    import threading
+    gate = threading.Barrier(len(calls), timeout=timeout)
+    orig = rm.update_issue
+
+    def update_issue(iid, **kw):
+        if iid == ROOT and kw.get("description"):
+            try:
+                gate.wait()          # 잠금이 있으면 서로 못 만나 시한 뒤 차례로 쓴다
+            except threading.BrokenBarrierError:
+                pass
+        return orig(iid, **kw)
+
+    rm.update_issue = update_issue
+    out = {}
+
+    def run(key, fn):
+        try:
+            out[key] = fn(lock_root)
+        except Exception as e:  # noqa: BLE001 — 검사가 예외도 결과로 본다
+            out[key] = {"ok": False, "error": repr(e)}
+
+    threads = [threading.Thread(target=run, args=(k, f)) for k, f in calls.items()]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    rm.update_issue = orig
+    return out
+
+
+def test_root_lock_two_closes_1093():
+    import tempfile
+    rm, c = _made()
+    for k in ("hud", "inv"):
+        rm.issues[c[k]]["status"] = "완료"
+    with tempfile.TemporaryDirectory() as tmp:
+        out = _race_root(rm, {k: (lambda lr, k=k: WF.on_node_closed(c[k], rm=rm, logf=lambda *_: None, lock_root=lr))
+                              for k in ("hud", "inv")}, Path(tmp))
+        blk = MB.parse(rm.issues[ROOT]["description"])
+        states = {k: blk.node(c[k]).state for k in ("hud", "inv")}
+        check("#1093 같은 Root 두 노드 동시 마감 반영 → 두 완료 모두 보존",
+              all(v.get("ok") for v in out.values()) and set(states.values()) == {"완료"}, f"{states} {out}")
+        check("#1093 잠금 파일은 넘긴 lock_root 아래", (Path(tmp) / WF.ROOT_LOCKS / str(ROOT)).exists())
+
+
+def test_root_lock_close_and_claim_1093():
+    import tempfile
+    rm, c = _made()
+    rm.issues[c["hud"]]["status"] = "완료"
+    with tempfile.TemporaryDirectory() as tmp:
+        out = _race_root(rm, {
+            "close": lambda lr: WF.on_node_closed(c["hud"], rm=rm, logf=lambda *_: None, lock_root=lr),
+            "claim": lambda lr: WF.claim(ROOT, c["pre"], "codex", rm=rm, logf=lambda *_: None, lock_root=lr)},
+            Path(tmp))
+        blk = MB.parse(rm.issues[ROOT]["description"])
+        pre = blk.node(c["pre"])
+        check("#1093 마감 반영과 선점이 겹쳐도 둘 다 보존",
+              all(v.get("ok") for v in out.values()) and blk.node(c["hud"]).state == "완료"
+              and pre.state == "작업중" and pre.owner == "codex", f"{blk.node(c['hud']).state} {pre.state} {out}")
+
+
+def test_root_lock_location_1093():
+    import tempfile
+    from unittest.mock import patch
+    from master import issue_lock
+    rm, _ = _made()
+    with tempfile.TemporaryDirectory() as tmp, patch.object(issue_lock, "default_root", return_value=Path(tmp)):
+        with WF._root_lock(ROOT, rm, None):
+            pass
+        check("#1093 검사 대역(rm 주입·lock_root 없음)은 잠금 파일을 만들지 않는다",
+              not (Path(tmp) / WF.ROOT_LOCKS).exists())
+        with WF._root_lock(ROOT, None, None):
+            with WF._root_lock(ROOT, None, None):     # 같은 스레드 재진입 — 막히지 않는다
+                pass
+        check("#1093 운영 경로(rm 없음)는 트윈 default_root 의 .root_locks/<Root>",
+              (Path(tmp) / WF.ROOT_LOCKS / str(ROOT)).exists())
+
+
 # ── propose / register ────────────────────────────────────────────────────
 
 def _tree():
@@ -1510,6 +1588,8 @@ def test_distributed_review_1050():
               len(notes) == 1 and "커밋 1건" in notes[0] and "작성 계열 codex" in notes[0]
               and "통과시켜" in notes[0], str(notes))
         done = review(a, "pass", confirm=True, user_answer="통과시켜")
+        check("#1093 검수 마감 반영은 lock_root 의 Root 잠금 아래", (Path(tmp) / WF.ROOT_LOCKS / str(ROOT)).exists(),
+              f"{sorted(p.name for p in Path(tmp).iterdir())} {str(done)[:300]}")
         check("#1050 재시도: 마감 건너뛰고 맵 갱신 → 배정 해제",
               done["ok"] and done["steps"] == ["merged_already", "cycle_node", "map", "finished"]
               and a not in issue_lock.node_assignments(tmp)
@@ -2536,7 +2616,7 @@ def main() -> int:
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,
-               test_sync_keeps_reverify, test_on_node_closed, test_propose_node, test_register_node,
+               test_sync_keeps_reverify, test_on_node_closed, test_root_lock_two_closes_1093, test_root_lock_close_and_claim_1093, test_root_lock_location_1093, test_propose_node, test_register_node,
                test_claim, test_mark_verified, test_close_root, test_logs, test_end_to_end_direct,
                test_graduate_propose, test_graduate_register, test_edit_ops, test_edit_refusals,
                test_fog_cleared_close_root, test_fake_refuses_blocked_close, test_node_out_propose,

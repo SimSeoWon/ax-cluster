@@ -1,6 +1,7 @@
 """웨이파인더에서 이번 사이클에 발주할 노드와 워커를 고른다."""
 from __future__ import annotations
 
+import functools
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -389,7 +390,8 @@ def review(issue_id: int, verdict: str, why: str = "", *, confirm: bool = False,
         return {"ok": False, "why": f"판정은 {'/'.join(VERDICTS)} 중 하나다"}
     lock_root = issue_lock.default_root() if lock_root is None else lock_root
     rm = wayfinder._port(rm)
-    map_hook = wayfinder.on_node_closed if map_hook is None else map_hook
+    # `#1093` — 마감 반영은 node_guard 안에서 같은 lock_root 의 Root 잠금을 잡는다(순서 node → Root).
+    map_hook = functools.partial(wayfinder.on_node_closed, lock_root=lock_root) if map_hook is None else map_hook
     with issue_lock.node_guard(lock_root, issue_id):
         record = issue_lock.node_assignments(lock_root).get(issue_id)
         issue = wayfinder._get(rm, issue_id)

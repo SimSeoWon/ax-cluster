@@ -46,10 +46,16 @@ Redmine 읽기 실패는 `WayfinderTransportError` 로 올린다. 쓰기 도중 
 from __future__ import annotations
 
 import copy
+import fcntl
+import functools
+import inspect
 import re
 import sys
+import threading
 from collections import deque
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 
 from master import map_block as MB
 from master import map_diagram as MD
@@ -148,6 +154,57 @@ def _refuse(log: _Log, why: str, **extra) -> dict:
 def _stopped(log: _Log, step: str, why: str, created, **extra) -> dict:
     log(f"중단 — {step}: {why} (이미 생긴 것: {created or '없음'}, 되돌리지 않는다)")
     return {"ok": False, "step": step, "created": created, "why": why, **extra, "log": log.lines}
+
+
+# ── Root 잠금 (`#1093`) ─────────────────────────────────────────────────
+
+ROOT_LOCKS = ".root_locks"
+_held = threading.local()
+
+
+@contextmanager
+def _root_lock(rid: int, rm, lock_root):
+    """같은 Root 지도의 읽기→계산→쓰기를 프로세스·스레드 사이에서 직렬화한다.
+
+    잠금 순서는 `issue_lock.node_guard` → Root 잠금 → 상태 잠금이다 — 이 안에서 node_guard 를 잡지 않는다.
+    검사 대역(rm 주입)에 lock_root 가 없으면 잠그지 않는다(`_distributed_nodes` 와 같은 규약). 운영 경로는
+    rm 없이(MCP·단독 마감) 트윈 `default_root` 를 쓰거나 review 처럼 lock_root 를 넘긴다.
+    같은 스레드가 이미 잡은 Root 는 다시 잡지 않는다(flock 은 같은 프로세스의 두 번째 open 도 막는다).
+    """
+    held = getattr(_held, "rids", None)
+    if held is None:
+        held = _held.rids = set()
+    if (rm is not None and lock_root is None) or rid in held:
+        yield
+        return
+    from . import issue_lock as IL
+
+    directory = Path(IL.default_root() if lock_root is None else lock_root) / ROOT_LOCKS
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / str(rid)).open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        held.add(rid)
+        try:
+            yield
+        finally:
+            held.discard(rid)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _root_locked(fn):
+    """첫 인자 Root 의 지도 쓰기를 `_root_lock` 으로 감싼다 — `lock_root` 키워드를 받는다."""
+    takes = "lock_root" in inspect.signature(fn).parameters
+
+    @functools.wraps(fn)
+    def wrapper(root_id, *args, **kw):
+        lock_root = kw.get("lock_root") if takes else kw.pop("lock_root", None)
+        try:
+            rid = _issue_id(root_id, "Root")
+        except WayfinderError:
+            return fn(root_id, *args, **kw)      # 번호 거절은 본 함수가 제 방식으로 한다
+        with _root_lock(rid, kw.get("rm"), lock_root):
+            return fn(root_id, *args, **kw)
+    return wrapper
 
 
 # ── 값 판정 ──────────────────────────────────────────────────────────────
@@ -941,6 +998,7 @@ def _block_from(destination: str, order: list[dict], ids: dict, fog, oos) -> MB.
                        out_of_scope=[str(x) for x in (oos or ())])
 
 
+@_root_locked
 def create_map(root_id, destination, nodes, *, fog=(), out_of_scope=(), confirm=False,
                user_answer="", project="", rm=None, logf=None) -> dict:
     """Root 에 지도를 만든다. `confirm=False` 는 미리보기뿐 — Redmine 쓰기 0건.
@@ -1131,6 +1189,7 @@ def _add_pending(block: MB.MapBlock, rows: list, log: _Log) -> None:
         log(f"영향 판정 대기 + {MB.pending_text(p)}")
 
 
+@_root_locked
 def sync(root_id, *, closed_node=None, note="", rm=None, logf=None) -> dict:
     """대조 → (마감 노드를 완료로) → 상태 재계산 → **바뀌었을 때만** Root 본문을 쓴다.
 
@@ -1141,9 +1200,12 @@ def sync(root_id, *, closed_node=None, note="", rm=None, logf=None) -> dict:
     return _sync(_issue_id(root_id, "Root"), closed_node, note, rm, log)
 
 
-def on_node_closed(issue_id, *, rm=None, logf=None) -> dict:
-    """닫힌 일감에 노드 표지가 있으면 그 Root 를 sync 한다. 표지가 없으면 아무것도 쓰지 않는다."""
-    log, rm = _log_of(logf), _port(rm)
+def on_node_closed(issue_id, *, rm=None, logf=None, lock_root=None) -> dict:
+    """닫힌 일감에 노드 표지가 있으면 그 Root 를 sync 한다. 표지가 없으면 아무것도 쓰지 않는다.
+
+    `#1093` — 그 sync 는 Root 잠금 안에서 한다(`_root_lock`, 잠금 위치 `lock_root`).
+    """
+    given, log, rm = rm, _log_of(logf), _port(rm)
     iid = _issue_id(issue_id, "일감")
     iss = _get(rm, iid)
     try:
@@ -1153,7 +1215,8 @@ def on_node_closed(issue_id, *, rm=None, logf=None) -> dict:
     if marker is None:
         log(f"#{iid} 노드 표지 없음 — 건너뜀")
         return {"ok": True, "skipped": "노드 표지 없음", "log": log.lines}
-    return _sync(marker.root, iid, f"노드 #{iid} 마감 — 맵 갱신", rm, log)
+    with _root_lock(marker.root, given, lock_root):
+        return _sync(marker.root, iid, f"노드 #{iid} 마감 — 맵 갱신", rm, log)
 
 
 # ── 새 노드 ──────────────────────────────────────────────────────────────
@@ -1294,6 +1357,7 @@ def _parent_consent(parent, user_answer, prompt_id, prompts) -> str | None:
         return f"부모 {name} 은 사용자가 고른 근거가 없다 (입력 원문에 {name} 표기가 없다){tail}"
     return None
 
+@_root_locked
 def register_node(root_id, proposal, *, user_answer, prompt_id="", prompts=None, project="", rm=None,
                   logf=None) -> dict:
     """제안을 등록한다. `user_answer` 가 있어야 돈다. 대조에 차이가 있으면 거절.
@@ -1594,6 +1658,7 @@ def propose_edit(root_id, op, *, target=None, text="", reason="", rm=None, logf=
     return {"ok": True, "proposal": proposal, "log": log.lines}
 
 
+@_root_locked
 def apply_edit(root_id, proposal, *, user_answer, rm=None, logf=None, lock_root=None) -> dict:
     """편집 제안을 적용한다. `user_answer` 가 있어야 돈다. 대조에 차이가 있으면 거절.
 
@@ -1707,6 +1772,7 @@ def _apply_node_out(rm, rid: int, body: str, new: MB.MapBlock, plan: dict, notes
 
 # ── 선점 · 재검증 완료 · Root 마감 ────────────────────────────────────────
 
+@_root_locked
 def claim(root_id, node_id, owner="", *, prepare_only=False, project="", rm=None, logf=None, lock_root=None) -> dict:
     """Frontier 노드를 선점한다 — 담당을 적고 작업중으로. Redmine 담당자(assigned_to)는 바꾸지 않는다.
 
@@ -1793,6 +1859,7 @@ def claim(root_id, node_id, owner="", *, prepare_only=False, project="", rm=None
             "log": log.lines}
 
 
+@_root_locked
 def mark_verified(root_id, node_id, evidence, *, rm=None, logf=None) -> dict:
     """재검증 노드를 근거와 함께 완료로 되돌린다. 근거가 없으면 거절."""
     log, rm = _log_of(logf), _port(rm)
@@ -1818,6 +1885,7 @@ def mark_verified(root_id, node_id, evidence, *, rm=None, logf=None) -> dict:
 NO_IMPACT, SHAKEN = "영향 없음", "흔들림"
 
 
+@_root_locked
 def judge_impact(root_id, decision, why, targets=(), *, rm=None, logf=None) -> dict:
     """🔴 `#1096` — 영향 판정 대기를 판정한다. 대기 줄 전부를 한 번에 닫는다.
 
@@ -1876,6 +1944,7 @@ def judge_impact(root_id, decision, why, targets=(), *, rm=None, logf=None) -> d
             "frontier": _frontier_list(new), "next": next_action(new), "log": log.lines}
 
 
+@_root_locked
 def close_root(root_id, *, confirm=False, user_answer="", rm=None, logf=None) -> dict:
     """Root 마감 — 사람 게이트. 미리보기는 막는 것(완료 아닌 노드·안개)을 보여 준다.
 
