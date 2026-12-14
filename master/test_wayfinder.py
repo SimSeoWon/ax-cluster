@@ -2266,6 +2266,66 @@ def test_linear_root_map_no_reverify_1096():
     check("#1096 Root 노트에 재검증 대상 없음", not any("재검증 대상" in x for x in root_notes), str(root_notes[-1:]))
 
 
+def _pend(rm, *rows):
+    """지도에 영향 판정 대기 줄을 직접 깐다 — (노드, 계기, 까닭)."""
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    blk.pending = [MB.Pending(n, t, w) for n, t, w in rows]
+    rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
+
+
+def test_pending_section_1096():
+    """🔴 `#1096` T2 — 「영향 판정 대기」 선택 절: 대기가 없으면 종전 바이트 그대로, 있으면 왕복된다."""
+    rm, c = _made()
+    before = rm.issues[ROOT]["description"]
+    blk = MB.parse(before)
+    check("#1096 대기 없는 지도는 pending []", blk.pending == [])
+    check("#1096 대기 없으면 절을 쓰지 않는다(바이트 그대로)", MB.put(before, blk) == before)
+    _pend(rm, (c["pre"], f"#{c['hud']} 마감", "선행"))
+    body = rm.issues[ROOT]["description"]
+    check("#1096 대기 절 글", f"## {MB.PENDING}" in body and f"- #{c['pre']} ← #{c['hud']} 마감 — 선행" in body, body[-300:])
+    back = MB.parse(body)
+    check("#1096 대기 왕복", back.pending == [MB.Pending(c["pre"], f"#{c['hud']} 마감", "선행")], str(back.pending))
+    check("#1096 대기 왕복(렌더 동일)", MB.put(body, back) == body)
+    bad = body.replace(f"- #{c['pre']} ←", "- #9999 ←")
+    check("#1096 표에 없는 노드 대기 거절", _raises(lambda: MB.parse(bad), "표에 없는", MB.MapError))
+    bad2 = body.replace(f" — 선행", " 선행")
+    check("#1096 줄 형식 거절", _raises(lambda: MB.parse(bad2), MB.PENDING, MB.MapError))
+    blk2 = MB.parse(body)
+    blk2.pending.append(MB.Pending(c["pre"], f"#{c['hud']} 마감", "부모"))
+    check("#1096 같은 노드·계기 겹침 거절", _raises(lambda: MB.render(blk2), "겹친다", MB.MapError))
+
+
+def test_judge_impact_1096():
+    """🔴 `#1096` T2 — 영향 판정: 영향 없음은 대기만 닫고, 흔들림은 지정 노드만 재검증한다."""
+    rm, c = _tree()
+    _pend(rm, (c["A1"], f"#{c['A1a']} 마감", "부모 사슬"), (c["A"], f"#{c['A1a']} 마감", "부모 사슬"))
+    n0 = len(rm.writes())
+    lg = _quiet()[1]
+    for args, needle in ((("아마", "x"), "판정은"), (("영향 없음", " "), "근거"),
+                         (("영향 없음", "x", [c["A"]]), "주지 않는다"), (("흔들림", "x"), "대상"),
+                         (("흔들림", "x", [c["B"]]), "대기에 없는")):
+        got = WF.judge_impact(ROOT, *args, rm=rm, logf=lg)
+        check(f"#1096 판정 거절 — {needle}", got.get("refused") and needle in got["why"], str(got))
+    check("#1096 거절은 쓰기 0", len(rm.writes()) == n0, str(rm.writes()[n0:]))
+    got = WF.judge_impact(ROOT, "흔들림", "체력 공식이 바뀌어 A1 결론이 흔들린다", [c["A1"]], rm=rm, logf=lg)
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    check("#1096 흔들림 ok · 지정 노드만 재검증", got["ok"] and blk.node(c["A1"]).state == "재검증"
+          and blk.node(c["A"]).state == "완료", str(got))
+    check("#1096 판정 뒤 대기 비움", blk.pending == [] and f"## {MB.PENDING}" not in rm.issues[ROOT]["description"])
+    root_note = rm.issues[ROOT]["journals"][-1]["notes"]
+    check("#1096 Root 노트에 판정·근거·대기", "흔들림" in root_note and "체력 공식" in root_note
+          and f"#{c['A']} ← #{c['A1a']} 마감 — 부모 사슬" in root_note, root_note)
+    check("#1096 재검증 노드 노트", "영향 판정으로 재검증" in rm.issues[c["A1"]]["journals"][-1]["notes"])
+    check("#1096 다음 행동은 재검증", got["next"]["kind"] == "reverify", str(got["next"]))
+    got = WF.judge_impact(ROOT, "영향 없음", "대기 없음", rm=rm, logf=lg)
+    check("#1096 대기 없으면 거절", got.get("refused") and "대기가 없다" in got["why"], str(got))
+    _pend(rm, (c["B"], "목적지 변경", "골 쪽"))
+    got = WF.judge_impact(ROOT, "영향 없음", "B 는 목적지 문구와 무관한 저장 계층", rm=rm, logf=lg)
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    check("#1096 영향 없음 — 상태 그대로 · 대기 비움", got["ok"] and blk.node(c["B"]).state == "완료"
+          and blk.pending == [] and got["reverify"] == [], str(got))
+
+
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
                test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
@@ -2279,7 +2339,8 @@ def main() -> int:
                test_node_out_apply, test_node_out_close_fails, test_node_out_changed_between,
                test_distributed_node_display_and_guards, test_distributed_dispatch_preflight,
                test_distributed_review_1050, test_parent_consent_1236,
-               test_linear_root_map_no_reverify_1096):
+               test_linear_root_map_no_reverify_1096, test_pending_section_1096,
+               test_judge_impact_1096):
         try:
             fn()
         except Exception as e:                       # noqa: BLE001

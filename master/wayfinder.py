@@ -1684,6 +1684,67 @@ def mark_verified(root_id, node_id, evidence, *, rm=None, logf=None) -> dict:
     return {"ok": True, "id": nid, "state": DONE, "frontier": _frontier_list(new), "log": log.lines}
 
 
+NO_IMPACT, SHAKEN = "영향 없음", "흔들림"
+
+
+def judge_impact(root_id, decision, why, targets=(), *, rm=None, logf=None) -> dict:
+    """🔴 `#1096` — 영향 판정 대기를 판정한다. 대기 줄 전부를 한 번에 닫는다.
+
+    `decision` = 「영향 없음」(`why` 에 근거) 또는 「흔들림」(`targets` = 다시 볼 대기 노드 · `why` 에 사유).
+    흔들림이면 `targets` 만 「재검증」으로 바꾸고 그 노드 일감에 노트를 남긴다 — 나머지 대기 노드는 같은 판정으로
+    영향 없음이다. 대기 줄은 지도에서 지우고, 줄과 판정은 Root 노트로 남는다. 근거·대상이 어긋나면 쓰기 0 거절.
+    """
+    log, rm = _log_of(logf), _port(rm)
+    rid = _issue_id(root_id, "Root")
+    why = str(why or "").strip()
+    if decision not in (NO_IMPACT, SHAKEN):
+        return _refuse(log, f"판정은 「{NO_IMPACT}」 또는 「{SHAKEN}」이다: {decision!r}")
+    if not why:
+        return _refuse(log, f"{decision} 판정의 근거·사유(why)가 없다")
+    picked = []
+    for t in (targets or ()):
+        try:
+            picked.append(_node_ref(t, "재검증 대상"))
+        except WayfinderError as e:
+            return _refuse(log, str(e))
+    if decision == NO_IMPACT and picked:
+        return _refuse(log, f"「{NO_IMPACT}」에는 재검증 대상을 주지 않는다 — 다시 볼 노드가 있으면 「{SHAKEN}」")
+    if decision == SHAKEN and not picked:
+        return _refuse(log, f"「{SHAKEN}」에는 다시 볼 대상(targets)이 있어야 한다")
+    body, block = _load(rm, rid)
+    if not block.pending:
+        return _refuse(log, f"Root #{rid} 에 영향 판정 대기가 없다")
+    waiting = {p.node for p in block.pending}
+    stray = [t for t in picked if t not in waiting]
+    if stray:
+        return _refuse(log, "대기에 없는 노드는 재검증 대상이 아니다: " + ", ".join(MB.label(t) for t in stray))
+    for t in picked:
+        if block.node(t).state != DONE:
+            return _refuse(log, f"{MB.label(t)} 는 완료가 아니다 (지금 {block.node(t).state}) — 재검증할 결론이 없다")
+    lines = [MB.pending_text(p) for p in block.pending]
+    block.pending = []
+    for t in picked:
+        block.node(t).state = REVERIFY
+        log(f"{MB.label(t)} 완료 → {REVERIFY} (영향 판정)")
+    new = compute_states(block)
+    picked_s = "·".join(MB.label(t) for t in picked) or "없음"
+    note = (f"영향 판정 — {decision} · 재검증 {picked_s}\n근거: {why}\n대기:\n"
+            + "\n".join(f"- {x}" for x in lines))
+    try:
+        _write_root(rm, rid, body, new, note, log)
+    except WayfinderTransportError as e:
+        return _stopped(log, "Root 본문", str(e), [])
+    for t in picked:
+        if MB.is_planned(t):
+            continue
+        out = rm.update_issue(t, notes=f"영향 판정으로 재검증 — 맵 Root #{rid}: {why}")
+        if str(out).startswith("[주의]"):
+            return _stopped(log, f"재검증 노트 #{t}", str(out), [])
+        log(f"쓰기 — #{t} 재검증 노트")
+    return {"ok": True, "decision": decision, "reverify": picked, "cleared": lines,
+            "frontier": _frontier_list(new), "next": next_action(new), "log": log.lines}
+
+
 def close_root(root_id, *, confirm=False, user_answer="", rm=None, logf=None) -> dict:
     """Root 마감 — 사람 게이트. 미리보기는 막는 것(완료 아닌 노드·안개)을 보여 준다.
 

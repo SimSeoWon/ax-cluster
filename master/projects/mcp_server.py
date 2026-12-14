@@ -1748,6 +1748,21 @@ def wayfinder_verified_tool(root_id: int, node_id: int, evidence: str) -> str:
 
 
 @mcp.tool()
+def wayfinder_impact_tool(root_id: int, decision: str, why: str, targets: list[int] | None = None) -> str:
+    """영향 판정 대기를 판정한다 (`#1096`).
+
+    노드 마감·목적지 변경 뒤 지도의 「영향 판정 대기」 절에 오른 완료 노드를 다시 볼지 정한다. 대기가 남으면
+    선점·분산 발주가 거절된다. `decision` 은 「영향 없음」(`why` = 근거) 또는 「흔들림」(`targets` = 다시 볼 대기
+    노드 번호 · `why` = 사유). 흔들림이면 그 노드만 「재검증」이 된다. 대기 줄 전부를 한 번에 닫는다.
+    """
+    from .. import wayfinder
+    try:
+        return json.dumps(wayfinder.judge_impact(root_id, decision, why, targets or ()), ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
 def wayfinder_verdict_tool(node_id: int, rows: list[dict]) -> str:
     """바닥 쪽 프리필 노드 일감 본문의 판정표(ax:verdict)를 쓴다 (`#1174`).
 

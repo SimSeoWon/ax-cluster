@@ -53,6 +53,11 @@ class MapError(ValueError):
 BEGIN_RE = re.compile(r"<!-- ax:map:begin v=(\d+) -->")
 END_TAG = "<!-- ax:map:end -->"
 SECTIONS = ("목적지", "다이어그램", "노드", "안개", "범위 밖")
+# 🔴 `#1096` — 영향 판정 대기. 노드 마감·목적지 변경 뒤 「다시 볼지」 판정을 기다리는 완료 노드 줄이다.
+#    대기가 있을 때만 쓰는 맨 끝 선택 절이라 대기가 없는 지도는 종전과 바이트가 같다.
+PENDING = "영향 판정 대기"
+PENDING_ARROW = " ← "
+PENDING_SEP = " — "
 COLUMNS = ("노드", "제목", "타입", "부모", "상태", "선행", "담당", "요약")
 NODE_TYPES = ("프리필", "작업", "검증", "회고")  # 회고 = 열린 작업이 끝난 뒤 여지 정비 점검(#1189)
 STATES = ("대기", "Frontier", "작업중", "완료", "차단", "재검증")
@@ -161,6 +166,14 @@ class MapNode:
 
 
 @dataclass
+class Pending:
+    """`#1096` 영향 판정 대기 한 줄 — 다시 볼지 판정할 완료 노드, 그 계기, 후보가 된 까닭."""
+    node: int | str
+    trigger: str
+    why: str
+
+
+@dataclass
 class MapBlock:
     """지도 영역 전체."""
     destination: str
@@ -168,6 +181,7 @@ class MapBlock:
     nodes: list[MapNode] = field(default_factory=list)
     fog: list[str] = field(default_factory=list)
     out_of_scope: list[str] = field(default_factory=list)
+    pending: list[Pending] = field(default_factory=list)
 
     def node(self, node_id) -> MapNode | None:
         return next((n for n in self.nodes if n.id == node_id), None)
@@ -302,8 +316,8 @@ def _sections(inner: str) -> dict[str, list[str]]:
     if any(ln.strip() for ln in lines[:heads[0] if heads else len(lines)]):
         raise MapError("지도 영역에 첫 제목(## 목적지) 앞 글이 있다")
     names = [lines[i][3:].strip() for i in heads]
-    if tuple(names) != SECTIONS:
-        raise MapError(f"지도 절 제목이 다르다: {names} (필요 {list(SECTIONS)})")
+    if tuple(names) not in (SECTIONS, (*SECTIONS, PENDING)):
+        raise MapError(f"지도 절 제목이 다르다: {names} (필요 {list(SECTIONS)}, 끝에 선택 「{PENDING}」)")
     out: dict[str, list[str]] = {}
     for k, i in enumerate(heads):
         stop = heads[k + 1] if k + 1 < len(heads) else len(lines)
@@ -367,13 +381,46 @@ def parse(body: str) -> MapBlock | None:
     nodes = _parse_nodes(sec["노드"])
     fog = _bullets(sec["안개"], "안개")
     _check_fog_refs(nodes, fog)
+    pending = [_pending_line(x) for x in _bullets(sec.get(PENDING, []), PENDING)]
+    if PENDING in sec and not pending:
+        raise MapError(f"{PENDING} 절이 비었다 — 대기가 없으면 절을 쓰지 않는다")
+    _check_pending(nodes, pending)
     return MapBlock(
         destination=destination,
         diagram="\n".join(sec["다이어그램"]),
         nodes=nodes,
         fog=fog,
         out_of_scope=_bullets(sec["범위 밖"], "범위 밖"),
+        pending=pending,
     )
+
+
+def _pending_line(item: str) -> Pending:
+    """`#1096` 「#N ← 계기 — 까닭」 한 줄을 읽는다."""
+    if PENDING_ARROW not in item or PENDING_SEP not in item:
+        raise MapError(f"{PENDING} 줄은 「#N{PENDING_ARROW}계기{PENDING_SEP}까닭」이다: {item[:80]!r}")
+    head, rest = item.split(PENDING_ARROW, 1)
+    trigger, why = rest.rsplit(PENDING_SEP, 1)
+    if not trigger.strip() or not why.strip():
+        raise MapError(f"{PENDING} 줄의 계기·까닭이 비었다: {item[:80]!r}")
+    return Pending(_node_id(head.strip(), PENDING), trigger.strip(), why.strip())
+
+
+def pending_text(p: Pending) -> str:
+    """`#1096` 영향 판정 대기 줄의 글(앞의 '- ' 없이)."""
+    return f"{label(p.node)}{PENDING_ARROW}{p.trigger}{PENDING_SEP}{p.why}"
+
+
+def _check_pending(nodes: list[MapNode], pending: list[Pending]) -> None:
+    """`#1096` — 대기 줄은 표 안 노드를 가리키고, 같은 (노드·계기) 줄은 한 번만."""
+    ids = {n.id for n in nodes}
+    seen = set()
+    for p in pending:
+        if p.node not in ids:
+            raise MapError(f"{PENDING}: 표에 없는 노드 {label(p.node)}")
+        if (p.node, p.trigger) in seen:
+            raise MapError(f"{PENDING}: 같은 줄이 겹친다 {pending_text(p)}")
+        seen.add((p.node, p.trigger))
 
 
 def _check_fog_refs(nodes: list[MapNode], fog: list[str]) -> None:
@@ -446,10 +493,18 @@ def render(block: MapBlock) -> str:
     _check_fog_refs(block.nodes, fog_lines)
     fog = ["- " + x for x in fog_lines]
     oos = ["- " + _item(x, "범위 밖") for x in block.out_of_scope]
+    _check_pending(block.nodes, block.pending)
+    for p in block.pending:
+        if p.trigger != p.trigger.strip() or p.why != p.why.strip() or PENDING_SEP in p.why:
+            raise MapError(f"{PENDING}: 계기·까닭은 앞뒤 공백·'{PENDING_SEP.strip()}' 없이 쓴다: {p}")
+    pend = ["- " + _item(pending_text(p), PENDING) for p in block.pending]
 
     parts = [f"<!-- ax:map:begin v={FORMAT_VERSION} -->"]
-    for name, body in ((SECTIONS[0], [dest]), (SECTIONS[1], [diagram] if diagram else []),
-                       (SECTIONS[2], rows), (SECTIONS[3], fog), (SECTIONS[4], oos)):
+    sections = [(SECTIONS[0], [dest]), (SECTIONS[1], [diagram] if diagram else []),
+                (SECTIONS[2], rows), (SECTIONS[3], fog), (SECTIONS[4], oos)]
+    if pend:
+        sections.append((PENDING, pend))
+    for name, body in sections:
         if len(parts) > 1:
             parts.append("")
         parts.append(f"## {name}")
