@@ -1,9 +1,15 @@
 # 현재 AX 작업 인수인계
 
-> **2026-12-14 #1096 마감 뒤 체크포인트.** 운영 `main`과 `origin/main`에 `fbd041b` 반영 · #1096 wrapup 재기동(ax-task-queue·ax-projects 23:03, 재기동 뒤 판정 깨끗) · 이 커밋 직후 배달(결과는 Redmine 마감 노트). 마운트 AXCluster · 마스터 로컬 ax-client 태그 AXCluster(일치). **실측 점유 없음** — #1096 C3 충족(23:10 시험 Root #1254 로 실물 확인)으로 풀렸다. 마지막 마스터 담당 기록 `claude`, 워커 전역 모드 `claude`(저장 상태 — 말하기 전에 재조회).
+> **2026-12-14 #1094 마감 뒤 체크포인트.** 운영 `main`과 `origin/main`에 `7214713` 반영 · #1094 wrapup 재기동(ax-task-queue·ax-projects 23:22, 재기동 뒤 판정 깨끗) · 이 커밋 직후 배달(결과는 Redmine 마감 노트). 마운트 AXCluster · 마스터 로컬 ax-client 태그 AXCluster(일치). **실측 점유 없음.** 마지막 마스터 담당 기록 `claude`, 워커 전역 모드 `claude`(저장 상태 — 말하기 전에 재조회).
 
 ## 바로 이어서 할 일
 
+0. [완료] [#1094](http://192.168.0.57:8080/issues/1094) 웨이파인더 사이클 발주는 예약될 노드에만 자식 브랜치(커밋 `b31844a`, 리포트 341, 「완료」로 닫힘).
+   `dispatch_cycle` 이 노드마다 `available_worker`(예약 없이 `reserve_worker` 와 같은 판정, 후보 풀 `_worker_pool` 공용)로 가용 워커를 먼저 보고,
+   없으면 브랜치 없이 waiting, 있으면 `ensure_child` → `reserve_worker`. 받아들인 트레이드오프: 확인~예약 사이 같은 Root 동시 발주로 예약이 실패하면 그 브랜치가 남는다(마감 prune 이 정리).
+   [주의] 기존 결함(사용자 「기록만」): `unittest discover -s master -p "test_wayfinder*.py"` 는 운영 main 에서도 rc 1 — `-s master` 가 master 를 최상위로 잡아
+   context_search·events·work 상대 import 실패, 스크립트형 test_wayfinder* 는 0건 수집. #1094 실패 장부에 열린 채 남아 있다(같은 검사 rc 0 기록으로만 닫힘).
+   [주의] 공식 통합 검사를 전수 sweep 과 동시에 돌리면 test_runner #796(자식 프로세스 종료) 시간 의존 검사가 부하로 떨어질 수 있다 — 단독 재실행 통과.
 0. [완료] [#1096](http://192.168.0.57:8080/issues/1096) 웨이파인더 재검증을 「등록 즉시」에서 「마감·골 변경 뒤 판정」으로(커밋 `6f444bd`..`60bf413`, 리포트 340, 「완료」로 닫힘).
    노드 등록은 재검증을 걸지 않는다. 노드 마감(선행·부모 사슬·basis 대상)과 목적지 변경(골 쪽·판정표 프리필·basis 의존)이 지도의 선택 절 「영향 판정 대기」에
    후보를 올리고 `next.kind=judge` 가 맨 앞이 된다. 판정 전에는 `claim`·분산 발주 거절(쓰기 0). 판정은 새 MCP `wayfinder_impact_tool`(영향 없음+근거 /
