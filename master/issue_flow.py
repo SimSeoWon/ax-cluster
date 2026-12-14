@@ -580,6 +580,37 @@ _default_register = INF.default_register
 _default_link = INF.default_link
 
 
+def _incoming(repo: Path, remote: str, end: str) -> dict:
+    """`#1058` — 끝 커밋에 없는 `origin/main` 커밋·변경 파일과 일감 변경 파일의 겹침을 센다(읽기만)."""
+    fork = _git_ok(repo, "merge-base", remote, end)
+    commits = _git_ok(repo, "log", "--reverse", "--format=%h %s", f"{end}..{remote}").splitlines()
+    theirs = set(_git_ok(repo, "diff", "--name-only", fork, remote).splitlines())
+    ours = set(_git_ok(repo, "diff", "--name-only", fork, end).splitlines())
+    return {"commits": [c for c in commits if c.strip()], "files": sorted(theirs),
+            "overlap": sorted(theirs & ours)}
+
+
+def _behind_refusal(issue_id, repo: Path, branch: str, remote: str, end: str, log) -> dict:
+    """`origin/main` 이 앞서 나가 fast-forward 할 수 없을 때의 거절 — 겹침과 머지 안을 함께 싣는다(`#1058`).
+
+    겹치는 파일이 있으면 해결은 사람이 정한다. 없으면 `merge_main=True` 머지 커밋 안을 제시한다 — 쓰기 0.
+    """
+    head = f"{REMOTE}/{MAIN} {remote[:12]} 이 {branch} 의 조상이 아니다 — fast-forward 불가"
+    try:
+        inc = _incoming(repo, remote, end)
+    except IssueFlowError as e:
+        return _refuse(log, "base", f"{head}, 들어온 커밋을 못 읽었다({e}) — rebase·머지는 사람이 정한다")
+    seen = f"들어온 커밋 {len(inc['commits'])}건 · 파일 {len(inc['files'])}개"
+    if inc["overlap"]:
+        return _refuse(log, "base", f"{head} — {seen} 중 일감과 겹치는 파일 {len(inc['overlap'])}개"
+                                    f"({', '.join(inc['overlap'][:5])}) — 해결은 사람이 정한다", incoming=inc)
+    offer = {"commits": inc["commits"], "files": inc["files"],
+             "next": f"승인하면 finish({issue_id}, merge_main=True) — 일감 worktree 에 {REMOTE}/{MAIN} 머지 커밋만 "
+                     "만든다(push 0). 그 뒤 검사를 다시 돌리고 finish 미리보기 → confirm=True"}
+    return _refuse(log, "base", f"{head} — {seen}, 일감과 겹치는 파일 없음 — 머지 커밋 안을 제시한다(승인은 사람)",
+                   incoming=inc, merge_offer=offer)
+
+
 def _span(repo: Path, branch: str) -> tuple[str, str, list]:
     base = _git_ok(repo, "merge-base", MAIN, branch)
     end = _git_ok(repo, "rev-parse", branch)
@@ -726,8 +757,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
         return _refuse(log, "base", f"로컬 {MAIN} {local_main[:12]} ≠ {REMOTE}/{MAIN} {remote[:12]} — "
                                     "동기화는 사람이 정한다")
     if _git(repo, "merge-base", "--is-ancestor", remote, end)[0] != 0:
-        return _refuse(log, "base", f"{REMOTE}/{MAIN} {remote[:12]} 이 {branch} 의 조상이 아니다 — "
-                                    "fast-forward 불가, rebase·머지는 사람이 정한다")
+        return _behind_refusal(issue_id, repo, branch, remote, end, log)
     try:
         files = _git_ok(repo, "diff", "--name-only", base, end).splitlines()
     except IssueFlowError as e:

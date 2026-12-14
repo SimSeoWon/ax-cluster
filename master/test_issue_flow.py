@@ -702,6 +702,44 @@ def t_finish_origin_moved(tmp):
     check("원격이 앞섬 → 브랜치 그대로", sh(repo, "rev-parse", "issue/7") == end)
 
 
+def _origin_advances(tmp: Path, repo: Path, name: str, text: str) -> None:
+    """다른 클론이 main 에 커밋·push 하고, 운영 쪽 로컬 main 도 그 끝을 따라간다(`#1058` — 잠금 중 직접 커밋)."""
+    other = tmp / "other"
+    subprocess.run(["git", "clone", "-q", str(tmp / "origin.git"), str(other)], check=True, capture_output=True)
+    sh(other, "config", "user.email", "o@o"); sh(other, "config", "user.name", "o")
+    (other / name).write_text(text); sh(other, "add", name); sh(other, "commit", "-q", "-m", f"direct {name}")
+    sh(other, "push", "-q", "origin", "main")
+    sh(repo, "fetch", "-q", "origin")
+    sh(repo, "branch", "-f", "main", "origin/main")
+
+
+def t_finish_behind_1058(tmp):
+    for sub, name, overlap in (("free", "z.txt", False), ("clash", "b.txt", True)):
+        root = tmp / sub
+        root.mkdir()
+        repo, iss, base, end = started(root)
+        _origin_advances(root, repo, name, "direct")
+        n0 = len(iss.notes)
+        for confirm in (False, True):
+            r = IF.finish(7, confirm=confirm, repo=repo, noter=iss.note, review_root=twin(root))
+            inc = r.get("incoming") or {}
+            check(f"#1058 {sub} confirm={confirm} → base 거절 · 들어온 커밋 1 · 파일 {name}",
+                  not r["ok"] and r["step"] == "base" and len(inc.get("commits", [])) == 1
+                  and inc.get("files") == [name], str(r)[:400])
+            if overlap:
+                check(f"#1058 겹침 → 겹친 파일 목록 · 머지 안 없음",
+                      inc.get("overlap") == ["b.txt"] and "merge_offer" not in r and "겹치는 파일 1개" in r["why"],
+                      str(r)[:400])
+            else:
+                offer = r.get("merge_offer") or {}
+                check(f"#1058 겹침 없음 → 머지 안(merge_main) 제시",
+                      inc.get("overlap") == [] and "merge_main=True" in offer.get("next", "")
+                      and "겹치는 파일 없음" in r["why"], str(r)[:400])
+            check(f"#1058 {sub} confirm={confirm} → 쓰기 0(브랜치·원격·노트 그대로)",
+                  sh(repo, "rev-parse", "issue/7") == end and len(iss.notes) == n0
+                  and sh(repo, "rev-parse", "origin/main") == sh(repo, "rev-parse", "main"))
+
+
 def t_finish_push_rejected(tmp):
     repo, iss, base, end = started(tmp)
     hook = tmp / "origin.git" / "hooks" / "pre-receive"
@@ -1569,7 +1607,7 @@ def main() -> int:
                t_finish_tree_never_reverts, t_old_finish_sequence_rewrites_tree,
                t_finish_main_in_other_worktree, t_finish_worktree_query_failure,
                t_finish_switch_failure_preserves_branch,
-               t_finish_no_commits, t_finish_no_code_verify, t_finish_no_code_live_1241, t_finish_origin_moved, t_finish_push_rejected,
+               t_finish_no_commits, t_finish_no_code_verify, t_finish_no_code_live_1241, t_finish_origin_moved, t_finish_behind_1058, t_finish_push_rejected,
                t_finish_register_failure_reported, t_finish_injected_without_root,
                t_git_stderr_not_in_value,
                t_start_noter_exception_rolls_back, t_start_getter_exception,
