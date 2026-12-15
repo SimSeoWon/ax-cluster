@@ -16,6 +16,7 @@ import ast
 import os
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
@@ -24,7 +25,7 @@ from . import health_check as hc
 
 SHOW = 10                      # 노트에 펼쳐 적는 줄 수 — 나머지는 건수로
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.M)
-_NUM = re.compile(r"\d+(?:\.\d+)?")
+_NUM = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")   # 수치만 — 식별자에 붙은 숫자(step1)는 이름이다
 
 
 def _scoped(paths, repo, rev: str, git) -> list:
@@ -51,7 +52,7 @@ def _touched_lines(repo, base: str, end: str, name: str, git) -> set:
 
 
 def _key(f: dict) -> tuple:
-    """같은 위반인가 — 지표와 대상 이름(수치·줄 번호를 지운 설명)."""
+    """같은 위반인가 — 지표와 대상 이름(수치·줄 번호를 지운 설명, 이름 속 숫자는 남긴다)."""
     return f["metric"], _NUM.sub("#", f["detail"])
 
 
@@ -77,8 +78,20 @@ def _class_span(name: str, text: str, unit: str):
         return None
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef) and node.name == unit:
-            return node.lineno, node.end_lineno or node.lineno
+            start = min((d.lineno for d in node.decorator_list), default=node.lineno)
+            return start, node.end_lineno or node.lineno
     return None
+
+
+def _parse_failure(e: Exception) -> str:
+    if isinstance(e, SyntaxError):
+        return f"파싱 실패: {e.msg} (줄 {e.lineno})"
+    return f"파싱 실패: {type(e).__name__}: {one_line(e)}"
+
+
+def one_line(e: Exception) -> str:
+    """예외 문자열을 한 줄로 — 줄바꿈·연속 공백을 공백 하나로 (`#1260`)."""
+    return " ".join(str(e).split())
 
 
 def structure_delta(paths, repo, base: str, end: str, *, planned=(), git=hc._git) -> dict:
@@ -95,29 +108,38 @@ def structure_delta(paths, repo, base: str, end: str, *, planned=(), git=hc._git
     for name in changed:
         try:
             now = _metrics(name, end_texts[name])
-            before = {_key(f) for f in _metrics(name, base_texts[name])} if name in base_texts else set()
-        except SyntaxError as e:
-            out["skipped"][name] = f"파싱 실패: {e.msg} (줄 {e.lineno})"
+        except (SyntaxError, ValueError) as e:
+            out["skipped"][name] = _parse_failure(e)
             continue
+        before = Counter()
+        if name in base_texts:
+            try:
+                before = Counter(_key(f) for f in _metrics(name, base_texts[name]))
+            except (SyntaxError, ValueError):
+                pass                                    # base 가 깨져 있었다 — 고친 변경의 위반은 모두 새것이다
         for f in now:
-            if _key(f) in before:
+            if before[_key(f)] > 0:                     # 같은 위반이 늘었으면 늘어난 만큼은 신규다
+                before[_key(f)] -= 1
                 out["existing"] += 1
             else:
                 out["new"].append({"path": name, **f})
 
     dups_end, dups_base = _dup_counts(end_texts), _dup_counts(base_texts)
     for name in changed:
-        last = -10 ** 9
+        last = {"existing": -10 ** 9, "new": -10 ** 9}  # 같은 종류의 이어진 창만 한 건으로 접는다
         for line, h in hc._windows(end_texts[name]):
             if len(dups_end.get(h, ())) < 2:
                 continue
-            if len(dups_base.get(h, ())) >= 2:
-                out["existing"] += 1 if line - last >= hc.DUP_WINDOW else 0
-            elif line - last >= hc.DUP_WINDOW:
-                others = [f"{p}:{l}" for p, l in dups_end[h] if (p, l) != (name, line)]
-                out["new"].append({"path": name, "metric": "duplicate_block", "value": hc.DUP_WINDOW, "line": line,
-                                   "detail": f"{hc.DUP_WINDOW}줄 이상 같은 블록 — 다른 위치 {', '.join(others[:3])}"})
-            last = line
+            kind = "existing" if len(dups_base.get(h, ())) >= 2 else "new"
+            if line - last[kind] >= hc.DUP_WINDOW:
+                if kind == "existing":
+                    out["existing"] += 1
+                else:
+                    others = [f"{p}:{l}" for p, l in dups_end[h] if (p, l) != (name, line)]
+                    out["new"].append({"path": name, "metric": "duplicate_block", "value": hc.DUP_WINDOW,
+                                       "line": line,
+                                       "detail": f"{hc.DUP_WINDOW}줄 이상 같은 블록 — 다른 위치 {', '.join(others[:3])}"})
+            last[kind] = line
     out["new"].sort(key=lambda f: (f["path"], f["line"], f["metric"]))
 
     planned_targets = {hc.target_of(p.removeprefix("./")) for p in planned}
@@ -168,7 +190,7 @@ def report(project: str, repo, base: str, end: str, *, planned=(), resolve=None,
         delta = structure_delta(resolve(project), repo, base, end, planned=planned, git=git)
         return {"ok": True, "summary": summary(delta), "text": render(delta), "delta": delta}
     except Exception as e:                              # noqa: BLE001 — 보고는 흐름을 막지 않는다
-        line = f"구조 증감 생략 — {type(e).__name__}: {e}"[:300]
+        line = f"구조 증감 생략 — {type(e).__name__}: {one_line(e)}"[:300]
         return {"ok": False, "summary": line, "text": line}
 
 

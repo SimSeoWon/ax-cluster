@@ -84,6 +84,55 @@ class NewVersusExistingTests(DeltaBase):
         self.assertIn("pkg/bad.py", got["skipped"])
         self.assertIn("측정 못 함 pkg/bad.py", hd.render(got))
 
+    def test_fixed_syntax_error_is_measured(self):
+        """`#1260` R870-2 — base 가 깨져 있던 파일을 고친 변경은 end 를 그대로 잰다."""
+        self.write("pkg/a.py", "def broken(:\n")
+        base = self.commit("깨짐")
+        self.write("pkg/a.py", th.branchy(50))
+        got = self.delta(base, self.commit("고침"))
+        self.assertEqual(got["skipped"], {})
+        self.assertEqual([(f["path"], f["metric"]) for f in got["new"]], [("pkg/a.py", "function_complexity")])
+
+    def test_nul_byte_file_is_skipped_not_raised(self):
+        """`#1260` R870-2 — NUL 이 든 파일은 ValueError 대신 「측정 못 함」이다."""
+        base = self.c0
+        self.write("pkg/a.py", "x = 1\n\x00\n")
+        got = self.delta(base, self.commit("NUL"))
+        self.assertIn("pkg/a.py", got["skipped"])
+        self.assertIn("파싱 실패", got["skipped"]["pkg/a.py"])
+
+    def test_numbered_names_are_different_violations(self):
+        """`#1260` R870-3 — 이름 속 숫자는 남긴다: step1 이 있던 파일에 새 step2 는 신규다."""
+        self.write("pkg/a.py", th.branchy(50).replace("def many", "def step1"))
+        base = self.commit("step1")
+        self.write("pkg/a.py", th.branchy(50).replace("def many", "def step1") + "\n\n"
+                   + th.branchy(50).replace("def many", "def step2"))
+        got = self.delta(base, self.commit("step2"))
+        self.assertEqual([f["detail"] for f in got["new"]], ["함수 step2 분기 복잡도 51"])
+        self.assertEqual(got["existing"], 1)
+
+    def test_more_of_the_same_violation_counts_the_extra_as_new(self):
+        """`#1260` R870-3 — 같은 키 위반이 1 → 2 로 늘면 늘어난 1 건이 신규다."""
+        self.write("pkg/a.py", th.branchy(50))
+        base = self.commit("하나")
+        self.write("pkg/a.py", th.branchy(50) + "\n\n" + th.branchy(50))
+        got = self.delta(base, self.commit("둘"))
+        self.assertEqual((len(got["new"]), got["existing"]), (1, 1))
+
+    def test_new_duplicate_right_after_existing_one_is_reported(self):
+        """`#1260` R870-1 — 기존 중복 창이 신규 중복 창을 억제하지 않는다(종류마다 따로 접는다)."""
+        x = [f"value_x_{i} = compute_something_long(alpha, beta, gamma, {i})\n" for i in range(8)]
+        y = [f"value_y_{i} = compute_something_long(alpha, beta, gamma, {i})\n" for i in range(8)]
+        self.write("pkg/a.py", "pass\n")
+        self.write("pkg/x.py", "".join(x))
+        self.write("pkg/y.py", "".join(x))
+        base = self.commit("기존 중복")
+        self.write("pkg/a.py", "".join(x + y))
+        self.write("pkg/d.py", "".join(x[4:] + y))
+        got = self.delta(base, self.commit("이어 붙임"))
+        self.assertEqual([f["line"] for f in got["new"] if f["path"] == "pkg/a.py"], [5])
+        self.assertEqual(got["existing"], 1)
+
     def test_many_new_are_folded(self):
         base = self.c0
         for i in range(hd.SHOW + 2):
@@ -121,6 +170,13 @@ class AcceptedZoneTests(DeltaBase):
         planned = self.delta(self.base_rev, planned=["./pkg/k.py"])
         self.assertTrue(planned["accepted"][0]["planned"])
         self.assertIn("계획 포함", hd.render(planned))
+
+    def test_decorator_change_is_inside_class(self):
+        """`#1260` R870-4 — 클래스 구역은 데코레이터 줄부터다."""
+        self.write("pkg/k.py", "@dataclass\n" + CLASS_FILE)
+        self.commit("데코레이터")
+        out = self.delta(self.base_rev)
+        self.assertEqual([(a["label"], a["where"]) for a in out["accepted"]], [(self.foo, "k.py:1")])
 
     def test_change_outside_class_is_not_a_hit(self):
         self.write("pkg/k.py", CLASS_FILE.replace("return 3", "return 33"))
@@ -170,6 +226,11 @@ class ReportTests(DeltaBase):
             raise RuntimeError("등록되지 않은 프로젝트다")
         got = hd.report("Nope", self.repo, self.c0, self.c0, resolve=boom)
         self.assertEqual((got["ok"], got["text"]), (False, "구조 증감 생략 — RuntimeError: 등록되지 않은 프로젝트다"))
+
+        def multiline(name):
+            raise RuntimeError("git 실패:\n  둘째 줄\r\n셋째   줄")
+        got = hd.report("AX", self.repo, self.c0, self.c0, resolve=multiline)
+        self.assertEqual(got["summary"], "구조 증감 생략 — RuntimeError: git 실패: 둘째 줄 셋째 줄")   # #1260 R873-1
         got = hd.report("", self.repo, self.c0, self.c0, resolve=lambda n: self.paths)
         self.assertEqual(got["text"], "구조 증감 생략 — ValueError: 프로젝트를 모른다")
         got = hd.report("AX", self.repo, self.c0, "없는리비전", resolve=lambda n: self.paths)
