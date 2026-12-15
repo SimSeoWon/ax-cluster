@@ -232,7 +232,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         except ConfigError as e:
             _tq_log(f"[fix] 구조 증감 거부 {serial} — {e}", root)
             return {"ok": False, "status": "not_mounted", "reason": str(e), "project": req.project,
-                    "text": f"구조 증감 생략 — 마운트 거부: {e}"[:300]}
+                    "text": f"구조 증감 생략 — 마운트 거부: {health_delta.one_line(e)}"[:300]}
         try:
             doc = health_check.get(paths, serial) if serial.strip().upper().startswith("H") \
                 else FX.get_doc(paths.root, serial)
@@ -242,7 +242,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         try:
             delta = health_delta.files_delta(paths, req.base, req.files, planned=planned)
         except Exception as e:                               # noqa: BLE001 — 보고는 흐름을 막지 않는다
-            line = f"구조 증감 생략 — {type(e).__name__}: {e}"[:300]
+            line = f"구조 증감 생략 — {type(e).__name__}: {health_delta.one_line(e)}"[:300]
             _tq_log(f"[fix] {serial} {line} ({paths.name})", root)
             return {"ok": False, "status": "structure_error", "reason": line, "summary": line, "text": line,
                     "project": paths.name}

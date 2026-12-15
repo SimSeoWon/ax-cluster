@@ -693,6 +693,7 @@ def test_flow_diff_structure_1259():
         log = (work / ".ax/fixes/R1/flow.log").read_text(encoding="utf-8")
         check("⑤ #1259 flow.log 한 줄", "구조 증감(LLM 0) a..b" in log, log)
         for reply, want in ((RuntimeError("404 Not Found"), "구조 증감 생략 — 404 Not Found"),
+                            (RuntimeError("404\n  Not   Found"), "구조 증감 생략 — 404 Not Found"),   # #1260
                             ({"ok": False}, "구조 증감 생략 — 응답 형식이 다르다")):
             FF._mcp = lambda r=reply: FakeMcp(r)
             with redirect_stdout(io.StringIO()):
@@ -700,6 +701,8 @@ def test_flow_diff_structure_1259():
             check(f"⑤ #1259 실패에도 diff 성공 · {want[:24]}",
                   d["structure"]["text"].startswith(want) and (work / ".ax/fixes/R1/diff.patch").is_file()
                   and "Source/A.cpp" in d["files"], str(d["structure"]))
+            check(f"⑤ #1260 생략 요약은 한 줄 · {want[:24]}", d["structure"]["summary"].startswith(want),
+                  str(d["structure"]))
         FF._mcp = lambda: FakeMcp({"ok": True, "text": "x"})
         buf = io.StringIO()
         with redirect_stdout(buf):
@@ -881,6 +884,15 @@ def test_structure_endpoint_live():
             check("⑨ #1259 비마운트 → not_mounted · 생략 한 줄",
                   j.get("status") == "not_mounted" and j.get("text", "").startswith("구조 증감 생략"), str(j)[:200])
             check("⑨ #1259 모르는 키 → 422", c.post(r, json={**body, "x": 1}, headers=H).status_code == 422)
+            from master import health_delta as HDL
+
+            def multiline(*a, **k):
+                raise RuntimeError("git 실패:\n  둘째 줄\r\n셋째   줄")
+            with patch.object(HDL, "files_delta", multiline):
+                j = c.post(r, json=body, headers=H).json()
+            check("⑨ #1260 계산 예외 → 생략 한 줄(줄바꿈 정규화)",
+                  j.get("ok") is False and j.get("text") == "구조 증감 생략 — RuntimeError: git 실패: 둘째 줄 셋째 줄"
+                  and j.get("summary") == j.get("text"), str(j)[:300])
     finally:
         if old is None:
             os.environ.pop("AX_PROJECTS_ROOT", None)

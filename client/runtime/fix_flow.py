@@ -516,7 +516,7 @@ def _structure(root: Path, s: str, wt: Path, *, api=None) -> dict:
             raise FlowError(f"응답 형식이 다르다: {str(got)[:120]}")
         ok, text = bool(got.get("ok")), str(got["text"])
     except Exception as e:                                   # noqa: BLE001 — 보고는 diff 를 막지 않는다
-        ok, text = False, f"구조 증감 생략 — {e}"[:300]
+        ok, text = False, f"구조 증감 생략 — {' '.join(str(e).split())}"[:300]   # 생략은 한 줄이다(#1260)
     if skipped:
         text += f"\n(UTF-8 이 아닌 파일 {skipped}개는 보내지 않았다)"
     out = work_dir(root, s) / "structure.md"
