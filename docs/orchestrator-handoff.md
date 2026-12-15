@@ -1,6 +1,8 @@
 # 현재 AX 작업 인수인계
 
-> **2026-12-14 #1058 마감 뒤 체크포인트.** 운영 `main`과 `origin/main`에 `ac3077b` 반영 · #1058 wrapup 재기동(ax-task-queue·ax-projects 23:46, 재기동 뒤 판정 깨끗) · 이 커밋 직후 배달(결과는 Redmine 마감 노트). 마운트 AXCluster · 마스터 로컬 ax-client 태그 AXCluster(일치). **실측 점유 없음.** 마지막 마스터 담당 기록 `claude`, 워커 전역 모드 `claude`(저장 상태 — 말하기 전에 재조회).
+> **2026-12-16 02:14:58 KST 운영 스냅샷.** 마스터 체크아웃 HEAD `d24a3f6cb659`, 작업 트리 `clean`. AXCluster 마운트 기준 워커 `.2`·`.33`·`.43`의 배달 리비전은 모두 같은 HEAD로, 뒤처짐 0이다. 상주 서비스는 모두 `active/running`이며 기동 시각은 `ax-broker` 00:12:01, `ax-projects` 02:12:01, `ax-task-queue` 02:11:56 KST다. 현재 상태는 원천에서 재조회한다.
+
+> 2026-12-14 #1058 마감 기록. 당시 운영 `main`과 `origin/main`에 `ac3077b` 반영 · wrapup에서 `ax-task-queue`·`ax-projects` 23:46 재기동, 재기동 뒤 판정 깨끗 · 배달 결과는 Redmine 마감 노트. 당시 마운트와 마스터 로컬 `ax-client` 태그는 AXCluster로 일치했고 실측 점유는 없었다. 마지막 마스터 담당 기록과 워커 전역 모드는 `claude`였다. 현재 태그 일치 여부·실측 점유·담당 기록·워커 모드는 말하기 전에 재조회한다.
 
 ## 바로 이어서 할 일
 
@@ -41,7 +43,7 @@
 1. [완료] [#1191](http://192.168.0.57:8080/issues/1191) ax-docsync 안내 명령(스킬 1·3·4절 · `docs/document-sync.md` 예시) 6곳에 `AX_PROJECTS_ROOT=/home/sim/ax-cluster`(커밋 `4de0c65`) — 검사 `test_docsync_commands` 가 명령 줄을 고정. CLI·rc 무변경(「rc 0」 재현 안 됨).
 2. [완료] [#1197](http://192.168.0.57:8080/issues/1197) 세션 시작 조회 마운트·로컬 태그 대조(커밋 `e53e4dc`). 🔴 `get_orchestration_tool`·`conductor.py snapshot` 응답의 `client_tag`(`mount`·`local`·`match`·`fix`)를 본다 — `match` 거짓이면 두 값을 제안 순서 맨 앞에 보고하고 승인 뒤 `master.client master-local --apply` → `--check` → 재조회(ax-handoff 작업 복원 절). `error` 면 단정하지 말고 보고. 웹·`/control`·ax-mode 출력은 그대로. 검사 test_conductor_client_tag 6건 · sweep 실패 0 · 통합 273 OK · 실물 MCP 일치 표시.
 3. [완료] [#1236](http://192.168.0.57:8080/issues/1236) 웨이파인더 노드 부모 강제(커밋 `9badd5d`). 🔴 노드 부모(Root·목적지 외)는 `wayfinder_register_tool` 에 `prompt_id`(그 턴 입력 훅 ID)가 있어야 하고, 그 턴 사용자 입력 원문이 `user_answer` 와 같고 원문에 부모 표기(`#N`·`N`·`P<n>`)가 있어야 등록된다 — 아니면 쓰기 0 거절. 제안 응답 `parent_check` 가 조건을 알린다. 입력 원문 조회는 `interview_ledger.current_prompt`(공개). 검사 test_wayfinder 445/445 · sweep 실패 0 · 통합 272 OK · 실물 MCP 거절 2종(prompt_id 없음·표기 없음) Root 쓰기 0. 부모를 고르지 않았으면 Root 로 제안한다(사용자 12-13).
-4. 다음 일감은 사용자가 고른다 — 마일스톤 9 열린 일감을 재조회해 제안 순서로 보인다.
+4. 다음 일감은 사용자가 고른다 — 마일스톤 9 열린 일감을 재조회해 제안 순서로 보인다. 2026-12-16 02:14:58 KST Redmine 스냅샷에는 「9 - 버그/개선」 2건(#1265 마감 경로 리뷰 대응 · #1264 리뷰 경로 리뷰 대응, 둘 다 신규·0%)과 「9 — 개선·확장」 9건이 있다.
 
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
@@ -62,7 +64,7 @@
    - 실측(12-12, HEAD b83e78f): `--all` 311 검사 · 의심 92 · LLM 0 — 상위 master/context_search/paths.py 116.67 · master/task_queue/server.py 109.21. 정적 점수는 1차 선별이지 확정이 아니다.
    - 사용자 결정(2026-12-12): 주말 검사는 **1차 선별**, 1차 범위는 **주중 수정 목록만**, 기준은 **재현율**. `batch.weekly_health: false` 는 의도적 비활성 — 켜는 것은 사용자 결정.
    - agy 개인 한도 429 소진(12-13 05:27 무렵 리셋 예상) — 그때까지 리뷰 큐 agy 쿨다운.
-1. 마일스톤 9 열린 일감 — 재조회 뒤 사용자가 고른다. [#1197](http://192.168.0.57:8080/issues/1197)(인수인계 때 마운트·마스터 로컬 `ax-client` 태그 대조) 포함.
+1. 마일스톤 9 열린 일감 — 맨 위 「바로 이어서 할 일」의 스냅샷을 참고하고, 재조회 뒤 사용자가 고른다.
    작은 일감은 #1198 경량 절차를 고를 수 있다(ax-plan 스킬 4-1 — 스펙 질문에 lightweight 인자).
 
 ## 앞서 끝낸 일감 — #1056 · #1251 · #1166 · #1190 · #1191 · #1197 · #1236 · #1224 · #1249 · #1248 · #1247 · #1246 · #1245 · #1244 · #1205 · #1201 · #1200 · #1241 · #1240 · #1239 · #1238 · #1237 · #1235 · #1234 · #1232 · #1230 · #1229 · #1228 · #1227 · #1226 · #1225 · #1223 · #1222 · #1221 · #1220 · #1219 · #1218 · #1216 · #1215 · #1214 · #1213 · #1212 · #1211 · #1210 · #1209 · #1204 · #1203 · #1202 · #1128 · #1199 · #1198 · #1194 · #1196 · #1195 · #1193 (그 앞 #1178·#1060·#1057·#1188·#1186·#1187·#1185·#1184·#1167·#1179·#1182·#1183·#1181·#1180·#1177)
@@ -254,7 +256,7 @@
 ## 운영 계약 (놓치기 쉬운 것)
 
 - 일감 흐름: `plan_start_tool` → 인터뷰(분류→조사→명세→재현→파급→스펙) → 플랜 제안·동의·등록 → `issue_start_tool`(`.ax-issues/<N>` worktree)
-  → 태스크 마킹 → `issue_finish_tool` → `master.issue_wrapup <N>`(재기동 → 인계서 대기 rc 2 → 인계서 커밋·push → 재실행으로 배달·정렬).
+  → 태스크 마킹 → `issue_finish_tool` → 마감 응답의 `handoff_ask`를 decision으로 묻는다. 허락하면 인수인계서를 갱신해 커밋·push한 뒤 `master.issue_wrapup <N>`을 한 번 부른다. 거절하면 `master.issue_wrapup <N> --no-handoff`로 배달하고 마감 노트에 「인계 생략 — 사용자 거절」을 남긴다. `wrapup`은 판정·필요한 재기동·인계 확인·배달·마스터 정렬·기록 순으로 처리한다. 인계 승인 없이 플래그도 생략하면 배달 전 인계 확인에서 rc 2로 멈추고 같은 질문을 안내한다.
 - 리뷰 지적을 고친 커밋은 `Fixes-Review: R12-3` 트레일러(#1169 · `ax-plan` 스킬 3-1절).
 - `plan_set_tool`·`interview_*` 는 `answer_context`(prompt_id·action·option)와 `divergence`·`divergence_reason` 이 없으면 거절된다.
 - 검사 실패는 `check_result_tool` 로 적고 `plan_start_tool` 판정을 본다 — `stop`(변경 밖)이면 고치지 않고 보고.
