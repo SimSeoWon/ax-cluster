@@ -52,7 +52,8 @@ def default_structure_hook(issue_id, *, repo, base: str, end: str, body_get=None
         except Exception as e:                          # noqa: BLE001 — 판정 근거만 빠진다
             note = f" (플랜 대상 칸을 읽지 못함 — {type(e).__name__}: 계획 포함 판정 없음)"
     delta = hd.structure_delta(resolve("AXCluster"), repo, base, end, planned=planned)
-    return {"ok": True, "summary": hd.summary(delta) + note, "text": hd.render(delta) + note, "delta": delta}
+    head, sep, rest = hd.render(delta).partition("\n")      # 안내는 요약 줄에 — 항목 줄에 섞지 않는다(#1260)
+    return {"ok": True, "summary": hd.summary(delta) + note, "text": head + note + sep + rest, "delta": delta}
 
 
 def structure_report(hook, issue_id, *, repo, base: str, end: str, body_get, log: Log) -> dict | None:
@@ -65,10 +66,11 @@ def structure_report(hook, issue_id, *, repo, base: str, end: str, body_get, log
         return None
     try:
         got = hook(issue_id, repo=repo, base=base, end=end, body_get=body_get)
-        if not isinstance(got, dict) or not got.get("text"):
+        if not isinstance(got, dict) or not isinstance(got.get("text"), str) or not got["text"].strip():
             raise TypeError(f"반환 형식 오류 {got!r}"[:200])
     except Exception as e:                              # noqa: BLE001 — 마감을 막지 않는다
-        got = {"ok": False, "summary": f"구조 증감 생략 — {type(e).__name__}: {e}"[:300]}
+        why = " ".join(str(e).split())                  # 생략은 한 줄이다(#1260)
+        got = {"ok": False, "summary": f"구조 증감 생략 — {type(e).__name__}: {why}"[:300]}
         got["text"] = got["summary"]
     log("structure", got["summary"] if got.get("summary") else got["text"].splitlines()[0])
     return got

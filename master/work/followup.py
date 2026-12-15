@@ -704,7 +704,8 @@ def structure_report(project: str, tree, before: str, head: str, rtasks, *,
         out = {"ok": bool(got.get("ok")), "summary": str(got.get("summary") or got["text"]),
                "text": str(got["text"])}
     except Exception as e:                                         # noqa: BLE001 — 보고는 게이트를 막지 않는다
-        line = f"구조 증감 생략 — {type(e).__name__}: {e}"[:300]
+        why = " ".join(str(e).split())                             # 생략은 한 줄이다(#1260)
+        line = f"구조 증감 생략 — {type(e).__name__}: {why}"[:300]
         out = {"ok": False, "summary": line, "text": line}
     if log is not None:
         log("structure", out["summary"])

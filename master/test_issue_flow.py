@@ -413,6 +413,46 @@ def t_finish_structure_default_hook_1138(tmp):
           and got.get("planned") == [], str(bad))
 
 
+def t_structure_report_one_line_1260(tmp):
+    """`#1260` R870-5·6 — 비문자열·빈 text 와 여러 줄 예외도 마감을 멈추지 않는 생략 한 줄이다."""
+    from master import issue_record as REC
+    logged = []
+
+    def run(hook):
+        return REC.structure_report(hook, 7, repo=tmp, base="b", end="e", body_get=None,
+                                    log=lambda *a: logged.append(a))
+    for got in ({"text": 123}, {"text": "   "}, {"ok": True, "summary": "s", "text": None}):
+        out = run(lambda n, _got=got, **kw: _got)
+        check(f"#1260 형식 오류 {got!r} → 생략 한 줄", out["ok"] is False
+              and out["text"].startswith("구조 증감 생략 — TypeError") and "\n" not in out["text"], str(out))
+
+    def boom(n, **kw):
+        raise RuntimeError("git 실패:\n  둘째 줄\r\n셋째   줄")
+    out = run(boom)
+    check("#1260 여러 줄 예외 → 한 줄", out["summary"] == "구조 증감 생략 — RuntimeError: git 실패: 둘째 줄 셋째 줄"
+          and out["text"] == out["summary"], str(out))
+    check("#1260 로그도 한 줄", logged and "\n" not in str(logged[-1][-1]), str(logged))
+
+
+def t_structure_default_hook_note_on_summary_1260(tmp):
+    """`#1260` R870-7 — 플랜 칸 읽기 실패 안내는 요약 줄에 붙고 항목 줄에 섞이지 않는다."""
+    from master import health_delta as HD
+    from master import issue_record as REC
+    from master.context_search import paths as P
+
+    def fake_delta(paths, repo_, base_, end_, *, planned=()):
+        return {"base": base_, "end": end_, "files": 1, "existing": 0, "accepted": [], "skipped": {},
+                "new": [{"path": "a.py", "line": 3, "metric": "function_lines", "value": 99, "detail": "함수 f 99줄"}]}
+    with patch.object(P, "resolve", lambda name="", **kw: ("resolved", name)), \
+            patch.object(HD, "structure_delta", fake_delta):
+        out = REC.default_structure_hook(7, repo=tmp, base="b" * 40, end="e" * 40,
+                                         body_get=lambda n: (_ for _ in ()).throw(RuntimeError("x")))
+    lines = out["text"].splitlines()
+    check("#1260 안내는 첫 줄(요약)", "플랜 대상 칸을 읽지 못함" in lines[0] and lines[0].startswith("구조 증감(LLM 0)"),
+          out["text"])
+    check("#1260 항목 줄은 그대로", lines[-1] == "- 신규 a.py:3 function_lines 99 — 함수 f 99줄", out["text"])
+
+
 def _live_issue(category: str = ""):
     """`#1200` — 체크리스트 C1 충족 · C2 「실측: #1300」 인 일감(분류를 주면 인터뷰 분류 노트도 단다)."""
     ck = checklist_issue(("구현", "실물 확인"))
@@ -1744,7 +1784,8 @@ def main() -> int:
                t_workspace_operational_refusals, t_start_requires_mcp_client,
                t_authors_reach_track_round, t_unknown_client_warns,
                t_finish_lightweight_1198, t_finish_lightweight_note_failure_1198,
-               t_finish_structure_1138, t_finish_structure_failure_1138, t_finish_structure_default_hook_1138):
+               t_finish_structure_1138, t_finish_structure_failure_1138, t_finish_structure_default_hook_1138,
+               t_structure_report_one_line_1260, t_structure_default_hook_note_on_summary_1260):
         run(fn)
     for tpl in _TPL:
         shutil.rmtree(tpl, ignore_errors=True)

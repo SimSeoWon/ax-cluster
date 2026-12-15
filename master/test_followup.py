@@ -1610,7 +1610,10 @@ def test_structure_args_and_failure_1258():
 
     def boom(*a, **k):
         raise RuntimeError("트윈 없음")
+    def multiline(*a, **k):
+        raise RuntimeError("트윈\n  없음")
     for bad, want in ((boom, "구조 증감 생략 — RuntimeError: 트윈 없음"),
+                      (multiline, "구조 증감 생략 — RuntimeError: 트윈 없음"),            # #1260 R873-2
                       (lambda *a, **k: None, "구조 증감 생략 — TypeError: 결과 형식이 다르다: NoneType")):
         fu = F.prepare_round(Path("/r"), "w1", fetch=_fetch(WORK_READY, TASKS_DONE),
                              advance=AdvanceSpy(), build_fn=_bfn, structure=bad)
