@@ -823,6 +823,45 @@ def test_dismiss_endpoint_live():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_anti_patterns_notify_live_1261():
+    """#1261 — 실물 앱: notify 가 tasks 폴더 감사 파일에 머리말+한 줄, 다음 호출은 한 줄만 더한다."""
+    import os
+    from master.task_queue.persistence import _tasks_dir
+    from master.test_health_check import CONFIG
+    from master.test_tagging import _live_queue
+    tmp = Path(tempfile.mkdtemp(prefix="ax-1261-"))
+    old = os.environ.get("AX_PROJECTS_ROOT")
+    try:
+        proots = tmp / "projects"
+        (proots / "AXCluster").mkdir(parents=True)
+        (proots / "AXCluster" / "config.yaml").write_text(CONFIG, encoding="utf-8")
+        (proots / "projects.yaml").write_text(
+            "version: 1\nactive: AXCluster\nprojects:\n- AXCluster\n", encoding="utf-8")
+        os.environ["AX_PROJECTS_ROOT"] = str(proots)
+        c, master_t, _req_t, _wrk_t = _live_queue(tmp)
+        _tasks_dir(tmp / "queue").mkdir(parents=True, exist_ok=True)   # 운영 큐에는 작업 폴더가 이미 있다
+        H = {"Authorization": f"Bearer {master_t}"}
+        body = {"project": "AXCluster", "work_id": "W1", "commit_sha": "abcdef123456",
+                "titles": ["함정 A"], "summary": "요약"}
+        j = c.post("/api/v1/anti_patterns/notify", json=body, headers=H).json()
+        audit = _tasks_dir(tmp / "queue") / "_anti_patterns_audit.md"
+        text = audit.read_text(encoding="utf-8") if audit.is_file() else ""
+        check("⑩ #1261 첫 호출 → 감사 파일 머리말+한 줄",
+              j.get("ok") is True and text.startswith("# Anti-Pattern Audit Log")
+              and text.count("work=`W1`") == 1 and "entries=함정 A — 요약" in text, str(j) + text[-200:])
+        c.post("/api/v1/anti_patterns/notify", json={**body, "work_id": "W2", "summary": ""}, headers=H)
+        text2 = audit.read_text(encoding="utf-8") if audit.is_file() else ""
+        check("⑩ #1261 두 번째 호출 → 머리말 없이 한 줄만 더한다",
+              text2.startswith(text) and text2.count("# Anti-Pattern Audit Log") == 1
+              and text2[len(text):].count("\n") == 1 and "work=`W2`" in text2, text2[-200:])
+    finally:
+        if old is None:
+            os.environ.pop("AX_PROJECTS_ROOT", None)
+        else:
+            os.environ["AX_PROJECTS_ROOT"] = old
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_structure_endpoint_live():
     """#1259 — 실물 앱: 본문 묶음 → 구조 증감(LLM 0) · 거절 경로 · 미러 무변경 · 스코프."""
     import os
@@ -1134,7 +1173,7 @@ if __name__ == "__main__":
                test_flow_worktree_leaves_checkout_alone, test_flow_diff_and_commit,
                test_flow_fetch_and_status_with_fake_api,
                test_delivery, test_flow_config_root, test_dismiss_endpoint_live,
-               test_structure_endpoint_live, test_structure_plan_files,
+               test_structure_endpoint_live, test_anti_patterns_notify_live_1261, test_structure_plan_files,
                test_flow_diff_structure_1259, test_client_fix_structure_tool, test_fixes_filter_live, test_review_tickets_endpoint_live,
                test_health_review_endpoint_live):
         fn()

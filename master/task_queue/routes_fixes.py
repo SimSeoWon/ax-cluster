@@ -14,7 +14,7 @@ from .models import (
     AntiPatternNotifyReq, FixCandidatesDismissReq, FixReviewTicketsReq,
     FixStatusReq, FixStructureReq, RecipeSearchReq,
 )
-from .persistence import _tq_log
+from .persistence import _tasks_dir, _tq_log
 
 
 def _doc_files(doc: dict) -> list:
