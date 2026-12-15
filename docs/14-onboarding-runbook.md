@@ -164,6 +164,8 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client setup-host --host=<ip> -
 
 [중요] **`probe` → `plan` → `deliver` 순서로 진행한다.** 다른 기계에 쓰기 전에 계획에서
 무엇을 어디에 쓸지 확인한다. 배달 뒤에는 `check`로 대조한다.
+`probe`·`plan`·`deliver`·`check`에는 프로젝트 이름을 명시한다. 생략하면 폴백 없이 rc 2로 멈춘다.
+`plan`과 `deliver`는 작업장을 프로브하기 전에 초기화 사양을 검증한다. 사양이 저장소와 어긋나면 오류 항목을 출력하고 rc 2로 멈춘다.
 
 ```bash
 AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client probe   <프로젝트>   # 읽기 전용 실측
@@ -204,6 +206,7 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update --all   # 등록 
 `config.json`의 `checkout.branch`는 해당 프로젝트 레지스트리의 기본 브랜치를 따른다(`#260`).
 배달은 체크아웃 안의 `.agents/skills`와 `.codex/config.toml`도 구성·대조한다(`#699`).
 홈의 동명 스킬만 있는 상태를 정상 배달로 판단하지 않는다.
+루트 진입 문서가 배달 대상이면 `check`는 `AGENTS.md`의 관리 블록을 정본과 대조한다. 파일이 없거나 관리 블록이 다르면 실패다. 사람이 작성한 본문은 그대로 둘 수 있다.
 Codex MCP는 체크아웃 기준으로 `codex mcp get`을 조회해 등록 내용이 기대값과 같은지 대조한다.
 등록을 찾지 못했거나 설정이 다르면 실패다. 작업장에서 Codex가 감지되지 않으면 해당 등록 검사를 건너뛰고 `[주의]`를 표시한다.
 스킬은 `SKILL.md`와 한 단계 아래 `reference/`·`scripts/` 파일을 포함하는 번들일 수 있다(`#890` T4).
@@ -230,7 +233,9 @@ Codex MCP는 체크아웃 기준으로 `codex mcp get`을 조회해 등록 내�
 세션에 적용된다. 서버가 `resume`으로 판정했는데 사유 없이 턴을 끝내면 종료를 막고,
 서버 판정에 실패하면 통과시킨다.
 
-`check`는 그 밖에도 네 가지를 대조한다.
+`check`는 그 밖에도 다음을 확인한다.
+- `.ax/config.json`에 저장된 프로젝트 태그가 검사 대상과 다르면 실패다.
+- 마스터에 요청자 역할 토큰이 있으면 작업장에 배달된 토큰의 해시를 대조한다. 사본이 없거나 다르면 실패다. 마스터에 토큰이 없으면 `[주의]`를 표시한다.
 - Windows에서는 Python 절대경로를 확인한다. 경로를 못 찾았으면 Codex 로컬 도구를 실행할 수 없으므로 실패다.
 - 워커 클론이 원격에서 지운 브랜치의 원격추적 ref를 남기지 않는지 본다(`fetch_prune`, `#787`).
 - 워커의 agy 호출이 `--model`로 넘길 정본 id가 배달됐는지 본다(`#830`).
@@ -431,6 +436,8 @@ python -m master.client uproject <프로젝트> --confirm  요청자의 .uprojec
 
 ## 14.3 마운트 — 마지막, 사람 승인 자리
 
+첫 프로젝트는 등록할 때 자동으로 마운트된다. 둘째부터 마운트를 전환할 때는 아래의 기존 승인 절차를 따른다.
+
 ```
 set_active_tool("<프로젝트>")            # align=True 면 3대 재배달까지 맞춘다
 ```
@@ -464,6 +471,22 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.ontology status               #
 [중요] **`ontology status` 의 「판정 불가」를 「최신」으로 읽지 않는다** (`#275`) — 이관 문서
 1,010/1,055 건에 `source_commit` 이 없어 **비교할 근거가 없다.** 그 값은 소스가 바뀌어
 재합성될 때 붙는다.
+
+### 마스터 로컬 MCP 등록과 홈 안내서 대조
+
+마스터의 Claude·Codex·agy에 `ax-client`를 등록할 때는 `master-local`을 사용한다. 프로젝트는 현재 마운트로 정한다. 마운트를 읽을 수 없거나 비어 있으면 rc 2로 멈춘다. 기본 호출로 계획을 보고, 승인 후 `--apply`로 등록하고, 별도 `--check` 호출로 대조한다.
+
+```bash
+AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client master-local
+AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client master-local --apply
+AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client master-local --check
+```
+
+`home-guides`는 지정된 기계의 홈 `CLAUDE.md`·`AGENTS.md`를 정본과 대조한다. 기본은 읽기 전용이며, 한 대만 보려면 `--host=<ip>`를 준다. 승인 후 `--apply`를 사용하면 복사 대상으로 지정된 파일 중 차이가 있는 것만 백업한 뒤 쓴다.
+
+```bash
+AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client home-guides
+```
 
 ### RAG 검색 로그 확인
 

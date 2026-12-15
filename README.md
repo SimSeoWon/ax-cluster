@@ -396,6 +396,17 @@ Root 지도에는 목적지와 첫 노드 하나 이상을 둔다. 첫 노드는
 후보로, 「모름」을 안개 후보로 보여 준다. 후보는 제안과 사용자 동의 뒤에 등록한다. `basis.material`이 완료된
 바닥 쪽 프리필 판정표의 대상이면 「맞음」 판정만 근거로 쓸 수 있다.
 
+노드 마감이나 목적지 변경으로 기존 결론을 다시 확인할 필요가 생기면 지도에 「영향 판정 대기」가 생긴다(`#1096`).
+노드 마감 때는 완료된 선행·부모 사슬의 노드와 `basis` 자료를 판정한 완료 바닥 쪽 프리필이 후보다.
+목적지 변경 때는 골 쪽 완료 노드, 판정표가 있는 완료 바닥 쪽 프리필, 「맞음」 판정을 `basis`로 삼은 완료 작업 노드가 후보다.
+등록한 `basis`는 선점할 때 노드 일감 본문에 기록한다.
+
+`next.kind`가 `judge`이면 `next.pending`을 보고 사용자와 영향 여부를 판정한다. 판정을 기록할 때까지 선점과
+분산 발주가 거절된다. `wayfinder_impact_tool(root_id, decision, why, targets)`에 「영향 없음」과 근거를 전달하거나,
+「흔들림」과 사유 및 다시 볼 대기 노드를 전달한다. 한 번의 판정으로 대기 목록을 비우고, 「흔들림」 대상으로 고른
+노드만 `재검증`으로 옮긴다. 다시 확인한 결과가 맞으면 `wayfinder_verified_tool(root_id, node_id, evidence)`로
+근거를 기록해 완료로 되돌린다.
+
 지도에 등록한 노드는 예정 키 `P1`, `P2` 등으로 표시한다(`#1036`). Frontier 노드를 선점하면 Root 직속
 Redmine 일감과 선행 `blocks` 관계를 만들고, 지도에서 예정 키와 해당 키를 가리키는 부모·선행 참조를
 일감 번호로 바꾼다. 단독 처리에서는 선점 응답의 일감 번호로 `ax-plan` 흐름을 시작한다.
@@ -453,7 +464,8 @@ LLM 사용량을 기록하며, `--out`에는 이미 존재하는 디렉터리 �
 | `get_orchestration` · `record_master_conductor` | 마스터 담당 + 워커 모드 조회 / 담당 기록 — [중요] 기록일 뿐 **세션 실행·종료·잠금이 아니다** |
 | `plan_start` · `interview_step` · `interview_spec` · `plan_propose` · `plan_set` · `plan_transition` · `plan_autonomy` | 착수 전 인터뷰(`ax:spec`) → 플랜 제안·동의 등록(`ax:plan`) → 태스크 상태 전이(`#826`·`#960`·`#963`) |
 | `issue_start` · `issue_finish` · `issue_pause` · `issue_cancel` | 일감 브랜치(`issue/<N>`) 시작·잠금(`#883`)·마감 추적·노드 마감 시 Root 맵 자동 갱신(`#879`·`#982`) |
-| `wayfinder_create` · `wayfinder_status` · `wayfinder_sync` · `wayfinder_propose` · `wayfinder_register` · `wayfinder_edit_propose` · `wayfinder_edit_apply` · `wayfinder_claim` · `wayfinder_verified` · `wayfinder_close` | 탐색형 큰 일감의 웨이파인더 맵(`ax-wayfinder`, `#982`·`#1000`) — Root 지도·Frontier·새 노드 제안/등록(안개 졸업·형제 중복·재검증 B)·안개/범위 밖/목적지 편집·Root 마감 사람 게이트 |
+| `wayfinder_create` · `wayfinder_status` · `wayfinder_sync` · `wayfinder_propose` · `wayfinder_register` · `wayfinder_edit_propose` · `wayfinder_edit_apply` · `wayfinder_claim` · `wayfinder_verified` · `wayfinder_close` | 탐색형 큰 일감의 웨이파인더 맵(`ax-wayfinder`, `#982`·`#1000`) — Root 지도·Frontier·새 노드 제안/등록(안개 졸업·형제 중복)·안개/범위 밖/목적지 편집·Root 마감 사람 게이트 |
+| `wayfinder_impact_tool` | 영향 판정 대기 기록 및 선택한 노드의 재검증 전환(`#1096`) |
 | `wayfinder_verdict_tool` | 바닥 쪽 프리필 일감 본문의 판정표 기록·교체(`#1174`) |
 | `wayfinder_dispatch_preview` · `wayfinder_dispatch` | 웨이파인더 분산 사이클의 발주 미리보기와 사용자 승인 발주 |
 | `wayfinder_review` · `wayfinder_cycle` | 분산 노드의 요청자 검수·Root 반영 및 다음 사이클·main 반영 판정 |
