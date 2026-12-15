@@ -194,8 +194,9 @@ def run(document, prompt, *, root, timeout, caller=None):
 
 def merge_response(response, before, after):
     """agy 응답(decision·reason·citations)에 파일 본문을 합쳐 공용 파서가 읽는 모양으로 만든다."""
+    from .draft import _unfence             # #1262 — 공용 파서와 같은 펜스 해제(draft 가 이 모듈을 import 해 지연 import)
     try:
-        data = json.loads(response)
+        data = json.loads(_unfence(response))
     except (ValueError, TypeError):
         return response                       # 공용 파서가 「JSON 이어야 한다」로 거절한다
     if not isinstance(data, dict):

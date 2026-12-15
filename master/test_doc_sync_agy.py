@@ -93,7 +93,8 @@ class AgyLaneTests(unittest.TestCase):
         self.assertEqual((doc["decision"], doc["after"]), ("update", "# 문서\n새 줄\n"))
         self.assertIn("+새 줄", doc["diff"])
         self.assertEqual(seen["allowed"], seen["workdir"] / "docs" / "guide.md")
-        self.assertIn(str(self.root.resolve() / "docs" / "guide.md"), seen["prompt"])
+        self.assertIn('"allowed_file": "docs/guide.md"', seen["prompt"])     # #1262 — 사본 작업 폴더 기준 상대 경로
+        self.assertNotIn(str(self.root.resolve()), seen["prompt"])          # 운영 저장소 경로를 알리지 않는다
         self.assertIn("src.py:1 x = 1", seen["prompt"])
         self.assertEqual((self.root / "docs" / "guide.md").read_text(encoding="utf-8"), BEFORE)
         self.assert_clean(seen)
@@ -161,6 +162,25 @@ class AgyLaneTests(unittest.TestCase):
         for action, pattern in cases:
             with self.subTest(pattern=pattern):
                 artifact, seen = self.run_lane(action)
+                self.assert_failed(artifact, pattern)
+                self.assert_clean(seen)
+
+    def test_fenced_reply_gets_same_checks(self):
+        """#1262 — 펜스로 감싼 응답도 본문 합치기·본문 금지·decision 대조를 똑같이 거친다."""
+        def fenced(action):
+            def wrapped(workdir, allowed):
+                return "```json\n" + action(workdir, allowed) + "\n```"
+            return wrapped
+        artifact, seen = self.run_lane(fenced(self.edit_allowed()))
+        self.assertEqual(artifact["failures"], [])
+        doc = artifact["documents"][0]
+        self.assertEqual((doc["decision"], doc["after"]), ("update", "# 문서\n새 줄\n"))
+        self.assert_clean(seen)
+        cases = [(self.edit_allowed(content="# 다른 본문\n"), "본문\\(content/edits\\)을 싣지 않는다"),
+                 (self.edit_allowed(decision="unchanged", citations=()), "unchanged 인데")]
+        for action, pattern in cases:
+            with self.subTest(pattern=pattern):
+                artifact, seen = self.run_lane(fenced(action))
                 self.assert_failed(artifact, pattern)
                 self.assert_clean(seen)
 

@@ -153,7 +153,9 @@ def _call_claude(prompt, timeout, workdir):
 def _call_agy(document, root, timeout):
     """`(파서용 응답, 사유, meta)` — 사본에서 허용 파일 1개만 고치게 하고 대조한다 (#1178)."""
     evidence_text, _allowed = _evidence(document)
-    allowed_path = agy_lane.target_path(root, document["target"])
+    # #1262 — agy 는 사본에서 돈다. 운영 저장소 절대 경로가 아니라 저장소 기준 상대 경로를 알린다
+    #    (target_path 가 저장소 안 정본인지 먼저 거른다 — 밖이면 여기서 raise)
+    allowed_path = agy_lane.target_path(root, document["target"]).relative_to(Path(root).resolve()).as_posix()
     prompt = agy_lane.build_prompt(document, allowed_path, evidence_text)
     (response, after, why), meta = _metered(
         "agy", lambda: agy_lane.run(document, prompt, root=root, timeout=timeout))
