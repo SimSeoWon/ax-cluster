@@ -242,7 +242,8 @@ def acquire(root, issue_id, *, branch: str, start_rev: str, by: str = "", why: s
             line = _emit(logf, n, "acquire", f"이미 활성 — {a.get('branch')} · 시작 {str(a.get('start_rev'))[:12]}")
             return {"ok": True, "issue_id": n, "already": True, "record": dict(a), "log": [line]}
         held = {int(k): rec for k, rec in data.get("verify", {}).items() if int(k) != n}
-        if held:
+        # #1263 — 실측 점유 당사자는 다른 점유가 있어도 자기 일감을 재개한다(점유 밖 일감만 거절)
+        if held and str(n) not in data.get("verify", {}):
             h = min(held)
             return _refuse(logf, n, "acquire", "verify_pending", verify_why(held[h]), holder=h, state="verify")
         if a:

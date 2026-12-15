@@ -872,10 +872,47 @@ def t_release_lock_text_1240(tmp):
           and "해제 실패 — " in iss.notes[-1][0] and "열어 둔다" in iss.notes[-1][0], iss.notes[-1][0][-300:])
 
 
+def t_verify_handover_gaps_1263(tmp):
+    """`#1263` — 복수 점유에서 당사자 시작 관문 통과 · 넘김 거절은 실패로 · 점유 실패한 넘김 항목은 장부에 되돌린다."""
+    from unittest.mock import patch
+    from master import issue_record as IR
+    log = INF.Log("start", 5, tag="test")
+    v = tmp / "v"
+    IL.hold_verify(v, 5, [{"id": "C1"}])
+    IL.hold_verify(v, 6, [{"id": "C2"}])
+    bad, _a, _p = INF.lock_gate(v, 5, log=log)
+    check("[중요] #1263 다른 점유가 있어도 점유 당사자 시작 관문 통과", bad is None, str(bad))
+    bad, _a, _p = INF.lock_gate(v, 7, log=INF.Log("start", 7, tag="test"))
+    check("#1263 점유 밖 일감은 실측 대기로 거절 유지", bad is not None and "실측 대기" in bad["why"], str(bad))
+    IL.acquire(v, 5, branch="issue/5", start_rev=R1)
+    bad, _a, _p = INF.lock_gate(v, 5, log=log)
+    check("#1263 재개해 활성이 된 당사자 재시작도 통과", bad is None, str(bad))
+
+    h = tmp / "h"
+    IL.note_handover(h, 9, 3, [{"id": "C1", "item": "실측", "when": "#9"}])
+    problems: list = []
+    with patch.object(IL, "hold_verify", lambda *a, **k: {"ok": False, "why": "busy"}):
+        lines = IR.pass_handover(h, 9, live=[], log=INF.Log("finish", 9, tag="test"), problems=problems, by="t")
+    check("[중요] #1263 넘겨받은 항목 점유 실패 → 넘겨받기 장부에 되돌린다(유실 0)",
+          [(i["issue_id"], i["id"]) for i in IL.peek_handover(h, 9)] == [(3, "C1")] and 3 not in IL.verifying(h),
+          str(IL.peek_handover(h, 9)))
+    check("#1263 점유 실패는 problems·주의 줄", problems and "되돌림" in problems[0]
+          and any(x.startswith("[주의]") for x in lines), f"{problems} {lines}")
+
+    n = tmp / "n"
+    problems = []
+    with patch.object(IL, "note_handover", lambda *a, **k: {"ok": False, "why": "거절"}):
+        lines = IR.pass_handover(n, 9, live=[{"id": "C1", "item": "x", "when": "#12"}],
+                                 log=INF.Log("finish", 9, tag="test"), problems=problems, by="t")
+    check("[중요] #1263 넘김 거절을 성공 문구로 적지 않는다", problems == ["실측 넘김 #12: 거절"]
+          and not any(x.startswith("실측 넘김:") for x in lines) and "실측 넘김 실패" in lines[0], f"{problems} {lines}")
+
+
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240):
+               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240,
+               t_verify_handover_gaps_1263):
         run(fn)
     t_span_source()
     t_shared_with_local()

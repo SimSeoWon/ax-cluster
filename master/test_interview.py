@@ -365,7 +365,26 @@ def test_lightweight_spec_1198():
         note = fi.journals[-1]["notes"]
         check("노트: 스펙 + 경량 플랜 · 질문 ID · 범위 · 확신도", "경량 플랜 등록" in note and q["id"] in note
               and "docs/b c.md" in note and "## 확신도" in note and "## 사용자 답\n\n1" in note, note)
-        check("이미 쓴 뒤 재호출은 플랜 있음 거절", _raises(lambda: answer(fi, root, "1", 1), "플랜 영역이 이미"))
+        body_once = fi.body
+        check("이미 쓴 뒤 같은 답 재호출은 거절(본문 그대로)", _raises(lambda: answer(fi, root, "1", 1), "")
+              and fi.body == body_once)
+
+        # #1263 — 스펙 인터뷰 재승인: 새 질문(새 범위) 1번이면 기존 경량 플랜을 교체한다
+        wider = {**LIGHT, "paths": LIGHT["paths"] + ["master/c.py"]}
+        q2 = ask(root, light=wider)
+        n0 = len(fi.writes)
+        out, _ = answer(fi, root, "1", 1)
+        plan = PB.parse(fi.body)
+        check("[중요] #1263 경량 재승인 → 새 질문·새 범위로 교체", out["ok"] and out["lightweight"] == q2["id"]
+              and plan.lightweight_approval == q2["id"]
+              and PB.lightweight_scope(plan)["paths"] == wider["paths"] and len(fi.writes) == n0 + 1, str(out))
+        check("#1263 교체 뒤 태스크 대기 · 스펙 그대로 · 플랜 영역 하나",
+              [(t.id, t.state) for t in plan.tasks] == [("T1", "대기"), ("T2", "대기"), ("T3", "대기")]
+              and SB.parse(fi.body) == SIX and fi.body.count("ax:plan:begin") == 1, fi.body[-400:])
+        ask(root)
+        body_now = fi.body
+        check("#1263 경량 플랜이 있으면 일반 절차(2번) 답은 거절 · 본문 그대로",
+              _raises(lambda: answer(fi, root, "2", 2, divergence=L.FLIP), "경량 재승인") and fi.body == body_now)
 
 
 def test_inherited_constraints_1190():

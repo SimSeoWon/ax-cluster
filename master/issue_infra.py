@@ -234,8 +234,10 @@ def lock_gate(lroot, n: int, *, log: Log) -> tuple[dict | None, dict | None, dic
             if n in IL.node_assignments(lroot):
                 return refuse(log, "lock", f"#{n} 는 분산 노드 배정으로 관리 중이다"), None, {}
             active, prec = lock_state(lroot, n)
-            held = {k: v for k, v in IL.verifying(lroot).items() if k != n}
-            if held:                                    # #1195 — 실측 점유가 자리를 쥔다
+            verifying = IL.verifying(lroot)
+            held = {k: v for k, v in verifying.items() if k != n}
+            mine = n in verifying or bool(active and active["issue_id"] == n)
+            if held and not mine:                       # #1195 — 실측 점유가 자리를 쥔다 · #1263 당사자 재개는 통과
                 h = min(held)
                 return refuse(log, "lock", IL.verify_why(held[h]), holder=h, state="verify"), active, prec
     except Exception as e:                              # noqa: BLE001 — IssueLockError·경로 해석

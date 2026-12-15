@@ -417,6 +417,27 @@ def _node_skip(body: str) -> str:
     return f"노드 일감(Root #{marker.root}) — 웨이파인더 질문 생략"
 
 
+def _swap_approval(body: str, old: str, new: str) -> str:
+    """플랜 시작 표지의 경량 승인 질문 ID만 바꾼다(`#1263`). 표지 밖 글자는 그대로 둔다."""
+    start = body.find("<!-- ax:plan:begin")
+    end = body.find("-->", start)
+    if start < 0 or end < 0:
+        raise PB.PlanError("플랜 시작 표지를 못 찾았다")
+    tag = body[start:end]
+    if f"lightweight={old}" not in tag:
+        raise PB.PlanError("플랜 시작 표지에 경량 승인 질문이 없다")
+    return body[:start] + tag.replace(f"lightweight={old}", f"lightweight={new}", 1) + body[end:]
+
+
+def _lightweight_prev(body: str):
+    """본문의 플랜이 경량이면 그 플랜, 아니면(없음·일반·깨짐) None."""
+    try:
+        plan = PB.parse(body or "")
+    except PB.PlanError:
+        return None
+    return plan if plan is not None and plan.lightweight_approval else None
+
+
 def _lightweight_body(body: str, question_id: str, approved: dict) -> str:
     """스펙을 넣은 본문 끝에 승인한 범위 그대로의 경량 플랜(T1 구현 · T2 검증 · T3 마감)을 붙인다.
 
@@ -432,11 +453,20 @@ def _lightweight_body(body: str, question_id: str, approved: dict) -> str:
         PB.IssuePlanTask("T3", wait, "마감", "", ["T2"], ""),
     ]
     try:
-        out = PB.append(body, tasks, lightweight=question_id)
+        prev = PB.parse(body)
+        if prev is None:
+            out = PB.append(body, tasks, lightweight=question_id)
+        elif prev.lightweight_approval:
+            # #1263 — 스펙 인터뷰 재승인: 기존 경량 플랜을 새 범위·새 승인 질문으로 교체한다
+            out = _swap_approval(PB.replace(body, tasks, checklist=[]), prev.lightweight_approval, question_id)
+        else:
+            raise PB.PlanError("경량이 아닌 플랜 영역이 이미 있다")
         plan = PB.parse(out)
         scope = PB.lightweight_scope(plan)
     except PB.PlanError as e:
         raise InterviewError(f"경량 플랜을 만들 수 없다 — {e}") from e
+    if plan.lightweight_approval != question_id:
+        raise InterviewError("경량 플랜 표지가 이번 승인 질문을 가리키지 않는다")
     if scope != {"paths": approved["paths"], "checks": approved["checks"]}:
         raise InterviewError("경량 플랜이 승인한 실행 범위를 그대로 담지 못했다")
     bad = PS.violations(plan)
@@ -459,8 +489,11 @@ def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater
         raise InterviewError("스펙 영역: 사용자 답이 비었다 — 요약을 보이고 승인받은 뒤 기록한다")
     got = _read(issue_id, getter)
     body = got.get("description") or ""
-    if _plan_exists(body):
+    light_prev = _lightweight_prev(body)
+    if _plan_exists(body) and light_prev is None:
         raise InterviewError(f"#{issue_id} 에 플랜 영역이 이미 있다 — 스펙 영역은 플랜 전에 쓴다")
+    if light_prev is not None and any(t.id == "T3" and t.state == "완료" for t in light_prev.tasks):
+        raise InterviewError(f"#{issue_id} 의 경량 플랜은 이미 마감됐다 — 재승인하지 않는다")
     st = state_of(got.get("journals") or [], cats)
     if st.next != SPEC:
         raise InterviewError(f"스펙 영역은 모든 단계 뒤에 쓴다 — 다음 단계는 "
@@ -494,6 +527,10 @@ def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater
                      spec_content=content, on_lightweight=on_lightweight)
     if judged and judged["status"] != "answered":
         return {**judged, "issue_id": issue_id, "next": "spec"}
+    if light_prev is not None and not written:
+        # #1263 — 경량 플랜이 있는 일감은 경량 재승인(1번)으로만 스펙·범위를 바꾼다(플랜과 어긋난 스펙 금지)
+        raise InterviewError(f"#{issue_id} 에 경량 플랜이 있다 — 범위 변경은 경량 재승인(1번)으로만 한다, "
+                             "스펙만 따로 바꾸지 않는다")
     if written:
         qid = written["approval"]
         return {"ok": True, "issue_id": issue_id, "category": st.category, "replaced": replaced,

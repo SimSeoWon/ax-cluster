@@ -402,6 +402,49 @@ def test_live_failed_and_verify_1195():
               and IL.verifying(lk) == {} and "해제" in out["verify"]["say"], str(out))
 
 
+def test_verify_excluded_and_multi_holder_1263():
+    """`#1263` — 「제외」도 실측 점유에서 빼고, 복수 점유에서는 당사자 작업중 전이만 허용한다."""
+    iss = TK.issue_with_plan(_tasks(), checklist=["새 세션 실측", "운영 스냅샷"])
+    with tempfile.TemporaryDirectory() as d:
+        lk = Path(d)
+        IL.hold_verify(lk, 1193, [{"id": "C1"}, {"id": "C2"}])
+        IL.hold_verify(lk, 1194, [{"id": "C9"}])
+        out = PT.transition(1193, "C1", "제외", "이번 범위 아님", user_answer="1",
+                            getter=iss.get, updater=iss.update, lock_root=lk)
+        check("[중요] #1263 제외 → 그 항목을 점유에서 뺀다", out["ok"] and out["verify"]["left"] == ["C2"], str(out))
+        out = PT.transition(1193, "T1", "작업중", getter=iss.get, updater=iss.update, lock_root=lk)
+        check("[중요] #1263 다른 점유가 있어도 당사자 작업중 허용", out["ok"], str(out))
+        other = FakeIssue(SPEC)
+        TK.register(other, 7, _tasks(), "등록")
+        msg = _err(lambda: PT.transition(7, "T1", "작업중", getter=other.get, updater=other.update, lock_root=lk))
+        check("#1263 점유 밖 일감 작업중은 거절 유지", "실측 대기" in msg, msg)
+        IL.acquire(lk, 1194, branch="issue/1194", start_rev="r")
+        own = FakeIssue(SPEC)
+        TK.register(own, 1194, _tasks(), "등록")
+        out = PT.transition(1194, "T1", "작업중", getter=own.get, updater=own.update, lock_root=lk)
+        check("#1263 점유에서 재개해 활성이 된 당사자도 작업중 허용", out["ok"], str(out))
+        out = PT.transition(1193, "C2", "제외", "실측 불가", user_answer="1",
+                            getter=iss.get, updater=iss.update, lock_root=lk)
+        check("#1263 남은 항목도 제외 → 점유 해제", out["verify"]["left"] == [] and 1193 not in IL.verifying(lk), str(out))
+
+
+def test_apply_failures_keeps_detail_1263():
+    """`#1263` — 변경 밖 실패로 stop 이 나도 앞선 상세와 이번 일감 실패 안내를 지우지 않는다."""
+    out = {"verdict": "next", "ok": True, "detail": ["앞선 상세"]}
+    fails = [{"id": "f1", "check": "own", "rc": 1, "paths": ["x.py"]},
+             {"id": "f2", "check": "foreign", "rc": 1, "paths": ["y.py"]}]
+    PT._apply_failures(out, 1263, "AXCluster", fails, ["x.py"])
+    d = out["detail"]
+    check("#1263 foreign → stop 판정 유지", out["verdict"] == "stop" and out["ok"] is False, str(out))
+    check("[중요] #1263 앞선 상세·변경 밖·이번 일감 안내가 모두 남는다", d[0] == "앞선 상세"
+          and any("foreign" in x and "변경 밖" in x for x in d) and any(x.startswith("own") and "record_check" in x for x in d),
+          str(d))
+    out = {"verdict": "next", "ok": True, "detail": ["앞"]}
+    PT._apply_failures(out, 1263, "AXCluster", fails[:1], ["x.py"])
+    check("#1263 이번 일감 실패만이면 판정 그대로 · 안내 덧붙임", out["verdict"] == "next" and out["detail"][0] == "앞"
+          and len(out["detail"]) == 2, str(out))
+
+
 def test_transition_lock_gate():
     """`#883` — 다른 일감이 활성이면 작업중 전이를 거절한다(lock_root 는 늘 임시)."""
     with tempfile.TemporaryDirectory() as d:
@@ -534,6 +577,7 @@ def main() -> int:
                test_read_failure,
                test_start_adds_steps,
                test_transition_lock_gate, test_live_failed_and_verify_1195,
+               test_verify_excluded_and_multi_holder_1263, test_apply_failures_keeps_detail_1263,
                test_set_refuses_lightweight_scope_1198, test_lightweight_stage_gate_1198):
         fn()
     total = PASS + FAIL

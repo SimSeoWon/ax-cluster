@@ -192,14 +192,16 @@ def _apply_failures(out: dict, issue_id, project: str, failures, changes) -> Non
         changes if changes is not None else issue_changes(issue_id, project))
     own, foreign = L.split_failures(failures, changed)
     out["failures"] = {"own": own, "foreign": foreign}
+    own_lines = [f"{f['check']} rc={f['rc']} — 이번 일감 변경({', '.join(f['paths'])})에서 난 실패: 고치고 다시 검사해 "
+                 f"record_check 로 rc 0 을 남긴다" for f in own]
     if foreign:
         out.update(verdict="stop", ok=False, next_action=ST.NEXT_ACTION["stop"])
-        out["detail"] = [f"{f['check']} rc={f['rc']} — {', '.join(f['paths']) or '경로 모름'}"
-                         + (" (변경 목록 모름)" if changed is None else " (이번 일감 변경 밖)") for f in foreign]
-    else:
+        # #1263 — 앞선 상세·이번 일감 실패 안내를 덮지 않고 변경 밖 실패를 덧붙인다(판정은 stop 그대로)
         out["detail"] = list(out.get("detail") or []) + [
-            f"{f['check']} rc={f['rc']} — 이번 일감 변경({', '.join(f['paths'])})에서 난 실패: 고치고 다시 검사해 "
-            f"record_check 로 rc 0 을 남긴다" for f in own]
+            f"{f['check']} rc={f['rc']} — {', '.join(f['paths']) or '경로 모름'}"
+            + (" (변경 목록 모름)" if changed is None else " (이번 일감 변경 밖)") for f in foreign] + own_lines
+    else:
+        out["detail"] = list(out.get("detail") or []) + own_lines
 
 
 def set_plan(issue_id, tasks: list, why: str, *, user_answer: str = "", getter=None, updater=None,
@@ -316,13 +318,16 @@ LIVE_FAILED_NEXT = ("실측 실패 — 같은 일감을 다시 연다(Redmine �
 
 
 def _verify_after(issue_id, task_id: str, to: str, lock_root, project: str) -> dict:
-    """`#1195` — 체크리스트 전이 뒤 실측 점유를 맞춘다. 충족이면 그 항목을 빼고(남은 것이 없으면 푼다)."""
+    """`#1195` — 체크리스트 전이 뒤 실측 점유를 맞춘다. 충족·제외면 그 항목을 빼고(남은 것이 없으면 푼다).
+
+    `#1263` — 「제외」도 마감 가능 상태(`plan_checklist.judge`)라 점유에서 뺀다.
+    """
     from master import issue_lock as IL
-    if to != PS.MET:
+    if to not in (PS.MET, PS.EXCLUDED):
         return {}
     try:
         got = IL.clear_verify(_lock_root(lock_root, project), issue_id, done=[task_id], by="plan_transition",
-                              why=f"{task_id} 충족")
+                              why=f"{task_id} {to}")
     except Exception as e:                              # noqa: BLE001 — 기록은 이미 됐다, 사람이 본다
         return {"ok": False, "why": f"실측 점유 정리 실패 — {type(e).__name__}: {e}"}
     if not got.get("held"):
@@ -352,7 +357,8 @@ def _lock_gate(issue_id, lock_root, project: str = "") -> str:
         raise PlanTransportError(f"일감 잠금 상태를 못 읽었다 — {type(e).__name__}: {e}") from e
     n = int(issue_id)
     others = {k: v for k, v in held.items() if k != n}
-    if others:                                          # #1195 — 실측 점유가 자리를 쥔다
+    mine = n in held or bool(active and active["issue_id"] == n)   # #1263 — 점유 당사자·재개해 활성이 된 당사자
+    if others and not mine:                             # #1195 — 실측 점유가 자리를 쥔다
         raise PlanToolError(IL.verify_why(others[min(others)]))
     if assigned:
         raise PlanToolError(f"#{n} 는 분산 노드 배정으로 관리 중이다 — 단독 경로로 작업중 전이하지 않는다")

@@ -1620,6 +1620,27 @@ def _light_ledger(root: Path, t2_decision: str = "다음") -> None:
             L.review_run(root, 7, f"run{task}", decision, f"{decision}{i}", pid)
 
 
+def t_finish_lightweight_no_code_1263(tmp):
+    """`#1263` — 커밋 0(코드 무변경 분류) 경량 마감도 승인 뒤 근거 노트 한 건을 남긴다 · 미리보기는 쓰기 0."""
+    repo = make_repo(tmp)
+    lk, led = tmp / "lk", tmp / "ledger"
+    iss = Classified(_light_issue().get(7)["description"], "verify")
+    s = IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
+    check("#1263 경량 무변경 일감 시작", s["ok"], str(s)[:300])
+    _light_ledger(led)
+    kw = dict(repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp), lock_root=lk, ledger_root=led,
+              map_hook=lambda n, logf=None: {"ok": True})
+    n0 = len(iss.notes)
+    r = IF.finish(7, **kw)
+    check("#1263 커밋 0 경량 미리보기 → 근거 구획 · 노트 0", r["ok"] and r.get("no_code")
+          and (r.get("lightweight") or {}).get("approval") == "05a0397b636c" and len(iss.notes) == n0, str(r)[:300])
+    r = IF.finish(7, confirm=True, **kw)
+    light = [x for x, _ in iss.notes[n0:] if x.startswith(IF.LIGHTWEIGHT_NOTE)]
+    check("[중요] #1263 커밋 0 경량 마감 → 근거 노트 정확히 한 건", r["ok"] and r.get("no_code") and len(light) == 1
+          and "lightweight_note" in r.get("done", []) and "승인 질문: 05a0397b636c" in light[0],
+          str([x[:40] for x, _ in iss.notes[n0:]]) + str(r)[:300])
+
+
 def t_finish_lightweight_1198(tmp):
     """#1198 T3 — 경량 플랜 마감: 단계 근거가 없으면 쓰기 0 으로 거절, 미리보기에 근거, 승인 뒤 노트 한 건."""
     repo, iss, base, end = started(tmp)
@@ -1783,7 +1804,7 @@ def main() -> int:
                t_wt_full_cycle, t_wt_refusals, t_wt_redmine_failure_undoes, t_wt_cancel_removes_worktree, t_wt_cancel_detached_refuses, t_wt_pause_remove_failure_reports_worktree_970,
                t_workspace_operational_refusals, t_start_requires_mcp_client,
                t_authors_reach_track_round, t_unknown_client_warns,
-               t_finish_lightweight_1198, t_finish_lightweight_note_failure_1198,
+               t_finish_lightweight_1198, t_finish_lightweight_note_failure_1198, t_finish_lightweight_no_code_1263,
                t_finish_structure_1138, t_finish_structure_failure_1138, t_finish_structure_default_hook_1138,
                t_structure_report_one_line_1260, t_structure_default_hook_note_on_summary_1260):
         run(fn)

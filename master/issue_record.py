@@ -247,19 +247,31 @@ def pass_handover(lroot, n: int, *, live, log: Log, problems: list, by: str) -> 
             later.setdefault(int(when[1:]), []).append(i)
     try:
         for k, items in sorted(later.items()):
-            IL.note_handover(lroot, k, n, items, by=by, logf=lock_logf(log))
-            lines.append(f"실측 넘김: {', '.join(i['id'] for i in items)} → #{k} 마감 때 실측 차례")
+            ids = ", ".join(i["id"] for i in items)
+            noted = IL.note_handover(lroot, k, n, items, by=by, logf=lock_logf(log))
+            if noted.get("ok"):
+                lines.append(f"실측 넘김: {ids} → #{k} 마감 때 실측 차례")
+            else:                                       # #1263 — 거절을 성공 문구로 적지 않는다
+                problems.append(f"실측 넘김 #{k}: {noted.get('why')}")
+                lines.append(f"[주의] 실측 넘김 실패: {ids} → #{k} — {noted.get('why')}")
         got = IL.take_handover(lroot, n, by=by, logf=lock_logf(log))
         for m in sorted({i["issue_id"] for i in got}):
             items = [i for i in got if i["issue_id"] == m]
-            held = IL.hold_verify(lroot, m, items, by=by, why=f"#{n} 마감 — 넘겨받은 실측 차례",
-                                  logf=lock_logf(log))
             ids = ", ".join(i["id"] for i in items)
+            try:
+                held = IL.hold_verify(lroot, m, items, by=by, why=f"#{n} 마감 — 넘겨받은 실측 차례",
+                                      logf=lock_logf(log))
+            except Exception as e:                      # noqa: BLE001 — 아래에서 장부에 되돌린다
+                held = {"ok": False, "why": f"{type(e).__name__}: {e}"}
             if held.get("ok"):
                 lines.append(f"#{m} {ids} 실측 차례 — #{m} 가 실측 점유를 쥔다(실측 뒤 충족·실패로 정리)")
             else:
-                problems.append(f"넘겨받은 실측 #{m}: {held.get('why')}")
-                lines.append(f"[주의] #{m} {ids} 실측 점유 실패 — {held.get('why')}")
+                # #1263 — 꺼낸 항목을 넘겨받기 장부에 되돌려 다음 마감·사람이 이어받게 한다(유실 금지)
+                back = IL.note_handover(lroot, n, m, items, by=by, why=f"#{n} 마감 — 실측 점유 실패로 되돌림",
+                                        logf=lock_logf(log))
+                kept = "넘겨받기 장부에 되돌림" if back.get("ok") else f"되돌림도 실패 — {back.get('why')}"
+                problems.append(f"넘겨받은 실측 #{m}: {held.get('why')} · {kept}")
+                lines.append(f"[주의] #{m} {ids} 실측 점유 실패 — {held.get('why')} · {kept}")
     except Exception as e:                              # noqa: BLE001
         problems.append(f"실측 넘김: {type(e).__name__}: {e}")
         lines.append(f"[주의] 실측 넘김 실패 — {type(e).__name__}: {e}")

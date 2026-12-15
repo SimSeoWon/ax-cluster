@@ -783,6 +783,14 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                               log=log, live=found.get("live"))
         if light is not None:
             out["lightweight"] = light
+            if confirm and out.get("ok"):              # #1263 — 커밋 0 경량 마감도 근거 노트를 남긴다(#1198 T3)
+                posted = INF.call_redmine(noter, issue_id, notes=lightweight_note(light))
+                if posted.startswith("[주의]"):
+                    out.setdefault("problems", []).append(f"경량 마감 노트: {posted[:200]}")
+                    log("lightweight", f"노트 실패 — {posted[:200]}")
+                else:
+                    out.setdefault("done", []).append("lightweight_note")
+                    log("lightweight", "경량 마감 근거 노트")
         return out
     if local_main != remote:
         return _refuse(log, "base", f"로컬 {MAIN} {local_main[:12]} ≠ {REMOTE}/{MAIN} {remote[:12]} — "

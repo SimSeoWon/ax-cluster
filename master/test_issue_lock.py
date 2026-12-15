@@ -430,13 +430,26 @@ def t_peek_handover_1200(tmp):
     check("#1200 꺼낸 뒤에는 빈 목록", IL.peek_handover(tmp, 1300) == [])
 
 
+def t_verify_multi_holder_1263(tmp):
+    """`#1263` — 실측 점유가 둘이어도 점유 당사자는 자기 일감을 재개하고, 점유 밖 일감은 계속 거절된다."""
+    IL.hold_verify(tmp, 1193, [{"id": "C4"}])
+    IL.hold_verify(tmp, 1194, [{"id": "C2"}])
+    b = acq(tmp, 1300)
+    check("#1263 점유 밖 일감은 거절 유지", not b["ok"] and b["reason"] == "verify_pending", str(b))
+    r = acq(tmp, 1194)
+    check("[중요] #1263 다른 점유가 있어도 당사자 재개(reopen)", r["ok"] and IL.current(tmp)["issue_id"] == 1194
+          and list(IL.verifying(tmp)) == [1193], str(r))
+    check("#1263 재개 뒤에도 남은 점유는 그대로 · 점유 밖은 거절", not acq(tmp, 1300)["ok"])
+
+
 def main() -> int:
     for fn in (t_acquire_free, t_same_issue_already, t_busy_names_holder, t_pause_cycle,
                t_pause_refusals, t_release, t_corrupt_not_overwritten,
                t_concurrent_processes, t_concurrent_threads, t_history_cap, t_note_author,
                t_node_assignments, t_node_assignment_races, t_node_write_guard,
                t_node_start_submit, t_wayfinder_cycle, t_cycle_nodes_1071, t_cycle_nodes_through_1092,
-               t_verify_hold_1195, t_verify_reopen_1195, t_handover_1195, t_peek_handover_1200):
+               t_verify_hold_1195, t_verify_reopen_1195, t_handover_1195, t_peek_handover_1200,
+               t_verify_multi_holder_1263):
         run(fn)
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_lock: {PASS}/{total} 통과")
