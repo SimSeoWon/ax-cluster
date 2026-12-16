@@ -363,6 +363,34 @@ class CandidatesTest(unittest.TestCase):
             got = D.collect(self.paths, now=datetime(2026, 10, 17, 10), deadline=REVIEW_TIMEOUT + 10)
         self.assertEqual((got["complete"], got["judged"], calls), (False, 0, []))
 
+    def test_margin_per_item_and_no_deadline_1272(self):
+        """#1272 — 여유는 항목마다 다시 재고(쿨다운이 풀리면 늘어난다), 마감이 없으면 쿨다운을 읽지 않는다."""
+        from master.context_synth.review_gen import REVIEW_TIMEOUT
+        from master import layer2_verify as l2
+        self.assertGreaterEqual(len(l2.WHY_BACKENDS), 2)
+        first = l2.WHY_BACKENDS[0][0]
+        clock, judged_calls, reads = [0.0], [], []
+
+        def remaining(name, **_):
+            reads.append(name)
+            return 0 if (judged_calls or name == first) else 99    # 첫 판정 뒤 쿨다운이 풀린다
+
+        def judge(prompt, workdir=None, **_):
+            judged_calls.append(1)
+            clock[0] += 40
+            return self.chat(prompt)
+
+        with patch.object(D.time, "monotonic", lambda: clock[0]), \
+                patch("master.llm_cooldown.remaining", remaining), \
+                patch("master.context_synth.review_gen.commercial_chat", judge):
+            got = D.collect(self.paths, now=datetime(2026, 10, 17, 10), deadline=REVIEW_TIMEOUT + 50)
+        self.assertEqual((got["complete"], got["judged"]), (False, 1), got)
+        reads.clear()
+        with patch("master.llm_cooldown.remaining", remaining), \
+                patch("master.context_synth.review_gen.commercial_chat", judge):
+            got = D.collect(self.paths, now=datetime(2026, 10, 18, 10))
+        self.assertEqual((got["complete"], reads), (True, []), got)
+
     def test_failed_judgement_is_not_counted_1264(self):
         """#1264 R638-4 — 호출·검증에 실패한 항목은 unjudged 로만, judged 에 세지 않는다."""
         def boom(_):

@@ -237,7 +237,6 @@ def collect(paths, *, chat=None, now=None, deadline: float | None = None) -> dic
     미완료로 끝낸다. 호출 시간을 줄이지 않는 이유: 잘린 호출은 실패로 남아 그 모델이 다른 작업에서도 쿨다운된다.
     항목 하나의 최악 시간은 `_call_margin` 이다(R638-3 — 실 체인은 백엔드를 차례로 넘어간다).
     """
-    margin = _call_margin(chat)
     stamp = (now or datetime.now()).isoformat(timespec="seconds")
     with _locked(paths.root), ExitStack() as stack:
         tree = []          # 실 체인일 때 한 번만 만들어 모든 항목이 같이 쓴다(`#825`)
@@ -276,7 +275,8 @@ def collect(paths, *, chat=None, now=None, deadline: float | None = None) -> dic
                     and (not previous.get("error")
                          or str(previous.get("at", ""))[:10] == stamp[:10])):
                 continue
-            if deadline is not None and time.monotonic() + margin > deadline:
+            # R892-1·R893-3 — 여유는 항목마다 지금 쿨다운으로 다시 잰다 · 마감이 없으면 쿨다운을 읽지 않는다
+            if deadline is not None and time.monotonic() + _call_margin(chat) > deadline:
                 return {"ok": True, "complete": False, "unjudged": errors, "week": week, "judged": judged}
             base = {"id": key, "main_sha": sha, "file": item["file"], "source_blob": blob,
                     "input_hash": item["input_hash"], "at": stamp}
