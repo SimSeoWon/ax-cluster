@@ -150,9 +150,11 @@ def run(document, prompt, *, root, timeout, caller=None):
     target = document["target"]
     allowed = target_path(root, target)
     relative = allowed.relative_to(root).as_posix()
-    before_ops = snapshot(root)
     # #1194 — /tmp 가 아니라 모든 유닛이 같은 경로로 보는 곳(격리 유닛의 prune 이 사용 중 등록을 지운다)
-    with tempfile.TemporaryDirectory(prefix="ax-doc-sync-agy-", dir=temp_worktree.base_dir()) as parent:
+    # #1267 — 상태를 찍기 전에 만든다: 무시 폴더가 처음 생기면 status 에 새 줄이 생겨 정상 실행이 실패했다
+    base = temp_worktree.base_dir()
+    before_ops = snapshot(root)
+    with tempfile.TemporaryDirectory(prefix="ax-doc-sync-agy-", dir=base) as parent:
         copy = Path(parent) / "copy"
         _git(root, "worktree", "add", "--detach", str(copy), before_ops["head"])
         try:

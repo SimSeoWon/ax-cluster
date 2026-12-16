@@ -87,6 +87,19 @@ class AgyLaneTests(unittest.TestCase):
         self.assertEqual(git(self.root, "worktree", "list").count("\n"), 1)
         self.assertEqual(git(self.root, "status", "--porcelain"), "")
 
+    def test_absent_worktree_base_is_not_operational_change_1267(self):
+        """`#1267` R764-4·R762-1 — 대상 저장소 안 `.ax-worktrees/` 가 처음엔 없어도 정상 실행은 제안이 된다."""
+        (self.root / ".gitignore").write_text("/.ax-worktrees/\n", encoding="utf-8")
+        git(self.root, "add", ".gitignore")
+        git(self.root, "commit", "-qm", "ignore worktrees")
+        git(self.root, "push", "-q", "origin", "main")
+        base = self.root / ".ax-worktrees"
+        self.assertFalse(base.exists())
+        with patch.dict(os.environ, {"AX_WORKTREE_BASE": str(base)}):
+            artifact, _seen = self.run_lane(self.edit_allowed())
+        self.assertEqual(artifact["failures"], [])
+        self.assertEqual(len(artifact["documents"]), 1)
+
     def test_allowed_file_change_becomes_proposal(self):
         artifact, seen = self.run_lane(self.edit_allowed())
         doc = artifact["documents"][0]
