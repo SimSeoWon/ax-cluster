@@ -1,11 +1,17 @@
 # 현재 AX 작업 인수인계
 
-> **2026-12-16 23:07 KST #1267 마감 기록.** 운영 `main` = `origin/main` = `c03efbf`(+ 이 인계 커밋). 이 커밋 직후 `issue_wrapup 1267`(재기동 판정·배달·check) — 결과는 Redmine #1267 마감 노트. 실측 점유 없음(「실측: 마감 뒤」 항목 0). 전수 14767/14767·unittest 868/868 · 공식 통합 275 OK. 현재 상태는 원천에서 재조회한다.
+> **2026-12-16 23:35 KST #1268 마감 기록.** 운영 `main` = `origin/main` = `efbad9e`(+ 이 인계 커밋). 이 커밋 직후 `issue_wrapup 1268`(재기동 판정·배달·check) — 결과는 Redmine #1268 마감 노트. 🔴 **#1268 C5(배달 check rc 0)가 「실측: 마감 뒤」라 실측 점유** — wrapup rc 0 을 근거로 `C5 충족` 하면 풀린다. 전수 14778/14778·unittest 869/869 · 공식 통합 275 OK. 현재 상태는 원천에서 재조회한다.
 
 > 2026-12-14 #1058 마감 기록. 당시 운영 `main`과 `origin/main`에 `ac3077b` 반영 · wrapup에서 `ax-task-queue`·`ax-projects` 23:46 재기동, 재기동 뒤 판정 깨끗 · 배달 결과는 Redmine 마감 노트. 당시 마운트와 마스터 로컬 `ax-client` 태그는 AXCluster로 일치했고 실측 점유는 없었다. 마지막 마스터 담당 기록과 워커 전역 모드는 `claude`였다. 현재 태그 일치 여부·실측 점유·담당 기록·워커 모드는 말하기 전에 재조회한다.
 
 ## 바로 이어서 할 일
 
+0. [완료] [#1268](http://192.168.0.57:8080/issues/1268) 리뷰 대응 일감 발급·착수를 코드로 강제(커밋 `0ae5ba1`·`9147921`·`4f3a351`·`efbad9e`, 「완료」로 닫힘).
+   create_review_tickets 에 `subject`(여러 리뷰 문서 → 일감 하나, 항목 전부 accepted+일감) · `issue`(기존 일감에 연결만) · 일반 `redmine_create_issue` 는 본문 `Review-Items` 줄이면 거절 ·
+   착수(마스터 issue_flow._start·.33 infra_start 공용 `issue_infra.review_link_gate`)는 본문 Review-Items 의 열린 항목이 그 일감에 연결 안 됐으면 거절 · ax-fix 스킬 갱신.
+   배경: 2026-12-16 리뷰 대응을 ax-fix 스킬 없이 도구 직접 호출로 처리 — #1267 을 우회 발급(연결 누락), stale 6건 직접 닫기(코멘트 누락, 사후 #272·#1103·#1267 노트). 같은 날 버그 4건 등록 #1268~#1271.
+   [주의] 플랜 T1 대상 칸에 test_fixes_surface.py 추가는 결정 노트로만 남음(plan_set 이 질문 장부 순서로 거절).
+0. 다음 후보: [#1269](http://192.168.0.57:8080/issues/1269) update_fix_status 직접 닫기에 일감·코멘트 강제 · [#1270](http://192.168.0.57:8080/issues/1270) stale 닫는 경로 · [#1271](http://192.168.0.57:8080/issues/1271) 심각도 집계(열린 것만). 남은 stale 4건(R518 2·R516 1·R513 1)은 ax-fix 절차로만.
 0. [완료] [#1267](http://192.168.0.57:8080/issues/1267) doc_sync agy 레인 — `.ax-worktrees/` 가 처음 없을 때 정상 실행이 「운영 저장소 작업 트리 변경」으로 실패하던 것(커밋 `c03efbf`, R764-4·R762-1 applied, 「완료」로 닫힘).
    `run()` 이 상태를 찍기 전에 `temp_worktree.base_dir()` 로 폴더를 만든다 — status 비교에서 `.ax-worktrees/` 를 빼지 않는다(대조 강도 유지). 원인: git status 는 무시 폴더를 `!! .ax-worktrees/` 한 줄로 보여 폴더가 새로 생길 때만 달라진다. 리뷰가 걱정한 동시 실행 오탐은 재현 안 됨.
    리뷰 게시판 높음 12건 중 열린 것은 이 2건뿐이었다(나머지 applied 4 · stale 6).
@@ -55,7 +61,7 @@
 1. [완료] [#1191](http://192.168.0.57:8080/issues/1191) ax-docsync 안내 명령(스킬 1·3·4절 · `docs/document-sync.md` 예시) 6곳에 `AX_PROJECTS_ROOT=/home/sim/ax-cluster`(커밋 `4de0c65`) — 검사 `test_docsync_commands` 가 명령 줄을 고정. CLI·rc 무변경(「rc 0」 재현 안 됨).
 2. [완료] [#1197](http://192.168.0.57:8080/issues/1197) 세션 시작 조회 마운트·로컬 태그 대조(커밋 `e53e4dc`). 🔴 `get_orchestration_tool`·`conductor.py snapshot` 응답의 `client_tag`(`mount`·`local`·`match`·`fix`)를 본다 — `match` 거짓이면 두 값을 제안 순서 맨 앞에 보고하고 승인 뒤 `master.client master-local --apply` → `--check` → 재조회(ax-handoff 작업 복원 절). `error` 면 단정하지 말고 보고. 웹·`/control`·ax-mode 출력은 그대로. 검사 test_conductor_client_tag 6건 · sweep 실패 0 · 통합 273 OK · 실물 MCP 일치 표시.
 3. [완료] [#1236](http://192.168.0.57:8080/issues/1236) 웨이파인더 노드 부모 강제(커밋 `9badd5d`). 🔴 노드 부모(Root·목적지 외)는 `wayfinder_register_tool` 에 `prompt_id`(그 턴 입력 훅 ID)가 있어야 하고, 그 턴 사용자 입력 원문이 `user_answer` 와 같고 원문에 부모 표기(`#N`·`N`·`P<n>`)가 있어야 등록된다 — 아니면 쓰기 0 거절. 제안 응답 `parent_check` 가 조건을 알린다. 입력 원문 조회는 `interview_ledger.current_prompt`(공개). 검사 test_wayfinder 445/445 · sweep 실패 0 · 통합 272 OK · 실물 MCP 거절 2종(prompt_id 없음·표기 없음) Root 쓰기 0. 부모를 고르지 않았으면 Root 로 제안한다(사용자 12-13).
-4. 다음 일감은 사용자가 고른다 — 마일스톤 9 열린 일감을 재조회해 제안 순서로 보인다. 2026-12-16 23시 07분 기준 「9 - 버그/개선」 0건 · 「9 — 개선·확장」 9건(#1267 은 등록·마감 같은 날).
+4. 다음 일감은 사용자가 고른다 — 마일스톤 9 열린 일감을 재조회해 제안 순서로 보인다. 2026-12-16 23시 35분 기준 「9 - 버그/개선」 3건(#1269·#1270·#1271) · 「9 — 개선·확장」 9건.
 
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
