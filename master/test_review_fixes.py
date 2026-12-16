@@ -221,6 +221,9 @@ def t_lines_1264():
     line = R.note_line({"scan_error": "rc=128", "record_error": "no_round"})
     check("#1264 note_line 두 실패 함께", "rc=128" in line and "마감 추적 기록 실패 — no_round" in line
           and "주기 동기화가 다시 읽는다" not in line, line)
+    line = R.note_line({"entries": [], "bad": [], "results": [], "record_error": "no_round"})
+    check("#1272 빈 결과 + 기록 실패 → 경고 줄", "마감 추적 기록 실패 — no_round" in line, repr(line))
+    check("#1272 빈 결과 · 실패 없음 → 빈 줄 그대로", R.note_line({"entries": []}) == "")
     line = R.note_line({"scan_error": "rc=128"})
     check("#1264 note_line 기록 성공이면 재시도 안내", line.endswith("주기 동기화가 다시 읽는다"), line)
     zero = {k: 0 for k in R.RESULTS}

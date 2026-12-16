@@ -246,6 +246,9 @@ def note_line(out: dict) -> str:
             return line + f" · [주의] 마감 추적 기록 실패 — {out['record_error'][:200]}"
         return line + " · 주기 동기화가 다시 읽는다"
     if not (out.get("entries") or out.get("bad") or out.get("results")):
+        # R888-1·R893-1 — 빈 결과라도 기록이 실패했으면 그 경고는 남긴다
+        if out.get("record_error"):
+            return f"리뷰 지적 처리({TRAILER}): [주의] 마감 추적 기록 실패 — {out['record_error'][:200]}"
         return ""
     line = summary_line(out)
     if out.get("bad"):
