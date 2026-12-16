@@ -745,6 +745,29 @@ def test_demote_keeps_unrelated_defects_1251():
         py)[1] == 0)
 
 
+def test_review_gen_filters_1264():
+    """#1264 — 1절 첫 칸 장식(백틱·굵게·링크·:줄)을 벗겨 .py 를 판별하고, 동명 표현은 낱말 shadow 만 본다."""
+    sep = "\n|---|---|---|---|---|\n"
+    rows = ["| `master/a.py` | 공백 | x | 1 | 낮음 |", "| **master/b.py** | 공백 | x | 2 | 낮음 |",
+            "| [master/c.py](master/c.py) | 공백 | x | 3 | 낮음 |", "| master/d.py:10 | 공백 | x | 4 | 낮음 |",
+            "| `master/e.py`:12-14 | 공백 | x | 5 | 낮음 |", "| Source/X.cpp:3 | 네이밍 | 접두 | 3 | 낮음 |"]
+    body = "### m\n\n## 1. 변경분 코딩 컨벤션\n" + RG._CONV_HEADER + sep + "\n".join(rows) + "\n"
+    out, n = RG.drop_python_conventions(body)
+    check("#1264 R722-1 장식 붙은 .py 행 5건 제거", n == 5 and "master/" not in out, f"{n} {out}")
+    check("#1264 R722-1 C++ 행 유지", "Source/X.cpp:3" in out)
+    py = {"Scope": ["master.commit_scope.Scope", "master.review_scope.Scope"]}
+
+    def safety(row):
+        return ("### m\n\n## 1. 변경분 코딩 컨벤션\n" + RG._CONV_HEADER + sep + "\n## 2. 변경분 버그·안전성\n"
+                + RG._SAFETY_HEADER + sep + row + "\n\n## 3. 영향 분석\n없음\n")
+    for desc in ("Scope 의 CastShadow 가 None 이면 역참조", "Scope 예외를 가린다", "Scope 오류를 가려 원인 불명",
+                 "Scope ShadowMap 크기 0"):
+        check(f"#1264 R850-1 일반 결함 유지 — {desc}", RG.demote_homonym_rows(
+            safety(f"| master/commit_scope.py | 높음 | 3 | {desc} | 검사 |"), py)[1] == 0)
+    check("#1264 R850-1 낱말 shadow 는 동명 표현", RG.demote_homonym_rows(
+        safety("| master/commit_scope.py | 낮음 | 3 | Scope shadows the other Scope | 개명 |"), py)[1] == 1)
+
+
 def main() -> int:
     for fn in (test_serial_travels_to_journal, test_excluded_files_are_named_in_prompt_970,
                test_trivial_detection, test_author_exclusion_skips_before_llm,
@@ -757,7 +780,7 @@ def main() -> int:
                test_scope_rules, test_diff_cap_is_opt_out,
                test_issue_context_injection, test_review_commit_passes_context,
                test_drop_python_conventions_1184, test_demote_homonym_rows_1166,
-               test_demote_keeps_unrelated_defects_1251):
+               test_demote_keeps_unrelated_defects_1251, test_review_gen_filters_1264):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_review_gen: {PASS}/{total} 통과")

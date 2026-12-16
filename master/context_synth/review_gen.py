@@ -82,6 +82,16 @@ _CONV_HEADER = "| 파일 | 항목 | 위반 내용 | 라인 | 심각도 |"
 _CONV_TITLE = "## 1. 변경분 코딩 컨벤션"
 
 
+_MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_LINE_SUFFIX = re.compile(r":\d+(?:\s*[-–~]\s*\d+)?$")
+
+
+def _cell_path(cell: str) -> str:
+    """표 첫 칸의 경로 토큰 — 링크·백틱·굵게·`:줄` 접미사를 벗기고 소문자로 (R722-1)."""
+    s = _MD_LINK.sub(r"\1", cell or "").strip().strip("`*_ ")
+    return _LINE_SUFFIX.sub("", s).strip("`*_ ").lower()
+
+
 def drop_python_conventions(body: str) -> tuple[str, int]:
     """`#1184` — 1절(코딩 컨벤션) 표에서 `.py` 파일 행을 지운다. 헤더·구분선·다른 언어 행·다른 절은 그대로.
 
@@ -97,7 +107,7 @@ def drop_python_conventions(body: str) -> tuple[str, int]:
         elif in_conv and s.startswith("|"):
             cells = [c.strip() for c in s.strip("|").split("|")]
             first = cells[0] if cells else ""
-            if first.lower().endswith(".py") and "---" not in first:
+            if _cell_path(first).endswith(".py") and "---" not in first:
                 dropped += 1
                 continue
         out.append(ln)
@@ -110,7 +120,8 @@ HOMONYM_DEMOTED = "[동명 — 버그·안전성 표에서 내림 #1166]"
 #    (R847-2: 이름만 나오는 실제 결함 행 — 「Scope.files 가 None 일 때 역참조」 — 이 강등되던 것을 막는다).
 _HOMONYM_TALK = re.compile(
     r"동명|같은\s*(?:짧은\s*)?이름|이름이\s*같|이름\s*충돌|혼동|헷갈|개명|이름\s*(?:을\s*)?(?:변경|바꾸|바꿀|구분)"
-    r"|네임스페이스|namespace|homonym|shadow|섀도|가린다|가려", re.I)
+    r"|네임스페이스|namespace|homonym|\bshadow(?:s|ing|ed)?\b|섀도", re.I)
+# R850-1 — `shadow` 는 낱말로만(`CastShadow`·`ShadowMap` 제외), 「가린다·가려」는 일반 결함 문구라 뺐다.
 
 
 def demote_homonym_rows(body: str, homonyms: dict | None) -> tuple[str, int]:
