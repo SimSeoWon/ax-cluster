@@ -288,9 +288,10 @@ def cmd_check(root: Path, serial: str, *, fetch: bool = True, base: str = BASE, 
             git(root, "cat-file", "-e", f"{revision}^{{commit}}")[0] == 0
         )
         item = next(iter(doc.get("items_detail") or []), {})
-        for path in str(doc.get("target_file") or "").split(","):
-            if path.strip():
-                data = {**item, "id": s, "file": path, "line": item.get("line") if path == item.get("file") else None}
+        own = _clean_path(item.get("file"))
+        for path in [_clean_path(x) for x in str(doc.get("target_file") or "").split(",") if x.strip()]:
+            if path:   # R650-1 — 쉼표 주변 공백·백틱을 벗긴 경로로 비교한다
+                data = {**item, "id": s, "file": path, "line": item.get("line") if path == own else None}
                 row = check_review_item(root, revision, data, base=base, have_commit=have)
                 if row.get("why"):
                     row["why"] = "검사 리비전의 파일을 읽지 못했다"
@@ -498,7 +499,10 @@ def _structure(root: Path, s: str, wt: Path, *, api=None) -> dict:
         if rc != 0 or not mb.strip():
             raise FlowError(f"갈래점을 찾지 못했다 (HEAD · {BASE})")
         base = mb.strip()
-        _, names = git(wt, "diff", "--name-status", "--no-renames", base)
+        # R877-2 — quotepath 를 끄면 한글 경로가 따옴표·8진수 없이 원래 이름으로 온다
+        rc, names = git(wt, "-c", "core.quotepath=false", "diff", "--name-status", "--no-renames", base)
+        if rc != 0:      # R877-1 — 실패를 빈 목록(정상 보고)으로 보내지 않는다
+            raise FlowError(f"변경 목록을 읽지 못했다 (git diff rc={rc})")
         files: dict = {}
         for line in names.splitlines():
             st, _, name = line.partition("\t")

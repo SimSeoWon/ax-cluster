@@ -713,6 +713,67 @@ def test_flow_diff_structure_1259():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_flow_diff_1264():
+    """#1264 — 한글 경로는 원래 이름으로 보내고, 변경 목록 git diff 가 실패하면 생략 한 줄(diff 는 성공)."""
+    import io
+    from contextlib import redirect_stdout
+    tmp = Path(tempfile.mkdtemp(prefix="ax-1264-diff-"))
+    old_mcp, old_git = FF._mcp, FF.git
+    calls = []
+
+    class FakeMcp:
+        def tool_fix_structure(self, api, serial, base, files):
+            calls.append(dict(files))
+            return {"ok": True, "text": "구조 증감(LLM 0) a..b — 신규 0"}
+    try:
+        work, _ = _repo(tmp)
+        wt = Path(FF.cmd_prepare(work, "R1", mode="worktree")["path"])
+        (wt / "Source" / "한글.cpp").write_text("int H = 1;\n", encoding="utf-8")
+        FF._mcp = lambda: FakeMcp()
+        with redirect_stdout(io.StringIO()):
+            d = FF.cmd_diff(work, "R1", api=lambda *a, **k: None)
+        check("⑤ #1264 한글 경로 원래 이름으로 전송", calls[-1].get("Source/한글.cpp") == "int H = 1;\n"
+              and d["structure"]["skipped"] == 0, str(sorted(calls[-1])) + str(d["structure"]))
+
+        def failing_git(root, *args, **kw):
+            if "--name-status" in args:
+                return 128, ""
+            return old_git(root, *args, **kw)
+        FF.git = failing_git
+        calls.clear()
+        with redirect_stdout(io.StringIO()):
+            d = FF.cmd_diff(work, "R1", api=lambda *a, **k: None)
+        check("⑤ #1264 git diff 실패 → 생략 한 줄 · 서버 호출 0 · diff 성공",
+              d["structure"]["ok"] is False and d["structure"]["summary"].startswith("구조 증감 생략 — 변경 목록")
+              and calls == [] and (work / ".ax/fixes/R1/diff.patch").is_file(), str(d["structure"]))
+    finally:
+        FF._mcp, FF.git = old_mcp, old_git
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_flow_check_health_paths_1264():
+    """#1264 R650-1 — H 문서 target_file 을 쉼표로 나눈 경로도 정리해 지적 파일의 줄을 잇는다."""
+    import io
+    from contextlib import redirect_stdout
+    tmp = Path(tempfile.mkdtemp(prefix="ax-1264-health-"))
+    try:
+        work, reviewed = _repo(tmp)
+        d = FF.work_dir(work, "H7")
+        (d / "doc.json").write_text(json.dumps({
+            "ok": True, "serial": "H7", "kind": "health", "revision": reviewed,
+            "target_file": "Source/A.cpp, `Source/B.cpp`",
+            "items_detail": [{"file": "Source/B.cpp", "line": "2", "description": "x"}]}, ensure_ascii=False),
+            encoding="utf-8")
+        with redirect_stdout(io.StringIO()):
+            got = FF.cmd_check(work, "H7", fetch=False)
+        rows = {r["file"]: r for r in got["items"]}
+        check("⑨ #1264 H 쉼표 경로 정리", sorted(rows) == ["Source/A.cpp", "Source/B.cpp"], str(sorted(rows)))
+        check("⑨ #1264 지적 파일에만 줄", rows.get("Source/B.cpp", {}).get("line") == 2
+              and rows.get("Source/A.cpp", {}).get("line") is None, str(rows))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_client_fix_structure_tool():
     calls = []
     M.tool_fix_structure(lambda *a: calls.append(a) or {}, "H12", "abc", {"a.py": "x", "b.py": None})
@@ -1174,7 +1235,8 @@ if __name__ == "__main__":
                test_flow_fetch_and_status_with_fake_api,
                test_delivery, test_flow_config_root, test_dismiss_endpoint_live,
                test_structure_endpoint_live, test_anti_patterns_notify_live_1261, test_structure_plan_files,
-               test_flow_diff_structure_1259, test_client_fix_structure_tool, test_fixes_filter_live, test_review_tickets_endpoint_live,
+               test_flow_diff_structure_1259, test_flow_diff_1264, test_flow_check_health_paths_1264,
+               test_client_fix_structure_tool, test_fixes_filter_live, test_review_tickets_endpoint_live,
                test_health_review_endpoint_live):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")
