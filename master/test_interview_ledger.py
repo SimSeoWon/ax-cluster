@@ -355,6 +355,30 @@ def t_decision_gate_1057(root):
     check("decision 중 멈춤 지시(부분 일치) → 통과", not got["block"] and "멈춤 지시" in got["reason"], str(got))
 
 
+def t_hidden_answer_1273(root):
+    """#1273 — 앞 질문 답이 기록되지 않은 채 다음 질문을 등록해도 멈춤 판정이 그 답을 본다."""
+    def decision(session):
+        return L.stop_check(root, active_issue=None, verdict=None, session=session)
+
+    start = L.record_prompt(root, "1273번 진행하자.", session="h")
+    L.ask(root, 1273, "classify", "분류는 버그?", "버그", confidence=85, prompt_id=start["id"])
+    reply = L.record_prompt(root, "버그로 진행해", session="h")
+    L.ask(root, 1273, "investigate", "조사 결과 기록?", "기록", confidence=85, prompt_id=reply["id"])
+    got = decision("h")
+    check("#1273 분류 답 미기록 + 조사 질문 등록 → 차단", got["block"] and got["issue_id"] == 1273
+          and "classify 인터뷰" in got["reason"], str(got))
+    L.assess_answer(root, 1273, "classify", "버그로 진행해", prompt_id=reply["id"], action=L.CONFIRM,
+                    divergence=L.NONE, divergence_reason="추천 선택")
+    got = decision("h")
+    check("#1273 분류 답 기록 뒤 → 조사 답 대기로 통과", not got["block"] and "답 대기" in got["reason"], str(got))
+    L.ask(root, 9, "classify", "다른 일감?", "버그", confidence=85, prompt_id=reply["id"])
+    L.record_prompt(root, "다른 얘기", session="h")
+    L.ask(root, 1273, "investigate", "조사 결과 기록?", "기록", confidence=85,
+          prompt_id=L._load(root)["prompts"][-1]["id"])
+    got = decision("h")
+    check("#1273 다른 일감의 미기록 질문은 이 판정에 섞지 않는다", not got["block"], str(got))
+
+
 def t_lightweight_ask_1198(root):
     """#1198 T1 — 경량 선택은 스펙 단계·현재 입력·일반 절차 보기가 있을 때만 등록된다."""
     six = ("### 문제·맥락\n\n왜\n\n### 초반 분류\n\n신규\n\n### 관측 결과\n\n명령\n\n"
@@ -421,7 +445,7 @@ def t_runs_1198(root):
 def main() -> int:
     for fn in (t_ask_rules, t_no_question, t_session_answers, t_fabricated_answer, t_unrelated_answer,
                t_choices_and_confidence, t_open_questions, t_record_gate, t_set_plan_gate, t_failures,
-               t_stop_check, t_prestart_stop, t_decision_gate_1057, t_lightweight_ask_1198,
+               t_stop_check, t_prestart_stop, t_decision_gate_1057, t_hidden_answer_1273, t_lightweight_ask_1198,
                t_runs_1198):
         with tempfile.TemporaryDirectory(prefix="ax-ledger-") as d:
             try:

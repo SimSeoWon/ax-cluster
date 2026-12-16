@@ -501,9 +501,21 @@ def stop_check(root, *, active_issue, verdict: dict | None, session: str = "") -
         question = next((q for q in reversed(data["questions"]) if session and q.get("session") == session), None)
         if question and question["status"] == "stopped" and last and question.get("prompt_id") == last["id"]:
             return {"block": False, "reason": f"#{question['issue_id']} 사용자 멈춤 지시"}
-        if (question and question["status"] == "open" and (last is None or last["at"] < question["at"])
+        # #1273 — 다음 질문을 등록해도 같은 일감의 앞 질문에 기록 안 된 답이 있으면 가려지지 않는다
+        mine = [q for q in data["questions"]
+                if question and q.get("session") == session and q["issue_id"] == question["issue_id"]]
+        # 같은 단계에 뒤 질문(후속 질문)이 있으면 앞 질문은 그것으로 넘어갔다
+        hidden = question and last and next(
+            (q for i, q in reversed(list(enumerate(mine)))
+             if q is not question and q["stage"] in GATED and q["status"] in ("open", "followup_required")
+             and last["at"] > q["at"] and not any(o["stage"] == q["stage"] for o in mine[i + 1:])),
+            None)
+        if (not hidden and question and question["status"] == "open"
+                and (last is None or last["at"] < question["at"])
                 and (question["stage"] in GATED or question["issue_id"] == n)):
             return {"block": False, "reason": f"#{question['issue_id']} 답 대기 질문 {question['stage']}"}
+        if hidden:
+            question = hidden
         pending = (question and question["stage"] in GATED and last and last["at"] > question["at"]
                    and question["status"] in ("open", "followup_required"))
         if pending:
