@@ -1,11 +1,16 @@
 # 현재 AX 작업 인수인계
 
-> **2026-12-16 02:14:58 KST 운영 스냅샷.** 마스터 체크아웃 HEAD `d24a3f6cb659`, 작업 트리 `clean`. AXCluster 마운트 기준 워커 `.2`·`.33`·`.43`의 배달 리비전은 모두 같은 HEAD로, 뒤처짐 0이다. 상주 서비스는 모두 `active/running`이며 기동 시각은 `ax-broker` 00:12:01, `ax-projects` 02:12:01, `ax-task-queue` 02:11:56 KST다. 현재 상태는 원천에서 재조회한다.
+> **2026-12-16 22:14 KST #1264 마감 기록.** 운영 `main` = `origin/main` = `b9638cf`(+ 이 인계 커밋). 이 커밋 직후 `issue_wrapup 1264`(재기동 판정·배달·check) — 결과는 Redmine #1264 마감 노트. 🔴 **#1264 C4(배달 check rc 0)가 「실측: 마감 뒤」라 실측 점유**다 — wrapup 의 check rc 0 을 근거로 `C4 충족` 하면 풀린다. 상주 서비스는 21:53:02 에 셋 다 다시 떠 있었다(원인 미조회). 현재 상태는 원천에서 재조회한다.
 
 > 2026-12-14 #1058 마감 기록. 당시 운영 `main`과 `origin/main`에 `ac3077b` 반영 · wrapup에서 `ax-task-queue`·`ax-projects` 23:46 재기동, 재기동 뒤 판정 깨끗 · 배달 결과는 Redmine 마감 노트. 당시 마운트와 마스터 로컬 `ax-client` 태그는 AXCluster로 일치했고 실측 점유는 없었다. 마지막 마스터 담당 기록과 워커 전역 모드는 `claude`였다. 현재 태그 일치 여부·실측 점유·담당 기록·워커 모드는 말하기 전에 재조회한다.
 
 ## 바로 이어서 할 일
 
+0. [완료] [#1264](http://192.168.0.57:8080/issues/1264) 리뷰 경로 작은 결함 묶음 — 리뷰 26항목(13자리) applied(커밋 `c994a82`·`38e9657`·`dd3af90`·`33822b2`·`b9638cf`, 리포트 없음, 「완료」로 닫힘).
+   review_fixes(utf-8 읽기·note_line 두 실패·빈 재스캔 scan_error 해소·pending bad 보존·summary_line bad) · fix_flow(diff rc → 생략 한 줄 · core.quotepath=false · H 쉼표 경로 _clean_path)
+   · review_gen(.py 판별 전 장식 제거 · _HOMONYM_TALK 낱말 shadow 만, 가린다·가려 제거) · review_tickets(skipped 전달 · 실패 원인 pending 사유) · dismissal_candidates(여유 = 활성 백엔드 수×REVIEW_TIMEOUT · judged 는 성공만).
+   C2 제외 — 변경 밖 기존 실패 `test_gate_flow_page` ③(91f7082 doc-sync 가 gate-flow.md 「최대 N회」 문구를 바꿈, main 502c2ef 에서도 실패) → 별건 [#1266](http://192.168.0.57:8080/issues/1266).
+   [주의] 일감 worktree 에는 `.venv` 가 없다 — 검사는 `/home/sim/ax-cluster/.venv/bin/python`, test_sandbox 는 `AX_PROJECTS_ROOT` 필요.
 0. [완료] [#1058](http://192.168.0.57:8080/issues/1058) 마감 base 거절에 겹침 계산·머지 커밋 안, 승인 뒤 `merge_main`(커밋 `de39ac4`·`f457d47`, 리포트 343, 「완료」로 닫힘).
    origin/main 이 앞서 나가면 base 거절 응답에 `incoming`(들어온 커밋·파일·겹침). 겹치면 사람이 정하고, 겹치지 않으면 `merge_offer` →
    승인 뒤 `issue_finish_tool(N, merge_main=True)`(worktree 에 머지 커밋만, push 0 · confirm 동반·ff 가능·겹침이면 거절 · 충돌은 merge --abort)
@@ -43,7 +48,7 @@
 1. [완료] [#1191](http://192.168.0.57:8080/issues/1191) ax-docsync 안내 명령(스킬 1·3·4절 · `docs/document-sync.md` 예시) 6곳에 `AX_PROJECTS_ROOT=/home/sim/ax-cluster`(커밋 `4de0c65`) — 검사 `test_docsync_commands` 가 명령 줄을 고정. CLI·rc 무변경(「rc 0」 재현 안 됨).
 2. [완료] [#1197](http://192.168.0.57:8080/issues/1197) 세션 시작 조회 마운트·로컬 태그 대조(커밋 `e53e4dc`). 🔴 `get_orchestration_tool`·`conductor.py snapshot` 응답의 `client_tag`(`mount`·`local`·`match`·`fix`)를 본다 — `match` 거짓이면 두 값을 제안 순서 맨 앞에 보고하고 승인 뒤 `master.client master-local --apply` → `--check` → 재조회(ax-handoff 작업 복원 절). `error` 면 단정하지 말고 보고. 웹·`/control`·ax-mode 출력은 그대로. 검사 test_conductor_client_tag 6건 · sweep 실패 0 · 통합 273 OK · 실물 MCP 일치 표시.
 3. [완료] [#1236](http://192.168.0.57:8080/issues/1236) 웨이파인더 노드 부모 강제(커밋 `9badd5d`). 🔴 노드 부모(Root·목적지 외)는 `wayfinder_register_tool` 에 `prompt_id`(그 턴 입력 훅 ID)가 있어야 하고, 그 턴 사용자 입력 원문이 `user_answer` 와 같고 원문에 부모 표기(`#N`·`N`·`P<n>`)가 있어야 등록된다 — 아니면 쓰기 0 거절. 제안 응답 `parent_check` 가 조건을 알린다. 입력 원문 조회는 `interview_ledger.current_prompt`(공개). 검사 test_wayfinder 445/445 · sweep 실패 0 · 통합 272 OK · 실물 MCP 거절 2종(prompt_id 없음·표기 없음) Root 쓰기 0. 부모를 고르지 않았으면 Root 로 제안한다(사용자 12-13).
-4. 다음 일감은 사용자가 고른다 — 마일스톤 9 열린 일감을 재조회해 제안 순서로 보인다. 2026-12-16 02:14:58 KST Redmine 스냅샷에는 「9 - 버그/개선」 2건(#1265 마감 경로 리뷰 대응 · #1264 리뷰 경로 리뷰 대응, 둘 다 신규·0%)과 「9 — 개선·확장」 9건이 있다.
+4. 다음 일감은 사용자가 고른다 — 마일스톤 9 열린 일감을 재조회해 제안 순서로 보인다. 2026-12-16 22시 기준 「9 - 버그/개선」 2건(#1266 gate-flow 문구·test_gate_flow_page 실패 — 공식 통합 실패 1건의 원인 · #1265 마감 경로 리뷰 대응)과 「9 — 개선·확장」 9건.
 
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
