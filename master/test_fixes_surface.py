@@ -1230,6 +1230,44 @@ def test_health_review_endpoint_live():
         fixture.doCleanups()
 
 
+def test_create_issue_review_items_gate_1268():
+    """#1268 — 일반 일감 생성은 본문에 Review-Items 줄이 있으면 쓰지 않고 거절한다(create_review_tickets 안내)."""
+    import os
+    import tempfile
+    from unittest.mock import patch
+    from master import redmine as RM
+    from master.test_tagging import _live_queue
+    tmp = Path(tempfile.mkdtemp(prefix="ax-1268-"))
+    old = os.environ.get("AX_PROJECTS_ROOT")
+    made = []
+    try:
+        proots = tmp / "projects"
+        (proots / "AXCluster").mkdir(parents=True)
+        (proots / "projects.yaml").write_text("version: 1\nactive: AXCluster\nprojects:\n- AXCluster\n",
+                                              encoding="utf-8")
+        os.environ["AX_PROJECTS_ROOT"] = str(proots)
+        c, _m, req_t, _w = _live_queue(tmp)
+        H = {"Authorization": f"Bearer {req_t}"}
+        body = {"project": "AXCluster", "subject": "[리뷰 대응] 우회",
+                "description": "- R1-1 지적\n\nReview-Items: R1-1, R2-3"}
+        with patch.object(RM, "create_issue", lambda *a, **k: made.append(a) or {"id": 77}), \
+                patch.object(RM, "project_of", lambda _p: "ax-cluster"):
+            j = c.post("/api/v1/redmine/issue", json=body, headers=H).json()
+            check("⑪ #1268 [중요] Review-Items 본문 → 거절·쓰기 0",
+                  j.get("ok") is False and "create_review_tickets" in str(j.get("error")) and made == [], str(j)[:200])
+            j = c.post("/api/v1/redmine/issue", json={**body, "description": "  review-items:R1-1"}, headers=H).json()
+            check("⑪ #1268 대소문자·공백 변형도 거절", j.get("ok") is False and made == [], str(j)[:200])
+            j = c.post("/api/v1/redmine/issue", json={**body, "description": "본문에 Review-Items 라는 말만"},
+                       headers=H).json()
+            check("⑪ #1268 줄 머리가 아니면 그대로 생성", j.get("id") == 77 and len(made) == 1, str(j)[:200])
+    finally:
+        if old is None:
+            os.environ.pop("AX_PROJECTS_ROOT", None)
+        else:
+            os.environ["AX_PROJECTS_ROOT"] = old
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     for fn in (test_scope, test_public_prefix_and_policy, test_nav_links_everywhere,
                test_public_page_has_no_body, test_detail_page_and_copy,
@@ -1242,7 +1280,7 @@ if __name__ == "__main__":
                test_structure_endpoint_live, test_anti_patterns_notify_live_1261, test_structure_plan_files,
                test_flow_diff_structure_1259, test_flow_diff_1264, test_flow_check_health_paths_1264,
                test_client_fix_structure_tool, test_fixes_filter_live, test_review_tickets_endpoint_live,
-               test_health_review_endpoint_live):
+               test_health_review_endpoint_live, test_create_issue_review_items_gate_1268):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)

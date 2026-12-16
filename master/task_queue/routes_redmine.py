@@ -132,7 +132,15 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         [주의] **폴백하지 않는다** — `config.yaml` 에 `redmine.project` 가 없으면 거부한다.
         조용히 남의 프로젝트에 쓰면 그것이 오염이다(`#257` 과 같은 판단).
         """
+        from ..context_synth import review_fixes as RF
         from ..redmine import create_issue, project_of
+        # #1268 — 리뷰 대응 일감은 create_review_tickets 로만 만든다(항목↔일감 연결 accepted 가 거기서만 생긴다)
+        if RF._ITEMS_LINE.search(req.description or ""):
+            _tq_log(f"[redmine] [중요] 이슈 생성 거절 — 본문에 {RF.REVIEW_ITEMS} 줄 (리뷰 대응 일감은 "
+                    f"create_review_tickets) project={req.project or '-'}", root)
+            return {"ok": False, "error": f"본문에 {RF.REVIEW_ITEMS} 줄이 있다 — 리뷰 대응 일감은 "
+                                          "create_review_tickets 로만 만든다(여러 문서 묶음은 subject, "
+                                          "이미 있는 일감에 붙이려면 issue). 항목↔일감 연결이 거기서만 기록된다 (#1268)"}
         target = project_of(req.project or "")
         if not target:
             return {"error": f"`{req.project or '(태그 없음)'}` 의 config.yaml 에 "
