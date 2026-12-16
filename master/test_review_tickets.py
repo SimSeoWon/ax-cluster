@@ -71,6 +71,27 @@ class ReviewTicketsTest(unittest.TestCase):
         self.assertEqual(got["milestone"], "마일스톤 9 - 버그/개선")
         self.assertEqual(self.create.call_args.kwargs.get("fixed_version"), "마일스톤 9 - 버그/개선")
 
+    def test_skipped_and_failure_cause_1264(self):
+        """#1264 — create_issue 의 skipped 를 그룹·최상위에 싣고, 예외·비거절 error 원인을 pending 사유·기록에 남긴다."""
+        self.create.return_value = {"id": 21, "skipped": ["마일스톤 해석 실패로 생략"]}
+        got = self.run_tickets(["R1-2"], confirm=True)
+        self.assertEqual(got["groups"][0]["status"], "created")
+        self.assertEqual(got["groups"][0]["skipped"], ["마일스톤 해석 실패로 생략"])
+        self.assertTrue(got["skipped"] and "#21" in got["skipped"][0], got)
+        self.create.return_value = None
+        self.create.side_effect = ConnectionError("refused")
+        got = self.run_tickets(["R2-1"], confirm=True)
+        self.assertEqual(got["groups"][0]["status"], "pending")
+        self.assertIn("ConnectionError: refused", got["groups"][0]["reason"])
+        self.assertIn("ConnectionError", FX.load(self.root)[RT._PENDING]["R2"]["cause"])
+
+    def test_non_rejected_error_cause_1264(self):
+        """#1264 — HTTP 500 같은 비거절 error 도 pending 사유에 원인이 남는다."""
+        self.create.return_value = {"error": "HTTP 500"}
+        got = self.run_tickets(["R1-2"], confirm=True)
+        self.assertEqual(got["groups"][0]["status"], "pending")
+        self.assertIn("HTTP 500", got["groups"][0]["reason"])
+
     def test_preview_groups_and_does_not_write(self):
         before = FX.index_path(self.root).read_bytes()
         got = self.run_tickets(["r01-2", "R2-1", "R1-3", "R1-2"])

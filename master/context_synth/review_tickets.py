@@ -137,15 +137,26 @@ def _create_group(paths, data, group: dict, *, project: str, by: str, create, mi
     except OSError:
         return {**group, "status": "failed", "reason": "일감 생성 시도를 색인에 기록하지 못했다"}
 
+    cause = ""
     try:
         created = create(group["subject"], group["description"], project=project, fixed_version=milestone)
-    except Exception:                                    # POST가 서버에 도달했는지 알 수 없다.
-        created = {}
+    except Exception as e:                               # POST가 서버에 도달했는지 알 수 없다.
+        created, cause = {}, f"{type(e).__name__}: {e}"[:200]     # R700-5 — 원인을 남긴다
     result = created if isinstance(created, dict) else {}
     issue, error = result.get("id"), result.get("error")
+    # R711-1 — create_issue 는 마일스톤 해석이 실패하면 그 필드만 빼고 만든 뒤 사유를 skipped 에 싣는다
+    skipped = [str(s) for s in result.get("skipped") or ()]
     if type(issue) is not int or issue <= 0:
         if not (isinstance(error, str) and (error in _REJECTED or error.startswith("API 키가 없다"))):
-            return {**group, "status": "pending", "reason": "생성 결과를 Redmine에서 확인해야 한다"}
+            cause = cause or (str(error)[:200] if error else "")
+            if cause:
+                pending[serial]["cause"] = cause
+                try:
+                    FX._save(paths.root, data)
+                except OSError:
+                    pass                                 # 예약은 이미 기록됐다 — 원인은 응답으로 남는다
+            return {**group, "status": "pending",
+                    "reason": "생성 결과를 Redmine에서 확인해야 한다" + (f" — {cause}" if cause else "")}
     else:
         entry = FX._status_entry("accepted", by=by, note=f"리뷰 대응 일감 #{issue}", issue=issue)
         for item in group["items"]:
@@ -161,9 +172,11 @@ def _create_group(paths, data, group: dict, *, project: str, by: str, create, mi
         out = {**group, "status": "pending", "reason": "최종 색인 기록 실패 — Redmine 결과 확인 필요"}
         if type(issue) is int and issue > 0:
             out["issue"] = issue
+        if skipped:
+            out["skipped"] = skipped
         return out
     if type(issue) is int and issue > 0:
-        return {**group, "status": "created", "issue": issue}
+        return {**group, "status": "created", "issue": issue, **({"skipped": skipped} if skipped else {})}
     return {**group, "status": "failed", "reason": f"Redmine 생성 거절: {error}"}
 
 
@@ -209,4 +222,8 @@ def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "", 
             out["groups"].append(group)
     out["ok"] = not out["rejected"] and all(group["status"] not in ("failed", "pending")
                                             for group in out["groups"])
+    # R711-1 — 마일스톤 등이 붙지 않은 일감을 최상위에서도 알린다(최상위 milestone 은 요청값이다)
+    unattached = [f"{g['review']} #{g.get('issue')}: {s}" for g in out["groups"] for s in g.get("skipped") or ()]
+    if unattached:
+        out["skipped"] = unattached
     return out
