@@ -128,6 +128,40 @@ _ask_schema = next(t.input_schema for t in asyncio.run(pj.mcp.list_tools()) if t
 check("  #1198 interview_ask_tool 경량 선택 인자(선택)", "lightweight" in _ask_schema["properties"]
       and "lightweight" not in _ask_schema.get("required", []), str(_ask_schema))
 check("  범위 플랜 요청: request_scope_plan_tool (#639)", "request_scope_plan_tool" in _pj, str(_pj))
+
+# #1273 — 인터뷰 도구 넷은 객체를 돌려준다(맨 위 ok) · 질문 등록은 앞 단계 미기록이면 거절
+import tempfile as _tf  # noqa: E402
+from pathlib import Path as _P  # noqa: E402
+from master import interview as _iv  # noqa: E402
+from master import interview_ledger as _il  # noqa: E402
+_iv_get, _il_root, _il_gate = _iv._default_getter, _il.default_root, _il.gate_enabled
+with _tf.TemporaryDirectory() as _led:
+    try:
+        _iv._default_getter = lambda n: {"description": "## 문제\n\n본문\n", "journals": []}
+        _il.default_root = lambda *a, **k: _P(_led)
+        _il.gate_enabled = lambda *a, **k: False
+        _bad = pj.interview_ask_tool(7, "investigate", "조사?", "기록", 80)
+        check("  #1273 분류 미기록 investigate 질문 → 객체 ok:false · 순서 사유",
+              isinstance(_bad, dict) and _bad.get("ok") is False and "질문 순서" in _bad.get("error", ""), repr(_bad))
+        _ok = pj.interview_ask_tool(7, "classify", "분류?", "버그", 80)
+        check("  #1273 classify 질문 → 객체 ok:true", isinstance(_ok, dict) and _ok.get("ok") is True, repr(_ok))
+        _st = pj.interview_step_tool(7, "classify", "결과", "버그로")
+        check("  #1273 step 실패도 객체 ok:false", isinstance(_st, dict) and _st.get("ok") is False, repr(_st))
+        _an = pj.interview_answer_tool(7, "1", {}, "none", "x")
+        check("  #1273 answer 실패도 객체 ok:false", isinstance(_an, dict) and _an.get("ok") is False, repr(_an))
+        _sp = pj.interview_spec_tool(7, "## 문제\n\nx", "좋아")
+        check("  #1273 spec 실패도 객체 ok:false", isinstance(_sp, dict) and _sp.get("ok") is False, repr(_sp))
+        _call = asyncio.run(pj.mcp.call_tool("interview_ask_tool", {"issue_id": 7, "stage": "specify",
+                                                                     "question": "q", "recommended": "r",
+                                                                     "confidence": 80}))
+        _texts = [c.text for c in getattr(_call, "content", []) if getattr(c, "type", "") == "text"]
+        _top = json.loads(_texts[0]) if _texts else None
+        _sc = getattr(_call, "structured_content", None)
+        check("  #1273 MCP 호출 결과가 맨 위 ok 인 객체 — 구조화 출력에 문자열 포장(result) 없음",
+              isinstance(_top, dict) and _top.get("ok") is False
+              and not (isinstance(_sc, dict) and isinstance(_sc.get("result"), str)), repr(_call)[:300])
+    finally:
+        _iv._default_getter, _il.default_root, _il.gate_enabled = _iv_get, _il_root, _il_gate
 for _t in ("wayfinder_create_tool", "wayfinder_status_tool", "wayfinder_sync_tool", "wayfinder_propose_tool",
            "wayfinder_register_tool", "wayfinder_claim_tool", "wayfinder_verified_tool", "wayfinder_close_tool",
            "wayfinder_edit_propose_tool", "wayfinder_edit_apply_tool", "wayfinder_verdict_tool"):

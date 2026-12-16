@@ -1381,7 +1381,7 @@ def plan_transition_tool(issue_id: int, task_id: str, to: str, note: str = "", u
 def interview_step_tool(issue_id: int, step: str, result: str, user_answer: str, category: str = "",
                         divergence: str = "", divergence_reason: str = "",
                         answer_context: dict | None = None,
-                        inherited_constraints: list[dict] | str | None = None) -> str:
+                        inherited_constraints: list[dict] | str | None = None) -> dict:
     """착수 전 인터뷰 단계 하나를 일감 노트로 기록한다 (`#960`).
 
     `step`: classify(분류) · investigate(조사) · specify(명세) · reproduce(재현) · impact(파급 측정) — 순서 고정.
@@ -1399,19 +1399,18 @@ def interview_step_tool(issue_id: int, step: str, result: str, user_answer: str,
     """
     from .. import interview
     try:
-        return json.dumps(interview.record(issue_id, step, result, user_answer, category=category,
-                                           divergence=divergence, divergence_reason=divergence_reason,
-                                           answer_context=answer_context,
-                                           inherited_constraints=inherited_constraints),
-                          ensure_ascii=False)
+        return interview.record(issue_id, step, result, user_answer, category=category,
+                                divergence=divergence, divergence_reason=divergence_reason,
+                                answer_context=answer_context,
+                                inherited_constraints=inherited_constraints)
     except Exception as e:                               # noqa: BLE001
-        return _fail(e)
+        return {"ok": False, "error": str(e)}          # #1273 — 맨 위 ok (문자열 안 문자열 아님)
 
 
 @mcp.tool()
 def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: str, confidence: int,
                        alternatives: list[str] | None = None, gaps: str = "", prompt_id: str = "",
-                       lightweight: dict | None = None) -> str:
+                       lightweight: dict | None = None) -> dict:
     """사용자에게 묻기 **전에** 질문을 장부에 등록한다 (`#1040`).
 
     `stage`: classify · investigate · specify · reproduce · impact(인터뷰 단계) · spec(스펙 영역) · plan(플랜 등록) ·
@@ -1427,17 +1426,16 @@ def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: st
     from .. import interview_ledger as L
     try:
         interview.ask_order(issue_id, stage)              # #1273 — 앞 단계 미기록이면 다음 질문을 받지 않는다
-        return json.dumps(L.ask(L.default_root(), issue_id, stage, question, recommended, alternatives or [],
-                                confidence, gaps, prompt_id=prompt_id, require_prompt=L.gate_enabled(),
-                                lightweight=lightweight),
-                          ensure_ascii=False)
+        return L.ask(L.default_root(), issue_id, stage, question, recommended, alternatives or [],
+                     confidence, gaps, prompt_id=prompt_id, require_prompt=L.gate_enabled(),
+                     lightweight=lightweight)
     except Exception as e:                               # noqa: BLE001
-        return _fail(e)
+        return {"ok": False, "error": str(e)}          # #1273 — 맨 위 ok (문자열 안 문자열 아님)
 
 
 @mcp.tool()
 def interview_answer_tool(issue_id: int, user_answer: str, answer_context: dict, divergence: str,
-                          divergence_reason: str) -> str:
+                          divergence_reason: str) -> dict:
     """진행 중 결정(decision) 질문의 사용자 답을 기록한다 (`#1057`).
 
     `interview_ask_tool(stage="decision")` 으로 등록하고 물은 질문의 답을 받은 턴에 부른다. 같은 세션의 열린
@@ -1449,11 +1447,10 @@ def interview_answer_tool(issue_id: int, user_answer: str, answer_context: dict,
     """
     from .. import interview
     try:
-        return json.dumps(interview.record_decision(issue_id, user_answer, answer_context=answer_context,
-                                                    divergence=divergence, divergence_reason=divergence_reason),
-                          ensure_ascii=False)
+        return interview.record_decision(issue_id, user_answer, answer_context=answer_context,
+                                         divergence=divergence, divergence_reason=divergence_reason)
     except Exception as e:                               # noqa: BLE001
-        return _fail(e)
+        return {"ok": False, "error": str(e)}          # #1273 — 맨 위 ok (문자열 안 문자열 아님)
 
 
 @mcp.tool()
@@ -1474,7 +1471,7 @@ def check_result_tool(issue_id: int, check: str, rc: int, paths: list[str] | Non
 
 @mcp.tool()
 def interview_spec_tool(issue_id: int, content: str, user_answer: str, divergence: str = "",
-                        divergence_reason: str = "", answer_context: dict | None = None) -> str:
+                        divergence_reason: str = "", answer_context: dict | None = None) -> dict:
     """착수 전 인터뷰의 마지막 — 확정 스펙(여섯 항목 제목)을 일감 본문의 스펙 영역(ax:spec)에 쓴다 (`#960`).
 
     파급 측정까지 모든 단계가 기록돼 있어야 열린다. 본문의 영역 밖 글자는 그대로 둔다. `user_answer` 는 요약을
@@ -1487,11 +1484,10 @@ def interview_spec_tool(issue_id: int, content: str, user_answer: str, divergenc
     """
     from .. import interview
     try:
-        return json.dumps(interview.write_spec(issue_id, content, user_answer, divergence=divergence,
-                                               divergence_reason=divergence_reason, answer_context=answer_context),
-                          ensure_ascii=False)
+        return interview.write_spec(issue_id, content, user_answer, divergence=divergence,
+                                    divergence_reason=divergence_reason, answer_context=answer_context)
     except Exception as e:                               # noqa: BLE001
-        return _fail(e)
+        return {"ok": False, "error": str(e)}          # #1273 — 맨 위 ok (문자열 안 문자열 아님)
 
 
 # ── 웨이파인더 맵 (#982) — 본체는 master/wayfinder.py ──
