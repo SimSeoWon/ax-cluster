@@ -89,17 +89,20 @@ def test_사실은_코드에서_온다():
     check("③ mypy 차단 규칙", " · ".join(PY.BLOCKING_MYPY) in h, str(PY.BLOCKING_MYPY))
     check("③ kind 목록", " · ".join(FU.KINDS) in h, str(FU.KINDS))
     check("③ 골조 게이트 방식", SG.MODE_UHT.upper() in h and SG.MODE_PY in h)
-    with patch.object(RV, "MAX_ATTEMPTS", 7), patch.object(L2, "BACKENDS", [("claude", None)]), \
+    with patch.object(RV, "MAX_ATTEMPTS", 7), patch.object(L2, "BACKENDS", [("zz1272", None)]), \
             patch.object(PY, "BLOCKING_MYPY", ("arg-type",)):
         stages = {s.key: s for s in FG.load("gate-flow").stages}
         text = " ".join(s.summary + " " + s.consumes for s in stages.values())
         page = GP.render()
         # 자리표시자에 들어간 값만 본다 — 앞뒤 문구는 doc-sync 가 다듬을 수 있다 (#1266)
+        # #1272 R894·R895 — triage 단계가 없으면 중단 대신 실패로 · 체인은 이름 하나뿐인 대역 값으로 앞말 없이 본다
+        triage = stages.get("triage")
+        check("③ 흐름에 triage 단계가 있다", triage is not None, str(sorted(stages)))
         check("③ 흐름 Markdown 자리표시자가 상수를 따른다",
-              "7회" in stages["triage"].summary and "체인 Claude" in text and "arg-type" in text, text[:200])
+              triage is not None and "7회" in triage.summary and "zz1272" in text and "arg-type" in text, text[:200])
         check("③ 화면 문장도 같은 상수를 따른다", "최대 7회" in page and "arg-type" in page)
     with patch.object(RV, "MAX_ATTEMPTS", 11):
-        triage = next(s.summary for s in FG.load("gate-flow").stages if s.key == "triage")
+        triage = next((s.summary for s in FG.load("gate-flow").stages if s.key == "triage"), "")
         check("③ 반례 — 시도 상한을 바꾸면 흐름 문장의 값도 바뀐다 (#1266)",
               "11회" in triage and "7회" not in triage, triage[:120])
 
