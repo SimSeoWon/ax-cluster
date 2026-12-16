@@ -300,7 +300,7 @@ def test_lightweight_spec_1198():
         fi = _spec_ready()
         before = len(fi.writes)
         pid = L.record_prompt(root, "스펙 보여줘", session="s")["id"]
-        L.ask(root, 1, "spec", "이 스펙으로?", "확정", [], 85, prompt_id=pid)
+        L.ask(root, 1, "spec", "이 스펙으로?", "확정", [], 85, prompt_id=pid, content=SIX)
         time.sleep(0.01)
         out, _ = answer(fi, root, "1", 1)
         check("미승인(경량 없음) → 스펙만", out["ok"] and out["next"] == "plan" and "lightweight" not in out
@@ -526,12 +526,21 @@ def test_ask_order_route_1273():
             bad = client.post("/api/v1/interview/ask", json={**base, "stage": "investigate"}, headers=head)
             ok = client.post("/api/v1/interview/ask", json={**base, "stage": "classify"}, headers=head)
             questions = [q["stage"] for q in IL._load(Path(led))["questions"]]
+            for step, cat in (("classify", "bug"), ("investigate", ""), ("specify", ""), ("reproduce", ""),
+                              ("impact", "")):
+                _rec(fi, step, cat)
+            nospec = client.post("/api/v1/interview/ask", json={**base, "stage": "spec"}, headers=head)
+            spec = client.post("/api/v1/interview/ask", json={**base, "stage": "spec", "content": SIX}, headers=head)
     got = bad.json()
     check("#1273 8101 — 분류 미기록 investigate → interview_refused", bad.status_code == 200
           and got.get("ok") is False and got.get("status") == "interview_refused"
           and "질문 순서" in got.get("why", ""), bad.text)
     check("#1273 8101 — classify 는 등록 · 장부에 investigate 없음", ok.json().get("ok") is True
           and questions == ["classify"], ok.text + str(questions))
+    check("#1273 8101 — spec 질문 본문 없음 → interview_refused", nospec.json().get("ok") is False
+          and "스펙 본문" in nospec.json().get("why", ""), nospec.text)
+    check("#1273 8101 — spec 질문 본문 전달 → 등록", spec.json().get("ok") is True
+          and spec.json().get("content") == SIX.strip(), spec.text)
 
 
 def main() -> int:

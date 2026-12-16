@@ -1410,7 +1410,7 @@ def interview_step_tool(issue_id: int, step: str, result: str, user_answer: str,
 @mcp.tool()
 def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: str, confidence: int,
                        alternatives: list[str] | None = None, gaps: str = "", prompt_id: str = "",
-                       lightweight: dict | None = None) -> dict:
+                       lightweight: dict | None = None, content: str = "") -> dict:
     """사용자에게 묻기 **전에** 질문을 장부에 등록한다 (`#1040`).
 
     `stage`: classify · investigate · specify · reproduce · impact(인터뷰 단계) · spec(스펙 영역) · plan(플랜 등록) ·
@@ -1421,6 +1421,7 @@ def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: st
     `lightweight`(`#1198`, 선택): spec 단계에서만 싣는다 — {content: 확정 스펙(여섯 항목), paths: 저장소 상대 파일
     경로 목록, checks: 검사 명령 인자 배열 목록}. 1번(추천)이 경량 진행, 대안(1개 이상 필수)이 일반 절차다.
     스펙과 실행 범위가 질문에 함께 보이고, 1번 확인이면 `interview_spec_tool` 이 같은 스펙과 함께 경량 플랜을 등록한다.
+    `content`(`#1273`): spec 단계(경량 아님)에서 필수 — 보일 스펙 본문. 여섯 항목 제목이 빠지면 등록이 거절된다.
     """
     from .. import interview
     from .. import interview_ledger as L
@@ -1428,7 +1429,7 @@ def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: st
         interview.ask_order(issue_id, stage)              # #1273 — 앞 단계 미기록이면 다음 질문을 받지 않는다
         return L.ask(L.default_root(), issue_id, stage, question, recommended, alternatives or [],
                      confidence, gaps, prompt_id=prompt_id, require_prompt=L.gate_enabled(),
-                     lightweight=lightweight)
+                     lightweight=lightweight, content=content)
     except Exception as e:                               # noqa: BLE001
         return {"ok": False, "error": str(e)}          # #1273 — 맨 위 ok (문자열 안 문자열 아님)
 

@@ -129,8 +129,12 @@ def _text(value, what: str) -> str:
 
 def ask(root, issue_id, stage: str, question: str, recommended: str, alternatives=(), confidence=None,
         gaps: str = "", *, prompt_id: str = "", require_prompt: bool = False,
-        lightweight: dict | None = None) -> dict:
-    """질문 하나를 등록한다. 같은 일감·단계의 답 안 받은 앞 질문은 이 질문으로 대체된다."""
+        lightweight: dict | None = None, content: str = "") -> dict:
+    """질문 하나를 등록한다. 같은 일감·단계의 답 안 받은 앞 질문은 이 질문으로 대체된다.
+
+    `#1273` — 스펙(spec) 질문은 보일 스펙 본문(`content`)을 함께 받아 여섯 항목 제목을 등록 때 본다.
+    승인을 받은 뒤에야 제목 누락으로 기록이 거절되는 일을 막는다.
+    """
     n = int(issue_id)
     if stage not in STAGES:
         raise LedgerError(f"모르는 단계 {stage!r} — {list(STAGES)}")
@@ -148,6 +152,14 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
     item = {"id": uuid4().hex[:12], "issue_id": n, "stage": stage, "at": _now(), "question": q,
             "recommended": rec, "alternatives": alts, "confidence": confidence, "gaps": gaps,
             "status": "open"}
+    if stage == "spec" and lightweight is None:
+        from master import spec_block as SB
+
+        body = _text(content, "스펙 본문(content)")
+        missing = SB.missing(body)
+        if missing:
+            raise LedgerError(f"스펙 여섯 항목 중 빠진 것 {missing} — 보이기 전에 채운다 (#1273)")
+        item["content"] = body
     if lightweight is not None:
         from master import plan_block as PB
         from master import spec_block as SB

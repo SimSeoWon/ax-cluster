@@ -440,6 +440,10 @@ def test_issue_tools_queue_delegation():
             ("plan_transition", {"issue_id": 7, "task_id": "C1", "to": "제외", "note": "범위 밖", "user_answer": "빼자"},
              "/api/v1/plan/transition", {"issue_id": 7, "task_id": "C1", "to": "제외", "note": "범위 밖",
                                          "user_answer": "빼자"}),
+            ("interview_ask", {"issue_id": 7, "stage": "spec", "question": "이 스펙으로?", "recommended": "확정",
+                               "confidence": 85, "content": "### 문제\n내용"}, "/api/v1/interview/ask",
+             {"issue_id": 7, "stage": "spec", "question": "이 스펙으로?", "recommended": "확정", "confidence": 85,
+              "alternatives": [], "gaps": "", "content": "### 문제\n내용"}),               # #1273 본문 전달
             ("interview_spec", {"issue_id": 7, "content": "### 문제\n내용", "user_answer": "승인"},
              "/api/v1/interview/spec", {"issue_id": 7, "content": "### 문제\n내용", "user_answer": "승인"}),
             ("interview_answer", {"issue_id": 7, "user_answer": "1", "divergence": "none",

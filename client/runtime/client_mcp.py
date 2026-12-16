@@ -1134,7 +1134,8 @@ def tool_interview_ask(api, args: dict) -> dict:
         "issue_id": _issue_id(args.get("issue_id")), "stage": stage, "question": question,
         "recommended": recommended, "confidence": confidence,
         "alternatives": [str(a) for a in alternatives], "gaps": str(args.get("gaps") or ""),
-        **({"prompt_id": args["prompt_id"]} if args.get("prompt_id") else {})})
+        **({"prompt_id": args["prompt_id"]} if args.get("prompt_id") else {}),
+        **({"content": str(args["content"])} if args.get("content") else {})})   # #1273 — 판정은 서버가 한다
 
 
 def tool_interview_answer(api, args: dict) -> dict:
@@ -2087,7 +2088,8 @@ TOOLS.extend([
          "recommended": {"type": "string"},
          "alternatives": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
          "confidence": {"type": "integer", "minimum": 0, "maximum": 100},
-         "gaps": {"type": "string"}, "prompt_id": {"type": "string", "description": "현재 턴 입력 훅이 발급한 ID"}}}},
+         "gaps": {"type": "string"}, "prompt_id": {"type": "string", "description": "현재 턴 입력 훅이 발급한 ID"},
+         "content": {"type": "string", "description": "spec 단계 필수(#1273) — 보일 스펙 본문(여섯 항목 제목)"}}}},
     {"name": "interview_answer",
      "description": "진행 중 결정(decision) 질문의 사용자 답을 기록한다(#1057). interview_ask(stage=decision)로 "
                     "등록하고 물은 질문의 답을 받은 턴에 부른다 — 같은 세션의 열린 decision 질문을 닫고 일감에 "

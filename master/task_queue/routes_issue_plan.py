@@ -142,6 +142,7 @@ class InterviewAskReq(_IssueReq):
     alternatives: list[str] = []
     gaps: str = ""
     prompt_id: str = ""
+    content: str = ""                                     # #1273 — spec 질문의 스펙 본문(여섯 항목)
 
 
 def register(app: FastAPI, ctx: ServerContext) -> None:
@@ -242,7 +243,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             return interview_ledger.ask(
                 interview_ledger.default_root(p), req.issue_id, req.stage, req.question, req.recommended,
                 req.alternatives, req.confidence, req.gaps, prompt_id=req.prompt_id,
-                require_prompt=interview_ledger.gate_enabled(p))
+                require_prompt=interview_ledger.gate_enabled(p), content=req.content)
         return ctx._plan_call("interview_ask", req, ask)
 
     @app.post("/api/v1/interview/answer")

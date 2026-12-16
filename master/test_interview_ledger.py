@@ -379,6 +379,20 @@ def t_hidden_answer_1273(root):
     check("#1273 다른 일감의 미기록 질문은 이 판정에 섞지 않는다", not got["block"], str(got))
 
 
+def t_spec_content_1273(root):
+    """#1273 — 스펙 질문은 등록 때 본문을 받고 여섯 항목 제목이 빠지면 거절한다(승인 뒤 거절 방지)."""
+    full = ("### 문제·맥락\n\n왜\n\n### 초반 분류\n\n버그\n\n### 관측 결과\n\n명령\n\n"
+            "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n검사\n\n### 열린 결정\n\n없음")
+    check("#1273 스펙 본문 없이 spec 질문 → 거절", "스펙 본문" in refused(L.ask, root, 5, "spec", "q", "확정", [], 80))
+    part = full.split("### 관측 결과")[0]
+    got = refused(L.ask, root, 5, "spec", "q", "확정", [], 80, content=part)
+    check("#1273 제목 빠진 스펙 → 등록 때 거절 · 빠진 키 표시", "빠진 것" in got and "observe" in got, got)
+    check("#1273 거절된 질문은 장부에 없다", not L.open_questions(root, 5), str(L.open_questions(root, 5)))
+    ok = L.ask(root, 5, "spec", "q", "확정", [], 80, content=full)
+    check("#1273 여섯 항목 스펙 → 등록 · 본문 보존", ok["ok"] and ok["content"] == full.strip(), str(ok))
+    check("#1273 다른 단계는 content 를 요구하지 않는다", L.ask(root, 5, "plan", "q", "r", [], 80)["ok"])
+
+
 def t_lightweight_ask_1198(root):
     """#1198 T1 — 경량 선택은 스펙 단계·현재 입력·일반 절차 보기가 있을 때만 등록된다."""
     six = ("### 문제·맥락\n\n왜\n\n### 초반 분류\n\n신규\n\n### 관측 결과\n\n명령\n\n"
@@ -445,7 +459,8 @@ def t_runs_1198(root):
 def main() -> int:
     for fn in (t_ask_rules, t_no_question, t_session_answers, t_fabricated_answer, t_unrelated_answer,
                t_choices_and_confidence, t_open_questions, t_record_gate, t_set_plan_gate, t_failures,
-               t_stop_check, t_prestart_stop, t_decision_gate_1057, t_hidden_answer_1273, t_lightweight_ask_1198,
+               t_stop_check, t_prestart_stop, t_decision_gate_1057, t_hidden_answer_1273, t_spec_content_1273,
+               t_lightweight_ask_1198,
                t_runs_1198):
         with tempfile.TemporaryDirectory(prefix="ax-ledger-") as d:
             try:
