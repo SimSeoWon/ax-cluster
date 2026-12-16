@@ -1,6 +1,6 @@
 # 현재 AX 작업 인수인계
 
-> **2026-12-17 00:10 KST #1273 마감 기록.** 운영 `main` = `origin/main` = `37023a3`(+ 이 인계 커밋). 이 커밋 직후 `issue_wrapup 1273`(재기동 판정·배달·check) — 결과는 Redmine #1273 마감 노트. 🔴 **#1273 C5 가 「실측: 마감 뒤」라 실측 점유** — 재기동·배달 check rc 0 뒤 `/mcp` 재연결한 세션에서 분류 미기록 일감에 investigate 질문을 등록해 객체 `ok:false`(질문 순서)로 거절되면 `C5 충족`. 전수 14810/14810·unittest 869/869 · 공식 통합 275 OK. 현재 상태는 원천에서 재조회한다.
+> **2026-12-17 00:25 KST #1272 마감 기록.** 운영 `main` = `origin/main` = `84a9c69`(+ 이 인계 커밋). 이 커밋 직후 `issue_wrapup 1272`(재기동 판정·배달·check) — 결과는 Redmine #1272 마감 노트. 🔴 **#1272 C4 가 「실측: 마감 뒤」라 실측 점유** — 13항목 applied 는 마감 응답에서 확인됨, wrapup 배달 check rc 0 이면 `C4 충족`. 전수 14816/14816·unittest 871/871 · 공식 통합 275 OK. #1273 C5 는 00:12 실측 충족(점유 풀림). 현재 상태는 원천에서 재조회한다.
 
 > 2026-12-14 #1058 마감 기록. 당시 운영 `main`과 `origin/main`에 `ac3077b` 반영 · wrapup에서 `ax-task-queue`·`ax-projects` 23:46 재기동, 재기동 뒤 판정 깨끗 · 배달 결과는 Redmine 마감 노트. 당시 마운트와 마스터 로컬 `ax-client` 태그는 AXCluster로 일치했고 실측 점유는 없었다. 마지막 마스터 담당 기록과 워커 전역 모드는 `claude`였다. 현재 태그 일치 여부·실측 점유·담당 기록·워커 모드는 말하기 전에 재조회한다.
 
@@ -11,7 +11,9 @@
    · 마스터 MCP 인터뷰 도구 넷(step·ask·answer·spec)이 객체(맨 위 `ok`)를 돌려준다 · spec 질문은 `content`(스펙 본문) 필수, 여섯 항목 제목을 등록 때 본다(마스터·8101·.33 client) · ax-plan·ax-issue 스킬: 응답 `ok` 확인 뒤에만 「기록했다」.
    배경: 2026-12-16 #1272 인터뷰에서 answer_context 없는 기록 5건이 전부 ok:false 였는데 「기록했다」고 보고, 스펙은 승인 뒤 제목 누락으로 거절됐다.
    [주의] 재연결 전 세션의 MCP 는 옛 코드다 — spec 질문 `content` 인자가 안 보이면 `/mcp` 재연결.
-0. 🔴 [#1272](http://192.168.0.57:8080/issues/1272) 리뷰 대응 묶음(13항목 accepted#1272)은 **보류** — 인터뷰 단계 기록은 끝, 스펙 미기록·잠금 없음·코드 무변경. 재개는 사용자 지시로 스펙 단계부터(#1273 C5 실측 뒤).
+0. [완료] [#1272](http://192.168.0.57:8080/issues/1272) #1264~#1266 커밋 리뷰 low 13항목(결함 7가지) — 13항목 applied(커밋 `e7f9861`·`1477c99`·`f8673cc`·`b54c0c3`·`84695a5`·`84a9c69`, 「완료」로 닫힘, C4 실측 대기).
+   note_line 빈 결과+기록 실패 경고 · review_tickets skipped 형식 검사(`_skipped`) · dismissal_candidates 여유를 항목마다 다시 잼·마감 없으면 쿨다운 안 읽음
+   · 코드 무변경 마감 노트 재전송 결과 done·log · test_fixes_surface 두 번째 diff 헛통과 · test_gate_flow_page triage 없음 실패 보고·체인 대역 값(zz1272).
 0. [완료] [#1268](http://192.168.0.57:8080/issues/1268) 리뷰 대응 일감 발급·착수를 코드로 강제(커밋 `0ae5ba1`·`9147921`·`4f3a351`·`efbad9e`, 「완료」로 닫힘).
    create_review_tickets 에 `subject`(여러 리뷰 문서 → 일감 하나, 항목 전부 accepted+일감) · `issue`(기존 일감에 연결만) · 일반 `redmine_create_issue` 는 본문 `Review-Items` 줄이면 거절 ·
    착수(마스터 issue_flow._start·.33 infra_start 공용 `issue_infra.review_link_gate`)는 본문 Review-Items 의 열린 항목이 그 일감에 연결 안 됐으면 거절 · ax-fix 스킬 갱신.
@@ -67,7 +69,7 @@
 1. [완료] [#1191](http://192.168.0.57:8080/issues/1191) ax-docsync 안내 명령(스킬 1·3·4절 · `docs/document-sync.md` 예시) 6곳에 `AX_PROJECTS_ROOT=/home/sim/ax-cluster`(커밋 `4de0c65`) — 검사 `test_docsync_commands` 가 명령 줄을 고정. CLI·rc 무변경(「rc 0」 재현 안 됨).
 2. [완료] [#1197](http://192.168.0.57:8080/issues/1197) 세션 시작 조회 마운트·로컬 태그 대조(커밋 `e53e4dc`). 🔴 `get_orchestration_tool`·`conductor.py snapshot` 응답의 `client_tag`(`mount`·`local`·`match`·`fix`)를 본다 — `match` 거짓이면 두 값을 제안 순서 맨 앞에 보고하고 승인 뒤 `master.client master-local --apply` → `--check` → 재조회(ax-handoff 작업 복원 절). `error` 면 단정하지 말고 보고. 웹·`/control`·ax-mode 출력은 그대로. 검사 test_conductor_client_tag 6건 · sweep 실패 0 · 통합 273 OK · 실물 MCP 일치 표시.
 3. [완료] [#1236](http://192.168.0.57:8080/issues/1236) 웨이파인더 노드 부모 강제(커밋 `9badd5d`). 🔴 노드 부모(Root·목적지 외)는 `wayfinder_register_tool` 에 `prompt_id`(그 턴 입력 훅 ID)가 있어야 하고, 그 턴 사용자 입력 원문이 `user_answer` 와 같고 원문에 부모 표기(`#N`·`N`·`P<n>`)가 있어야 등록된다 — 아니면 쓰기 0 거절. 제안 응답 `parent_check` 가 조건을 알린다. 입력 원문 조회는 `interview_ledger.current_prompt`(공개). 검사 test_wayfinder 445/445 · sweep 실패 0 · 통합 272 OK · 실물 MCP 거절 2종(prompt_id 없음·표기 없음) Root 쓰기 0. 부모를 고르지 않았으면 Root 로 제안한다(사용자 12-13).
-4. 다음 일감은 사용자가 고른다 — 마일스톤 9 열린 일감을 재조회해 제안 순서로 보인다. 2026-12-17 00시 10분 기준 「9 - 버그/개선」 4건(#1269·#1270·#1271·#1272 보류) · 「9 — 개선·확장」 9건.
+4. 다음 일감은 사용자가 고른다 — 마일스톤 9 열린 일감을 재조회해 제안 순서로 보인다. 2026-12-17 00시 25분 기준 「9 - 버그/개선」 3건(#1269·#1270·#1271) · 「9 — 개선·확장」 9건.
 
 > 지난 일감의 경과는 reports/·Redmine 노트가 정본이다 — 이 문서에는 다음 작업에 필요한 것만 둔다.
 
