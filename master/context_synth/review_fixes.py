@@ -24,7 +24,8 @@
     open · accepted · stale · failed      → applied              결과 applied
     applied, 같은 커밋                     → 쓰지 않음             결과 already (재실행 무해)
     applied, 다른 커밋 · dismissed         → 쓰지 않음             결과 conflict (사람의 결정을 덮지 않는다)
-    없는 번호·행 · 형식 거절                → 쓰지 않음             결과 rejected (재시도하지 않는다)
+    없는 번호·행                           → 쓰지 않음             결과 rejected (재시도하지 않는다)
+    행 번호 없는 토큰(`R12`)               → 쓰지 않음             결과에 넣지 않고 `bad` 로 따로 싣는다(ok=False)
     색인 읽기·잠금·IO 예외                  → 쓰지 않음             결과 pending  (주기 동기화가 다시 시도)
 
 [주의] 이 모듈은 git 읽기와 `fix_index` 쓰기만 한다 — Redmine·마감 추적 기록은 호출자 몫이다.
@@ -72,7 +73,8 @@ def collect(repo, base: str, end: str) -> list:
     """`base..end` 커밋의 트레일러 — 오래된 커밋부터. 트레일러 없는 커밋은 빼고 돌려준다."""
     try:
         out = subprocess.run(["git", "-C", str(repo), "log", "--reverse", "--format=%H%x00%B%x1e",
-                              f"{base}..{end}"], capture_output=True, text=True, timeout=60)
+                              f"{base}..{end}"], capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=60)   # 로캘과 무관하게 읽는다(R685-4)
     except (OSError, subprocess.SubprocessError) as e:
         raise ReviewFixesError(f"git log 실행 실패 — {type(e).__name__}") from e
     if out.returncode != 0:
@@ -163,10 +165,17 @@ def _pack(results: list) -> dict:
 
 
 def summary_line(result: dict) -> str:
-    """`리뷰 지적 처리: applied 2 · already 0 · 충돌 1 · 거절 0 · 재시도 대기 0 — 충돌 R12-3(dismissed …)`."""
+    """`리뷰 지적 처리: applied 2 · already 0 · 충돌 1 · 거절 0 · 재시도 대기 0 — 충돌 R12-3(dismissed …)`.
+
+    `scan_and_apply` 반환의 `bad`(형식 아닌 토큰)·`scan_error`(범위 읽기 실패)도 건수·사유로 싣는다(R685-7).
+    """
     c = result.get("counts") or {}
     head = (f"리뷰 지적 처리({TRAILER}): applied {c.get('applied', 0)} · already {c.get('already', 0)} · "
             f"충돌 {c.get('conflict', 0)} · 거절 {c.get('rejected', 0)} · 재시도 대기 {c.get('pending', 0)}")
+    if result.get("bad"):
+        head += f" · 형식 아닌 토큰 {len(result['bad'])}"
+    if result.get("scan_error"):
+        head += f" · 범위 읽기 실패 — {str(result['scan_error'])[:200]}"
     bad = [f"{r['item']}({r['why']})" for r in result.get("results") or ()
            if r["result"] in ("conflict", "rejected", "pending")]
     return head + (" — " + " · ".join(bad) if bad else "")
@@ -231,12 +240,16 @@ def missing_line(body: str, out: dict) -> str:
 def note_line(out: dict) -> str:
     """마감·진행 노트에 붙일 한 줄. 트레일러도 실패도 없으면 빈 문자열(노트 형식 그대로)."""
     if out.get("scan_error"):
-        return f"리뷰 지적 처리({TRAILER}): 범위를 못 읽었다 — {out['scan_error'][:200]} · 주기 동기화가 다시 읽는다"
+        line = f"리뷰 지적 처리({TRAILER}): 범위를 못 읽었다 — {out['scan_error'][:200]}"
+        # R685-8 — 기록이 실패하면 라운드에 scan_error 가 없어 주기 동기화가 다시 읽지 않는다
+        if out.get("record_error"):
+            return line + f" · [주의] 마감 추적 기록 실패 — {out['record_error'][:200]}"
+        return line + " · 주기 동기화가 다시 읽는다"
     if not (out.get("entries") or out.get("bad") or out.get("results")):
         return ""
     line = summary_line(out)
     if out.get("bad"):
-        line += " · 형식 아닌 토큰 " + ", ".join(f"{b['token']}({b['commit'][:12]})" for b in out["bad"][:5])
+        line += " · 토큰 " + ", ".join(f"{b['token']}({b['commit'][:12]})" for b in out["bad"][:5])
     if out.get("pending"):
         line += " · 재시도 대기 항목은 주기 동기화가 다시 시도한다"
     if out.get("record_error"):
@@ -244,9 +257,10 @@ def note_line(out: dict) -> str:
     return line
 
 
-def _record(root, issue_id, out: dict, *, round, logf) -> dict:      # noqa: A002
+def _record(root, issue_id, out: dict, *, round, logf, rescanned: bool = False) -> dict:      # noqa: A002
+    """처리 결과를 마감 추적 라운드에 남긴다. `rescanned` 면 빈 결과도 써서 지난 scan_error 를 지운다(R685-9)."""
     from . import issue_track as IT
-    if not (out.get("scan_error") or out.get("entries") or out.get("bad")):
+    if not (rescanned or out.get("scan_error") or out.get("entries") or out.get("bad")):
         return out
     try:
         rec = IT.set_fixes(root, issue_id, results=out.get("results") or [], bad=out.get("bad"),
@@ -284,12 +298,15 @@ def retry(root, rnd: dict, *, repo=None, by: str = "issue_progress.sync", logf=N
             return None
         out = scan_and_apply(root, repo, rnd["base"], rnd["end"], issue_id=n,
                              branch=f"issue/{n}", by=by, logf=logf, **kw)
+        out = _record(root, n, out, round=rnum, logf=logf, rescanned=not out.get("scan_error"))
+        out["line"] = note_line(out)
+        return out
     else:
         todo = IT.pending_fixes(rnd)
         if not todo:
             return None
         out = apply(root, todo, issue_id=n, branch=f"issue/{n}", by=by, logf=logf, **kw)
-        out.update(entries=todo, bad=[])
+        out["entries"] = todo    # R685-10 — bad 는 싣지 않는다: set_fixes(bad=None) 가 마감 때 기록을 보존한다
     out = _record(root, n, out, round=rnum, logf=logf)
     out["line"] = note_line(out)
     return out

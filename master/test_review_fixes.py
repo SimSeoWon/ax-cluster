@@ -8,6 +8,8 @@
        · 없는 번호·행→rejected · 쓰기 예외→pending · 색인 읽기 실패→전부 pending
     ④ 재실행해도 중복 기록 없음(already)
     ⑤ 실제 git 범위 읽기 — 트레일러 없는 커밋은 쓰기 0
+    #1264 UTF-8 아닌 메시지 · note_line 두 실패 · 빈 재스캔 scan_error 해소 · pending 재시도 bad 보존
+          · summary_line bad·scan_error · accepted·stale·failed → applied
 
 `/home/sim/ax-cluster/.venv/bin/python master/test_review_fixes.py`
 """
@@ -174,8 +176,90 @@ def t_review_items_1176():
     check("#1176 None 본문", R.missing_line(None, out) == "")
 
 
+def t_rules_other_states_1264():
+    """R685-12 — 상태 규칙 표의 accepted·stale·failed 도 applied 로 옮긴다."""
+    root = make_root()
+    try:
+        F.set_status(root, "R1-1", "accepted", note="일감으로")
+        F.set_status(root, "R1-2", "stale", note="파일 바뀜")
+        F.set_status(root, "R2-1", "failed", note="적용 실패")
+        entries = [{"item": x, "commit": "e" * 40} for x in ("R1-1", "R1-2", "R2-1")]
+        out = R.apply(root, entries, issue_id=1264, branch="issue/1264", by="test")
+        res = {r["item"]: r["result"] for r in out["results"]}
+        check("#1264 accepted·stale·failed → applied", set(res.values()) == {"applied"}, str(res))
+        check("#1264 세 항목 상태 applied", all(state(root, x)["state"] == "applied" for x in res),
+              str({x: state(root, x) for x in res}))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def t_non_utf8_message_1264():
+    """R685-4 — UTF-8 이 아닌 바이트가 든 커밋 메시지도 ReviewFixesError 밖 예외 없이 읽는다."""
+    repo = Path(tempfile.mkdtemp(prefix="revfix-enc-"))
+    try:
+        git(repo, "init", "-q")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "config", "user.name", "t")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+        base = git(repo, "rev-parse", "HEAD")
+        tree = git(repo, "rev-parse", "HEAD^{tree}")
+        raw = (f"tree {tree}\nparent {base}\nauthor t <t@x> 0 +0000\ncommitter t <t@x> 0 +0000\n\n"
+               ).encode() + b"fix \xff\xfe\n\nFixes-Review: R1-1\n"
+        made = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+                              input=raw, capture_output=True, check=True).stdout.decode().strip()
+        try:
+            got = R.collect(repo, base, made)
+            check("#1264 UTF-8 아닌 메시지 — 트레일러 읽음", [s["items"] for s in got] == [["R1-1"]], str(got))
+        except Exception as e:                          # noqa: BLE001 — 재현: 고치기 전엔 UnicodeDecodeError
+            check("#1264 UTF-8 아닌 메시지 — 예외 없음", False, type(e).__name__)
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
+
+
+def t_lines_1264():
+    """R685-8·R685-7 — note_line 은 scan_error 와 record_error 를 함께, summary_line 은 bad·scan_error 를 싣는다."""
+    line = R.note_line({"scan_error": "rc=128", "record_error": "no_round"})
+    check("#1264 note_line 두 실패 함께", "rc=128" in line and "마감 추적 기록 실패 — no_round" in line
+          and "주기 동기화가 다시 읽는다" not in line, line)
+    line = R.note_line({"scan_error": "rc=128"})
+    check("#1264 note_line 기록 성공이면 재시도 안내", line.endswith("주기 동기화가 다시 읽는다"), line)
+    zero = {k: 0 for k in R.RESULTS}
+    line = R.summary_line({"scan_error": "rc=128", "bad": [{"commit": "a" * 40, "token": "R1"}],
+                           "results": [], "counts": zero})
+    check("#1264 summary_line bad 수·scan_error", "형식 아닌 토큰 1" in line and "범위 읽기 실패 — rc=128" in line, line)
+
+
+def t_retry_1264():
+    """R685-9·R685-10 — 빈 재스캔도 기록해 scan_error 를 지우고, pending 재시도는 bad 기록을 덮지 않는다."""
+    from master.context_synth import issue_track as IT
+    saved = {k: getattr(IT, k) for k in ("set_fixes", "fixes_need_scan", "pending_fixes")}
+    saved_apply, saved_scan = R.apply, R.scan_and_apply
+    calls = []
+    try:
+        IT.set_fixes = lambda *a, **k: (calls.append(k), {"ok": True})[1]
+        IT.fixes_need_scan = lambda rnd: True
+        R.scan_and_apply = lambda *a, **k: {"entries": [], "bad": [], "results": [], "counts": {}, "pending": [],
+                                            "ok": True}
+        R.retry("/nonexistent", {"issue_id": 1, "round": 1, "base": "a", "end": "b"}, repo="/nonexistent")
+        check("#1264 빈 재스캔 → set_fixes 로 scan_error 지움", len(calls) == 1 and calls[0]["scan_error"] == ""
+              and calls[0]["results"] == [], str(calls))
+        calls.clear()
+        IT.fixes_need_scan = lambda rnd: False
+        IT.pending_fixes = lambda rnd: [{"item": "R1-1", "commit": "e" * 40}]
+        R.apply = lambda root, todo, **k: {"results": [{"item": "R1-1", "commit": "e" * 40, "result": "pending",
+                                                        "why": "x"}], "counts": {}, "pending": [], "ok": False}
+        R.retry("/nonexistent", {"issue_id": 1, "round": 1})
+        check("#1264 pending 재시도 → bad=None(기존 bad 보존)", len(calls) == 1 and calls[0]["bad"] is None,
+              str(calls))
+    finally:
+        for k, v in saved.items():
+            setattr(IT, k, v)
+        R.apply, R.scan_and_apply = saved_apply, saved_scan
+
+
 if __name__ == "__main__":
-    for t in (t_parse, t_plan_entries, t_rules, t_failures, t_git_range, t_review_items_1176):
+    for t in (t_parse, t_plan_entries, t_rules, t_failures, t_git_range, t_review_items_1176,
+              t_rules_other_states_1264, t_non_utf8_message_1264, t_lines_1264, t_retry_1264):
         t()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)
