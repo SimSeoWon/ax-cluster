@@ -69,8 +69,26 @@ def test_exception_is_one_json_line() -> None:
         C.snapshot, C.record_master, C.set_worker, C.set_work_worker_mode = saved
 
 
+def test_recheck_whole_failure_rc_1265() -> None:
+    """`#1265` R760-1 — recheck 전체 실패(`{"error": …}`)는 rc 1 · JSON 한 줄 · 사유 보존, 정상은 rc 0."""
+    from master.work import leftovers as L
+    saved = L.recheck
+    try:
+        for ret, want_rc in (({"error": "열거 실패(test)"}, 1), ({"items": [], "errors": []}, 0)):
+            L.recheck = lambda targets, _r=ret: _r
+            rc, text = _run(_load("ax-handoff"), ["recheck", "x"])
+            lines = [ln for ln in text.splitlines() if ln.strip()]
+            data = json.loads(lines[-1]) if lines else {}
+            same = data.get("error") == ret.get("error") and data.get("items") == ret.get("items")
+            check(f"#1265 recheck {sorted(ret)} → rc {want_rc} · JSON 한 줄 · 값 보존",
+                  rc == want_rc and len(lines) == 1 and same, str((rc, text)))
+    finally:
+        L.recheck = saved
+
+
 def main() -> int:
     test_exception_is_one_json_line()
+    test_recheck_whole_failure_rc_1265()
     print(f"{'OK' if not FAIL else 'FAIL'} test_skill_scripts: {PASS}/{PASS + FAIL} 통과")
     return 1 if FAIL else 0
 

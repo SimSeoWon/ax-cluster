@@ -39,6 +39,8 @@ def main(argv=None) -> int:
         elif a.cmd == "recheck":
             from master.work import leftovers
             out = leftovers.recheck(a.targets)
+            if isinstance(out, dict) and "error" in out:      # #1265 R760-1 — 전체 실패는 rc 1
+                out = {"ok": False, **out}
         else:
             out = c.record_master(a.agent, why=a.why, by=a.by)
     except Exception as e:                       # noqa: BLE001 — `#969` 16: 결과는 언제나 JSON 한 줄
