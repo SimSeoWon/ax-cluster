@@ -534,6 +534,8 @@ class FixReviewTicketsReq(BaseModel):
     confirm: object = False
     by: str = ""
     milestone: str = ""
+    subject: str = ""      # #1268 — 여러 리뷰 문서를 이 제목의 일감 하나로 묶는다
+    issue: int = 0         # #1268 — 새 일감 없이 이 일감에 연결만 한다
 
 
 class AntiPatternNotifyReq(BaseModel):

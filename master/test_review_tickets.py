@@ -36,9 +36,9 @@ class ReviewTicketsTest(unittest.TestCase):
                                            {"name": "마일스톤 8 - 버그/개선", "status": "closed"},
                                            {"name": "마일스톤 9 - 버그/개선", "status": "open"}])
 
-    def run_tickets(self, items, *, confirm=False, milestone="마일스톤 9 - 버그/개선"):
+    def run_tickets(self, items, *, confirm=False, milestone="마일스톤 9 - 버그/개선", subject=""):
         return RT.create_review_tickets(self.paths, items, confirm=confirm, by="tester",
-                                        milestone=milestone, project_lookup=self.project,
+                                        milestone=milestone, subject=subject, project_lookup=self.project,
                                         commit_title=self.title, create=self.create,
                                         versions=self.versions)
 
@@ -214,6 +214,49 @@ class ReviewTicketsTest(unittest.TestCase):
             a, b = first.result(5)["groups"][0], second.result(5)["groups"][0]
         self.assertEqual((a["status"], b["status"], b["issue"]), ("created", "existing", 20))
         self.assertEqual(self.create.call_count, 1)
+
+
+    def test_bundle_and_link_1268(self):
+        """#1268 — subject 는 여러 문서를 일감 하나로 묶고 항목 전부를 연결 · issue 는 새 일감 없이 연결만."""
+        got = self.run_tickets(["R1-2", "R2-2"], subject="묶음 제목")
+        self.assertEqual(len(got["groups"]), 1, got)
+        group = got["groups"][0]
+        self.assertEqual(group["status"], "preview", group)
+        self.assertEqual(group["subject"], "[리뷰 대응] 묶음 제목")
+        self.assertIn("Review-Items: R1-2, R2-2", group["description"])
+        self.create.assert_not_called()
+        got = self.run_tickets(["R1-2", "R2-2"], confirm=True, subject="묶음 제목")
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(self.create.call_count, 1)
+        status = FX.load(self.root)["status"]
+        for item in ("R1-2", "R2-2"):
+            self.assertEqual((status[item]["state"], status[item]["issue"]), ("accepted", 20), item)
+        # 이미 연결된 항목은 다시 묶지 않는다
+        again = self.run_tickets(["R1-2"], subject="또")
+        self.assertFalse(again["ok"])
+        self.assertIn("#20", again["rejected"][0]["reason"])
+        # 연결 — 새 일감 0, 결론 난 항목·다른 일감 연결은 거절
+        self.create.reset_mock()
+        get = Mock(return_value={"id": 31})
+        FX.set_status(self.root, "R1-3", "dismissed", note="기각")
+        link = RT.create_review_tickets(self.paths, ["R2-3", "R1-3", "R1-2"], issue=31, by="t",
+                                        issue_get=get, project_lookup=self.project)
+        self.assertTrue(link["preview"])
+        self.assertEqual(link["linked"], ["R2-3"])
+        self.assertEqual({r["item"] for r in link["rejected"]}, {"R1-3", "R1-2"})
+        self.assertNotIn("issue", FX.load(self.root)["status"].get("R2-3") or {})
+        link = RT.create_review_tickets(self.paths, ["R2-3"], issue=31, confirm=True, by="t",
+                                        issue_get=get, project_lookup=self.project)
+        self.assertTrue(link["ok"], link)
+        self.assertEqual(FX.load(self.root)["status"]["R2-3"]["issue"], 31)
+        self.create.assert_not_called()
+        missing = RT.create_review_tickets(self.paths, ["R2-3"], issue=99, confirm=True,
+                                           issue_get=Mock(return_value={"error": "#99 없음 (404)"}),
+                                           project_lookup=self.project)
+        self.assertFalse(missing["ok"])
+        self.assertIn("#99", missing["reason"])
+        both = RT.create_review_tickets(self.paths, ["R2-3"], issue=31, subject="x", project_lookup=self.project)
+        self.assertFalse(both["ok"])
 
 
 if __name__ == "__main__":

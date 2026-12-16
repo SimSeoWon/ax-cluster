@@ -196,15 +196,19 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             _tq_log(f"[fix] 리뷰 대응 일감 거부 — {bad.get('reason')}", root)
             return bad
         paths = ctx._mounted_paths(req.project)
-        mode = "생성" if req.confirm is True else "미리보기"
+        mode = ("연결" if req.issue else "생성") if req.confirm is True else "미리보기"
         _tq_log(f"[fix] 리뷰 대응 일감 {mode} 요청 {len(req.items)}건 by={req.by or '-'} "
                 f"마일스톤={req.milestone or '-'} ({paths.name})", root)
         try:
             out = RT.create_review_tickets(paths, req.items, confirm=req.confirm is True, by=req.by,
-                                           milestone=req.milestone)
+                                           milestone=req.milestone, subject=req.subject,
+                                           issue=req.issue)
         except FX.FixIndexError as e:
             _tq_log(f"[fix] [중요] 리뷰 대응 일감 실패 — {e} ({paths.name})", root)
             return {"ok": False, "status": "index_error", "reason": str(e), "project": paths.name}
+        if req.issue:
+            _tq_log(f"[fix] 리뷰 대응 일감 #{req.issue} 연결 {mode} — 연결 {len(out.get('linked') or [])}건 · "
+                    f"이미 {len(out.get('already') or [])}건 · 거절 {len(out.get('rejected') or [])}건 ({paths.name})", root)
         for g in out.get("groups", []):
             _tq_log(f"[fix] 리뷰 대응 일감 {g.get('review')} {g.get('status')}"
                     f"{' #' + str(g['issue']) if g.get('issue') else ''}"

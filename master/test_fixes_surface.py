@@ -1117,10 +1117,11 @@ def test_review_tickets_endpoint_live():
     from master.test_tagging import _live_queue
     tmp = Path(tempfile.mkdtemp(prefix="ax-1177-"))
     old = os.environ.get("AX_PROJECTS_ROOT")
-    seen = []
+    seen, extra = [], []
 
-    def fake(paths, items, *, confirm=False, by="", milestone=""):
+    def fake(paths, items, *, confirm=False, by="", milestone="", subject="", issue=0):
         seen.append((paths.name, list(items), confirm, by, milestone))
+        extra.append((subject, issue))
         return {"ok": True, "preview": not confirm, "redmine_project": "ax-cluster",
                 "groups": [{"review": "R1", "items": list(items),
                             "status": "created" if confirm else "preview"}], "rejected": []}
@@ -1156,6 +1157,10 @@ def test_review_tickets_endpoint_live():
             check("⑩ #1177 불리언 true 만 생성 · #1183 milestone 전달",
                   seen[-1] == ("AXCluster", ["R1-1"], True, "사람", "M9")
                   and j["groups"][0]["status"] == "created", str(seen[-1]))
+            c.post(r, json={**body, "subject": "묶음"}, headers=H)
+            check("⑩ #1268 subject 전달", extra[-1] == ("묶음", 0), str(extra[-1]))
+            c.post(r, json={**body, "issue": 31}, headers=H)
+            check("⑩ #1268 issue 전달", extra[-1] == ("", 31), str(extra[-1]))
         j = c.post(r, json={"project": "AXCluster", "items": ["R1-1"]}, headers=H).json()
         check("⑩ #1177 실물 코어 — Redmine 매핑 없는 트윈은 쓰지 않고 거절",
               j.get("ok") is False and j.get("preview") is True and j.get("reason"), str(j)[:200])

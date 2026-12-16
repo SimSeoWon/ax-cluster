@@ -892,7 +892,17 @@ def tool_create_review_tickets(api, args: dict) -> dict:
     # `#1183` — 생성에는 사람이 고른 마일스톤이 필수다. 미리보기의 milestones·milestone_recommended 를
     #    보이고 물은 뒤 그 값을 싣는다. 비었으면 요청하지 않고 거절한다(서버 코어도 같은 거절을 한다).
     milestone = str(args.get("milestone") or "").strip()
-    if confirm is True and not milestone:
+    # `#1268` — subject = 여러 리뷰 문서를 일감 하나로 묶는다 · issue = 이미 있는 일감에 연결만 한다
+    subject = " ".join(str(args.get("subject") or "").split())
+    issue = args.get("issue")
+    if issue not in (None, "", 0):
+        issue = _issue_id(issue)
+        if subject:
+            raise ClientError("subject(묶음 생성)와 issue(연결)는 함께 줄 수 없다")
+        payload["issue"] = issue
+    elif subject:
+        payload["subject"] = subject
+    if confirm is True and not milestone and "issue" not in payload:
         raise ClientError("milestone 이 비었다 — 미리보기의 milestones 중 하나를 사용자에게 물어 싣는다"
                           "(추천: milestone_recommended)")
     if milestone:
@@ -1828,12 +1838,17 @@ TOOLS = [
                     "결과가 불명확한 문서는 pending 으로 남아 다시 만들지 않는다. 코드·브랜치는 건드리지 않는다. "
                     "`#1183` — 미리보기는 열린 버전(milestones)과 추천(milestone_recommended)을 준다. "
                     "[중요] 생성 전에 어느 마일스톤에 넣을지 **사용자에게 묻고** 그 값을 milestone 으로 싣는다 — "
-                    "없거나 열린 버전이 아니면 거절된다.",
+                    "없거나 열린 버전이 아니면 거절된다. "
+                    "🔴 `#1268` — 리뷰 대응 일감은 **이 도구로만** 만든다(redmine_create_issue 는 본문 "
+                    "Review-Items 를 거절하고, 착수는 본문 항목이 그 일감에 연결 안 됐으면 거절한다). "
+                    "여러 문서를 한 일감으로 묶으려면 subject, 이미 있는 일감에 붙이려면 issue 를 준다.",
      "inputSchema": {"type": "object", "required": ["items"], "properties": {
          "items": {"type": "array", "items": {"type": "string"},
                    "description": "고른 리뷰 항목 — 행까지 R12-3"},
          "confirm": {"type": "boolean", "description": "true = 생성 (사용자 승인 뒤) · 생략 = 미리보기"},
          "milestone": {"type": "string", "description": "생성 시 필수 — 사용자가 고른 열린 버전 이름(미리보기 milestones 중)"},
+         "subject": {"type": "string", "description": "#1268 — 주면 여러 리뷰 문서의 항목을 이 제목의 일감 **하나**로 묶는다(사용자가 정한 제목)"},
+         "issue": {"type": "integer", "description": "#1268 — 주면 새 일감 없이 이 일감에 항목을 연결만 한다(accepted+일감). milestone 불필요"},
          "by": {"type": "string", "description": "누가 골랐나"}}}},
     {"name": "find_history",
      "description": "이 프로젝트의 **과거 결정 기록**을 찾는다 (원전 α′ history — 온톨로지 시드의 "
