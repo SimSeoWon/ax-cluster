@@ -897,6 +897,28 @@ def t_finish_merge_main_1058(tmp):
           and not (repo / ".git" / "MERGE_HEAD").exists(), f"{status!r} {str(r)[:300]}")
 
 
+def t_finish_merge_abort_fail_1265(tmp):
+    """`#1265` R867-1·R866-1 — merge --abort 가 실패하면 「되돌렸다」고 말하지 않고 실패와 출력을 싣는다."""
+    from unittest.mock import patch
+    root = tmp / "abort"
+    root.mkdir()
+    repo, iss, base, end = started(root)
+    _origin_advances(root, repo, "b.txt", "direct")
+    real = IF._git
+
+    def git(target, *args):
+        if args[:2] == ("merge", "--abort"):
+            return 128, "fatal: abort failed (test)"
+        return real(target, *args)
+    fake = {"commits": ["x direct b.txt"], "files": ["b.txt"], "overlap": []}
+    with patch.object(IF, "_incoming", return_value=fake), patch.object(IF, "_git", side_effect=git):
+        r = IF.finish(7, repo=repo, noter=iss.note, review_root=twin(root), merge_main=True)
+    real(repo, "merge", "--abort")
+    why = r.get("why", "")
+    check("[중요] #1265 abort 실패 → 「되돌리기 실패」 · 출력 · 「되돌렸다」 없음", not r["ok"] and r["step"] == "merge"
+          and "되돌리기 실패" in why and "abort failed (test)" in why and "되돌렸다" not in why, why[:300])
+
+
 def t_finish_push_rejected(tmp):
     repo, iss, base, end = started(tmp)
     hook = tmp / "origin.git" / "hooks" / "pre-receive"
@@ -1785,7 +1807,7 @@ def main() -> int:
                t_finish_tree_never_reverts, t_old_finish_sequence_rewrites_tree,
                t_finish_main_in_other_worktree, t_finish_worktree_query_failure,
                t_finish_switch_failure_preserves_branch,
-               t_finish_no_commits, t_finish_no_code_verify, t_finish_no_code_live_1241, t_finish_origin_moved, t_finish_behind_1058, t_finish_merge_main_1058, t_finish_push_rejected,
+               t_finish_no_commits, t_finish_no_code_verify, t_finish_no_code_live_1241, t_finish_origin_moved, t_finish_behind_1058, t_finish_merge_main_1058, t_finish_merge_abort_fail_1265, t_finish_push_rejected,
                t_finish_register_failure_reported, t_finish_injected_without_root,
                t_git_stderr_not_in_value,
                t_start_noter_exception_rolls_back, t_start_getter_exception,

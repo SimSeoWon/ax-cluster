@@ -631,7 +631,10 @@ def _merge_main(issue_id, target: Path, branch: str, remote: str, end: str, conf
            "들어온 커밋(겹치는 파일 없음):\n" + "\n".join(f"- {c}" for c in inc["commits"]))
     rc, out = _git(target, "merge", "--no-ff", "--no-edit", "-m", msg, remote)
     if rc != 0:
-        _git(target, "merge", "--abort")
+        arc, aout = _git(target, "merge", "--abort")
+        if arc != 0:                                    # #1265 R867-1·R866-1 — 되돌리기 실패를 성공으로 적지 않는다
+            return _refuse(log, "merge", f"머지 실패(rc={rc}) — merge --abort 되돌리기 실패(rc={arc}) · 작업 트리 "
+                                         f"확인 필요: {aout[-300:]} · 머지 출력: {out[-300:]}", incoming=inc)
         return _refuse(log, "merge", f"머지 실패(rc={rc}) — merge --abort 로 되돌렸다: {out[-300:]}", incoming=inc)
     head = _git_ok(target, "rev-parse", "HEAD")
     log("merge", f"{branch} ← {REMOTE}/{MAIN} {remote[:12]} 머지 커밋 {head[:12]} (push 0)")
