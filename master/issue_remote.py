@@ -198,7 +198,8 @@ def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=Non
                if subs else h for i, h in enumerate(hs)]
     branch = branch_name(n)
     if check_only:
-        ho = handover_preview(lroot, n, live=found.get("live"), log=log)     # #1200 — 넘김을 승인 전에 보인다
+        # #1200 — 넘김을 승인 전에 보인다 · #1265 R784-3 실제 마감(잠금 기록 있을 때만 넘김)과 같은 조건
+        ho = handover_preview(lroot, n, live=found.get("live"), log=log) if held else None
         log("check", f"점검만 — 범위 {b[:12]}..{e[:12]} · 커밋 {len(hs)}건 · 쓰기 0")
         return {"ok": True, "check_only": True, "issue_id": n, "project": project, "branch": branch,
                 "base": b, "end": e, "commits": commits, "verified": git is not None, "lock_held": held,

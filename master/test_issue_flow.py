@@ -512,6 +512,27 @@ def t_finish_no_code_handover_1200(tmp):
     check("#1200 no_code 미리보기 → 장부 그대로", len(IL.peek_handover(lk, 7)) == 1 and IL.current(lk))
 
 
+def t_finish_preview_no_lock_record_1265(tmp):
+    """`#1265` R784-2 — 잠금 기록이 없는 일감(실제 마감이 넘기지 않는다)의 미리보기는 넘김을 보이지 않는다."""
+    repo = make_repo(tmp)
+    iss = Issue(SPEC + PLAN)
+    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=tmp / "held")
+    (repo / "b.txt").write_text("b")
+    sh(repo, "add", "b.txt")
+    sh(repo, "commit", "-q", "-m", "add b")
+    empty = tmp / "empty"
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=_live_issue(), review_root=twin(tmp), lock_root=empty)
+    check("[중요] #1265 잠금 기록 없음 → 일반 마감 미리보기에 넘김 없음", r["ok"] and r["confirmed"] is False
+          and "handover" not in r and not any("실측 차례" in x for x in r["log"]), str(r)[:400])
+    repo2 = make_repo(tmp / "nc")
+    iss2 = Classified(SPEC + PLAN, "verify")
+    IF.start(7, repo=repo2, getter=iss2.get, noter=iss2.note, lock_root=tmp / "held2")
+    r = IF.finish(7, repo=repo2, noter=iss2.note, getter=_live_issue("verify"), review_root=twin(tmp / "nc"),
+                  lock_root=tmp / "empty2", map_hook=lambda n, logf=None: {"ok": True})
+    check("[중요] #1265 잠금 기록 없음 → 무변경 마감 미리보기에 넘김 없음", r["ok"] and r.get("no_code")
+          and "handover" not in r, str(r)[:400])
+
+
 def checklist_issue(items=("제안 없는 등록 거절", "두 마감 경로 멈춤")):
     """#963 T4 — 체크리스트가 있는 일감(공용 픽스처가 제안 → 동의 → 등록으로 만든다)."""
     return TK.issue_with_plan([{"id": "T1", "goal": "구현"}], checklist=list(items))
@@ -1800,7 +1821,7 @@ def main() -> int:
                t_status_kept_when_not_new, t_dirty_refuses, t_not_on_main_refuses,
                t_ahead_of_origin_refuses, t_existing_branch_elsewhere_refuses,
                t_redmine_failure_rolls_back, t_read_failure,
-               t_finish_preview_writes_nothing, t_finish_preview_handover_1200, t_finish_no_code_handover_1200,
+               t_finish_preview_writes_nothing, t_finish_preview_handover_1200, t_finish_no_code_handover_1200, t_finish_preview_no_lock_record_1265,
                t_finish_checklist, t_finish_confirm, t_finish_map_hook, t_finish_refusals,
                t_finish_fixes_1169, t_finish_no_trailer_1169, t_finish_review_items_1176,
                t_finish_review_items_absent_1176,

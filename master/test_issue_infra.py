@@ -906,6 +906,24 @@ def t_no_code_note_states_1265(tmp):
           and "거절(test)" in last and "「완료」·100" not in last and len(problems) == 1, str((calls, problems))[:400])
 
 
+def t_handover_preview_gate_1265(tmp):
+    """`#1265` R784-1·2·3 — 미리보기는 실제 넘김 조건(잠금 사용 · 잠금 기록 있음)에서만 넘김을 보인다."""
+    live = [{"id": "C2", "item": "x", "when": "#1300"}]
+    check("#1265 NO_LOCK → 미리보기 None(실제 pass_handover 도 [])",
+          INF.handover_preview(INF.NO_LOCK, 7, live=live, log=lambda s, m: None) is None
+          and INF.pass_handover(INF.NO_LOCK, 7, live=live, log=lambda s, m: None, problems=[], by="t") == [])
+    lk = tmp / "twin1265"
+    lk.mkdir()
+    ck = checklist_issue(("구현", "실물 확인"))
+    PT.transition(1, "C1", "충족", "커밋 abc1234 · 검사 rc0", getter=ck.get, updater=ck.update)
+    PT.transition(1, "C2", "실측 대기", "대역 통과 · 실측: #1300", user_answer="1", getter=ck.get, updater=ck.update)
+    iss = Issue(SPEC + PLAN)
+    r = INF.infra_finish(P, 8, base=R1, end=R2, hashes=[R2], noter=iss.note, getter=ck.get, lock_root=lk,
+                         check_only=True)
+    check("[중요] #1265 잠금 기록 없음 check_only → 넘김 미리보기 없음(실제 마감도 넘기지 않는다)",
+          r.get("ok") and r.get("lock_held") is False and "handover" not in r, str(r)[:400])
+
+
 def t_verify_handover_gaps_1263(tmp):
     """`#1263` — 복수 점유에서 당사자 시작 관문 통과 · 넘김 거절은 실패로 · 점유 실패한 넘김 항목은 장부에 되돌린다."""
     from unittest.mock import patch
@@ -945,7 +963,7 @@ def t_verify_handover_gaps_1263(tmp):
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265,
+               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265,
                t_verify_handover_gaps_1263):
         run(fn)
     t_span_source()

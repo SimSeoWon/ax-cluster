@@ -825,7 +825,8 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
         summary["structure"] = structure
 
     if not confirm:
-        ho = INF.handover_preview(lroot, n, live=found.get("live"), log=log)     # #1200 — 넘김을 승인 전에 보인다
+        # #1200 — 넘김을 승인 전에 보인다 · #1265 R784-2 실제 넘김(잠금 해제 성공 뒤)과 같은 조건에서만
+        ho = INF.handover_preview(lroot, n, live=found.get("live"), log=log) if lock_held else None
         log("preview", "confirm=False — 아무것도 바꾸지 않았다")
         return {"ok": True, "confirmed": False, **summary, **({"handover": ho} if ho else {}),
                 "next": f"승인하면 finish({issue_id}, confirm=True) — push {REMOTE} {branch}:{MAIN} · "
@@ -1092,7 +1093,7 @@ def _finish_no_code(issue_id, *, confirm: bool, repo: Path, wt, branch: str, bas
         return _refuse(log, "span", f"{branch} 끝 {end[:12]} 이 {MAIN} 에서 도달 가능하지 않다 — 지우면 잃는다")
     log("span", f"커밋 0 · 분류 {category} — 코드 무변경 마감")
     if not confirm:
-        ho = INF.handover_preview(lroot, int(issue_id), live=live, log=log)     # #1200
+        ho = INF.handover_preview(lroot, int(issue_id), live=live, log=log) if lock_held else None  # #1200·#1265
         log("preview", "confirm=False — 아무것도 바꾸지 않았다")
         return {"ok": True, "confirmed": False, **summary, **({"handover": ho} if ho else {}), "log": log.lines,
                 "next": f"승인하면 finish({issue_id}, confirm=True) — 코드 무변경 마감: push·main 전진·마감 추적 등록·"

@@ -288,16 +288,17 @@ def handover_preview(lroot, n: int, *, live, log: Log) -> dict | None:
     응답 필드·로그를 남기지 않는다. 장부를 못 읽으면 `error` 와 [주의] 로그로 보인다(미리보기는 그대로).
     """
     from master import issue_lock as IL
+    if lroot is NO_LOCK:                                # #1265 R784-1 — 실제 pass_handover 도 [] 다
+        return None
     outgoing = [{"to": int(str(i.get("when"))[1:]), "id": i["id"], "item": i.get("item", "")}
                 for i in live or []
                 if str(i.get("when") or "").startswith("#") and str(i.get("when"))[1:].isdigit()]
     incoming, error = [], ""
-    if lroot is not NO_LOCK:
-        try:
-            incoming = [{"issue_id": i["issue_id"], "id": i["id"], "item": i.get("item", "")}
-                        for i in IL.peek_handover(lroot, n)]
-        except Exception as e:                          # noqa: BLE001 — 미리보기는 막지 않고 알린다
-            error = f"{type(e).__name__}: {e}"
+    try:
+        incoming = [{"issue_id": i["issue_id"], "id": i["id"], "item": i.get("item", "")}
+                    for i in IL.peek_handover(lroot, n)]
+    except Exception as e:                              # noqa: BLE001 — 미리보기는 막지 않고 알린다
+        error = f"{type(e).__name__}: {e}"
     lines = []
     for m in sorted({i["issue_id"] for i in incoming}):
         ids = ", ".join(i["id"] for i in incoming if i["issue_id"] == m)
