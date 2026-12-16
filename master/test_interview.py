@@ -476,6 +476,34 @@ def test_inherited_constraints_route_1190():
           and "1. 출처: #838 · 금지 대상: 쓰기" in fi.notes[-1], ok.text)
 
 
+def test_same_turn_rerecord_1273():
+    """`#1273` — 같은 턴에서 해석 근거 없이 거절된 단계 기록은 같은 입력 ID 로 다시 부르면 기록된다."""
+    import tempfile
+    import time
+    from pathlib import Path
+    from master import interview_ledger as L
+
+    fi = FakeIssue()
+    with tempfile.TemporaryDirectory(prefix="ax-rerec-") as d:
+        root = Path(d)
+        start = L.record_prompt(root, "1273번 진행하자.", session="r")["id"]
+        L.ask(root, 1, "classify", "분류는 버그?", "버그", ["수정"], 85, prompt_id=start)
+        time.sleep(0.01)
+        reply = L.record_prompt(root, "버그로 진행해", session="r")["id"]
+
+        def rec(**kw):
+            return IV.record(1, "classify", "버그로 분류", "버그로 진행해", category="bug", getter=fi.get,
+                             noter=fi.note, cats=CATS, gate=True, ledger_root=root, **kw)
+
+        first = _raises(lambda: rec(divergence=L.NONE, divergence_reason="추천 선택"), "답변 해석")
+        check("#1273 해석 근거(answer_context) 없는 기록 → 거절 · 노트 없음", first and not fi.notes, str(fi.notes))
+        again = rec(divergence=L.NONE, divergence_reason="추천 선택",
+                    answer_context={"prompt_id": reply, "action": L.CONFIRM, "option": 1})
+        check("#1273 같은 턴 같은 입력 ID 로 다시 기록 → ok · 다음 단계", again.get("ok") is True
+              and again.get("next") == "investigate" and len(fi.notes) == 1, str(again))
+        check("#1273 다시 기록 뒤 분류 질문이 닫혔다", not L.open_questions(root, 1), str(L.open_questions(root, 1)))
+
+
 def test_ask_order_1273():
     """`#1273` — 앞 단계 미기록이면 다음 질문을 받지 않는다 · 기록된 단계 재질문·plan·decision 은 그대로 · 읽기 실패면 거절."""
     fi = FakeIssue()
@@ -549,7 +577,8 @@ def main() -> int:
                test_write_failure_is_transport_error, test_foreign_marks_ignored,
                test_missing_skip_note_does_not_deadlock, test_record_decision_1057,
                test_lightweight_spec_1198, test_inherited_constraints_1190,
-               test_inherited_constraints_route_1190, test_ask_order_1273, test_ask_order_route_1273):
+               test_inherited_constraints_route_1190, test_ask_order_1273, test_ask_order_route_1273,
+               test_same_turn_rerecord_1273):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_interview: {PASS}/{total} 통과")
