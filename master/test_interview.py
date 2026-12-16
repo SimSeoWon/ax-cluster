@@ -476,13 +476,71 @@ def test_inherited_constraints_route_1190():
           and "1. 출처: #838 · 금지 대상: 쓰기" in fi.notes[-1], ok.text)
 
 
+def test_ask_order_1273():
+    """`#1273` — 앞 단계 미기록이면 다음 질문을 받지 않는다 · 기록된 단계 재질문·plan·decision 은 그대로 · 읽기 실패면 거절."""
+    fi = FakeIssue()
+    order = lambda stage, getter=None: IV.ask_order(1, stage, getter=getter or fi.get, cats=CATS)   # noqa: E731
+    check("#1273 첫 질문 classify 허용", not _raises(lambda: order("classify"), "질문 순서"))
+    check("#1273 분류 미기록 → investigate 질문 거절", _raises(lambda: order("investigate"), "다음 단계는 분류(classify)"))
+    check("#1273 분류 미기록 → spec 질문 거절", _raises(lambda: order("spec"), "질문 순서"))
+    check("#1273 plan·decision 은 보지 않는다", not _raises(lambda: order("plan"), "질문 순서")
+          and not _raises(lambda: order("decision"), "질문 순서"))
+    _rec(fi, "classify", "bug")
+    check("#1273 분류 기록 뒤 investigate 허용", not _raises(lambda: order("investigate"), "질문 순서"))
+    check("#1273 기록된 분류 다시 묻기 허용", not _raises(lambda: order("classify"), "질문 순서"))
+    check("#1273 두 칸 앞 specify 거절", _raises(lambda: order("specify"), "다음 단계는 조사(investigate)"))
+    check("#1273 읽기 실패 → 거절(fail-closed)",
+          _raises(lambda: order("classify", getter=lambda n: {"error": "down"}), "읽지 못했다"))
+
+
+def test_ask_order_route_1273():
+    """`#1273` — 8101 질문 등록이 순서를 본다: 분류 미기록 investigate → 200 + interview_refused · 장부 무변경."""
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    from master import interview_ledger as IL
+    from master.task_queue import gates as G
+    from master.task_queue import server as SV
+    from master.task_queue.persistence import TaskIndex
+
+    token = "master-" + "m" * 40
+    fi = FakeIssue()
+    with tempfile.TemporaryDirectory() as t, tempfile.TemporaryDirectory() as led:
+        root = Path(t)
+        with patch.object(SV, "TaskIndex", return_value=TaskIndex(root)), \
+                patch.object(SV, "_bootstrap_log_rotation"), \
+                patch.object(SV, "recover_stuck_works", return_value=[]), \
+                patch.object(SV, "load_token", return_value=token), \
+                patch("master.auth.load_role_token", return_value=""), \
+                patch("threading.Thread.start"), patch("uvicorn.run") as run:
+            SV._run_http_server(root, 0, "127.0.0.1")
+        client = TestClient(run.call_args.args[0])
+        head = {"Authorization": f"Bearer {token}"}
+        base = {"issue_id": 1, "question": "조사 결과 기록?", "recommended": "기록", "confidence": 80,
+                "project": "AXCluster"}
+        with patch.object(G.ServerContext, "_mount_gate", staticmethod(lambda *a, **k: (None, "AXCluster"))), \
+                patch.object(IV, "_default_getter", fi.get), \
+                patch.object(IL, "default_root", lambda *a, **k: Path(led)), \
+                patch.object(IL, "gate_enabled", lambda *a, **k: False):
+            bad = client.post("/api/v1/interview/ask", json={**base, "stage": "investigate"}, headers=head)
+            ok = client.post("/api/v1/interview/ask", json={**base, "stage": "classify"}, headers=head)
+            questions = [q["stage"] for q in IL._load(Path(led))["questions"]]
+    got = bad.json()
+    check("#1273 8101 — 분류 미기록 investigate → interview_refused", bad.status_code == 200
+          and got.get("ok") is False and got.get("status") == "interview_refused"
+          and "질문 순서" in got.get("why", ""), bad.text)
+    check("#1273 8101 — classify 는 등록 · 장부에 investigate 없음", ok.json().get("ok") is True
+          and questions == ["classify"], ok.text + str(questions))
+
+
 def main() -> int:
     for fn in (test_feature_full_flow_with_skip, test_wayfinder_ask_on_feature_classify_982, test_bug_has_reproduce, test_rejections,
                test_redo_latest_wins_and_invalidates_later, test_resume_after_interrupt,
                test_write_failure_is_transport_error, test_foreign_marks_ignored,
                test_missing_skip_note_does_not_deadlock, test_record_decision_1057,
                test_lightweight_spec_1198, test_inherited_constraints_1190,
-               test_inherited_constraints_route_1190):
+               test_inherited_constraints_route_1190, test_ask_order_1273, test_ask_order_route_1273):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_interview: {PASS}/{total} 통과")

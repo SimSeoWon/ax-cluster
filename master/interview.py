@@ -263,6 +263,22 @@ def status(issue_id, *, getter=None, cats=None) -> dict:
     return out
 
 
+def ask_order(issue_id, stage: str, *, getter=None, cats=None) -> None:
+    """`#1273` — 인터뷰 단계·스펙 질문은 이미 기록한 단계(다시 묻기)나 바로 다음 단계만 등록한다.
+
+    앞 단계 기록이 거절된 채 다음 질문을 등록하면 기록 안 된 답이 가려진다. 상태를 못 읽으면
+    등록하지 않는다(fail-closed, D1). `plan`·`decision` 등 인터뷰 밖 단계는 보지 않는다.
+    """
+    if stage not in ORDER and stage != SPEC:
+        return
+    got = _read(issue_id, getter or _default_getter)
+    st = state_of(got.get("journals") or [], cats if cats is not None else IC.load())
+    if stage == st.next or (stage in ORDER and stage in st.records):
+        return
+    raise InterviewError(f"질문 순서 — #{issue_id} 의 다음 단계는 {LABELS.get(st.next, '스펙 영역')}({st.next})다. "
+                         f"{LABELS.get(stage, '스펙 영역')}({stage}) 질문은 앞 단계를 기록한 뒤 등록한다 (#1273)")
+
+
 def record(issue_id, step: str, result: str, user_answer: str, *, category: str = "",
            getter=None, noter=None, cats=None, divergence: str = "", divergence_reason: str = "",
            project: str = "", ledger_root=None, gate=None, answer_context: dict | None = None,

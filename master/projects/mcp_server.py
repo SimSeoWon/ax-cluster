@@ -1423,8 +1423,10 @@ def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: st
     경로 목록, checks: 검사 명령 인자 배열 목록}. 1번(추천)이 경량 진행, 대안(1개 이상 필수)이 일반 절차다.
     스펙과 실행 범위가 질문에 함께 보이고, 1번 확인이면 `interview_spec_tool` 이 같은 스펙과 함께 경량 플랜을 등록한다.
     """
+    from .. import interview
     from .. import interview_ledger as L
     try:
+        interview.ask_order(issue_id, stage)              # #1273 — 앞 단계 미기록이면 다음 질문을 받지 않는다
         return json.dumps(L.ask(L.default_root(), issue_id, stage, question, recommended, alternatives or [],
                                 confidence, gaps, prompt_id=prompt_id, require_prompt=L.gate_enabled(),
                                 lightweight=lightweight),
