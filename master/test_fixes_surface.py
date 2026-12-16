@@ -741,11 +741,13 @@ def test_flow_diff_1264():
             return old_git(root, *args, **kw)
         FF.git = failing_git
         calls.clear()
+        patch_file = work / ".ax/fixes/R1/diff.patch"
+        patch_file.unlink()          # #1272 R889-1 — 첫 diff 가 남긴 파일로 헛통과하지 않게 지우고 다시 쓰는지 본다
         with redirect_stdout(io.StringIO()):
             d = FF.cmd_diff(work, "R1", api=lambda *a, **k: None)
         check("⑤ #1264 git diff 실패 → 생략 한 줄 · 서버 호출 0 · diff 성공",
               d["structure"]["ok"] is False and d["structure"]["summary"].startswith("구조 증감 생략 — 변경 목록")
-              and calls == [] and (work / ".ax/fixes/R1/diff.patch").is_file(), str(d["structure"]))
+              and calls == [] and patch_file.is_file(), str(d["structure"]))
     finally:
         FF._mcp, FF.git = old_mcp, old_git
         shutil.rmtree(tmp, ignore_errors=True)
