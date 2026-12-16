@@ -223,6 +223,54 @@ def plan_gate(issue_id, *, getter, log: Log) -> tuple[dict | None, dict]:
     return None, verdict
 
 
+def read_once(getter):
+    """`#1268` — 착수 관문(플랜·리뷰 연결)이 일감 본문을 한 번만 읽게 하는 getter. 뒤 단계는 원래 getter 를 쓴다."""
+    seen: dict = {}
+
+    def get(issue_id):
+        if issue_id not in seen:
+            seen[issue_id] = getter(issue_id)
+        return seen[issue_id]
+    return get
+
+
+def review_link_gate(issue_id, *, getter, project: str, log: Log) -> dict | None:
+    """`#1268` — 본문 `Review-Items` 중 결론 안 난 항목이 이 일감에 연결 안 됐으면 착수 거절.
+
+    연결(`accepted` + 일감 번호)은 `create_review_tickets` 만 쓴다. 결론 난 항목(applied·dismissed)은
+    보지 않는다. `Review-Items` 가 없는 일감은 색인을 읽지 않고 통과한다.
+    """
+    from master.context_synth import fix_index as FX
+    from master.context_synth import review_fixes as RF
+    iss = getter(issue_id)
+    if not isinstance(iss, dict) or iss.get("error"):
+        why = iss.get("error") if isinstance(iss, dict) else iss
+        return refuse(log, "review", f"본문을 읽지 못했다 — {str(why)[:200]}")
+    declared, bad = RF.parse_review_items(iss.get("description") or "")
+    if bad:
+        log("review", f"[주의] {RF.REVIEW_ITEMS} 형식 아닌 토큰 {', '.join(bad[:5])}")
+    if not declared:
+        return None
+    try:
+        status = FX.load(project_root(project)).get("status") or {}
+    except Exception as e:                              # noqa: BLE001 — 경로 해석·색인 읽기
+        return refuse(log, "review", f"리뷰 항목 색인을 못 읽었다 — {type(e).__name__}: {e}")
+    n, unlinked = int(issue_id), []
+    for item in declared:
+        entry = status.get(item) or {}
+        if entry.get("state", "open") in ("applied", "dismissed"):
+            continue
+        if entry.get("issue") != n:
+            unlinked.append(item + (f"(#{entry['issue']})" if entry.get("issue") else ""))
+    if unlinked:
+        return refuse(log, "review", f"본문 {RF.REVIEW_ITEMS} 중 이 일감에 연결 안 된 열린 항목 {len(unlinked)}건 — "
+                                     f"{', '.join(unlinked[:20])}. create_review_tickets(items=[…], issue={n}) 로 "
+                                     "연결한 뒤 다시 시작한다(다른 일감에 연결된 항목은 그 일감에서 처리) (#1268)",
+                      unlinked=unlinked)
+    log("review", f"{RF.REVIEW_ITEMS} {len(declared)}건 — 열린 항목 모두 #{n} 에 연결됨")
+    return None
+
+
 def lock_gate(lroot, n: int, *, log: Log) -> tuple[dict | None, dict | None, dict]:
     """시작 잠금 검사 — 다른 일감이 활성이면 거절. `(거절 | None, 활성, N 의 보류 기록)`."""
     try:

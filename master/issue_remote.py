@@ -18,7 +18,8 @@ from master.issue_infra import (
     EVENTS_NAME, Log, NO_LOCK, SpanError, _SHA, _sha, acquire, body_reader, branch_name, cancel_record,
     cancel_state, checklist_gate, default_getter, default_health_hook, default_link, default_noter,
     default_register, finish_lock_check, finish_record, handover_preview, lock_gate, lock_kind, lock_state,
-    pause_lock, pause_note, plan_gate, project_root, refuse, resolve_lock, resume_record, span_source,
+    pause_lock, pause_note, plan_gate, project_root, refuse, resolve_lock, read_once, resume_record, review_link_gate,
+    span_source,
     start_note, verdict_gate, verify_span,
 )
 
@@ -42,7 +43,11 @@ def infra_start(project: str, issue_id, *, branch: str = "", start_rev: str = ""
     noter = noter or default_noter
     n = int(issue_id)
     want = branch_name(n)
-    bad, verdict = plan_gate(issue_id, getter=getter, log=log)
+    first = read_once(getter)                            # #1268 — 두 관문이 본문을 한 번만 읽는다
+    bad, verdict = plan_gate(issue_id, getter=first, log=log)
+    if bad:
+        return {**bad, "project": project}
+    bad = review_link_gate(issue_id, getter=first, project=project, log=log)   # #1268
     if bad:
         return {**bad, "project": project}
     bad, active, prec = lock_gate(lroot, n, log=log)

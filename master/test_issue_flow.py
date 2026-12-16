@@ -1017,6 +1017,28 @@ def t_start_getter_exception(tmp):
     check("start getter 예외 → 브랜치 없음", sh(repo, "branch", "--list", "issue/7") == "")
 
 
+def t_review_link_gate_start_1268(tmp):
+    """`#1268` — 마스터 착수도 본문 Review-Items 미연결이면 브랜치·노트 없이 거절한다."""
+    from unittest.mock import patch
+    from master.context_synth import fix_index as FX
+    twin = tmp / "twin1268"
+    (twin / FX.FIXES_DIRNAME).mkdir(parents=True)
+    data = FX._empty()
+    data["status"] = {"R5-1": {"state": "open"}}
+    FX._save(twin, data)
+    repo = make_repo(tmp)
+    iss = Issue(SPEC + PLAN + "\nReview-Items: R5-1\n")
+    with patch.object(IF.INF, "project_root", lambda _p: twin):
+        r = IF.start(7, repo=repo, getter=iss.get, noter=iss.note)
+        check("[중요] #1268 마스터 착수 — 미연결 항목 거절", not r["ok"] and r["step"] == "review"
+              and r.get("unlinked") == ["R5-1"], str(r)[:300])
+        check("#1268 거절 → 브랜치·노트 없음", sh(repo, "branch", "--list", "issue/7") == "" and iss.notes == [])
+        data["status"]["R5-1"] = {"state": "accepted", "issue": 7}
+        FX._save(twin, data)
+        r = IF.start(7, repo=repo, getter=iss.get, noter=iss.note)
+        check("#1268 연결 뒤 마스터 착수 통과", r["ok"], str(r)[:300])
+
+
 def t_start_status_read_exception_still_records(tmp):
     """판정은 읽혔는데 상태 읽기만 실패 — 기록은 남기고 상태는 안 바꾼다."""
     repo = make_repo(tmp)
@@ -1831,7 +1853,7 @@ def main() -> int:
                t_finish_no_commits, t_finish_no_code_verify, t_finish_no_code_live_1241, t_finish_origin_moved, t_finish_behind_1058, t_finish_merge_main_1058, t_finish_merge_abort_fail_1265, t_finish_push_rejected,
                t_finish_register_failure_reported, t_finish_injected_without_root,
                t_git_stderr_not_in_value,
-               t_start_noter_exception_rolls_back, t_start_getter_exception,
+               t_start_noter_exception_rolls_back, t_start_getter_exception, t_review_link_gate_start_1268,
                t_start_status_read_exception_still_records, t_finish_noter_exception_reports,
                t_start_already_merge_base_failure, t_log_unserializable,
                t_lock_busy_names_holder, t_lock_already_on_branch, t_legacy_branch_gets_tracked,

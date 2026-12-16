@@ -924,6 +924,36 @@ def t_handover_preview_gate_1265(tmp):
           r.get("ok") and r.get("lock_held") is False and "handover" not in r, str(r)[:400])
 
 
+def t_review_link_gate_1268(tmp):
+    """`#1268` — 본문 Review-Items 의 열린 항목이 이 일감에 연결 안 됐으면 착수 거절 · 연결 뒤 통과."""
+    from unittest.mock import patch
+    from master.context_synth import fix_index as FX
+    twin = tmp / "twin1268"
+    (twin / FX.FIXES_DIRNAME).mkdir(parents=True)
+    data = FX._empty()
+    data["status"] = {"R5-1": {"state": "open"}, "R5-2": {"state": "dismissed", "note": "기각"},
+                      "R6-1": {"state": "accepted", "issue": 99}}
+    FX._save(twin, data)
+    lk = tmp / "lock1268"
+    lk.mkdir()
+    body = SPEC + PLAN + "\nReview-Items: R5-1, R5-2, R6-1\n"
+    with patch.object(INF, "project_root", lambda _p: twin):
+        iss = Issue(body)
+        r = INF.infra_start(P, 7, check_only=True, getter=iss.get, noter=iss.note, lock_root=lk)
+        check("[중요] #1268 .33 착수 — 미연결 열린 항목 거절(결론 난 R5-2 제외 · 다른 일감 #99 표시)",
+              r.get("ok") is False and r.get("step") == "review" and r.get("unlinked") == ["R5-1", "R6-1(#99)"]
+              and "create_review_tickets" in r.get("why", ""), str(r)[:300])
+        data["status"]["R5-1"] = {"state": "accepted", "issue": 7}
+        data["status"]["R6-1"] = {"state": "applied", "issue": 99}
+        FX._save(twin, data)
+        r = INF.infra_start(P, 7, check_only=True, getter=iss.get, noter=iss.note, lock_root=lk)
+        check("#1268 연결 뒤 착수 점검 통과", r.get("ok") is True, str(r)[:300])
+        plain = Issue(SPEC + PLAN)
+        with patch.object(INF, "project_root", lambda _p: (_ for _ in ()).throw(AssertionError("읽으면 안 된다"))):
+            r = INF.infra_start(P, 7, check_only=True, getter=plain.get, noter=plain.note, lock_root=lk)
+        check("#1268 Review-Items 없는 일감은 색인을 읽지 않고 통과", r.get("ok") is True, str(r)[:300])
+
+
 def t_verify_handover_gaps_1263(tmp):
     """`#1263` — 복수 점유에서 당사자 시작 관문 통과 · 넘김 거절은 실패로 · 점유 실패한 넘김 항목은 장부에 되돌린다."""
     from unittest.mock import patch
@@ -963,7 +993,7 @@ def t_verify_handover_gaps_1263(tmp):
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265,
+               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265, t_review_link_gate_1268,
                t_verify_handover_gaps_1263):
         run(fn)
     t_span_source()

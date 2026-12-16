@@ -310,7 +310,12 @@ def _start(issue_id, *, repo=None, getter=None, noter=None, events_path=None,
     n = int(issue_id)
 
     # ① 플랜 강제
-    bad, _verdict = INF.plan_gate(issue_id, getter=getter, log=log)
+    first = INF.read_once(getter)                       # #1268 — 두 관문이 본문을 한 번만 읽는다
+    bad, _verdict = INF.plan_gate(issue_id, getter=first, log=log)
+    if bad:
+        return bad
+    # ①-0 리뷰 대응 연결 (#1268) — 본문 Review-Items 의 열린 항목이 이 일감에 연결돼 있어야 한다
+    bad = INF.review_link_gate(issue_id, getter=first, project=project, log=log)
     if bad:
         return bad
 
