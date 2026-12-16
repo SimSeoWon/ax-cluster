@@ -150,6 +150,17 @@ def _preview_bundle(paths, data, groups: dict, rejected: list, subject: str) -> 
             "description": _body(rows)}
 
 
+def _skipped(raw) -> list[str]:
+    """`skipped` 를 문자열 목록으로 — 목록·튜플만 펼치고, 문자열은 한 항목, 그 밖은 형식 오류 한 줄 (R891-1·R893-2)."""
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        return [raw]
+    if isinstance(raw, (list, tuple)):
+        return [str(s) for s in raw]
+    return [f"skipped 형식 오류 — {type(raw).__name__} {str(raw)[:80]}"]
+
+
 def link_review_items(paths, items, *, issue: int, confirm: bool = False, by: str = "",
                       issue_get=None) -> dict:
     """`#1268` — 이미 있는 일감에 리뷰 항목을 연결만 한다(새 일감 0). 기본은 미리보기다.
@@ -229,7 +240,7 @@ def _create_group(paths, data, group: dict, *, project: str, by: str, create, mi
     result = created if isinstance(created, dict) else {}
     issue, error = result.get("id"), result.get("error")
     # R711-1 — create_issue 는 마일스톤 해석이 실패하면 그 필드만 빼고 만든 뒤 사유를 skipped 에 싣는다
-    skipped = [str(s) for s in result.get("skipped") or ()]
+    skipped = _skipped(result.get("skipped"))
     if type(issue) is not int or issue <= 0:
         if not (isinstance(error, str) and (error in _REJECTED or error.startswith("API 키가 없다"))):
             cause = cause or (str(error)[:200] if error else "")

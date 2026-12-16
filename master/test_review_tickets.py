@@ -85,6 +85,19 @@ class ReviewTicketsTest(unittest.TestCase):
         self.assertIn("ConnectionError: refused", got["groups"][0]["reason"])
         self.assertIn("ConnectionError", FX.load(self.root)[RT._PENDING]["R2"]["cause"])
 
+    def test_skipped_shape_1272(self):
+        """#1272 — skipped 가 문자열·참값·정수여도 일감은 created 로 남고 글자 분해·TypeError 가 없다."""
+        for raw, want in (("마일스톤 생략", ["마일스톤 생략"]), (True, None), (3, None)):
+            self.create.return_value = {"id": 31, "skipped": raw}
+            got = self.run_tickets(["R1-2"], confirm=True)
+            group = got["groups"][0]
+            self.assertEqual(group["status"], "created", got)
+            if want is not None:
+                self.assertEqual(group["skipped"], want)
+            else:
+                self.assertTrue(len(group["skipped"]) == 1 and "형식 오류" in group["skipped"][0], group)
+            self.setUp()
+
     def test_non_rejected_error_cause_1264(self):
         """#1264 — HTTP 500 같은 비거절 error 도 pending 사유에 원인이 남는다."""
         self.create.return_value = {"error": "HTTP 500"}
