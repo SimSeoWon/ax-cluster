@@ -493,8 +493,6 @@ def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool
             log("close", f"[주의] 「{CLOSE_STATUS}」 실패 — {res}")
             # `#1265` R652-3 — 거절이면 노트도 안 붙었다 · 노트만 다시 보낸다(`_close_or_note` 와 같은 규칙)
             res = call_redmine(noter, issue_id, notes=note(NO_CODE_CLOSE_FAIL.format(why=res[:300])))
-            if res.startswith("[주의]"):
-                problems.append(f"Redmine: {res}")
         else:
             closed = True
             done += ["close", "redmine"]
@@ -502,8 +500,14 @@ def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool
     else:
         res = call_redmine(noter, issue_id, notes=note(NO_CODE_OPEN))
         log("close", "열어 둔다 — 잠금 해제 실패")
+    if not closed:
+        # R901-1 — 노트만 보낸 갈래도 결과를 남긴다(`_close_or_note` 와 같은 규칙)
         if res.startswith("[주의]"):
             problems.append(f"Redmine: {res}")
+            log("redmine", f"기록 실패 — {res}")
+        else:
+            done.append("redmine")
+            log("redmine", "마감 노트(닫지 않음)")
 
     map_result = _run_map(map_hook, n, log=log, done=done) if closed else None
     return {"lock_released": "release" in done, "verify_held": "verify" in done, "closed": closed, "redmine": res,

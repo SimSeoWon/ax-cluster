@@ -905,6 +905,30 @@ def t_no_code_note_states_1265(tmp):
           not got["closed"] and len(calls) == 2 and calls[1][0] == "" and "닫기 실패 — " in last
           and "거절(test)" in last and "「완료」·100" not in last and len(problems) == 1, str((calls, problems))[:400])
 
+    # #1272 R901-1 — 노트만 다시 보낸 결과도 done·log 에 남는다(_close_or_note 와 같은 규칙)
+    log2, done2, problems2 = INF.Log("finish", 1272, tag="test"), [], []
+    INF.finish_no_code_record(1244, category="verify", branch="issue/1244", deleted=True, lroot=INF.NO_LOCK,
+                              lock_held=False, noter=refuse, log=log2, done=done2, problems=problems2, by="t",
+                              live=[])
+    check("#1272 닫기 거절 · 노트 재전송 성공 → done 에 redmine · log 한 줄", done2 == ["redmine"]
+          and any("finish.redmine: 마감 노트" in s for s in log2.lines) and len(problems2) == 1,
+          str((done2, log2.lines, problems2)))
+
+    def refuse_all(iid, *, notes, status_name="", done_ratio=None):
+        return "[주의] 거절(test)"
+    log3, done3, problems3 = INF.Log("finish", 1272, tag="test"), [], []
+    INF.finish_no_code_record(1245, category="verify", branch="issue/1245", deleted=True, lroot=INF.NO_LOCK,
+                              lock_held=False, noter=refuse_all, log=log3, done=done3, problems=problems3, by="t",
+                              live=[])
+    check("#1272 노트 재전송도 실패 → done 없음 · problems 2 · 실패 log", done3 == [] and len(problems3) == 2
+          and any("finish.redmine: 기록 실패" in s for s in log3.lines), str((done3, log3.lines, problems3)))
+    log4, done4 = INF.Log("finish", 1272, tag="test"), []
+    INF.finish_no_code_record(1246, category="verify", branch="issue/1246", deleted=True, lroot=INF.NO_LOCK,
+                              lock_held=False, noter=Issue(SPEC + PLAN).note, log=log4, done=done4, problems=[],
+                              by="t", live=[])
+    check("#1272 닫기 성공 경로는 그대로 — done close·redmine · redmine log 없음", done4 == ["close", "redmine"]
+          and not any("finish.redmine" in s for s in log4.lines), str((done4, log4.lines)))
+
 
 def t_handover_preview_gate_1265(tmp):
     """`#1265` R784-1·2·3 — 미리보기는 실제 넘김 조건(잠금 사용 · 잠금 기록 있음)에서만 넘김을 보인다."""
