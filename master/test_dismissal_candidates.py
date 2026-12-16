@@ -332,12 +332,45 @@ class CandidatesTest(unittest.TestCase):
             clock[0] += 40
             return self.chat(prompt)
 
+        from master import layer2_verify as l2
+        chain = len(l2.WHY_BACKENDS)
+        # #1264 — 실 체인의 여유는 쿨다운 아닌 백엔드 수 × REVIEW_TIMEOUT 이다. 기계의 쿨다운 파일과 무관하게 전부 활성
         with patch.object(D.time, "monotonic", lambda: clock[0]), \
+                patch("master.llm_cooldown.remaining", lambda name, **k: 0), \
                 patch("master.context_synth.review_gen.commercial_chat", judge):
-            got = D.collect(self.paths, now=datetime(2026, 10, 17, 10), deadline=REVIEW_TIMEOUT + 10)
+            got = D.collect(self.paths, now=datetime(2026, 10, 17, 10), deadline=REVIEW_TIMEOUT * chain + 10)
         self.assertFalse(got["complete"])
         self.assertEqual(len(trees), 1)
         self.assertFalse(trees[0].exists())
+
+    def test_real_chain_margin_counts_active_backends_1264(self):
+        """#1264 R638-3 — 실 체인은 활성 백엔드 수만큼 여유를 잡아 폴백이 마감을 넘기기 전에 시작하지 않는다."""
+        from master.context_synth.review_gen import REVIEW_TIMEOUT
+        from master import layer2_verify as l2
+        chain = len(l2.WHY_BACKENDS)
+        with patch("master.llm_cooldown.remaining", lambda name, **k: 0):
+            self.assertEqual(D._call_margin(None), REVIEW_TIMEOUT * chain)
+        first = l2.WHY_BACKENDS[0][0]
+        with patch("master.llm_cooldown.remaining", lambda name, **k: 0 if name == first else 99):
+            self.assertEqual(D._call_margin(None), REVIEW_TIMEOUT)
+        with patch("master.llm_cooldown.remaining", side_effect=OSError("x")):
+            self.assertEqual(D._call_margin(None), REVIEW_TIMEOUT * chain)
+        self.assertEqual(D._call_margin(self.chat), REVIEW_TIMEOUT)
+        calls = []
+        with patch.object(D.time, "monotonic", lambda: 0.0), \
+                patch("master.llm_cooldown.remaining", lambda name, **k: 0), \
+                patch("master.context_synth.review_gen.commercial_chat", lambda *a, **k: calls.append(1)):
+            got = D.collect(self.paths, now=datetime(2026, 10, 17, 10), deadline=REVIEW_TIMEOUT + 10)
+        self.assertEqual((got["complete"], got["judged"], calls), (False, 0, []))
+
+    def test_failed_judgement_is_not_counted_1264(self):
+        """#1264 R638-4 — 호출·검증에 실패한 항목은 unjudged 로만, judged 에 세지 않는다."""
+        def boom(_):
+            raise RuntimeError("down")
+        got = D.collect(self.paths, chat=boom, now=datetime(2026, 10, 17, 10))
+        self.assertEqual((len(got["unjudged"]), got["judged"]), (2, 0))
+        got = D.collect(self.paths, chat=self.chat, now=datetime(2026, 10, 18, 10))
+        self.assertEqual((got["unjudged"], got["judged"]), ([], 2))
 
     def test_public_list_only_displays_summary(self):
         from master.webui import fixes_page

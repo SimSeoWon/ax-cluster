@@ -210,13 +210,34 @@ def _validate(raw, item, lines):
     return {"verdict": got["verdict"], "reason": reason.strip(), "evidence": evidence}
 
 
+def _call_margin(chat) -> float:
+    """항목 하나를 판정하는 데 걸릴 수 있는 최악 시간(초) — R638-3.
+
+    주입한 `chat` 은 호출 한 번(`REVIEW_TIMEOUT`)이다. 실 체인(`commercial_chat`)은 백엔드마다 같은 제한
+    시간으로 차례로 넘어가므로 지금 쿨다운이 아닌 백엔드 수만큼 곱한다(최소 1). 호출 수·크기는 제한하지
+    않는다 — 마감 판정의 여유만 바꾼다. 쿨다운을 못 읽으면 체인 전체로 본다.
+    """
+    from .review_gen import REVIEW_TIMEOUT
+    if chat is not None:
+        return float(REVIEW_TIMEOUT)
+    from .. import layer2_verify as l2
+    from .. import llm_cooldown as CD
+    names = [name for name, _ in l2.WHY_BACKENDS]
+    try:
+        active = sum(1 for name in names if CD.remaining(name) <= 0)
+    except Exception:                                    # noqa: BLE001 — 읽기 실패 = 보수적으로 전체
+        active = len(names)
+    return float(REVIEW_TIMEOUT * max(1, active))
+
+
 def collect(paths, *, chat=None, now=None, deadline: float | None = None) -> dict:
     """고정 main의 미결 항목을 수집한다. 같은 대상 blob·입력의 판정은 재사용한다.
 
-    `deadline`(`time.monotonic()` 기준, `#1110`) 전에 모델 호출 한 번을 끝낼 수 없으면 새 항목을 시작하지 않고
+    `deadline`(`time.monotonic()` 기준, `#1110`) 전에 항목 하나의 판정을 끝낼 수 없으면 새 항목을 시작하지 않고
     미완료로 끝낸다. 호출 시간을 줄이지 않는 이유: 잘린 호출은 실패로 남아 그 모델이 다른 작업에서도 쿨다운된다.
+    항목 하나의 최악 시간은 `_call_margin` 이다(R638-3 — 실 체인은 백엔드를 차례로 넘어간다).
     """
-    from .review_gen import REVIEW_TIMEOUT
+    margin = _call_margin(chat)
     stamp = (now or datetime.now()).isoformat(timespec="seconds")
     with _locked(paths.root), ExitStack() as stack:
         tree = []          # 실 체인일 때 한 번만 만들어 모든 항목이 같이 쓴다(`#825`)
@@ -255,9 +276,8 @@ def collect(paths, *, chat=None, now=None, deadline: float | None = None) -> dic
                     and (not previous.get("error")
                          or str(previous.get("at", ""))[:10] == stamp[:10])):
                 continue
-            if deadline is not None and time.monotonic() + REVIEW_TIMEOUT > deadline:
+            if deadline is not None and time.monotonic() + margin > deadline:
                 return {"ok": True, "complete": False, "unjudged": errors, "week": week, "judged": judged}
-            judged += 1
             base = {"id": key, "main_sha": sha, "file": item["file"], "source_blob": blob,
                     "input_hash": item["input_hash"], "at": stamp}
             try:
@@ -272,6 +292,7 @@ def collect(paths, *, chat=None, now=None, deadline: float | None = None) -> dic
                 else:
                     raw = chat(prompt)
                 result = _validate(raw, item, lines)
+                judged += 1          # R638-4 — 판정이 끝난 항목만 센다(실패는 unjudged)
             except (ValueError, TypeError, OSError, RuntimeError, subprocess.SubprocessError) as e:
                 result = {"verdict": "unjudged", "error": type(e).__name__}
                 errors.append(key)
