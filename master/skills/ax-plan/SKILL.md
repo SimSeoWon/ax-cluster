@@ -38,7 +38,7 @@ description: AX 마스터에서 Redmine 일감을 **시작·재개·진행 마�
 ## 1. 도구 — `ax-projects` MCP
 
     ax-projects:plan_start_tool(issue_id)                       시작 판정 + 7단계 표 (읽기)
-    ax-projects:interview_ask_tool(issue_id, stage, question, recommended, confidence, alternatives, gaps)   묻기 전 질문 장부 (#1040)
+    ax-projects:interview_ask_tool(issue_id, stage, question, recommended, confidence, alternatives, gaps, content)   묻기 전 질문 장부 (#1040·#1273)
     ax-projects:interview_answer_tool(issue_id, user_answer, answer_context, divergence, divergence_reason)   decision 답 기록 (#1057)
     ax-projects:interview_step_tool(issue_id, step, result, user_answer, category, divergence, divergence_reason, inherited_constraints)   착수 전 인터뷰 단계 노트 (#960·#1190)
     ax-projects:interview_spec_tool(issue_id, content, user_answer)   인터뷰 끝 — 스펙 영역(ax:spec) 기록 (#960)
@@ -94,6 +94,10 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 
 - 단계마다 **결과 제시 → 사용자 확인 → `ax-projects:interview_step_tool`** 로 끝낸다. `result` 는 보인 결과,
   `user_answer` 는 사용자의 확인·답이다(둘 다 필수). `category` 는 분류 단계에서만 준다.
+- 🔴 `#1273` — **기록 도구의 응답 맨 위 `ok` 를 확인한 뒤에만 「기록했다」고 말한다.** `ok: false` 면 사유를 그대로
+  보이고 같은 턴에 고쳐 다시 부른다(같은 입력 ID 로 다시 기록된다). 앞 단계가 기록되지 않았으면 다음 단계 질문
+  등록(`ax-projects:interview_ask_tool`)이 거절되고, 기록 안 된 답이 남은 채 턴을 끝내면 Stop 훅이 막는다.
+  스펙 질문은 보일 본문을 `content` 로 실어 등록한다 — 여섯 항목 제목이 빠지면 승인을 묻기 전에 거절된다.
 - 🔴 `#1190` — 조사 단계 기록은 `inherited_constraints` 가 필수다: 앞선 일감·결정에서 이어받은 제약 목록
   `[{source: 근거 출처, forbids: 정확히 무엇을 막나, allows: 일 자체와 겹칠 때 허용 범위(선택)}]` 또는 「없음」.
   옛 거절 근거를 금지 대상 확인 없이 전제로 옮기지 않게 하는 칸이다(#1178) — 무엇을 찾는지는 분류 문서 조사 절.
@@ -112,7 +116,7 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 질문하는 방식(#939)은 그대로다:
 
     장부     묻기 전에 ax-projects:interview_ask_tool — stage(단계·spec·plan·decision) · 추천 1번(필수) · 대안 0~3 ·
-             확신도 0~100(70 미만이면 gaps)
+             확신도 0~100(70 미만이면 gaps) · spec 이면 content(보일 스펙 본문, #1273)
     가설     「가설: …」 / 「확신도: N — 빈 것: …」 를 질문보다 먼저 보인다
     질문     한 턴에 하나 · 「질문: …」 다음에 「1. 추천 … 2. … 3. …」 · 보기 밖의 채팅 답도 그대로 받는다
     답 판단  등록한 질문·보기와 사용자 원문을 함께 읽는다. 문맥상 분명한 선택·동의는 confirm,

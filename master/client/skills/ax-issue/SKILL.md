@@ -55,7 +55,7 @@ description: Redmine 일감(`#N`) 하나를 이 기계에서 구현할 때 쓴�
 ## 1. 도구 — `ax-client` MCP (마스터 8101 대행)
 
     ax-client:plan_start(issue_id)                                 시작 판정 + 7단계 표 (읽기)
-    ax-client:interview_ask(issue_id, stage, question, recommended, confidence, alternatives, gaps)   묻기 전 질문 장부 (#1040)
+    ax-client:interview_ask(issue_id, stage, question, recommended, confidence, alternatives, gaps, content)   묻기 전 질문 장부 (#1040·#1273)
     ax-client:interview_answer(issue_id, user_answer, answer_context, divergence, divergence_reason)   decision 답 기록 (#1057)
     ax-client:interview_step(issue_id, step, result, user_answer, category, divergence, divergence_reason, inherited_constraints)   착수 전 인터뷰 단계 노트 (#960·#1190)
     ax-client:interview_spec(issue_id, content, user_answer)       인터뷰 끝 — 스펙 영역(ax:spec) 기록 (#960)
@@ -131,6 +131,9 @@ PowerShell 기준 변수(체크아웃 루트에서):
    `divergence`(none·add·revise·flip)와 `divergence_reason`으로 해석 근거를 남긴다.
    `followup_required`면 의견을 반영한 질문을 같은 단계에 등록해 보여 준다.
    스펙 영역(`ax-client:interview_spec`)과 플랜 등록(`ax-client:plan_set`)도 같은 계약을 따른다.
+   🔴 `#1273` — 기록 응답의 `ok` 를 확인한 뒤에만 「기록했다」고 말한다. `ok: false` 면 사유를 보이고 같은 턴에 다시
+   부른다. 앞 단계가 기록되지 않았으면 다음 단계 질문 등록이 거절된다. 스펙 질문은 보일 본문을 `content` 로 실어
+   등록한다 — 여섯 항목 제목이 빠지면 승인을 묻기 전에 거절된다.
    decision 질문의 답은 받은 턴에 `ax-client:interview_answer` 로 기록한다(`#1057`) — 장부를 닫고 일감에 결정
    기록 노트를 남긴다. 기록하지 않고 턴을 끝내면 `Stop` 훅이 막는다.
    판정이 `resume`·`next` 면 그 턴에 이어 간다 — 멈추는 것은 물을 것이 있을 때(stage `decision` 으로 등록) ·
