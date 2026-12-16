@@ -91,11 +91,17 @@ def test_사실은_코드에서_온다():
     check("③ 골조 게이트 방식", SG.MODE_UHT.upper() in h and SG.MODE_PY in h)
     with patch.object(RV, "MAX_ATTEMPTS", 7), patch.object(L2, "BACKENDS", [("claude", None)]), \
             patch.object(PY, "BLOCKING_MYPY", ("arg-type",)):
-        text = " ".join(s.summary + " " + s.consumes for s in FG.load("gate-flow").stages)
+        stages = {s.key: s for s in FG.load("gate-flow").stages}
+        text = " ".join(s.summary + " " + s.consumes for s in stages.values())
         page = GP.render()
+        # 자리표시자에 들어간 값만 본다 — 앞뒤 문구는 doc-sync 가 다듬을 수 있다 (#1266)
         check("③ 흐름 Markdown 자리표시자가 상수를 따른다",
-              "최대 7회" in text and "체인 Claude" in text and "arg-type" in text, text[:200])
+              "7회" in stages["triage"].summary and "체인 Claude" in text and "arg-type" in text, text[:200])
         check("③ 화면 문장도 같은 상수를 따른다", "최대 7회" in page and "arg-type" in page)
+    with patch.object(RV, "MAX_ATTEMPTS", 11):
+        triage = next(s.summary for s in FG.load("gate-flow").stages if s.key == "triage")
+        check("③ 반례 — 시도 상한을 바꾸면 흐름 문장의 값도 바뀐다 (#1266)",
+              "11회" in triage and "7회" not in triage, triage[:120])
 
 
 def test_게이트와_갈래():
