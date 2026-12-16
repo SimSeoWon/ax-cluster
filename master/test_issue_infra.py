@@ -872,6 +872,40 @@ def t_release_lock_text_1240(tmp):
           and "해제 실패 — " in iss.notes[-1][0] and "열어 둔다" in iss.notes[-1][0], iss.notes[-1][0][-300:])
 
 
+def t_no_code_note_states_1265(tmp):
+    """`#1265` R652-2·R651-1·R652-3 — 코드 무변경 마감 노트는 상태 문구 하나만 · 닫기 거절이면 노트만 다시 보낸다."""
+    log = INF.Log("finish", 1265, tag="test")
+    g = tmp / "g1265"
+    IL.acquire(g, 1500, branch="issue/1500", start_rev=R1)
+    iss = Issue(SPEC + PLAN)
+    got = INF.finish_no_code_record(1241, category="verify", branch="issue/1241", deleted=True, lroot=g,
+                                    lock_held=True, noter=iss.note, log=log, done=[], problems=[], by="t", live=[])
+    note = iss.notes[-1][0]
+    check("#1265 해제 실패 → 「열어 둔다」만 · 「완료」·100 없음", not got["closed"] and "열어 둔다" in note
+          and "「완료」·100" not in note, note[-300:])
+
+    iss = Issue(SPEC + PLAN)
+    INF.finish_no_code_record(1242, category="verify", branch="issue/1242", deleted=True, lroot=INF.NO_LOCK,
+                              lock_held=False, noter=iss.note, log=log, done=[], problems=[], by="t", live=[])
+    note = iss.notes[-1][0]
+    check("#1265 닫기 성공 → 「완료」·100 · 「열어 둔다」 없음", "「완료」·100" in note and "열어 둔다" not in note,
+          note[-300:])
+
+    calls: list = []
+
+    def refuse(iid, *, notes, status_name="", done_ratio=None):
+        calls.append((status_name, notes))
+        return "[주의] 거절(test)" if status_name else "ok"
+    problems: list = []
+    got = INF.finish_no_code_record(1243, category="verify", branch="issue/1243", deleted=True, lroot=INF.NO_LOCK,
+                                    lock_held=False, noter=refuse, log=log, done=[], problems=problems, by="t",
+                                    live=[])
+    last = calls[-1][1] if calls else ""
+    check("[중요] #1265 닫기 거절 → 상태 없이 노트만 다시 보낸다 · 사유 · 「완료」·100 없음",
+          not got["closed"] and len(calls) == 2 and calls[1][0] == "" and "닫기 실패 — " in last
+          and "거절(test)" in last and "「완료」·100" not in last and len(problems) == 1, str((calls, problems))[:400])
+
+
 def t_verify_handover_gaps_1263(tmp):
     """`#1263` — 복수 점유에서 당사자 시작 관문 통과 · 넘김 거절은 실패로 · 점유 실패한 넘김 항목은 장부에 되돌린다."""
     from unittest.mock import patch
@@ -911,7 +945,7 @@ def t_verify_handover_gaps_1263(tmp):
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240,
+               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265,
                t_verify_handover_gaps_1263):
         run(fn)
     t_span_source()

@@ -457,7 +457,11 @@ def _review_items_warning(body_get, n: int, got: dict) -> str:
 
 NO_CODE_NOTE = ("코드 무변경 마감(분류 {category}, #1123): `{branch}` 에 main 이후 커밋 0 — push·main 전진·"
                 "마감 추적 등록·리뷰 연결은 해당 없다(건너뜀) · 브랜치 `{branch}` 삭제{deleted} · 잠금 {lock}\n\n"
-                "「완료」·100 — 판정 결과는 이 일감의 노트·본문이 정본이다")
+                "{state}")
+# `#1265` R652-2·R651-1 — 상태 문구는 분기마다 하나만 붙인다(「완료」와 「열어 둔다」가 한 노트에 섞이지 않게)
+NO_CODE_CLOSE = "「완료」·100 — 판정 결과는 이 일감의 노트·본문이 정본이다"
+NO_CODE_OPEN = "열어 둔다 — 잠금을 풀지 못했다"
+NO_CODE_CLOSE_FAIL = "닫기 실패 — {why}. 사람이 확인한다"
 
 
 def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool, lroot, lock_held: bool, noter,
@@ -476,19 +480,26 @@ def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool
                                                  plain="해제(finish)", log=log, done=done, problems=problems,
                                                  by=by, live=live)
 
-    note = NO_CODE_NOTE.format(category=category, branch=branch, deleted="" if deleted else " 실패", lock=lock_text)
+    def note(state: str) -> str:
+        return NO_CODE_NOTE.format(category=category, branch=branch, deleted="" if deleted else " 실패",
+                                   lock=lock_text, state=state)
     closed = False
     if released:
-        res = call_redmine(noter, issue_id, notes=note, status_name=CLOSE_STATUS, done_ratio=CLOSE_RATIO)
+        res = call_redmine(noter, issue_id, notes=note(NO_CODE_CLOSE), status_name=CLOSE_STATUS,
+                           done_ratio=CLOSE_RATIO)
         if res.startswith("[주의]"):
             problems.append(f"Redmine 닫기: {res}")
             log("close", f"[주의] 「{CLOSE_STATUS}」 실패 — {res}")
+            # `#1265` R652-3 — 거절이면 노트도 안 붙었다 · 노트만 다시 보낸다(`_close_or_note` 와 같은 규칙)
+            res = call_redmine(noter, issue_id, notes=note(NO_CODE_CLOSE_FAIL.format(why=res[:300])))
+            if res.startswith("[주의]"):
+                problems.append(f"Redmine: {res}")
         else:
             closed = True
             done += ["close", "redmine"]
             log("close", f"「{CLOSE_STATUS}」·{CLOSE_RATIO} — 코드 무변경 마감")
     else:
-        res = call_redmine(noter, issue_id, notes=note + "\n\n열어 둔다 — 잠금을 풀지 못했다")
+        res = call_redmine(noter, issue_id, notes=note(NO_CODE_OPEN))
         log("close", "열어 둔다 — 잠금 해제 실패")
         if res.startswith("[주의]"):
             problems.append(f"Redmine: {res}")
