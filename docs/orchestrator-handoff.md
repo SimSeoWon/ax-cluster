@@ -1,6 +1,8 @@
 # 현재 AX 작업 인수인계
 
-> **2026-12-18 01:00 KST #1274 마감 기록.** 운영 `main` = `origin/main` = `c6223fb`(+ 이 인계 커밋, 문서만) · #1274 「완료」로 닫힘 · 리뷰 10항목 applied 10/10. 이 커밋 직후 `master.issue_wrapup 1274` 로 판정된 상주 재기동 → 배달·check(결과는 Redmine #1274 마감 노트). 🔴 **실측 점유 #1274 C4** — 재기동·배달 뒤 실제 MCP 로 ①묶음 미리보기 dismissed 항목 rejected(쓰기 0) ⑤issue=true ClientError 를 확인하고 `plan_transition C4 충족`. 끝나기 전에는 다른 일감 시작이 거절된다. 현재 상태는 원천에서 재조회한다.
+> **2026-12-18 01:10 KST #1269 마감 기록.** 운영 `main` = `origin/main` = `f5be318`(+ 이 인계 커밋, 문서만) · #1269 「완료」로 닫힘. 이 커밋 직후 `master.issue_wrapup 1269` 로 판정된 상주 재기동 → 배달·check(결과는 Redmine #1269 마감 노트). 🔴 **실측 점유 #1269 C4** — 재기동·배달·세션 `/mcp` 재연결 뒤 실제 `ax-client:update_fix_status` 로 원 일감 없는 리뷰 항목을 `note_issue` 없이 닫기 → 거절·쓰기 0 을 확인하고 `plan_transition C4 충족`. 끝나기 전에는 다른 일감 시작이 거절된다. 현재 상태는 원천에서 재조회한다.
+
+> 2026-12-18 01:00 KST #1274 마감 기록(`cb5a35f`). C4 는 그 뒤 실제 MCP 로 충족(①dismissed 묶음 rejected·쓰기 0 ⑤issue=true ClientError — /mcp 재연결 뒤) · 실측 점유 해제.
 
 > 2026-12-17 00:40 KST 세션 끝 기록. #1273·#1272 마감·wrapup rc0 끝(`0ebff6f`). 리뷰 대응 흐름 분석 뒤 버그 2건 등록(#1274·#1275).
 
@@ -8,9 +10,13 @@
 
 ## 바로 이어서 할 일
 
-0. 🔴 실측 점유 [#1274](http://192.168.0.57:8080/issues/1274) C4 먼저 — 위 머리말 참고. 실패면 새 일감 없이 「검증 실패 → 원인 → 추가 태스크」를 묻고 `C4 실측 실패`(ax-plan §4).
-0. 🔴 다음 후보(사용자가 고른다) — 「마일스톤 9 - 버그/개선」 열린 4건: [#1269](http://192.168.0.57:8080/issues/1269) · [#1270](http://192.168.0.57:8080/issues/1270) · [#1271](http://192.168.0.57:8080/issues/1271) · [#1275](http://192.168.0.57:8080/issues/1275).
-   권장 순서: #1269(update_fix_status 직접 닫기에 일감·코멘트 강제 — 같은 리뷰 장부를 일감 없이 바꾸는 우회 경로) → #1270(stale 닫는 경로, 남은 stale 4건 R518 2·R516 1·R513 1) → #1271 · #1275.
+0. 🔴 실측 점유 [#1269](http://192.168.0.57:8080/issues/1269) C4 먼저 — 위 머리말 참고. 실패면 새 일감 없이 「검증 실패 → 원인 → 추가 태스크」를 묻고 `C4 실측 실패`(ax-plan §4).
+0. 🔴 다음 후보(사용자가 고른다) — 「마일스톤 9 - 버그/개선」 열린 3건: [#1270](http://192.168.0.57:8080/issues/1270) · [#1271](http://192.168.0.57:8080/issues/1271) · [#1275](http://192.168.0.57:8080/issues/1275).
+   권장 순서: #1270(stale 닫는 경로, 남은 stale 4건 R518 2·R516 1·R513 1 — #1269 관문과 겹치는지 먼저 대조) → #1271 · #1275.
+0. [완료] [#1269](http://192.168.0.57:8080/issues/1269) 리뷰 항목 직접 닫기에 원 일감 코멘트 관문(커밋 `713d2b7`·`f5be318`, 리포트 349, 「완료」로 닫힘, C4 실측 대기).
+   `update_fix_status`(8101 `/fixes/{item}/status`)로 R 항목을 applied·dismissed·stale 로 닫으면 새 `review_close.close_item` 이 원 일감(커밋 리뷰=마감 추적 해시 라운드 · 범위 리뷰=문서 머리 「일감: #N」 또는 summary.serial)에
+   Redmine 코멘트를 먼저 남기고 성공해야 상태를 쓴다(실패·거절이면 쓰기 0). 원 일감 없으면(리뷰 문서 919 중 469) `note_issue` 필수(사용자 결정) · applied 는 commit 이나 연결 일감 필수.
+   client `note_issue`(불리언 거절)·`fix_flow status --note-issue`·ax-fix ⑥ 안내. `fix_index.set_status`(#1169 트레일러·#967 일괄 기각)·P·H 그대로. 전략 C0 기존 구조 유지(client_mcp H3).
 0. [완료] [#1274](http://192.168.0.57:8080/issues/1274) #1268 리뷰 일감 발급·연결 결함 여섯 가지(커밋 `198a76c`·`f06b0ce`·`a064097`·`c6223fb`, 리포트 348, 「완료」로 닫힘, R903·R905·R906 10/10 applied, C4 실측 대기).
    `_preview_bundle` 이 applied·dismissed 거절 · `link_review_items` 전부 아니면 무(거절 있으면 저장 0 — `not_linked`, 사용자 결정) · 미확인 기록 묶음 키 'R1+R2' 를 시리얼로 쪼개 단일·묶음 모두 막음(`_pending_serials`)
    · `create_review_tickets` items 형식 검사를 issue 분기 앞으로 · `review_link_gate` getter 예외 → refuse(review) · client issue 불리언 ClientError. 전략 C0 기존 구조 유지(H3·H7 구조 미변경).
