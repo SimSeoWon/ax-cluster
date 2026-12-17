@@ -411,6 +411,72 @@ class CandidatesTest(unittest.TestCase):
         self.assertNotIn("타입 표기 권고", body)
         self.assertNotIn("a.py", body)
 
+    def test_candidates_page_and_web_dismiss_968(self):
+        """#968 — /reviews/candidates: 목록(사유·근거·stale)·이력 · 8103 쓰기 경로로 기각 → 이력에 web:8103."""
+        import asyncio
+        from master.webui import fixes_page
+        from master.test_fixes_surface import FakeRegistry
+        from master.projects.control_route import ControlApp
+        from master.context_search import paths as CP
+        self.collect()
+        reg = FakeRegistry({"T": self.root}, "T")
+        ids = sorted(r["id"] for r in D.read_results(self.root)["candidates"])
+        st, body = fixes_page.render_candidates("T", registry=reg)
+        self.assertEqual(st, 200)
+        for key in ids:
+            self.assertIn(f'value="{key}"', body)
+        self.assertIn("타입 표기 권고", body)
+        self.assertIn("a.py:1", body)
+        self.assertIn('type="password"', body)
+        self.assertIn("sessionStorage", body)
+        self.assertIn("/control/fixes/candidates/dismiss", body)
+        self.assertIn("requester-token", body)
+        self.assertNotIn(str(self.root), body)
+        self.assertNotIn(str(self.repo), body)
+        _, lst = fixes_page.render("T", registry=reg)
+        self.assertIn('href="/reviews/candidates?project=T"', lst)
+
+        def post(items):
+            out = []
+
+            async def rcv():
+                return {"type": "http.request", "body": json.dumps({"project": "T", "items": items}).encode(),
+                        "more_body": False}
+
+            async def snd(ev):
+                out.append(ev)
+            with patch.object(CP, "resolve_mounted_only", return_value=SimpleNamespace(root=self.root, name="T")):
+                asyncio.run(ControlApp(None)({"type": "http", "method": "POST",
+                                              "path": "/control/fixes/candidates/dismiss", "headers": []}, rcv, snd))
+            return json.loads(out[-1]["body"])
+        got = post([ids[0]])
+        self.assertEqual((got["ok"], got["dismissed"]), (True, 1))
+        entry = F.load(self.root)["status"][ids[0]]
+        self.assertEqual((entry["state"], entry["by"], entry["note"]), ("dismissed", "web:8103", "타입 표기 권고"))
+        _, body = fixes_page.render_candidates("T", registry=reg)
+        self.assertNotIn(f'value="{ids[0]}"', body)
+        hist = body.split("결정 이력", 1)[1]
+        self.assertIn(ids[0], hist)
+        self.assertIn("web:8103", hist)
+        self.assertIn("기각 후보에서", hist)
+        (self.repo / "a.py").write_text("def f():\n    return 2\n")
+        self.git("commit", "-am", "change")
+        _, body = fixes_page.render_candidates("T", registry=reg)
+        self.assertIn("chip stale", body)
+        got = post([ids[1]])
+        self.assertEqual((got["ok"], got["dismissed"]), (True, 0))
+        self.assertIn("stale", got["results"][0]["reason"])
+
+    def test_candidates_page_read_error_hides_detail_968(self):
+        """#968 — 읽기 실패는 고정 문구(경로·예외 문자열 없음)."""
+        from master.webui import fixes_page
+        from master.test_fixes_surface import FakeRegistry
+        reg = FakeRegistry({"T": self.root}, "T")
+        with patch.object(F, "load", side_effect=F.FixIndexError(f"{self.root}/fixes/index.json 권한 없음")):
+            st, body = fixes_page.render_candidates("T", registry=reg)
+        self.assertEqual(st, 500)
+        self.assertNotIn(str(self.root), body)
+
     def test_dismiss_candidates_uses_reason_and_rejects_per_item(self):
         """#967 — 고른 후보만 판정 사유로 기각 · 항목별 거절 · 한 항목의 거절이 나머지를 막지 않는다."""
         logs = []

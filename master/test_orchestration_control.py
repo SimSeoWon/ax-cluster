@@ -47,6 +47,55 @@ class ControlTests(unittest.TestCase):
         asyncio.run(app({'type':'http','method':method,'path':path,'headers':headers},receive,send))
         return result[0]['status'], json.loads(result[-1]['body'] or b'{}') if result[0]['status']==200 else None
 
+    def test_candidate_dismiss_route_968(self):
+        """#968 — 8103 기각 후보 일괄 기각: 무토큰 401·워커 403 · 태그 없음/비마운트 ok:false · 요청자 → #967 그대로."""
+        from master.context_synth import dismissal_candidates as DC
+        from master.context_search import paths as CP
+        from master.projects.config import ConfigError
+        path = '/control/fixes/candidates/dismiss'
+        calls = []
+        def fake(root, items, *, by='', logf=None):
+            calls.append((root, list(items), by))
+            return {'ok': True, 'requested': len(items), 'dismissed': 1, 'rejected': 0,
+                    'results': [{'id': i, 'ok': True} for i in items]}
+        with patch.object(DC, 'dismiss_candidates', fake):
+            for token, expected in ((None, 401), ('worker', 403)):
+                self.assertEqual(self.request('POST', path, {'project': 'P', 'items': ['R1-1']}, token)[0], expected)
+            self.assertEqual(self.request('GET', path, token='admin')[0], 405)
+            self.assertEqual(calls, [])
+            with patch.object(CP, 'resolve_mounted_only',
+                              side_effect=ConfigError('마운트된 프로젝트가 없다')):
+                status, data = self.request('POST', path, {'items': ['R1-1']})
+                self.assertEqual((status, data['ok'], data['status']), (200, False, 'no_project_tag'))
+            with patch.object(CP, 'resolve_mounted_only',
+                              side_effect=ConfigError('마운트되지 않은 프로젝트다: Q (마운트: P)')):
+                status, data = self.request('POST', path, {'project': 'Q', 'items': ['R1-1']})
+                self.assertEqual((status, data['ok'], data['status']), (200, False, 'not_mounted'))
+            self.assertEqual(calls, [])
+            for bad in ({'project': 'P', 'items': 'R1-1'}, {'project': 'P', 'items': [3]}, []):
+                self.assertEqual(self.request('POST', path, bad)[0], 400)
+            mounted = type('Paths', (), {'root': Path('/x/P'), 'name': 'P'})()
+            with patch.object(CP, 'resolve_mounted_only', return_value=mounted):
+                status, data = self.request('POST', path, {'project': 'P', 'items': ['R1-1', 'R2-3']})
+        self.assertEqual(status, 200)
+        self.assertTrue(data['ok'])
+        self.assertEqual((data['project'], data['dismissed']), ('P', 1))
+        self.assertEqual(calls, [(Path('/x/P'), ['R1-1', 'R2-3'], 'web:8103')])
+        self.assertIn(('POST', path), [tuple(s[:2]) for s in REQUESTER_SCOPE])
+        self.assertNotIn(('POST', path), [tuple(s[:2]) for s in WORKER_SCOPE])
+
+    def test_candidate_dismiss_index_error_hides_detail_968(self):
+        """#968 — 색인 오류는 ok:false 고정 문구만(경로·예외 문자열을 화면에 싣지 않는다)."""
+        from master.context_synth import dismissal_candidates as DC
+        from master.context_synth import fix_index as FX
+        from master.context_search import paths as CP
+        mounted = type('Paths', (), {'root': Path('/secret/abs/P'), 'name': 'P'})()
+        with patch.object(CP, 'resolve_mounted_only', return_value=mounted), \
+                patch.object(DC, 'dismiss_candidates', side_effect=FX.FixIndexError('/secret/abs/P/fixes 권한 없음')):
+            status, data = self.request('POST', '/control/fixes/candidates/dismiss', {'project': 'P', 'items': ['R1-1']})
+        self.assertEqual((status, data['ok'], data['status']), (200, False, 'index_error'))
+        self.assertNotIn('/secret', json.dumps(data, ensure_ascii=False))
+
     def test_unauthorized_writes(self):
         for token, expected in ((None,401),('worker',403)):
             status,_=self.request('POST','/control/worker-mode',{'mode':'codex','why':'test'},token)

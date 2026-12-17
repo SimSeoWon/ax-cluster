@@ -280,6 +280,13 @@ def test_detail_page_and_copy():
         text = b"".join(e.get("body", b"") for e in out[1:]).decode("utf-8")
         check("③ 실제 라우트 /reviews/R1 → 상세", out[0]["status"] == 200 and "R1 — 자동 리뷰" in text,
               str(out[0].get("status")))
+        # #968 — /reviews/candidates 는 상세(번호) 라우트가 아니라 후보 화면이다
+        out.clear()
+        asyncio.run(app({"type": "http", "method": "GET", "path": "/reviews/candidates",
+                         "query_string": b"project=NS", "headers": []}, rcv, snd))
+        text = b"".join(e.get("body", b"") for e in out[1:]).decode("utf-8")
+        check("③ #968 실제 라우트 /reviews/candidates → 후보 화면",
+              out[0]["status"] == 200 and "기각 후보" in text and "결정 이력" in text, text[-800:])
         # #1276 — 목록 라우트가 view·page 쿼리를 넘긴다
         out.clear()
         asyncio.run(app({"type": "http", "method": "GET", "path": "/reviews",

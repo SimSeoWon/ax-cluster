@@ -305,7 +305,11 @@ def render(project: str = "", *, registry=None, list_docs=None, view: str = "", 
                           f' · 재확인 필요 {stale}건 · 기준 '
                           f'{html.escape(str(candidates.get("main_sha") or "")[:12])}'
                           f' · {html.escape(str(candidates.get("collected_at") or ""))}'
-                          ' · 상태는 변경되지 않았다. 근거는 요청자 목록 조회로 확인한다.</div>')
+                          ' · 상태는 변경되지 않았다 · '
+                          f'<a href="/reviews/candidates?project={quote(paths.name)}">후보 목록·결정 이력 →</a></div>')
+    else:   # #968 — 후보가 없어도 결정 이력으로 가는 길은 둔다
+        candidate_note = (f'<div class="note">주말 기각 후보 없음 · '
+                          f'<a href="/reviews/candidates?project={quote(paths.name)}">결정 이력 →</a></div>')
     reviews = [d for d in docs if d.get("kind") == "review"]
     plans = [d for d in docs if d.get("kind") == "plan"]
     open_items = sum(int((d.get("states") or {}).get("open") or 0) for d in docs)
@@ -354,6 +358,136 @@ def render(project: str = "", *, registry=None, list_docs=None, view: str = "", 
 {_plan_rows(plans, paths.name)}
 </table></div>"""
     return 200, _shell(body)
+
+
+# ── 기각 후보 (#968) ─────────────────────────────────────────────────────────
+
+DISMISS_PATH = "/control/fixes/candidates/dismiss"   # 8103 요청자 토큰 쓰기 경로(control_route)
+HISTORY_LIMIT = 100                                    # 결정 이력 — 최근 100건
+_VERDICT_LABEL = {"candidate": "기각 후보", "resolved": "이미 해소"}
+
+_DISMISS_JS = """<script>
+// #968 — 요청자 토큰은 이 탭(sessionStorage)에만 둔다. 서버로는 Authorization 헤더로만 간다.
+function axTok(){var i=document.getElementById('ax-token');var v=(i.value||'').trim();
+if(v){sessionStorage.setItem('axRequesterToken',v);}return v||sessionStorage.getItem('axRequesterToken')||'';}
+function axForget(){sessionStorage.removeItem('axRequesterToken');document.getElementById('ax-token').value='';
+document.getElementById('ax-result').textContent='토큰을 이 탭에서 지웠다.';}
+function axEsc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
+return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function axDismiss(project){var out=document.getElementById('ax-result');
+var ids=Array.prototype.map.call(document.querySelectorAll('input.ax-pick:checked'),function(b){return b.value;});
+if(!ids.length){out.textContent='고른 후보가 없다.';return;}
+var tok=axTok();if(!tok){out.textContent='요청자 토큰을 넣는다.';return;}
+if(!confirm(ids.length+'건을 판정 사유로 기각할까요?')){return;}
+out.textContent='보내는 중…';
+fetch('""" + DISMISS_PATH + """',{method:'POST',headers:{'Content-Type':'application/json',
+'Authorization':'Bearer '+tok},body:JSON.stringify({project:project,items:ids})})
+.then(function(r){if(r.status===401){throw '토큰이 없거나 틀렸다(401)';}
+if(r.status===403){throw '요청자 토큰이 아니다(403)';}if(!r.ok){throw '요청 실패 (HTTP '+r.status+')';}
+return r.json();}).then(function(d){if(!d.ok){out.innerHTML='거절 — '+axEsc(d.reason||d.error||'');return;}
+var rows=(d.results||[]).map(function(x){return '<tr><td class="mono">'+axEsc(x.id)+'</td><td>'+
+(x.ok?'<span class="chip dismissed">기각</span>':'<span class="chip stale">거절</span>')+'</td><td class="wide">'+
+axEsc(x.reason||'')+'</td></tr>';}).join('');
+out.innerHTML='요청 '+d.requested+' · 기각 '+d.dismissed+' · 거절 '+d.rejected+
+' — 새로고침하면 목록·이력에 반영된다.<div class="wrap"><table class="fx"><tr><th>항목</th><th>결과</th><th>사유</th></tr>'+
+rows+'</table></div>';}).catch(function(e){out.textContent=String(e);});}
+</script>"""
+
+
+def _evidence(ev) -> str:
+    bits = []
+    for e in ev or []:
+        if isinstance(e, dict) and e.get("file"):
+            bits.append(f'{html.escape(str(e["file"]))}:{html.escape(str(e.get("line") or ""))}')
+    return "<br>".join(bits) or '<span class="zero">—</span>'
+
+
+def _candidate_rows(rows: list) -> str:
+    if not rows:
+        return '<tr><td colspan="6" class="empty">기각 후보가 없다 — 주말 수집이 만든다</td></tr>'
+    out = []
+    for r in sorted(rows, key=lambda x: (x.get("verdict") != "candidate", x["id"])):
+        pick = (f'<input type="checkbox" class="ax-pick" value="{html.escape(r["id"], quote=True)}">'
+                if r.get("verdict") == "candidate" else "")
+        stale = ('<span class="chip stale">대조 대기</span>' if r.get("stale")
+                 else '<span class="zero">—</span>')
+        out.append(f'<tr class="row"><td>{pick}</td><td class="mono">{html.escape(r["id"])}</td>'
+                   f'<td>{html.escape(_VERDICT_LABEL.get(r.get("verdict"), str(r.get("verdict") or "")))}</td>'
+                   f'<td class="wide">{html.escape(str(r.get("reason") or ""))}</td>'
+                   f'<td class="mono">{_evidence(r.get("evidence"))}</td><td>{stale}</td></tr>')
+    return "".join(out)
+
+
+def _history_rows(status: dict, from_candidates: set) -> tuple:
+    decided = [(k, v) for k, v in (status or {}).items()
+               if isinstance(v, dict) and v.get("state") in ("dismissed", "applied")]
+    decided.sort(key=lambda kv: str(kv[1].get("at") or ""), reverse=True)
+    rows = []
+    for key, st in decided[:HISTORY_LIMIT]:
+        origin = '<span class="chip">기각 후보에서</span>' if key in from_candidates else ""
+        rows.append(f'<tr class="row"><td class="mono">{html.escape(key)} {origin}</td>'
+                    f'<td>{_decision(st)}</td></tr>')
+    if not rows:
+        rows.append('<tr><td colspan="2" class="empty">결정된 항목이 없다</td></tr>')
+    return "".join(rows), len(decided)
+
+
+def render_candidates(project: str = "", *, registry=None) -> tuple:
+    """(상태코드, HTML) — `#968` 기각 후보 목록·결정 이력·일괄 기각 버튼.
+
+    사유·근거는 LAN 공개 범위(사용자 2026-09-16·2026-11-13)라 싣는다. 쓰기는 이 화면이 하지 않고
+    요청자 토큰을 실은 `/control/fixes/candidates/dismiss` 가 한다(`/reviews` 는 공개 접두).
+    """
+    try:
+        reg, names, paths = _resolve(project, registry)
+    except Exception as e:                                   # noqa: BLE001
+        _log(f"[fix] 웹 기각 후보 — 프로젝트 해석 실패: {type(e).__name__}: {e}")
+        return 503, _shell('<div class="note">프로젝트를 해석하지 못했다 — 마스터 로그를 본다.</div>')
+    from ..context_synth import dismissal_candidates as DC
+    from ..context_synth import fix_index as FX
+    back = f'<a class="back" href="/reviews?project={quote(paths.name)}">← {html.escape(paths.name)} 목록</a>'
+    try:
+        got = DC.read_results(paths.root, details=True)
+        status = FX.load(paths.root).get("status") or {}
+        try:
+            from_candidates = set((DC._load(paths.root).get("entries") or {}).keys())
+        except Exception:                                    # noqa: BLE001 — 출신 표시는 부가 정보
+            from_candidates = set()
+    except Exception as e:                                   # noqa: BLE001
+        _log(f"[fix] [중요] 웹 기각 후보 실패 ({paths.name}): {type(e).__name__}: {e}")
+        return 500, _shell(f'{back}<div class="note">기각 후보·결정 기록을 읽지 못했다 — 마스터 로그를 본다.</div>')
+    rows = got.get("candidates") or []
+    hist, n_decided = _history_rows(status, from_candidates)
+    picks = sum(r.get("verdict") == "candidate" for r in rows)
+    head = ('<div class="note">주말 수집이 고른 <b>기각 후보</b>다 — 조언일 뿐이고, 고른 것만 판정 사유로 기각된다. '
+            '대조 대기(stale)는 판정 뒤 파일이 바뀐 것이라 서버가 거절한다. '
+            + (f'수집 {html.escape(str(got.get("collected_at") or ""))} · 기준 '
+               f'<span class="mono">{html.escape(str(got.get("main_sha") or "")[:12])}</span>'
+               if got.get("collected_at") else "")
+            + ('<br>후보 수집 결과를 읽지 못했다.' if got.get("error") else "") + '</div>')
+    form = (f'<div class="copybox"><input id="ax-token" type="password" autocomplete="off" '
+            f'placeholder="요청자 토큰" style="font:inherit;padding:.3rem .5rem;min-width:18rem;'
+            f'background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px">'
+            f'<button class="cp" type="button" onclick="axDismiss({html.escape(repr(paths.name), quote=True)})">'
+            f'고른 후보 기각</button><button class="cp" type="button" onclick="axForget()">토큰 지우기</button>'
+            '<span class="hint">요청자 토큰은 마스터의 <code>~/.config/ax-cluster/requester-token</code> 이다 — '
+            '이 탭(sessionStorage)에만 남고 다른 곳에 저장하지 않는다. 결정자는 <code>web:8103</code> 으로 기록된다.'
+            '</span></div><div id="ax-result" class="meta"></div>')
+    body = (back + head
+            + f'<h2>기각 후보 {picks}건</h2>' + form
+            + '<div class="wrap"><table class="fx"><tr><th></th><th>항목</th><th>판정</th><th>판정 사유</th>'
+              '<th>근거</th><th>대조</th></tr>' + _candidate_rows(rows) + '</table></div>'
+            + f'<h2>결정 이력</h2><div class="meta">기각·반영 {n_decided}건 중 최근 '
+              f'{min(n_decided, HISTORY_LIMIT)}건 — 전체는 리뷰 상세에서 본다</div>'
+            + '<div class="wrap"><table class="fx"><tr><th>항목</th><th>결정</th></tr>' + hist + '</table></div>'
+            + _DISMISS_JS)
+    return 200, _shell(body, title="기각 후보", heading=f"기각 후보 — {paths.name}",
+                       sub="주말 기각 후보 목록 · 결정 이력 · 고른 후보 일괄 기각")
+
+
+def page_candidates(project: str = "") -> tuple:
+    st, text = render_candidates(project)
+    return st, text.encode("utf-8")
 
 
 def page(project: str = "", view: str = "", page_no="") -> tuple:

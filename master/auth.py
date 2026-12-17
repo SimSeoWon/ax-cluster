@@ -223,6 +223,7 @@ REQUESTER_SCOPE: tuple = (
     ("GET", "/control/orchestration"),
     ("POST", "/control/worker-mode"),
     ("POST", "/control/master-conductor"),
+    ("POST", "/control/fixes/candidates/dismiss", "", "exact"),   # #968 8103 기각 후보 일괄 기각 버튼
     ("GET", "/api/v1/works"),
     ("GET", "/api/v1/tasks"),
     ("PATCH", "/api/v1/works/"),
