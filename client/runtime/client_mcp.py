@@ -895,6 +895,8 @@ def tool_create_review_tickets(api, args: dict) -> dict:
     # `#1268` — subject = 여러 리뷰 문서를 일감 하나로 묶는다 · issue = 이미 있는 일감에 연결만 한다
     subject = " ".join(str(args.get("subject") or "").split())
     issue = args.get("issue")
+    if isinstance(issue, bool):                          # #1274 R906-1 — int(True)=1 이 #1 연결로 새지 않게
+        raise ClientError(f"issue 는 일감 번호다 — 불리언 {issue!r} 은 받지 않는다")
     if issue not in (None, "", 0):
         issue = _issue_id(issue)
         if subject:

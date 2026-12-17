@@ -1202,6 +1202,22 @@ def test_ontology_kind_schema_969():
         check(f"15 {name} kind enum", kind.get("enum") == ["objects", "actions", "invariants"], str(kind))
 
 
+def test_review_tickets_issue_bool_1274():
+    """`#1274` R906-1 — create_review_tickets 의 issue 가 불리언이면 #1 로 바꾸지 않고 요청 전에 거절한다."""
+    for bad in (True, False):
+        sent = []
+        try:
+            M.tool_create_review_tickets(lambda *a: sent.append(a) or {"ok": True},
+                                         {"items": ["R1-1"], "issue": bad})
+            got = f"요청됨 {sent[-1][2] if sent else '-'}"
+        except M.ClientError as e:
+            got = f"거절 {e}"
+        check(f"[중요] #1274 issue={bad} 거절(요청 0)", got.startswith("거절") and not sent, got)
+    sent = []
+    M.tool_create_review_tickets(lambda *a: sent.append(a) or {"ok": True}, {"items": ["R1-1"], "issue": 31})
+    check("#1274 정수 issue 는 그대로 보낸다", sent and sent[-1][2].get("issue") == 31, str(sent)[:200])
+
+
 def main() -> int:
     for fn in (test_single_file_stdlib_only, test_protocol_roundtrip, test_ontology_kind_schema_969,
                test_nonascii_work_id_is_encoded, test_search_caches_and_falls_back,
@@ -1221,7 +1237,8 @@ def main() -> int:
                test_redmine_delegation_goes_to_queue,
                test_redmine_wiki_tools, test_redmine_wiki_project_injection,
                test_task_templates_read_surface, test_rework_improve_surface,
-               test_issue_tools_queue_delegation, test_requester_management_delegation):
+               test_issue_tools_queue_delegation, test_requester_management_delegation,
+               test_review_tickets_issue_bool_1274):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_client_mcp: {PASS}/{total} 통과")
