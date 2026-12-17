@@ -188,7 +188,7 @@ def test_public_page_has_no_body():
 
     evil = [{"serial": "R9", "kind": "review", "author": "<script>x</script>", "created": "",
              "commit": "", "files": 0, "items": 0, "severity": {}, "states": {}}]
-    st, text = fixes_page.render("NS", registry=reg, list_docs=lambda r: {"docs": evil})
+    st, text = fixes_page.render("NS", registry=reg, list_docs=lambda r: {"docs": evil}, view="all")   # #1276 결론만 → 전체 보기
     check("③ [중요] 작성자 이름을 이스케이프한다", "<script>x</script>" not in text
           and "&lt;script&gt;" in text)
 
@@ -280,6 +280,20 @@ def test_detail_page_and_copy():
         text = b"".join(e.get("body", b"") for e in out[1:]).decode("utf-8")
         check("③ 실제 라우트 /reviews/R1 → 상세", out[0]["status"] == 200 and "R1 — 자동 리뷰" in text,
               str(out[0].get("status")))
+        # #1276 — 목록 라우트가 view·page 쿼리를 넘긴다
+        out.clear()
+        asyncio.run(app({"type": "http", "method": "GET", "path": "/reviews",
+                         "query_string": b"project=NS&view=all&page=1", "headers": []}, rcv, snd))
+        text = b"".join(e.get("body", b"") for e in out[1:]).decode("utf-8")
+        check("③ #1276 실제 라우트 /reviews?view=all → 전체 보기",
+              out[0]["status"] == 200 and "<b>전체 " in text and 'view=all"' not in text.split("<b>전체 ")[1][:5],
+              text[-1500:])
+        out.clear()
+        asyncio.run(app({"type": "http", "method": "GET", "path": "/reviews",
+                         "query_string": b"project=NS", "headers": []}, rcv, snd))
+        text = b"".join(e.get("body", b"") for e in out[1:]).decode("utf-8")
+        check("③ #1276 실제 라우트 /reviews 기본 → 미결만", out[0]["status"] == 200 and "<b>미결만 " in text,
+              text[-1500:])
     finally:
         PC.Registry.load = orig
     shutil.rmtree(root)
@@ -1380,6 +1394,51 @@ def test_review_close_endpoint_live_1269():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_review_paging_1276():
+    """`#1276` — 자동 리뷰 표: 기본 미결(open·stale)만 · view=all · 100건/화면 · page 보정 · 통계 불변."""
+    import re as _re
+    from master.webui import fixes_page
+    root = make_root()
+    reg = FakeRegistry({"NS": root}, "NS")
+    docs = [{"serial": f"R{n}", "kind": "review", "author": "sim", "created": "2026-12-01 10:00",
+             "commit": "a" * 12, "files": 1, "items": 1, "severity": {"high": 0, "mid": 1, "low": 0},
+             "states": ({"open": 1} if n % 4 == 0 else {"stale": 1} if n % 4 == 2 else {"applied": 1})}
+            for n in range(250, 0, -1)]
+    docs.append({"serial": "P1", "kind": "plan", "author": "sim", "week": "2026-W49", "items": 1,
+                 "severity": {}, "states": {"applied": 1}})
+    lst = lambda r: {"docs": docs}                       # noqa: E731
+
+    def rows(text):
+        return _re.findall(r'href="/reviews/(R\d+)\?project=NS"', text)
+
+    st, t1 = fixes_page.render("NS", registry=reg, list_docs=lst)
+    r1 = rows(t1)
+    check("⑬ #1276 기본은 미결(open·stale)만 100건", st == 200 and len(r1) == 100
+          and all(int(s[1:]) % 2 == 0 for s in r1), str(len(r1)))
+    check("⑬ #1276 전환 링크 · 건수", "미결만 125건" in t1 and "전체 250건" in t1
+          and 'href="/reviews?project=NS&amp;view=all"' in t1, t1[-3000:])
+    check("⑬ #1276 범위 표시 · 다음 링크", "1–100 / 125" in t1 and 'href="/reviews?project=NS&amp;page=2"' in t1,
+          t1[-3000:])
+    check("⑬ #1276 통계는 전체 기준", "<b>250</b><span>자동 리뷰</span>" in t1, t1[:2000])
+    check("⑬ #1276 주간 플랜 표는 그대로", 'href="/reviews/P1?project=NS"' in t1)
+    st, t2 = fixes_page.render("NS", registry=reg, list_docs=lst, page="2")
+    check("⑬ #1276 page=2 → 나머지 25건 · 이전 링크 · 다음 없음",
+          len(rows(t2)) == 25 and 'href="/reviews?project=NS&amp;page=1"' in t2 and "page=3" not in t2, str(len(rows(t2))))
+    st, t3 = fixes_page.render("NS", registry=reg, list_docs=lst, view="all", page="3")
+    check("⑬ #1276 view=all page=3 → 마지막 50건 · 링크가 view 유지",
+          len(rows(t3)) == 50 and "201–250 / 250" in t3 and 'href="/reviews?project=NS&amp;view=all&amp;page=2"' in t3,
+          str(len(rows(t3))))
+    check("⑬ #1276 view=all 통계 동일", "<b>250</b><span>자동 리뷰</span>" in t3)
+    for bad, want in (("abc", 1), ("0", 1), ("-3", 1), ("99", 2)):
+        st, tb = fixes_page.render("NS", registry=reg, list_docs=lst, page=bad)
+        got = rows(tb)
+        check(f"⑬ #1276 잘못된 page={bad!r} → {want}쪽", st == 200 and got == (r1 if want == 1 else rows(t2)),
+              str(len(got)))
+    st, tv = fixes_page.render("NS", registry=reg, list_docs=lst, view="xyz")
+    check("⑬ #1276 모르는 view → 기본(미결만)", rows(tv) == r1)
+    shutil.rmtree(root)
+
+
 def test_flow_list_unresolved_1271():
     """`#1271` — fix_flow list 는 전체 심각도와 함께 미결(open+stale) 심각도를 찍는다."""
     import io
@@ -1411,7 +1470,7 @@ if __name__ == "__main__":
                test_flow_diff_structure_1259, test_flow_diff_1264, test_flow_check_health_paths_1264,
                test_client_fix_structure_tool, test_fixes_filter_live, test_review_tickets_endpoint_live,
                test_health_review_endpoint_live, test_create_issue_review_items_gate_1268,
-               test_review_close_endpoint_live_1269, test_flow_list_unresolved_1271):
+               test_review_close_endpoint_live_1269, test_flow_list_unresolved_1271, test_review_paging_1276):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)

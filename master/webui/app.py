@@ -367,7 +367,8 @@ class WebUI:
         if path in ("/reviews", "/reviews/"):
             from . import fixes_page
             qs = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
-            st, body = fixes_page.page((qs.get("project") or [""])[0])
+            st, body = fixes_page.page((qs.get("project") or [""])[0], (qs.get("view") or [""])[0],
+                                       (qs.get("page") or [""])[0])   # #1276 — 해석·보정은 fixes_page
             return await _send(send, st, body, HTML)
         #    상세 — 게시판처럼 번호를 누르면 뜬다 (사용자 요청 2026-09-16). [중요] **LAN 공개다** —
         #    본문이 실리지만 사용자가 공개 범위를 골랐다(`fixes_page` 머리말).

@@ -168,13 +168,16 @@ class UsageRouteTests(unittest.TestCase):
                 status, headers, body = _request(webui, path, b"project=AXCluster")
                 self.assertEqual((status, body), (207, b"reviews"))
                 self.assertEqual(headers[b"content-type"], app.HTML)
-                reviews.assert_called_with("AXCluster")
+                reviews.assert_called_with("AXCluster", "", "")   # #1276 — view·page 쿼리도 넘긴다
+            status, _, body = _request(webui, "/reviews", b"project=AXCluster&view=all&page=2")
+            self.assertEqual((status, body), (207, b"reviews"))
+            reviews.assert_called_with("AXCluster", "all", "2")
             for path in ("/distributed-work", "/distributed-work/", "/onboarding.html"):
                 status, headers, body = _request(webui, path)
                 self.assertEqual((status, body), (200, b"onboarding"))
                 self.assertEqual(headers[b"content-type"], app.HTML)
             self.assertEqual(onboard.call_count, 3)
-        self.assertEqual(paths.call_count, 5)
+        self.assertEqual(paths.call_count, 6)   # #1276 view·page 요청 1회 추가
 
 
 if __name__ == "__main__":

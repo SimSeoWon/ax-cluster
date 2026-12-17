@@ -167,7 +167,7 @@ def _serial_cell(d: dict, project: str) -> str:
     return (f'<td class="serial"><a href="{_detail_href(s, project)}">{html.escape(s)}</a></td>')
 
 
-def _review_rows(docs: list, project: str) -> str:
+def _review_rows(docs: list, project: str, empty: str = "자동 리뷰가 아직 없다") -> str:
     rows = []
     for d in docs:
         sev = d.get("severity") or {}
@@ -186,7 +186,7 @@ def _review_rows(docs: list, project: str) -> str:
             + f'<td>{_chips(d.get("states"))}{miss}</td>'
             f'<td>{_copy_btn(ask_phrase(d["serial"]))}</td></tr>')
     if not rows:
-        return '<tr><td colspan="11" class="empty">자동 리뷰가 아직 없다</td></tr>'
+        return f'<tr><td colspan="11" class="empty">{html.escape(empty)}</td></tr>'
     return "".join(rows)
 
 
@@ -235,8 +235,47 @@ def _resolve(project: str, registry):
 
 # ── 목록 ─────────────────────────────────────────────────────────────────────
 
-def render(project: str = "", *, registry=None, list_docs=None) -> tuple:
-    """(상태코드, HTML). `registry`/`list_docs` 주입은 테스트 자리."""
+PAGE_SIZE = 100   # `#1276` — 자동 리뷰 표 한 화면
+
+
+def _page_no(raw, pages: int) -> int:
+    """`#1276` — 쿼리의 page 를 1..pages 로 맞춘다. 숫자가 아니면 1 · 범위 밖이면 가까운 끝(오류 화면 아님)."""
+    try:
+        n = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return 1
+    return min(max(n, 1), max(pages, 1))
+
+
+def _review_nav(project: str, view_all: bool, page: int, pages: int, total: int,
+                n_unresolved: int, n_all: int) -> str:
+    """`#1276` — 표 위·아래 줄: 미결만/전체 전환 · 범위 · 이전/다음 100건. 링크는 project·view 를 유지한다."""
+    base = f"/reviews?project={quote(project)}"
+    cur = base + ("&view=all" if view_all else "")
+
+    def a(href: str, text: str) -> str:
+        return f'<a href="{html.escape(href, quote=True)}">{html.escape(text)}</a>'
+
+    only = f"미결만 {n_unresolved}건"
+    full = f"전체 {n_all}건"
+    toggle = (f"{a(base, only)} / <b>{html.escape(full)}</b>" if view_all
+              else f"<b>{html.escape(only)}</b> / {a(base + '&view=all', full)}")
+    lo = (page - 1) * PAGE_SIZE + 1 if total else 0
+    hi = min(page * PAGE_SIZE, total)
+    parts = [toggle, f"{lo}–{hi} / {total}"]
+    if page > 1:
+        parts.append(a(f"{cur}&page={page - 1}", f"← 이전 {PAGE_SIZE}건"))
+    if page < pages:
+        parts.append(a(f"{cur}&page={page + 1}", f"다음 {PAGE_SIZE}건 →"))
+    return '<div class="note">' + " · ".join(parts) + "</div>"
+
+
+def render(project: str = "", *, registry=None, list_docs=None, view: str = "", page="") -> tuple:
+    """(상태코드, HTML). `registry`/`list_docs` 주입은 테스트 자리.
+
+    `#1276` — 자동 리뷰 표는 기본이 미결(open·stale) 리뷰만이고 `view="all"` 이면 전체다. 한 화면
+    `PAGE_SIZE` 건 · `page` 는 1부터(잘못된 값은 맞춘다). 상단 통계·주간 플랜 표는 전체 기준 그대로다.
+    """
     try:
         reg, names, paths = _resolve(project, registry)
     except Exception as e:                                   # noqa: BLE001
@@ -273,6 +312,17 @@ def render(project: str = "", *, registry=None, list_docs=None) -> tuple:
     applied = sum(int((d.get("states") or {}).get("applied") or 0) for d in docs)
     to_check = sum(int((d.get("states") or {}).get("stale") or 0) for d in reviews)
 
+    from ..context_synth.fix_index import filter_docs
+    view_all = str(view or "") == "all"
+    unresolved = filter_docs(paths.root, reviews, open_only=True)
+    listed = reviews if view_all else unresolved
+    pages = max(1, -(-len(listed) // PAGE_SIZE))
+    page_no = _page_no(page, pages)
+    shown = listed[(page_no - 1) * PAGE_SIZE:page_no * PAGE_SIZE]
+    nav = _review_nav(paths.name, view_all, page_no, pages, len(listed), len(unresolved), len(reviews))
+    empty = ("자동 리뷰가 아직 없다" if view_all or not reviews
+             else "미결 항목이 있는 리뷰가 없다 — 전체 보기에서 결론 난 리뷰를 본다")
+
     tabs = "".join(
         f'<a class="{"on" if n == paths.name else ""}" href="/reviews?project={quote(n)}">'
         f'{html.escape(n)}</a>' for n in names)
@@ -289,12 +339,14 @@ def render(project: str = "", *, registry=None, list_docs=None) -> tuple:
 번호를 누르면 상세가 열린다. <b>[복사]</b>는 <code>R12 검토해볼까?</code>를 복사하며,
 .33 의 <code>ax-fix</code>는 새 리뷰를 만들지 않고 지금 main 기준의 적용 여부를 검토한다.</div>
 <h2>자동 리뷰</h2>
+{nav}
 <div class="wrap"><table class="fx">
 <tr><th>번호</th><th>생성</th><th>작성자</th><th>커밋</th><th>파일</th><th>항목</th>
 <th title="미결(open·stale) 수 — 전체 수는 칸 제목">미결 high</th><th title="미결(open·stale) 수 — 전체 수는 칸 제목">mid</th>
 <th title="미결(open·stale) 수 — 전체 수는 칸 제목">low</th><th>결정</th><th></th></tr>
-{_review_rows(reviews, paths.name)}
+{_review_rows(shown, paths.name, empty)}
 </table></div>
+{nav}
 <h2>주간 플랜</h2>
 <div class="wrap"><table class="fx">
 <tr><th>번호</th><th>주차</th><th>작성자</th><th>분류</th><th>심각도</th><th>플랜 상태</th>
@@ -304,8 +356,8 @@ def render(project: str = "", *, registry=None, list_docs=None) -> tuple:
     return 200, _shell(body)
 
 
-def page(project: str = "") -> tuple:
-    st, text = render(project)
+def page(project: str = "", view: str = "", page_no="") -> tuple:
+    st, text = render(project, view=view, page=page_no)
     return st, text.encode("utf-8")
 
 
