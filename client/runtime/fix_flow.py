@@ -157,8 +157,13 @@ def cmd_list(root: Path, *, api=None, filters: dict | None = None) -> dict:
             print(f"{d['serial']:>5} 건강도 {d.get('path', '')} {d.get('unit') or '파일 전체'} "
                   f"{d.get('score')} {d.get('states')}")
             continue
+        sbs = d.get("severity_by_state")
+        un = ""
+        if isinstance(sbs, dict):   # `#1271` — 미결(open+stale) 심각도를 전체 옆에 둔다
+            un = " 미결 " + str({k: sum(int((sbs.get(s) or {}).get(k) or 0) for s in ("open", "stale"))
+                                for k in ("high", "mid", "low")})
         print(f"{d['serial']:>5} {d.get('kind', ''):<6} {when:<16} {d.get('author', ''):<12} "
-              f"항목 {d.get('items', 0):>3} {d.get('severity')} {d.get('states')}")
+              f"항목 {d.get('items', 0):>3} {d.get('severity')}{un} {d.get('states')}")
     if got.get("health_error"):
         print(f"[fix] 건강도 목록: {got['health_error']}")
     return got

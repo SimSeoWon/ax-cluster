@@ -148,8 +148,18 @@ def _chips(states: dict) -> str:
     return "".join(out) or '<span class="zero">—</span>'
 
 
-def _sev(n: int, cls: str) -> str:
-    return f'<td class="num {cls if n else "zero"}">{n}</td>'
+def _sev(n: int, cls: str, total: int | None = None) -> str:
+    title = f' title="전체 {total}"' if total is not None else ""
+    return f'<td class="num {cls if n else "zero"}"{title}>{n}</td>'
+
+
+def _unresolved(d: dict) -> dict:
+    """`#1271` — 미결(open+stale) 심각도. 상태별 집계가 없는 옛 응답은 전체 수로 둔다."""
+    sbs = d.get("severity_by_state")
+    if not isinstance(sbs, dict):
+        return d.get("severity") or {}
+    return {k: sum(int((sbs.get(st) or {}).get(k) or 0) for st in ("open", "stale"))
+            for k in ("high", "mid", "low")}
 
 
 def _serial_cell(d: dict, project: str) -> str:
@@ -161,6 +171,7 @@ def _review_rows(docs: list, project: str) -> str:
     rows = []
     for d in docs:
         sev = d.get("severity") or {}
+        un = _unresolved(d)
         miss = ' <span class="missing">(파일 없음)</span>' if d.get("missing") else ""
         rows.append(
             '<tr class="row">' + _serial_cell(d, project)
@@ -169,9 +180,9 @@ def _review_rows(docs: list, project: str) -> str:
             f'<td class="mono">{html.escape(d.get("commit") or "")}</td>'
             f'<td class="num">{int(d.get("files") or 0)}</td>'
             f'<td class="num">{int(d.get("items") or 0)}</td>'
-            + _sev(int(sev.get("high") or 0), "sev-high")
-            + _sev(int(sev.get("mid") or 0), "sev-mid")
-            + _sev(int(sev.get("low") or 0), "")
+            + _sev(int(un.get("high") or 0), "sev-high", int(sev.get("high") or 0))
+            + _sev(int(un.get("mid") or 0), "sev-mid", int(sev.get("mid") or 0))
+            + _sev(int(un.get("low") or 0), "", int(sev.get("low") or 0))
             + f'<td>{_chips(d.get("states"))}{miss}</td>'
             f'<td>{_copy_btn(ask_phrase(d["serial"]))}</td></tr>')
     if not rows:
@@ -280,7 +291,8 @@ def render(project: str = "", *, registry=None, list_docs=None) -> tuple:
 <h2>자동 리뷰</h2>
 <div class="wrap"><table class="fx">
 <tr><th>번호</th><th>생성</th><th>작성자</th><th>커밋</th><th>파일</th><th>항목</th>
-<th>high</th><th>mid</th><th>low</th><th>결정</th><th></th></tr>
+<th title="미결(open·stale) 수 — 전체 수는 칸 제목">미결 high</th><th title="미결(open·stale) 수 — 전체 수는 칸 제목">mid</th>
+<th title="미결(open·stale) 수 — 전체 수는 칸 제목">low</th><th>결정</th><th></th></tr>
 {_review_rows(reviews, paths.name)}
 </table></div>
 <h2>주간 플랜</h2>
@@ -500,10 +512,14 @@ def render_detail(serial: str, project: str = "", *, registry=None, get_doc=None
                 f'<b>{html.escape(d.get("author") or "")}</b> · {html.escape(d.get("created") or "")} · '
                 f'파일 {int(d.get("files") or 0)}개 · 프로젝트 {html.escape(paths.name)}</div>')
         sev = d.get("severity") or {}
+        un = _unresolved(d)
         stats = (f'<div class="stats"><div class="stat"><b>{int(d.get("items") or 0)}</b><span>수정 항목</span></div>'
-                 f'<div class="stat"><b class="sev-high">{int(sev.get("high") or 0)}</b><span>높음</span></div>'
-                 f'<div class="stat"><b class="sev-mid">{int(sev.get("mid") or 0)}</b><span>중간</span></div>'
-                 f'<div class="stat"><b>{int(sev.get("low") or 0)}</b><span>낮음</span></div>'
+                 f'<div class="stat"><b class="sev-high">{int(sev.get("high") or 0)}</b>'
+                 f'<span>높음 (미결 {int(un.get("high") or 0)})</span></div>'
+                 f'<div class="stat"><b class="sev-mid">{int(sev.get("mid") or 0)}</b>'
+                 f'<span>중간 (미결 {int(un.get("mid") or 0)})</span></div>'
+                 f'<div class="stat"><b>{int(sev.get("low") or 0)}</b>'
+                 f'<span>낮음 (미결 {int(un.get("low") or 0)})</span></div>'
                  f'<div class="stat"><span>결정</span><div>{_chips(d.get("states"))}</div></div></div>')
         table = ('<h2>수정 항목</h2><div class="wrap"><table class="fx">'
                  '<tr><th>항목</th><th>심각도</th><th>파일:라인</th><th>지적</th><th>권장 수정</th>'

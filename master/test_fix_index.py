@@ -157,6 +157,22 @@ def test_summary_has_no_body():
     check("⑤ get_doc 은 본문·항목을 준다 (토큰 경로 전용)",
           full["ok"] and SECRET_DESC in full["body"] and len(full["items_detail"]) == 3, str(full)[:300])
     check("⑤ 항목 번호는 R1-1 부터", full["items_detail"][0]["id"] == "R1-1", str(full["items_detail"][0]))
+    # #1271 — 상태별 심각도: 결론 난 항목을 미결 심각도에서 뺄 수 있게 한다
+    check("⑤ #1271 결정 없으면 상태별 심각도 = open 전체",
+          r1.get("severity_by_state") == {"open": {"high": 2, "mid": 0, "low": 1}}, str(r1))
+    high = [it["id"] for it in full["items_detail"] if it["severity"] == "high"]
+    F.set_status(root, high[0], "applied", commit="c" * 40)
+    F.set_status(root, high[1], "stale", note="지금 main 에 해당 없음")
+    r1b = next(d for d in F.list_docs(root)["docs"] if d["serial"] == "R1")
+    check("⑤ #1271 상태별 심각도가 결정을 따른다",
+          r1b.get("severity_by_state") == {"open": {"high": 0, "mid": 0, "low": 1},
+                                           "applied": {"high": 1, "mid": 0, "low": 0},
+                                           "stale": {"high": 1, "mid": 0, "low": 0}}, str(r1b))
+    check("⑤ #1271 기존 severity(전체)는 그대로", r1b["severity"] == {"high": 2, "mid": 0, "low": 1}, str(r1b))
+    check("⑤ #1271 get_doc 에도 상태별 심각도",
+          F.get_doc(root, "R1").get("severity_by_state") == r1b.get("severity_by_state"))
+    p1 = next(d for d in F.list_docs(root)["docs"] if d["serial"] == "P1")
+    check("⑤ #1271 플랜에는 상태별 심각도가 없다(항목 심각도 없음)", "severity_by_state" not in p1, str(p1))
     shutil.rmtree(root)
 
 

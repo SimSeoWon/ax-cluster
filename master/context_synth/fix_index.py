@@ -378,6 +378,14 @@ def _summary(root: Path, data: dict, serial: str, cache: dict) -> tuple:
         if d.get("kind") == "review" and entry.get("issue"):
             issues[k] = entry["issue"]
     s.update(items=len(keys), severity=sev_count, states=states)
+    if d.get("kind") == "review":
+        # `#1271` — severity 는 전체 지적 수(리뷰의 기록)로 두고, 미결 심각도는 상태별로 따로 센다
+        by_state = {}
+        for it in items:
+            st = (status.get(it["id"]) or {}).get("state", "open")
+            row = by_state.setdefault(st, {"high": 0, "mid": 0, "low": 0})
+            row[it["severity"]] = row.get(it["severity"], 0) + 1
+        s["severity_by_state"] = by_state
     if issues:
         s["issues"] = issues
     return s, items

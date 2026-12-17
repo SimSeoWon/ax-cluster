@@ -170,6 +170,21 @@ def test_public_page_has_no_body():
     check("③ #1270 stale 칩 라벨 「대조 대기 1」", "대조 대기 1" in text, text[-1500:])
     check("③ #1270 상단 통계 「대조 대기」 N",
           "<b>1</b><span>대조 대기</span>" in text, text[:3000])
+    # #1271 — 목록 칸은 미결(open+stale) 심각도, 전체 수는 칸 제목 · 상세 상단은 「높음 N (미결 M)」
+    high_open = [it["id"] for it in FX.get_doc(root, "R1")["items_detail"]
+                 if it["severity"] == "high" and (it.get("status") or {}).get("state", "open") == "open"]
+    FX.set_status(root, high_open[0], "dismissed", note="오탐")
+    st, text = fixes_page.render("", registry=reg)
+    r1 = next(d for d in FX.list_docs(root)["docs"] if d["serial"] == "R1")
+    sbs = r1.get("severity_by_state") or {}
+    un_high = sum(int((sbs.get(k) or {}).get("high") or 0) for k in ("open", "stale"))
+    tot_high = r1["severity"]["high"]
+    check("③ #1271 대역 전제: 결론 난 high 가 있다", un_high < tot_high, str(r1))
+    check("③ #1271 목록 high 칸 = 미결 수 · 칸 제목 = 전체",
+          f'<td class="num sev-high" title="전체 {tot_high}">{un_high}</td>' in text
+          or (un_high == 0 and f'<td class="num zero" title="전체 {tot_high}">0</td>' in text), text[-2500:])
+    st, det = fixes_page.render_detail("R1", "NS", registry=reg)
+    check("③ #1271 상세 상단 「높음 (미결 M)」", f"높음 (미결 {un_high})" in det, det[:3000])
 
     evil = [{"serial": "R9", "kind": "review", "author": "<script>x</script>", "created": "",
              "commit": "", "files": 0, "items": 0, "severity": {}, "states": {}}]
@@ -1365,6 +1380,24 @@ def test_review_close_endpoint_live_1269():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_flow_list_unresolved_1271():
+    """`#1271` — fix_flow list 는 전체 심각도와 함께 미결(open+stale) 심각도를 찍는다."""
+    import io
+    from contextlib import redirect_stdout
+    from client.runtime import fix_flow as FF
+    doc = {"serial": "R9", "kind": "review", "created": "2026-12-18 01:00", "author": "sim", "items": 3,
+           "severity": {"high": 2, "mid": 0, "low": 1}, "states": {"open": 1, "applied": 1, "stale": 1},
+           "severity_by_state": {"open": {"high": 0, "mid": 0, "low": 1},
+                                 "applied": {"high": 1, "mid": 0, "low": 0},
+                                 "stale": {"high": 1, "mid": 0, "low": 0}}}
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        FF.cmd_list(Path.cwd(), api=lambda m, p, b=None: {"ok": True, "docs": [doc]})
+    out = buf.getvalue()
+    check("⑥ #1271 list 가 미결 심각도를 찍는다", "미결 {'high': 1, 'mid': 0, 'low': 1}" in out, out)
+    check("⑥ #1271 list 가 전체 심각도도 남긴다", "{'high': 2, 'mid': 0, 'low': 1}" in out, out)
+
+
 if __name__ == "__main__":
     for fn in (test_scope, test_public_prefix_and_policy, test_nav_links_everywhere,
                test_public_page_has_no_body, test_detail_page_and_copy,
@@ -1378,7 +1411,7 @@ if __name__ == "__main__":
                test_flow_diff_structure_1259, test_flow_diff_1264, test_flow_check_health_paths_1264,
                test_client_fix_structure_tool, test_fixes_filter_live, test_review_tickets_endpoint_live,
                test_health_review_endpoint_live, test_create_issue_review_items_gate_1268,
-               test_review_close_endpoint_live_1269):
+               test_review_close_endpoint_live_1269, test_flow_list_unresolved_1271):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)
