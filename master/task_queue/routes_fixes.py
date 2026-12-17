@@ -84,10 +84,11 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
     #    [중요] 거부는 다른 대행과 같이 **200 + `ok:false` + 사유**다(§12.5-c).
     @app.get("/fixes")
     def fixes_list_ep(project: str = "", issue: int = 0, serial: str = "", since: str = "",
-                      until: str = "", open_only: bool = False, author: str = ""):
+                      until: str = "", open_only: bool = False, author: str = "",
+                      stale_only: bool = False):
         """번호 붙은 리뷰·플랜과 건강도 요약을 돌려준다.
 
-        `#1180` — 쿼리 필터(일감·번호·기간·미결만 · `#1181` 작성자)는 `fix_index.filter_docs` 하나가 건다. 없으면 전체다.
+        `#1180` — 쿼리 필터(일감·번호·기간·미결만 · `#1181` 작성자 · `#1270` 대조 대기만)는 `fix_index.filter_docs` 하나가 건다. 없으면 전체다.
         """
         from .. import health_check
         from ..context_synth import fix_index as FX
@@ -116,7 +117,8 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
                 _tq_log(f"[fix] 건강도 목록 실패 — {e} ({paths.name})", root)
                 out["health_error"] = "건강도 목록을 읽지 못했다. 마스터 로그를 확인한다."
         flt = {k: v for k, v in (("issue", issue), ("serial", serial), ("since", since),
-                                 ("until", until), ("open_only", open_only), ("author", author)) if v}
+                                 ("until", until), ("open_only", open_only), ("author", author),
+                                 ("stale_only", stale_only)) if v}
         if flt:
             total = len(out["docs"])
             try:

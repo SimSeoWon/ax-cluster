@@ -639,6 +639,7 @@ def main(argv=None) -> int:
     sp.add_argument("--until", default="", help="YYYY-MM-DD")
     sp.add_argument("--open-only", action="store_true")
     sp.add_argument("--author", default="", help="작성자 쉼표 목록 (예: SimSeoWon,Simkung) — #1181")
+    sp.add_argument("--stale-only", action="store_true", help="대조 대기(stale) 항목이 있는 리뷰만 — #1270")
     for name in ("fetch", "check", "diff"):
         sp = sub.add_parser(name)
         sp.add_argument("serial")
@@ -673,7 +674,7 @@ def main(argv=None) -> int:
         if args.cmd == "list":
             cmd_list(root, filters={"issue": args.issue, "serial": args.serial, "since": args.since,
                                     "until": args.until, "open_only": args.open_only,
-                                    "author": args.author})
+                                    "author": args.author, "stale_only": args.stale_only})
         elif args.cmd == "fetch":
             cmd_fetch(root, args.serial)
         elif args.cmd == "check":

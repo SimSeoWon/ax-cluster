@@ -162,6 +162,14 @@ def test_public_page_has_no_body():
     check("③ 번호가 보인다", "R1" in text and "P1" in text)
     check("③ 결정 상태 칩이 보인다", "적용됨 1" in text and "미결 2" in text, text[-1500:])
     check("③ 프로젝트 탭이 있다", "/reviews?project=ModularStage" in text)
+    # #1270 — stale 은 결론 아님: 취소선 없이 「대조 대기」, 상단 통계에 따로 센다
+    FX.set_status(root, "R1-2", "stale", note="지금 main 에 해당 없음")
+    st, text = fixes_page.render("", registry=reg)
+    css = [ln for ln in text.splitlines() if ".chip.stale" in ln]
+    check("③ #1270 stale 칩에 취소선이 없다", css and all("line-through" not in ln for ln in css), str(css))
+    check("③ #1270 stale 칩 라벨 「대조 대기 1」", "대조 대기 1" in text, text[-1500:])
+    check("③ #1270 상단 통계 「대조 대기」 N",
+          "<b>1</b><span>대조 대기</span>" in text, text[:3000])
 
     evil = [{"serial": "R9", "kind": "review", "author": "<script>x</script>", "created": "",
              "commit": "", "files": 0, "items": 0, "severity": {}, "states": {}}]
@@ -397,7 +405,15 @@ def test_client_tools():
           str(calls[-1]))
     M.dispatch_tool("list_fixes", {"open_only": False, "issue": 0}, api=api)
     check("④ #1180 거짓·0 은 싣지 않는다 → 전체", calls[-1] == ("GET", "/fixes", None), str(calls[-1]))
-    for bad in ({"issue": "abc"}, {"open_only": "yes"}):
+    M.dispatch_tool("list_fixes", {"stale_only": True}, api=api)
+    check("④ #1270 list_fixes stale_only → 쿼리", calls[-1] == ("GET", "/fixes?stale_only=true", None),
+          str(calls[-1]))
+    M.dispatch_tool("list_fixes", {"stale_only": False}, api=api)
+    check("④ #1270 stale_only 거짓은 싣지 않는다", calls[-1] == ("GET", "/fixes", None), str(calls[-1]))
+    spec = next(t for t in M.TOOLS if t["name"] == "list_fixes")
+    check("④ #1270 스키마 stale_only(boolean)",
+          spec["inputSchema"]["properties"].get("stale_only", {}).get("type") == "boolean", str(spec["inputSchema"]))
+    for bad in ({"issue": "abc"}, {"open_only": "yes"}, {"stale_only": "yes"}):
         n = len(calls)
         try:
             M.dispatch_tool("list_fixes", bad, api=api)
@@ -1040,6 +1056,14 @@ def test_flow_config_root():
             FF.main(["--config-root", str(tmp), "list", "--author", "Simkung"])
         check("⑥ #1181 CLI list --author 가 도구로 간다",
               any(isinstance(x, tuple) and x[1].get("author") == "Simkung" for x in seen[n0:]), str(seen[n0:]))
+        n1 = len(seen)
+        try:
+            with redirect_stdout(io.StringIO()):
+                FF.main(["--config-root", str(tmp), "list", "--stale-only"])
+        except SystemExit:
+            pass
+        check("⑥ #1270 CLI list --stale-only 가 도구로 간다",
+              any(isinstance(x, tuple) and x[1].get("stale_only") is True for x in seen[n1:]), str(seen[n1:]))
         check("⑥ #1180 큐 호출은 설정 루트로", seen and seen[0] == tmp, str(seen))
         check("⑥ #1180 list 필터가 도구로 간다", seen[1] == ("list", {"issue": "1177", "open_only": True}), str(seen))
         for name, fn in (("prepare", lambda: FF.cmd_prepare(Path.cwd(), "R1")),
@@ -1103,6 +1127,19 @@ def test_fixes_filter_live():
               str(j)[:200])
         j = c.get("/fixes", params={"project": "AXCluster", "issue": 1}, headers=H).json()
         check("⑪ #1180 마감 추적 없는 일감 → 빈 목록", j.get("ok") and j["docs"] == [], str(j)[:200])
+        j = c.get("/fixes", params={"project": "AXCluster", "stale_only": "true"}, headers=H).json()
+        check("⑪ #1270 stale 없음 → stale_only 빈 목록 · filter 회신",
+              j.get("ok") and j["docs"] == [] and j.get("filter", {}).get("stale_only") is True, str(j)[:200])
+        from master.context_synth import fix_index as FXl
+        FXl.set_status(proots / "AXCluster", "R1-1", "stale", note="지금 main 에 해당 없음")
+        for i in range(2, 3):
+            FXl.set_status(proots / "AXCluster", f"R1-{i}", "dismissed", note="테스트")
+        j = c.get("/fixes", params={"project": "AXCluster", "stale_only": "true"}, headers=H).json()
+        check("⑪ #1270 stale_only → stale 있는 R1", j.get("ok") and [d["serial"] for d in j["docs"]] == ["R1"],
+              str(j)[:200])
+        j = c.get("/fixes", params={"project": "AXCluster", "open_only": "true"}, headers=H).json()
+        check("⑪ #1270 open_only — stale 남은 R1 은 미결", j.get("ok") and [d["serial"] for d in j["docs"]] == ["R1"],
+              str(j)[:200])
     finally:
         if old is None:
             os.environ.pop("AX_PROJECTS_ROOT", None)

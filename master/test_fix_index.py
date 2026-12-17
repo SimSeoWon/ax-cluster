@@ -345,6 +345,26 @@ def test_filter_docs():
     docs2 = F.list_docs(root, do_sweep=False)["docs"]
     got = [d["serial"] for d in F.filter_docs(root, docs2, open_only=True)]
     check("⑫ 미결만 — 항목이 모두 결정된 R2 는 빠진다", "R2" not in got and "R1" in got, str(got))
+    # #1270 — stale 은 결론 아님: 미결만에 남고, stale 만 고르는 필터가 있다 · 플랜·건강도는 그대로
+    F.set_status(root, "R2-1", "stale", note="지금 main 에 해당 없음")
+    F.set_status(root, "P1", "stale", note="지금 main 에 해당 없음")
+    docs3 = F.list_docs(root, do_sweep=False)["docs"]
+    check("⑫ #1270 (준비) R2 = stale 1 · dismissed 1", (next(d for d in docs3 if d["serial"] == "R2")["states"]
+          == {"stale": 1, "dismissed": 1}), str([d.get("states") for d in docs3]))
+    got = [d["serial"] for d in F.filter_docs(root, docs3, open_only=True)]
+    check("⑫ #1270 미결만 — stale 이 남은 리뷰 R2 는 남는다", "R2" in got and "R1" in got, str(got))
+    check("⑫ #1270 미결만 — 플랜 stale 은 그대로 미결 아님", "P1" not in got, str(got))
+    try:
+        got = [d["serial"] for d in F.filter_docs(root, docs3, stale_only=True)]
+    except TypeError as e:
+        got = f"인자 없음 {e}"
+    check("⑫ #1270 stale 만 — stale 있는 리뷰만(R2) · 플랜 제외", got == ["R2"], str(got))
+    hs = docs3 + [{"serial": "H1", "kind": "health", "states": {"stale": 1}}]
+    try:
+        got = [d["serial"] for d in F.filter_docs(root, hs, stale_only=True, open_only=True)]
+    except TypeError as e:
+        got = f"인자 없음 {e}"
+    check("⑫ #1270 stale 만 + 미결만 AND · 건강도 제외", got == ["R2"], str(got))
     # #1181 — 작성자: 쉼표 목록 · 대소문자 무시 완전 일치 · 작성자 없는 문서 제외
     got = sorted(d["serial"] for d in F.filter_docs(root, docs, author="simseowon"))
     check("⑫ #1181 작성자 — 대소문자 무시", got == ["R2"], f"{got} {[(d['serial'], d['author']) for d in docs]}")

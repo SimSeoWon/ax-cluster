@@ -417,13 +417,16 @@ def _issue_serials(root, issue: int) -> set:
 
 
 def filter_docs(root, docs: list, *, issue: int = 0, serial: str = "", since: str = "",
-                until: str = "", open_only: bool = False, author: str = "") -> list:
+                until: str = "", open_only: bool = False, author: str = "",
+                stale_only: bool = False) -> list:
     """목록 요약을 거른다 (`#1180`) — 인자가 모두 비면 `docs` 를 그대로 돌려준다.
 
     - `serial`: 번호 목록(`"R12, R13"` · 행 번호는 문서 번호로 접는다).
     - `issue`: 그 일감의 마감 추적에 붙은 리뷰 번호 + 범위 리뷰의 `issue_id` 가 같은 문서.
     - `since`·`until`: `YYYY-MM-DD`(양 끝 포함) — 리뷰의 `created` 날짜로 본다. 날짜 없는 문서는 뺀다.
-    - `open_only`: 미결(open) 항목이 하나라도 있는 문서만.
+    - `open_only`: 미결 항목이 하나라도 있는 문서만. 리뷰는 open 과 stale(대조 대기, `#1270`)을 미결로 센다 —
+      플랜·건강도는 open 만.
+    - `stale_only`: stale(대조 대기) 항목이 하나라도 있는 리뷰 문서만(`#1270`).
     - `author`: 작성자 쉼표 목록(`#1181`) — 대소문자 무시 완전 일치 · 별칭 없음 · 작성자 없는 문서(건강도)는 빠진다.
     날짜 형식이 틀리거나 `author` 에 이름이 하나도 없으면 `ValueError`.
     """
@@ -442,7 +445,7 @@ def filter_docs(root, docs: list, *, issue: int = 0, serial: str = "", since: st
         authors = {a.strip().lower() for a in str(author).split(",") if a.strip()}
         if not authors:
             raise ValueError(f"작성자 이름이 없다 (받은 값 {author!r}) — 예: SimSeoWon,Simkung")
-    if not (serials or issue or since or until or open_only or authors):
+    if not (serials or issue or since or until or open_only or authors or stale_only):
         return docs
     mine = _issue_serials(root, issue) if issue else set()
     out = []
@@ -456,7 +459,11 @@ def filter_docs(root, docs: list, *, issue: int = 0, serial: str = "", since: st
             continue
         if (since and day < since) or (until and day > until):
             continue
-        if open_only and not (d.get("states") or {}).get("open"):
+        states = d.get("states") or {}
+        review = d.get("kind") == "review"
+        if open_only and not (states.get("open") or (review and states.get("stale"))):
+            continue
+        if stale_only and not (review and states.get("stale")):
             continue
         if authors and str(d.get("author") or "").strip().lower() not in authors:
             continue

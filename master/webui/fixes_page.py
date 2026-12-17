@@ -61,7 +61,8 @@ table.fx td.wide{white-space:normal;min-width:16rem}
  margin-right:.25rem;font-size:.74rem;white-space:nowrap}
 .chip.open{color:var(--dim)}
 .chip.applied{border-color:var(--accent);color:var(--accent)}
-.chip.dismissed,.chip.stale{color:var(--dim);text-decoration:line-through}
+.chip.dismissed{color:var(--dim);text-decoration:line-through}
+.chip.stale{border-style:dashed;color:var(--warning)}
 .chip.failed{border-color:var(--warning);color:var(--warning)}
 .chip.accepted{color:var(--fg)}
 .missing{color:var(--dim);font-style:italic}
@@ -114,8 +115,9 @@ navigator.clipboard.writeText(t).then(function(){done(true);},function(){done(ax
 </script>"""
 
 STATE_LABEL = {"open": "미결", "accepted": "적용 예정", "applied": "적용됨",
-               "dismissed": "기각", "stale": "해당 없음", "failed": "실패"}
-_STATE_ORDER = ("open", "accepted", "applied", "failed", "stale", "dismissed")
+               "dismissed": "기각", "stale": "대조 대기", "failed": "실패"}
+# `#1270` — stale 은 결론이 아니다(지금 main 대조 뒤 applied·dismissed 로 옮긴다) — 미결 쪽에 둔다
+_STATE_ORDER = ("open", "stale", "accepted", "applied", "failed", "dismissed")
 _SEV_LABEL = {"high": "높음", "mid": "중간", "low": "낮음"}
 
 
@@ -258,6 +260,7 @@ def render(project: str = "", *, registry=None, list_docs=None) -> tuple:
     plans = [d for d in docs if d.get("kind") == "plan"]
     open_items = sum(int((d.get("states") or {}).get("open") or 0) for d in docs)
     applied = sum(int((d.get("states") or {}).get("applied") or 0) for d in docs)
+    to_check = sum(int((d.get("states") or {}).get("stale") or 0) for d in reviews)
 
     tabs = "".join(
         f'<a class="{"on" if n == paths.name else ""}" href="/reviews?project={quote(n)}">'
@@ -267,6 +270,7 @@ def render(project: str = "", *, registry=None, list_docs=None) -> tuple:
   <div class="stat"><b>{len(reviews)}</b><span>자동 리뷰</span></div>
   <div class="stat"><b>{len(plans)}</b><span>주간 플랜</span></div>
   <div class="stat"><b>{open_items}</b><span>미결 항목</span></div>
+  <div class="stat"><b>{to_check}</b><span>대조 대기</span></div>
   <div class="stat"><b>{applied}</b><span>적용됨</span></div>
 </div>
 {candidate_note}
