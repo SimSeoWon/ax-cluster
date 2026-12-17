@@ -1,6 +1,6 @@
 # 현재 AX 작업 인수인계
 
-> **2026-12-18 02:43 KST #968 마감 기록.** 운영 `main` = `origin/main` = `cea7816`(+ 이 인계 커밋, 문서만) · #968 「완료」로 닫힘(리포트 354). 이 커밋 직후 `master.issue_wrapup 968` 로 판정된 상주 재기동 → 배달·check(결과는 Redmine #968 마감 노트). 🔴 **실측 점유 #968 C4** — ax-projects 재기동 뒤 8103 `/reviews/candidates` 가 실데이터 후보(드라이: 체크박스 27·전부 대조 대기)와 결정 이력 최근 100건을 그리고, 요청자 토큰으로 `POST /control/fixes/candidates/dismiss` 를 보내면 대조 대기 거절 사유가 항목별로 오면 `plan_transition C4 충족`. 실제 기각 성공은 다음 주말 수집 뒤(사용자 확인). 현재 상태는 원천에서 재조회한다.
+> **2026-12-18 02:43 KST #968 마감 기록**(`1d2d80a`). 운영 `main` = `origin/main` = `cea7816`+인계 커밋 · #968 「완료」로 닫힘(리포트 354) · wrapup rc0(ax-task-queue·ax-projects 02:43·ax-broker 02:47 재기동 — 색인 oneshot 대기 약 250초, 배달·check 정상). C4 는 그 뒤 실측으로 충족(8103 `/reviews/candidates` 200·체크박스 27·이력 987건 중 최근 100·절대 경로 없음 · 기각 경로 무토큰 401·워커 403·요청자 200 → P23·R448-6 stale 거절, 기각 0) · 실측 점유 해제. 실제 기각 성공은 다음 주말 수집 뒤. 현재 상태는 원천에서 재조회한다.
 
 > 2026-12-18 02:27 KST #1276 마감 기록(`b9bc963`). 운영 `main` = `origin/main` = `383ff5b`+인계 커밋 · #1276 「완료」로 닫힘(리포트 353) · wrapup rc0(ax-task-queue·ax-projects 02:26 재기동, 배달·check 정상). C4 는 그 뒤 실측으로 충족(8103 `/reviews` 기본 100행 74,753B 1–100/172 · view=all 10쪽 31행 901–931/931 · page=abc → 1쪽) · 실측 점유 해제. 현재 상태는 원천에서 재조회한다.
 
@@ -20,10 +20,9 @@
 
 ## 바로 이어서 할 일
 
-0. 🔴 실측 점유 [#968](http://192.168.0.57:8080/issues/968) C4 먼저 — 위 머리말 참고. 실패면 새 일감 없이 「검증 실패 → 원인 → 추가 태스크」를 묻고 `C4 실측 실패`(ax-plan §4).
 0. 🔴 다음 후보(사용자가 고른다) — 「마일스톤 9 - 버그/개선」 열린 일감 없음(2026-12-18 #1269·#1270·#1271·#1274·#1275 마감) — Redmine 에서 재조회.
    별도로 남은 stale 12건(R513-2·R516-1·R518-10·R518-16·R677-7·R679-2·R679-5·R740-2·R742-2·R749-1·R761-1·R876-3)은 ax-fix 「stale 대조」 절로 처리할 수 있다(일감 아님 — 사용자가 고른다).
-0. [완료] [#968](http://192.168.0.57:8080/issues/968) 8103 기각 후보 화면·결정 이력·일괄 기각 버튼(커밋 `cea7816`, 리포트 354, 「완료」로 닫힘, C4 실측 대기). `/reviews/candidates` + 요청자 토큰 쓰기 경로 `POST /control/fixes/candidates/dismiss`(REQUESTER_SCOPE exact · by=web:8103 · #967 dismiss_candidates 그대로). 8103 에서 브라우저가 요청자 토큰을 싣는 첫 화면(토큰은 탭 sessionStorage 에만). 전략 C0 국소 개선.
+0. [완료] [#968](http://192.168.0.57:8080/issues/968) 8103 기각 후보 화면·결정 이력·일괄 기각 버튼(커밋 `cea7816`, 리포트 354, 「완료」로 닫힘, C4 충족). `/reviews/candidates` + 요청자 토큰 쓰기 경로 `POST /control/fixes/candidates/dismiss`(REQUESTER_SCOPE exact · by=web:8103 · #967 dismiss_candidates 그대로). 8103 에서 브라우저가 요청자 토큰을 싣는 첫 화면(토큰은 탭 sessionStorage 에만). 전략 C0 국소 개선.
 0. [완료] [#1276](http://192.168.0.57:8080/issues/1276) 리뷰 게시판 기본 보기 미결만·100건 단위(커밋 `383ff5b`, 리포트 353, 「완료」로 닫힘, C4 충족). `test_usage_routes` 기대값 수정은 사용자 결정으로 대상 추가.
 0. [완료] [#1275](http://192.168.0.57:8080/issues/1275) 마감 뒤 세션 MCP 재연결 안내(커밋 `225351c`·`1b8be2f`, 리포트 352, 「완료」로 닫힘, C4 실측 대기).
    `issue_wrapup` 이 범위 base..end 에 세션 MCP 소스(ax-client client_mcp.py·ontology_cache.py · ax-projects mcp_server.py)가 있으면 master-local 뒤
