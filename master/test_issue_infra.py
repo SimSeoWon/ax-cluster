@@ -1014,10 +1014,23 @@ def t_verify_handover_gaps_1263(tmp):
           and not any(x.startswith("실측 넘김:") for x in lines) and "실측 넘김 실패" in lines[0], f"{problems} {lines}")
 
 
+def t_review_link_gate_getter_1274(tmp):
+    """`#1274` R905-1·R906-6 — 본문 읽기 예외는 전파하지 않고 착수 거절(step review)로 바꾼다."""
+    def boom(_issue_id):
+        raise ConnectionError("redmine down")
+    try:
+        r = INF.review_link_gate(7, getter=boom, project="AXCluster", log=INF.Log("start", 7, tag="test"))
+    except Exception as e:                                  # noqa: BLE001 — 전파 자체가 결함
+        r = {"raised": f"{type(e).__name__}: {e}"}
+    check("[중요] #1274 review_link_gate — getter 예외가 거절(review)로 바뀐다",
+          isinstance(r, dict) and r.get("ok") is False and r.get("step") == "review"
+          and "ConnectionError" in r.get("why", ""), str(r)[:300])
+
+
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265, t_review_link_gate_1268,
+               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265, t_review_link_gate_1268, t_review_link_gate_getter_1274,
                t_verify_handover_gaps_1263):
         run(fn)
     t_span_source()

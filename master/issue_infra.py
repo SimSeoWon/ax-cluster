@@ -242,7 +242,10 @@ def review_link_gate(issue_id, *, getter, project: str, log: Log) -> dict | None
     """
     from master.context_synth import fix_index as FX
     from master.context_synth import review_fixes as RF
-    iss = getter(issue_id)
+    try:
+        iss = getter(issue_id)
+    except Exception as e:                              # noqa: BLE001 — #1274 R905-1 · 단독 호출·캐시 어긋남
+        return refuse(log, "review", f"본문을 읽지 못했다 — {type(e).__name__}: {str(e)[:200]}")
     if not isinstance(iss, dict) or iss.get("error"):
         why = iss.get("error") if isinstance(iss, dict) else iss
         return refuse(log, "review", f"본문을 읽지 못했다 — {str(why)[:200]}")
