@@ -263,6 +263,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         """사람이 정한 상태 또는 H 번호 검토를 기록한다. 요청 프로젝트 태그가 필요하다."""
         from .. import health_check
         from ..context_synth import fix_index as FX
+        from ..context_synth import review_close as RC
         bad, _ = ctx._mount_gate(req.project, require=True)
         if bad:
             _tq_log(f"[fix] 상태 거부 {item} — {bad.get('reason')}", root)
@@ -277,7 +278,15 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             elif is_health:
                 out = health_check.set_state(paths, item, req.state, note=req.note, by=req.by,
                                              branch=req.branch, commit=req.commit)
+            elif RC.handles(item, req.state):
+                # `#1269` — 리뷰 항목 직접 닫기는 원 일감 코멘트가 성공해야 상태를 쓴다
+                out = RC.close_item(paths.root, item, req.state, note=req.note, by=req.by,
+                                    branch=req.branch, commit=req.commit, note_issue=req.note_issue,
+                                    logf=lambda m: _tq_log(f"{m} ({paths.name})", root))
             else:
+                if req.note_issue is not None:
+                    return {"ok": False, "reason": "note_issue 는 리뷰 항목을 applied·dismissed·stale 로 "
+                                                   "닫을 때만 받는다", "project": paths.name}
                 out = FX.set_status(paths.root, item, req.state, note=req.note, by=req.by,
                                     branch=req.branch, commit=req.commit,
                                     logf=lambda m: _tq_log(f"{m} ({paths.name})", root))

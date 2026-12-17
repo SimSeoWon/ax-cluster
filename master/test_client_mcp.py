@@ -1218,6 +1218,29 @@ def test_review_tickets_issue_bool_1274():
     check("#1274 정수 issue 는 그대로 보낸다", sent and sent[-1][2].get("issue") == 31, str(sent)[:200])
 
 
+def test_update_fix_status_note_issue_1269():
+    """`#1269` — update_fix_status 가 note_issue(양의 정수)를 실어 보내고 불리언·음수·문자열은 요청 전에 거절한다."""
+    sent = []
+    M.tool_update_fix_status(lambda *a: sent.append(a) or {"ok": True},
+                             {"item": "R1-1", "state": "stale", "note": "x", "note_issue": 1269})
+    check("#1269 note_issue 를 그대로 보낸다", sent and sent[-1][2].get("note_issue") == 1269, str(sent)[:200])
+    sent = []
+    M.tool_update_fix_status(lambda *a: sent.append(a) or {"ok": True}, {"item": "R1-1", "state": "stale"})
+    check("#1269 note_issue 없으면 싣지 않는다", sent and "note_issue" not in sent[-1][2], str(sent)[:200])
+    for bad in (True, 0, -2, "12"):
+        sent = []
+        try:
+            M.tool_update_fix_status(lambda *a: sent.append(a) or {"ok": True},
+                                     {"item": "R1-1", "state": "stale", "note_issue": bad})
+            got = "요청됨"
+        except M.ClientError as e:
+            got = f"거절 {e}"
+        check(f"[중요] #1269 note_issue={bad!r} 거절(요청 0)", got.startswith("거절") and not sent, got)
+    spec = next(t for t in M.TOOLS if t["name"] == "update_fix_status")
+    check("#1269 스키마에 note_issue(integer)", spec["inputSchema"]["properties"].get("note_issue", {}).get("type")
+          == "integer", str(spec["inputSchema"]["properties"].keys()))
+
+
 def main() -> int:
     for fn in (test_single_file_stdlib_only, test_protocol_roundtrip, test_ontology_kind_schema_969,
                test_nonascii_work_id_is_encoded, test_search_caches_and_falls_back,
@@ -1238,7 +1261,7 @@ def main() -> int:
                test_redmine_wiki_tools, test_redmine_wiki_project_injection,
                test_task_templates_read_surface, test_rework_improve_surface,
                test_issue_tools_queue_delegation, test_requester_management_delegation,
-               test_review_tickets_issue_bool_1274):
+               test_review_tickets_issue_bool_1274, test_update_fix_status_note_issue_1269):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_client_mcp: {PASS}/{total} 통과")

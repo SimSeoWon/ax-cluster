@@ -821,6 +821,10 @@ def test_flow_fetch_and_status_with_fake_api():
                 check(f"⑥ 거절: {bad}", True)
         log = (tmp / ".ax/fixes/R7/flow.log").read_text(encoding="utf-8")
         check("⑥ 기록도 flow.log 에 남는다", "상태 R7-2 → applied · 기록됨" in log, log)
+        FF.cmd_status(tmp, "R7-1", "stale", note="이미 고쳐짐", note_issue=1269, api=api)
+        check("⑥ #1269 note_issue 를 실어 보낸다", calls[-1][2].get("note_issue") == 1269, str(calls[-1]))
+        FF.cmd_status(tmp, "R7-1", "stale", note="이미 고쳐짐", api=api)
+        check("⑥ #1269 note_issue 없으면 싣지 않는다", "note_issue" not in calls[-1][2], str(calls[-1]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1270,6 +1274,60 @@ def test_create_issue_review_items_gate_1268():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_review_close_endpoint_live_1269():
+    """#1269 — 실물 앱: 리뷰 항목 직접 닫기는 원 일감 코멘트 뒤에만 쓴다 · 원 일감 없으면 note_issue 필수."""
+    import os
+    import tempfile
+    from unittest.mock import patch
+    from master import redmine as RM
+    from master.context_synth import fix_index as FX
+    from master.test_fix_index import review_text
+    from master.test_tagging import _live_queue
+    tmp = Path(tempfile.mkdtemp(prefix="ax-1269-"))
+    old = os.environ.get("AX_PROJECTS_ROOT")
+    notes = []
+    try:
+        proots = tmp / "projects"
+        twin = proots / "AXCluster"
+        (twin / "reviews" / "sim").mkdir(parents=True)
+        (twin / "reviews" / "sim" / "2026-12-06_1101_aaaaaaaa.md").write_text(review_text("a" * 40, "sim"),
+                                                                              encoding="utf-8")
+        (proots / "projects.yaml").write_text("version: 1\nactive: AXCluster\nprojects:\n- AXCluster\n",
+                                              encoding="utf-8")
+        os.environ["AX_PROJECTS_ROOT"] = str(proots)
+        FX.sweep(twin)
+        before = FX.index_path(twin).read_bytes()
+        c, _m, req_t, _w = _live_queue(tmp)
+        H = {"Authorization": f"Bearer {req_t}"}
+        r = "/fixes/R1-1/status"
+        with patch.object(RM, "update_issue", lambda i, **k: notes.append((i, k.get("notes"))) or f"레드마인 #{i} 갱신"):
+            j = c.post(r, json={"project": "AXCluster", "state": "stale", "note": "이미 고쳐짐"}, headers=H).json()
+            check("⑫ #1269 [중요] 원 일감 없음 + note_issue 없음 → 거절·쓰기 0",
+                  j.get("ok") is False and "note_issue" in str(j.get("reason")) and notes == []
+                  and FX.index_path(twin).read_bytes() == before, str(j)[:200])
+            code = c.post(r, json={"project": "AXCluster", "state": "stale", "note": "x", "note_issue": True},
+                          headers=H).status_code
+            check("⑫ #1269 note_issue 불리언 → 422", code == 422, str(code))
+            j = c.post("/fixes/R1-2/status", json={"project": "AXCluster", "state": "accepted", "note_issue": 5},
+                       headers=H).json()
+            check("⑫ #1269 닫기 밖 상태에 note_issue → 거절", j.get("ok") is False and notes == [], str(j)[:200])
+            j = c.post(r, json={"project": "AXCluster", "state": "stale", "note": "이미 고쳐짐", "note_issue": 1269},
+                       headers=H).json()
+            check("⑫ #1269 note_issue 지정 → 그 일감 코멘트 뒤 상태",
+                  j.get("ok") is True and j.get("noted_issue") == 1269 and [n[0] for n in notes] == [1269]
+                  and "R1-1" in notes[0][1]
+                  and FX.load(twin)["status"].get("R1-1", {}).get("state") == "stale", str(j)[:200])
+            j = c.post("/fixes/R1-2/status", json={"project": "AXCluster", "state": "accepted"}, headers=H).json()
+            check("⑫ #1269 accepted 는 관문 밖 — 코멘트 없이 기록",
+                  j.get("ok") is True and len(notes) == 1, str(j)[:200])
+    finally:
+        if old is None:
+            os.environ.pop("AX_PROJECTS_ROOT", None)
+        else:
+            os.environ["AX_PROJECTS_ROOT"] = old
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     for fn in (test_scope, test_public_prefix_and_policy, test_nav_links_everywhere,
                test_public_page_has_no_body, test_detail_page_and_copy,
@@ -1282,7 +1340,8 @@ if __name__ == "__main__":
                test_structure_endpoint_live, test_anti_patterns_notify_live_1261, test_structure_plan_files,
                test_flow_diff_structure_1259, test_flow_diff_1264, test_flow_check_health_paths_1264,
                test_client_fix_structure_tool, test_fixes_filter_live, test_review_tickets_endpoint_live,
-               test_health_review_endpoint_live, test_create_issue_review_items_gate_1268):
+               test_health_review_endpoint_live, test_create_issue_review_items_gate_1268,
+               test_review_close_endpoint_live_1269):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)

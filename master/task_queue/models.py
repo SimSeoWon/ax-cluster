@@ -496,6 +496,7 @@ class FixStatusReq(BaseModel):
     by: str = ""
     branch: str = ""           # 적용했으면 `fix/R12`
     commit: str = ""
+    note_issue: StrictInt | None = None   # `#1269` 원 일감이 없는 리뷰 항목을 닫을 때 코멘트 받을 일감
     review: HealthReviewPayload | None = None
 
 

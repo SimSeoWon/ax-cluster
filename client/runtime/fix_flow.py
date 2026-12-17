@@ -606,13 +606,14 @@ def cmd_release(root: Path, serial: str, *, to: str = "") -> dict:
 # ── ⑥ 기록 ──────────────────────────────────────────────────────────────────
 
 def cmd_status(root: Path, item: str, state: str, *, note: str = "", branch: str = "",
-               commit: str = "", by: str = "ax-fix", api=None) -> dict:
+               commit: str = "", by: str = "ax-fix", note_issue: int | None = None, api=None) -> dict:
     parse_serial(item)
     if state not in STATES:
         raise FlowError(f"상태는 {' · '.join(STATES)} 중 하나다 (받은 값 {state!r})")
     got = _call(_mcp().tool_update_fix_status, _api(root, api),
                 {"item": item, "state": state, "note": note, "branch": branch,
-                 "commit": commit, "by": by})
+                 "commit": commit, "by": by,
+                 **({"note_issue": note_issue} if note_issue is not None else {})})
     ok = isinstance(got, dict) and got.get("ok")
     log(root, doc_serial(item), f"상태 {item} → {state} · "
                                 f"{'기록됨' if ok else (got or {}).get('reason')}")
@@ -660,6 +661,8 @@ def main(argv=None) -> int:
     sp.add_argument("state", choices=STATES)
     for opt in ("--note", "--branch", "--commit", "--by"):
         sp.add_argument(opt, default="")
+    sp.add_argument("--note-issue", type=int, default=None,
+                    help="원 일감 없는 리뷰 항목을 닫을 때 코멘트 받을 일감 번호 (#1269)")
     args = ap.parse_args(argv)
     root = Path.cwd().resolve()
     global CONFIG_ROOT
@@ -690,7 +693,7 @@ def main(argv=None) -> int:
             print(json.dumps(got, ensure_ascii=False))
         else:
             cmd_status(root, args.item, args.state, note=args.note, branch=args.branch,
-                       commit=args.commit, by=args.by or "ax-fix")
+                       commit=args.commit, by=args.by or "ax-fix", note_issue=args.note_issue)
     except FlowError as e:
         print(f"[fix] [실패] {e}", flush=True)
         return 1

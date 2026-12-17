@@ -845,6 +845,12 @@ def tool_update_fix_status(api, args: dict) -> dict:
         v = str(args.get(k) or "").strip()
         if v:
             payload[k] = v
+    note_issue = args.get("note_issue")
+    if note_issue is not None:
+        # `#1269` — 원 일감 없는 리뷰 항목을 닫을 때 코멘트 받을 일감. 불리언은 #1 로 읽히므로 거절한다
+        if type(note_issue) is not int or note_issue <= 0:
+            raise ClientError(f"note_issue 는 양의 정수 일감 번호다 (받은 값 {note_issue!r})")
+        payload["note_issue"] = note_issue
     return api("POST", "/fixes/" + urllib.parse.quote(item, safe="") + "/status", payload)
 
 
@@ -1800,14 +1806,20 @@ TOOLS = [
                     "stale(지금 main 에 해당 없음) · applied(fix 브랜치에 커밋함) · failed · open(되돌리기). "
                     "[중요] **사용자가 정한 뒤에만** 부른다. 플랜(P3)은 applied/dismissed 가 플랜 MD 의 "
                     "status 도 acted/dismissed 로 맞춘다. 건강도(H12)는 확정·오판·고침·되돌리기를 받으며 "
-                    "확정·오판에는 이유(note)와 결정자(by)가 필요하다.",
+                    "확정·오판에는 이유(note)와 결정자(by)가 필요하다. "
+                    "리뷰 항목(R12-3)을 applied·dismissed·stale 로 닫으면 마스터가 원 일감 Redmine 에 "
+                    "코멘트를 먼저 남기고 성공해야 기록한다(#1269) — 원 일감이 없으면 note_issue 가 필요하고, "
+                    "applied 는 commit 이나 연결된 대응 일감이 필요하다.",
      "inputSchema": {"type": "object", "required": ["item", "state"], "properties": {
          "item": {"type": "string", "description": "리뷰는 행까지 R12-3 · 플랜은 P3 · 건강도는 H12"},
          "state": {"type": "string", "enum": list(FIX_STATES)},
          "note": {"type": "string", "description": "왜 — 판단 근거 1~3줄"},
          "by": {"type": "string"},
          "branch": {"type": "string", "description": "적용했으면 fix/R12 또는 fix/H12"},
-         "commit": {"type": "string"}}}},
+         "commit": {"type": "string"},
+         "note_issue": {"type": "integer", "minimum": 1,
+                        "description": "원 일감을 찾지 못한 리뷰 항목을 닫을 때 코멘트를 남길 일감 번호 — "
+                                       "사용자에게 물어 정한다"}}}},
     {"name": "record_health_review",
      "description": "사용자가 H 번호의 진위 확인을 요청해 현재 코드를 검토한 결과를 기록한다. "
                     "확정·오판·수정 상태는 사람이 정한다. revision은 검토한 현재 커밋 전체 해시다.",
