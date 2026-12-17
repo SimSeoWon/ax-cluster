@@ -24,6 +24,8 @@
     ⑥ 배달          — `master.client update`(마운트된 프로젝트) rc0
     ⑥-2 마스터 정렬 — `master.client master-local --apply` → `--check` rc0 (#1061 — 새 MCP 도구가 마스터
                       Claude·Codex·agy 승인 목록에 빠지지 않게. 사람의 Codex `/hooks` 승인은 보존된다)
+    ⑥-3 세션 안내   — 범위 base..end 에 세션 MCP 소스(`SESSION_MCP`)가 있으면 「세션 MCP 재연결 필요」 한 줄을
+                      출력·노트에(#1275). 없으면 아무것도 안 남기고, 판정 실패도 rc 를 바꾸지 않는다
     ⑦ 기록          — 그 일감 Redmine 에 결과 노트
 
 종료 코드: 0 = 끝까지 완료 · 1 = 실패(사유를 찍고 멈춘다 — 고치지 않는다) · 2 = 인수인계서 대기.
@@ -110,6 +112,27 @@ def _freshness():
 def _restart(unit: str):
     from master import service_restart
     return service_restart.restart(unit)
+
+
+# `#1275` — 열린 대화 세션이 시작 때 한 번 읽는 MCP 소스. 바뀌면 그 세션은 재연결 전까지 옛 코드·도구 목록이다
+SESSION_MCP = (("ax-client", ("client/runtime/client_mcp.py", "client/runtime/ontology_cache.py")),
+               ("ax-projects", ("master/projects/mcp_server.py",)))
+
+
+def _session_mcp(git: Callable, repo: Path, base: str, end: str) -> str:
+    """범위 base..end 에 세션 MCP 소스가 있으면 안내 한 줄, 없으면 빈 문자열 (사실만 — 명령형 금지)."""
+    if not base or not end:
+        return "세션 MCP 재연결 판정 못 함 — 마감 추적 기록에 범위(base·end)가 없다"
+    rc, out = git(repo, "diff", "--name-only", f"{base}..{end}")
+    if rc:
+        return f"세션 MCP 재연결 판정 못 함 — git diff rc={rc} ({out.strip()[:120]})"
+    changed = set(out.split())
+    hits = []
+    for server, files in SESSION_MCP:
+        got = [f for f in files if f in changed]
+        if got:
+            hits.append(f"{server} ({', '.join(got)})")
+    return f"세션 MCP 재연결 필요 — {' · '.join(hits)}" if hits else ""
 
 
 def _note(issue_id: int, notes: str) -> str:
@@ -317,11 +340,17 @@ def run(issue_id: int, *, project: str = "AXCluster", repo: Path | None = None, 
             return fail("master-local", f"master-local {mode} rc={rc} — {tail[-300:]} — 배달은 끝났다")
         say("master-local", f"{mode} rc0 — {tail[-160:]}")
 
+    # ⑥-3 세션 MCP 재연결 안내 (#1275) — 판정 실패도 rc 를 바꾸지 않는다
+    session = _session_mcp(d.git, repo, str(track.get("base") or ""), end)
+    if session:
+        say("session", session)
+
     # ⑦ 기록
     restarted = ", ".join(f"{u} {t}" for u, t in res.restarted) or "없음"
     note = (f"마감 뒤 단계(`master.issue_wrapup`, 공용 규칙 §1.9): main {head[:12]} · "
             f"재기동 {restarted} · 배달 master.client update rc0 · 마스터 정렬 master-local --apply·--check rc0"
-            + (" · 인계 생략 — 사용자 거절(--no-handoff)." if skipped else "."))
+            + (" · 인계 생략 — 사용자 거절(--no-handoff)." if skipped else ".")
+            + (f" {session}." if session else ""))
     try:
         got = d.note(issue_id, note)
     except Exception as e:                                          # noqa: BLE001

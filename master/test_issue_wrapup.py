@@ -36,12 +36,14 @@ class World:
 
     def __init__(self, *, verdicts=None, after=None, handoff=True, dirty="", branch="main",
                  origin=HEAD, track=True, lock=None, busy=0, deliver_rc=0, deliver_err=None,
-                 restart_err=None, active_err=None, fetch_rc=0, handoff_log_rc=0, note="ok", ml_rc=None, ml_err=None):
+                 restart_err=None, active_err=None, fetch_rc=0, handoff_log_rc=0, note="ok", ml_rc=None, ml_err=None,
+                 diff=(), diff_rc=0):
         self.calls: list = []
         self.verdicts = verdicts if verdicts is not None else [V("ax-projects"), V("ax-broker")]
         self.after = after
         self.handoff, self.dirty, self.branch, self.origin = handoff, dirty, branch, origin
-        self.track_v = {"round": 1, "end": END} if track else None
+        self.track_v = {"round": 1, "base": "b" * 40, "end": END} if track else None
+        self.diff, self.diff_rc = list(diff), diff_rc
         self.lock_v, self.busy, self.deliver_rc = lock, busy, deliver_rc
         self.deliver_err, self.restart_err, self.active_err = deliver_err, restart_err, active_err
         self.fetch_rc, self.handoff_log_rc, self.note_v = fetch_rc, handoff_log_rc, note
@@ -62,6 +64,8 @@ class World:
             return 0, self.origin
         if args[0] == "merge-base":
             return 0, ""
+        if args[:2] == ("diff", "--name-only"):
+            return self.diff_rc, ("fatal: bad revision" if self.diff_rc else "\n".join(self.diff))
         if args[0] == "log":
             if self.handoff_log_rc:
                 return self.handoff_log_rc, "fatal: bad revision"
@@ -350,10 +354,40 @@ def test_no_handoff_1203() -> None:
           and "인계 생략" not in w3.did("note")[0][1], log3)
 
 
+def test_session_mcp_notice_1275() -> None:
+    """`#1275` — 범위에 세션 MCP 소스가 바뀌었으면 재연결 안내 한 줄(출력·노트), 아니면 없음."""
+    w = World(diff=["client/runtime/client_mcp.py", "master/foo.py"])
+    r, log = go(w)
+    line = "세션 MCP 재연결 필요 — ax-client (client/runtime/client_mcp.py)"
+    check("#1275 ax-client 소스 변경 → 안내 줄 · rc0", r.rc == W.RC_DONE and line in log, log)
+    check("#1275 노트에도 같은 줄", line in w.did("note")[0][1], str(w.did("note")))
+    order = [c[0] for c in w.calls if c[0] in ("master_local", "note")]
+    diffs = [i for i, c in enumerate(w.calls) if c[:3] == ("git", "diff", "--name-only")]
+    ml = max(i for i, c in enumerate(w.calls) if c[0] == "master_local")
+    check("#1275 순서: master-local 뒤·노트 앞에 판정", diffs and diffs[0] > ml and order[-1] == "note",
+          str(w.calls))
+    check("#1275 범위는 마감 추적 base..end", diffs and w.calls[diffs[0]][3] == f"{'b' * 40}..{END}", str(w.calls))
+    w2 = World(diff=["master/projects/mcp_server.py", "client/runtime/ontology_cache.py"])
+    r2, log2 = go(w2)
+    check("#1275 두 서버 모두 알린다", "ax-client (client/runtime/ontology_cache.py)" in log2
+          and "ax-projects (master/projects/mcp_server.py)" in log2, log2)
+    w3 = World(diff=["master/issue_wrapup.py", "master/skills/ax-plan/SKILL.md"])
+    r3, log3 = go(w3)
+    check("#1275 무관 범위 → 안내 없음(출력·노트)", r3.rc == W.RC_DONE and "세션 MCP" not in log3
+          and "세션 MCP" not in w3.did("note")[0][1], log3)
+    w4 = World(diff_rc=128)
+    r4, log4 = go(w4)
+    check("#1275 git 실패 → 「판정 못 함」 · rc 그대로", r4.rc == W.RC_DONE and "세션 MCP 재연결 판정 못 함" in log4, log4)
+    w5 = World(diff=["client/runtime/client_mcp.py"])
+    r5, log5 = go(w5, dry_run=True)
+    check("#1275 dry-run 은 배달 앞에서 끝나 판정하지 않는다",
+          not [c for c in w5.calls if c[:3] == ("git", "diff", "--name-only")], str(w5.calls))
+
+
 def main() -> int:
     for fn in (test_clean_path, test_restart_only_judged, test_oneshot_wait, test_wait_per_service_922, test_wait_independent_1059, test_master_local_align_1061,
                test_handoff_gate, test_no_handoff_1203,
-               test_stops, test_dry_run, test_r298_regressions):
+               test_stops, test_dry_run, test_r298_regressions, test_session_mcp_notice_1275):
         fn()
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_wrapup: {PASS}/{PASS + FAIL} 통과")
     return 1 if FAIL else 0
