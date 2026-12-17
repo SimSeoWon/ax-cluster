@@ -271,6 +271,68 @@ class ReviewTicketsTest(unittest.TestCase):
         both = RT.create_review_tickets(self.paths, ["R2-3"], issue=31, subject="x", project_lookup=self.project)
         self.assertFalse(both["ok"])
 
+    def test_bundle_rejects_concluded_1274(self):
+        """#1274 R903-1·R906-2 — 묶음 발급은 결론 난 항목(applied·dismissed)을 덮지 않고 거절한다."""
+        FX.set_status(self.root, "R1-2", "dismissed", note="사람 기각")
+        FX.set_status(self.root, "R2-1", "applied", note="이미 반영")
+        got = self.run_tickets(["R1-2", "R2-1", "R2-2"], subject="묶음")
+        self.assertEqual(got["groups"][0]["items"], ["R2-2"], got)
+        reasons = {r["item"]: r["reason"] for r in got["rejected"]}
+        self.assertIn("결론 난 항목(dismissed)", reasons.get("R1-2", ""), got)
+        self.assertIn("결론 난 항목(applied)", reasons.get("R2-1", ""), got)
+        got = self.run_tickets(["R1-2", "R2-1", "R2-2"], confirm=True, subject="묶음")
+        status = FX.load(self.root)["status"]
+        self.assertEqual(status["R1-2"]["state"], "dismissed")
+        self.assertNotIn("issue", status["R1-2"])
+        self.assertEqual(status["R2-1"]["state"], "applied")
+        self.assertEqual((status["R2-2"]["state"], status["R2-2"]["issue"]), ("accepted", 20))
+        self.assertNotIn("R1-2", self.create.call_args.args[1])
+        only = self.run_tickets(["R1-2"], confirm=True, subject="결론만")
+        self.assertFalse(only["ok"])
+        self.assertEqual(self.create.call_count, 1)
+
+    def test_link_all_or_nothing_1274(self):
+        """#1274 R903-2·R906-3 — 연결에 거절 항목이 섞이면 아무것도 저장하지 않는다(ok:false = 쓰기 0)."""
+        FX.set_status(self.root, "R1-3", "dismissed", note="기각")
+        before = FX.index_path(self.root).read_bytes()
+        get = Mock(return_value={"id": 31})
+        got = RT.create_review_tickets(self.paths, ["R2-3", "R1-3"], issue=31, confirm=True, by="t",
+                                       issue_get=get, project_lookup=self.project)
+        self.assertFalse(got["ok"], got)
+        self.assertEqual(got["linked"], [])
+        self.assertEqual(got["not_linked"], ["R2-3"])
+        self.assertIn("reason", got)
+        self.assertEqual(FX.index_path(self.root).read_bytes(), before)
+        got = RT.create_review_tickets(self.paths, ["R2-3"], issue=31, confirm=True, by="t",
+                                       issue_get=get, project_lookup=self.project)
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(FX.load(self.root)["status"]["R2-3"]["issue"], 31)
+
+    def test_pending_bundle_key_1274(self):
+        """#1274 R903-3·R906-4 — 미확인 생성 기록이 묶음 키('R1+R2')여도 그 안 시리얼을 단일·묶음 모두 막는다."""
+        with FX._locked(self.root):
+            data = FX.load(self.root)
+            data[RT._PENDING] = {"R1+R2": {"items": ["R1-1", "R2-1"], "project": "ax-tests", "subject": "x"}}
+            FX._save(self.root, data)
+        single = self.run_tickets(["R2-1"])
+        self.assertEqual([g["status"] for g in single["groups"]], ["pending"], single)
+        bundle = self.run_tickets(["R2-1"], subject="또 묶음")
+        self.assertEqual([g["status"] for g in bundle["groups"]], ["pending"], bundle)
+        self.run_tickets(["R2-1"], confirm=True)
+        self.run_tickets(["R2-1"], confirm=True, subject="또 묶음")
+        self.create.assert_not_called()
+
+    def test_link_items_shape_1274(self):
+        """#1274 R906-5 — issue 연결도 items 형식을 먼저 본다: None 은 예외 없이 거절, 문자열은 글자로 쪼개지 않는다."""
+        get = Mock(return_value={"id": 31})
+        for bad in (None, "R1-1", 5, []):
+            got = RT.create_review_tickets(self.paths, bad, issue=31, confirm=True, issue_get=get,
+                                           project_lookup=self.project)
+            self.assertFalse(got["ok"], bad)
+            self.assertIn("reason", got)
+            self.assertFalse(got.get("rejected"), (bad, got))
+        get.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -80,10 +80,15 @@ def _selection(items):
     return groups, rejected
 
 
+def _pending_serials(pending: dict) -> set:
+    """미확인 생성 기록의 리뷰 문서 시리얼 — 묶음 키 'R1+R2' 는 시리얼로 쪼갠다 (#1274 R903-3·R906-4)."""
+    return {part for key in pending for part in str(key).split("+") if part}
+
+
 def _preview(paths, data, serial, items, rejected, commit_title):
     group = {"review": serial, "items": items}
     pending = data.get(_PENDING, {})
-    if not isinstance(pending, dict) or serial in pending:
+    if not isinstance(pending, dict) or serial in _pending_serials(pending):
         return {**group, "status": "pending", "reason": "이전 생성 결과를 Redmine에서 확인해야 한다"}
     doc = data["docs"].get(serial)
     if not doc or doc.get("kind") != "review":
@@ -121,12 +126,13 @@ def _preview_bundle(paths, data, groups: dict, rejected: list, subject: str) -> 
     """`#1268` — 여러 리뷰 문서의 항목을 일감 하나로 묶는 미리보기. 제목은 사람이 준 `subject` 다.
 
     이미 일감이 연결된 항목은 묶지 않고 거절한다(그 일감에 이어 붙이려면 `issue` 연결을 쓴다).
+    결론 난 항목(applied·dismissed)도 거절한다 — 사람의 결정을 덮지 않는다(#1169 · #1274 R903-1).
     """
     serials = sorted(groups)
     key = "+".join(serials)
     group = {"review": key, "items": [item for ids in groups.values() for item in ids]}
     pending = data.get(_PENDING, {})
-    if not isinstance(pending, dict) or key in pending or any(s in pending for s in serials):
+    if not isinstance(pending, dict) or key in pending or any(s in _pending_serials(pending) for s in serials):
         return {**group, "status": "pending", "reason": "이전 생성 결과를 Redmine에서 확인해야 한다"}
     valid, rows = [], []
     for serial in serials:
@@ -136,9 +142,12 @@ def _preview_bundle(paths, data, groups: dict, rejected: list, subject: str) -> 
             continue
         rows_by_id = {row["id"]: row for row in FX._review_items(paths.root, doc, serial, {})}
         for item in groups[serial]:
-            linked = (data["status"].get(item) or {}).get("issue")
+            entry = data["status"].get(item) or {}
+            linked, state = entry.get("issue"), entry.get("state", "open")
             if linked:
                 rejected.append({"item": item, "reason": f"이미 일감 #{linked} 에 연결됐다 — 그 일감에 붙이려면 issue={linked}"})
+            elif state in ("applied", "dismissed"):
+                rejected.append({"item": item, "reason": f"결론 난 항목({state}) — 묶지 않는다"})
             elif item not in rows_by_id:
                 rejected.append({"item": item, "reason": "리뷰 문서에서 항목을 찾을 수 없다"})
             else:
@@ -167,6 +176,8 @@ def link_review_items(paths, items, *, issue: int, confirm: bool = False, by: st
 
     연결 = `accepted` + 그 일감 번호. 결론 난 항목(applied·dismissed)과 다른 일감에 연결된 항목은
     덮지 않고 거절한다 — 사람의 결정을 덮지 않는다(`#1169` 상태 규칙).
+    확정은 전부 아니면 무다(#1274 R903-2): 거절 항목이 하나라도 있으면 아무것도 저장하지 않고
+    연결될 뻔한 항목은 `not_linked` 로 돌려준다 — `ok: false` 는 쓰기 0 이다.
     """
     preview = confirm is not True
     out = {"ok": False, "preview": preview, "issue": issue, "linked": [], "already": [], "rejected": []}
@@ -198,7 +209,10 @@ def link_review_items(paths, items, *, issue: int, confirm: bool = False, by: st
                     out["rejected"].append({"item": item, "reason": f"결론 난 항목({state}) — 연결하지 않는다"})
                 else:
                     out["linked"].append(item)
-        if not preview and out["linked"]:
+        if not preview and out["rejected"]:
+            out["not_linked"], out["linked"] = out["linked"], []
+            out["reason"] = f"거절 항목 {len(out['rejected'])}건 — 아무것도 연결하지 않았다(전부 아니면 무)"
+        elif not preview and out["linked"]:
             entry = FX._status_entry("accepted", by=by, note=f"리뷰 대응 일감 #{issue}", issue=issue)
             for item in out["linked"]:
                 data["status"][item] = dict(entry)
@@ -288,6 +302,8 @@ def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "", 
     `issue` 를 주면 새 일감 없이 그 일감에 항목을 연결만 한다(`link_review_items`).
     """
     subject = " ".join(str(subject or "").split())
+    if not isinstance(items, (list, tuple)) or not items:       # #1274 R906-5 — issue 연결보다 먼저
+        return {"ok": False, "preview": confirm is not True, "rejected": [], "reason": "선택한 리뷰 항목이 없다"}
     if issue:
         if type(issue) is not int or issue <= 0:
             return {"ok": False, "preview": confirm is not True, "reason": f"issue 는 양의 일감 번호다 (받은 값 {issue!r})"}
