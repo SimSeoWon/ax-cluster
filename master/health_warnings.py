@@ -25,7 +25,14 @@ def search_warnings(paths: ProjectPaths, files, *, git=_git) -> dict:
     사람이 확정한 대상이 없으면 git 을 읽지 않는다 — 검색마다 드는 비용은 진단 DB 읽기 하나다.
     [중요] 실패는 검색을 막지 않는다 — `health_warnings_error` 로 사유만 싣는다(절대경로 없음, 전문은 로그).
     """
-    items = list(files or ())                                 # `#1167` 반복자도 한 번만 읽고 목록으로 쓴다
+    if isinstance(files, (str, bytes)):                     # `#1287` R716-1 — 글자로 쪼개지 않는다
+        log(f"[주의] 검색 경고 입력 불일치 {paths.name} — 히트 목록이 아니라 문자열 하나다 · 경고 계산을 멈췄다")
+        return {"health_warnings": [], "health_warnings_error": "입력 불일치: 히트 목록이 아니다 — 경고 계산을 멈췄다"}
+    try:                                                     # `#1287` — 목록화도 실패를 검색으로 넘기지 않는다
+        items = list(files or ())                             # `#1167` 반복자도 한 번만 읽고 목록으로 쓴다
+    except Exception as e:                                   # noqa: BLE001
+        log(f"검색 경고 입력 읽기 실패 {paths.name} — {type(e).__name__}: {e}")
+        return {"health_warnings": [], "health_warnings_error": f"{type(e).__name__}: 저장된 진단을 읽지 못했다"}
     bad = [f for f in items if not isinstance(f, str) or not f]
     if bad:                                                  # `#1167` R662-1 — 오입력은 경고 계산을 멈추고 알린다
         log(f"[주의] 검색 경고 입력 불일치 {paths.name} — 문자열 아닌·빈 히트 {len(bad)}건 · 경고 계산을 멈췄다")
