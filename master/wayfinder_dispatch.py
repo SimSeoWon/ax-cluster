@@ -182,6 +182,8 @@ def available_worker(lock_root, facts, *, mode: str, clean=None) -> dict:
 
     자식 브랜치를 만들기 전에 부른다 — 워커가 없어 대기로 갈 노드에 빈 원격 브랜치를 남기지 않는다.
     """
+    if mode not in runner.SESSION1_MODES:          # `#1293` R860-1 — reserve_worker 와 같은 판정
+        return {"ok": False, "why": f"티켓 발주를 지원하는 워커 지휘자 모드가 아니다 ({mode})"}
     pool = _worker_pool(lock_root, facts, mode)
     if not pool:
         return {"ok": False, "why": "배정 가능한 등록 워커가 없다"}
@@ -522,7 +524,8 @@ def _cycle_next(root_id: int, status: dict, out: dict, lock_root, *, confirm: bo
 
 def _close_trial(root_id: int, out: dict, *, rm, branches, check, project):
     """close 시험 머지(push 0) → (거절 응답|None, _CloseTrial|None). 대역이 없으면 Root 프로젝트로(#1095)."""
-    if project is None and (branches is None or check is None):
+    # `#1293` R938-2 — 실경로 branches 면 Root 프로젝트를 푼다. 대역 branches+check 둘 다 주입(검사)만 예외
+    if project is None and (branches is None or check is None or isinstance(branches, GitBranches)):
         try:
             project = _root_project(root_id, rm)
         except WP.RootProjectRefused as error:
@@ -549,7 +552,7 @@ def _cycle_close(root_id: int, status: dict, out: dict, lock_root, *, confirm: b
     if not confirm:
         base_tip = promote.merged if promote and not promote.already else ""
         out["cleanup"] = prune_cycle(root_id, confirm=False, branches=branches, targets=targets, ssh=ssh,
-                                     base_tip=base_tip, project=project)
+                                     base_tip=base_tip, project=project, rm=rm)
         return {**out, "dry_run": True}
     if not (user_answer.strip() and why.strip()):
         return {**out, "ok": False, "why": "사용자 승인 원문과 판정 근거가 필요하다"}
@@ -579,7 +582,7 @@ def _after_close(root_id: int, cycle: int, out: dict, lock_root, *, real: bool, 
         out["tracked"] = {"ok": True, "skipped": "대역 branches — 마감 추적 등록 생략", "nodes": [], "errors": []}
     try:
         out["cleanup"] = prune_cycle(root_id, confirm=True, branches=branches, targets=targets, ssh=ssh,
-                                     project=project)
+                                     project=project, rm=rm)
     except Exception as error:                                   # noqa: BLE001 — 마감은 이미 끝났다
         out["cleanup"] = {"ok": False, "confirmed": True, "errors": [f"{type(error).__name__}: {error}"],
                           "remote": {"deleted": [], "kept": []}, "workers": []}
@@ -681,13 +684,13 @@ def prune_worker(host: str, user: str, path: str, root_id: int, *, confirm: bool
 
 
 def prune_cycle(root_id: int, *, confirm: bool = False, branches=None, targets=None, ssh=None,
-                base_tip: str = "", project=None) -> dict:
+                base_tip: str = "", project=None, rm=None) -> dict:
     """원격(Gitea) → 워커 순서로 정리한다. 기본은 미리보기(쓰기 0). 실패는 모아서 돌려주고 되돌리지 않는다."""
     root_id = wayfinder._issue_id(root_id, "Root")
     if project is None and (branches is None or targets is None):
         # `#1095` — Root 프로젝트의 작업 저장소·등록 워커. 못 풀면 아무것도 지우지 않는다.
         try:
-            project = _root_project(root_id)
+            project = _root_project(root_id, rm)     # `#1293` R938-1 — 주입받은 rm 으로 푼다
         except WP.RootProjectRefused as error:
             return {"ok": False, "confirmed": confirm, "root_id": root_id, "why": str(error),
                     "remote": {"deleted": [], "kept": []}, "workers": [], "errors": [str(error)]}
