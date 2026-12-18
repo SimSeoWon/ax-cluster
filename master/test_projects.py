@@ -321,6 +321,38 @@ def main() -> int:
     check("#907 절 없음 → 빈 값(추정 없음) · to_yaml 에 절을 만들지 않는다",
           plain.master_issue_worktree_root == "" and "master_workspace" not in plain.to_yaml())
 
+    print("\n[#1095] master_workspace.checkout · wayfinder.checks — 웨이파인더 작업 저장소·검수 검사 선언")
+    body1095 = ("requester: master\nmaster_workspace:\n  issue_worktree_root: /w/.ax-issues\n  checkout: /w\n"
+                "wayfinder:\n  checks:\n  - name: integration\n    args:\n    - '{python}'\n    - -m\n    - unittest\n")
+    c95 = ProjectConfig.load(_cfg(body1095))
+    check("#1095 checkout·checks 를 읽는다",
+          c95.master_checkout == "/w" and c95.master_issue_worktree_root == "/w/.ax-issues"
+          and c95.wayfinder_checks == [{"name": "integration", "args": ["{python}", "-m", "unittest"]}],
+          f"{c95.master_checkout} {c95.wayfinder_checks}")
+    text95 = c95.to_yaml()
+    again95 = ProjectConfig.load(_cfg(text95))
+    check("#1095 to_yaml 왕복 — 두 값 보존 · 다시 쓰면 바이트 일치",
+          again95.master_checkout == "/w" and again95.wayfinder_checks == c95.wayfinder_checks
+          and again95.to_yaml() == text95, text95)
+    raises("#1095 checkout 상대 경로 → 거절",
+           ProjectConfig.load, _cfg("requester: master\nmaster_workspace:\n  checkout: rel\n"))
+    raises("#1095 requester 가 master 아님 + checkout → 거절(#907 규칙 그대로)",
+           ProjectConfig.load, _cfg("master_workspace:\n  checkout: /w\n"))
+    raises("#1095 wayfinder 가 매핑이 아님 → 거절", ProjectConfig.load, _cfg("wayfinder: x\n"))
+    raises("#1095 checks 가 목록이 아님 → 거절", ProjectConfig.load, _cfg("wayfinder:\n  checks: x\n"))
+    raises("#1095 name 빈 값 → 거절",
+           ProjectConfig.load, _cfg("wayfinder:\n  checks:\n  - name: ''\n    args: [a]\n"))
+    raises("#1095 args 빈 목록 → 거절",
+           ProjectConfig.load, _cfg("wayfinder:\n  checks:\n  - name: a\n    args: []\n"))
+    raises("#1095 args 에 문자열 아닌 값 → 거절",
+           ProjectConfig.load, _cfg("wayfinder:\n  checks:\n  - name: a\n    args: [1]\n"))
+    raises("#1095 이름 중복 → 거절",
+           ProjectConfig.load, _cfg("wayfinder:\n  checks:\n  - {name: a, args: [x]}\n  - {name: a, args: [y]}\n"))
+    other = ProjectConfig.load(_cfg("wayfinder:\n  note: keep\n"))
+    check("#1095 checks 없음 → 빈 목록 · 절의 다른 키는 왕복 보존",
+          other.wayfinder_checks == [] and "note: keep" in other.to_yaml() and "checks" not in other.to_yaml())
+    check("#1095 절 없음 → wayfinder 절을 만들지 않는다", "wayfinder" not in plain.to_yaml())
+
     print(f"\n{'='*46}\n통과 {PASS} · 실패 {FAIL}\n{'='*46}")
     return 1 if FAIL else 0
 

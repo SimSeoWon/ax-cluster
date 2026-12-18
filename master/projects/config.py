@@ -101,6 +101,38 @@ ROLES = (ROLE_WORKER, ROLE_REQUESTER)
 #    읽고 호출자가 사유를 찍는다(오타가 조용히 마스터로 읽히면 공지가 남의 자리를 가리킨다).
 REQUESTER_MASTER = "master"
 MASTER_WORKSPACE_KEY = "master_workspace"   # `#907` — requester: master 전용 절
+# `#1095` — 웨이파인더 요청자 검수 검사 선언 절. `args` 첫 칸의 이 자리표시자는 마스터 운영 venv 의 python 이다.
+WAYFINDER_KEY = "wayfinder"
+PYTHON_PLACEHOLDER = "{python}"
+
+
+def _wayfinder_checks(data: dict) -> list[dict]:
+    """`wayfinder.checks` — [{name, args}] 목록을 읽고 검증한다(`#1095`). 절이 없으면 빈 목록(추정 없음)."""
+    section = data.get(WAYFINDER_KEY)
+    if section is None:
+        return []
+    if not isinstance(section, dict):
+        raise ConfigError(f"{WAYFINDER_KEY} 는 매핑이어야 한다: {type(section).__name__}")
+    checks = section.get("checks")
+    if checks is None:
+        return []
+    if not isinstance(checks, list):
+        raise ConfigError(f"{WAYFINDER_KEY}.checks 는 목록이어야 한다: {type(checks).__name__}")
+    out, names = [], set()
+    for i, row in enumerate(checks):
+        if not isinstance(row, dict):
+            raise ConfigError(f"{WAYFINDER_KEY}.checks[{i}] 는 매핑이어야 한다: {type(row).__name__}")
+        name = row.get("name")
+        args = row.get("args")
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError(f"{WAYFINDER_KEY}.checks[{i}].name 이 비었다")
+        if name.strip() in names:
+            raise ConfigError(f"{WAYFINDER_KEY}.checks 이름이 겹친다: {name.strip()}")
+        if not isinstance(args, list) or not args or not all(isinstance(a, str) and a for a in args):
+            raise ConfigError(f"{WAYFINDER_KEY}.checks[{i}].args 는 비지 않은 문자열 목록이어야 한다")
+        names.add(name.strip())
+        out.append({"name": name.strip(), "args": list(args)})
+    return out
 
 # [중요] **파견 여부는 `role` 과 다른 축이다** (`#317` 미결 ④ · `#321`, 사용자 결정 2026-08-27).
 #    `role` 하나가 세 가지를 겸했다 — 파견 여부 · 배달 내용물(`bundle.PAYLOAD_BY_ROLE`) ·
@@ -274,6 +306,12 @@ class ProjectConfig:
     #    작업한다(`ax-issue`) — 이 값을 거기 두면 마스터 경로를 작업 위치로 오인하므로 **읽기 단계에서 거절**한다.
     #    `track.local_clone`(색인 미러)과 다른 값이다.
     master_issue_worktree_root: str = ""
+    # `#1095` — 같은 절의 `checkout`: 마스터가 이 프로젝트의 웨이파인더 브랜치·시험 머지·main 따라 세우기를 하는
+    #    **마스터 로컬 작업 저장소**(origin 이 Gitea 정본). AXCluster 는 운영 체크아웃이다. 비어 있으면 웨이파인더
+    #    분산 사이클이 거절한다 — 색인 미러(`track.local_clone`, push 봉인)·bare 로 추정하지 않는다.
+    master_checkout: str = ""
+    # `#1095` — 웨이파인더 요청자 검수 검사(`wayfinder.checks`). 비어 있으면 검수가 거절한다.
+    wayfinder_checks: list[dict] = field(default_factory=list)
     include: list[str] = field(default_factory=list)
     exclude: list[str] = field(default_factory=list)
     workshops: dict[str, Workshop] = field(default_factory=dict)
@@ -310,6 +348,10 @@ class ProjectConfig:
                               "worktree 에서 한다(ax-issue). 이 절을 지운다")
         if mws is not None and wt_root and not Path(wt_root).is_absolute():
             raise ConfigError(f"{MASTER_WORKSPACE_KEY}.issue_worktree_root 는 마스터 로컬 절대 경로여야 한다: {wt_root}")
+        checkout = str((mws or {}).get("checkout") or "").strip()
+        if checkout and not Path(checkout).is_absolute():
+            raise ConfigError(f"{MASTER_WORKSPACE_KEY}.checkout 은 마스터 로컬 절대 경로여야 한다: {checkout}")
+        wayfinder_checks = _wayfinder_checks(data)
         return cls(
             workshops={h: Workshop.from_dict(h, v) for h, v in shops.items()},
             name=str(data.get("name") or ""),
@@ -326,6 +368,8 @@ class ProjectConfig:
             redmine_project=str((data.get("redmine") or {}).get("project") or ""),
             requester=requester,
             master_issue_worktree_root=wt_root,
+            master_checkout=checkout,
+            wayfinder_checks=wayfinder_checks,
             include=list(index.get("include") or []),
             exclude=list(index.get("exclude") or []),
             raw=data,
@@ -366,8 +410,23 @@ class ProjectConfig:
             data.pop("requester", None)
         # `#907` — 값이 있을 때만, `requester:` 바로 뒤에 둔다(사람이 읽는 파일이라 순서가 내용이다).
         data.pop(MASTER_WORKSPACE_KEY, None)
+        mws = {}
         if self.master_issue_worktree_root:
-            data[MASTER_WORKSPACE_KEY] = {"issue_worktree_root": self.master_issue_worktree_root}
+            mws["issue_worktree_root"] = self.master_issue_worktree_root
+        if self.master_checkout:
+            mws["checkout"] = self.master_checkout
+        if mws:
+            data[MASTER_WORKSPACE_KEY] = mws
+        # `#1095` — `wayfinder:` 절은 raw 자리를 유지하고 `checks` 만 필드 값으로 맞춘다.
+        section = dict(data.get(WAYFINDER_KEY) or {})
+        if self.wayfinder_checks:
+            section["checks"] = [{"name": c["name"], "args": list(c["args"])} for c in self.wayfinder_checks]
+        else:
+            section.pop("checks", None)
+        if section:
+            data[WAYFINDER_KEY] = section
+        else:
+            data.pop(WAYFINDER_KEY, None)
         # [중요] **`init:`(초기화 사양 오버레이, #266)을 `engine:` 뒤로 보낸다.** `dict(self.raw)`
         #    로 시작하므로 그대로 두면 `version:` 보다 **앞에** 찍힌다 — 사람이 읽는 파일이라
         #    순서가 내용이다. 모르는 키의 통과는 그대로 두고(그것이 raw 의 값이다) **우리가 쓰는
