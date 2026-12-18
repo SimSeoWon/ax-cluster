@@ -43,6 +43,7 @@ _LINE = re.compile(r"^[ \t]*Fixes-Review[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
 _ITEM = re.compile(r"^[Rr](\d+)-(\d+)$")
 REVIEW_ITEMS = "Review-Items"
 _ITEMS_LINE = re.compile(r"^[ \t]*Review-Items[ \t]*:[ \t]*(.*?)[ \t]*$", re.I | re.M)
+_HEALTH_ITEM = re.compile(r"^[Hh](\d+)$")             # #1281 — Review-Items 에서만 받는다(트레일러는 R 만)
 RESULTS = ("applied", "already", "conflict", "rejected", "pending")
 RETRY = ("pending",)
 FINAL = ("applied", "already", "conflict", "rejected")
@@ -214,8 +215,17 @@ def parse_review_items(body: str) -> tuple[list, list]:
     """`#1176` — 일감 본문의 `Review-Items:` 줄(여러 줄이면 합침) 항목과 형식 아닌 토큰. 트레일러와 같은 문법.
 
     [중요] 그 줄만 읽는다 — 본문의 다른 R 번호는 추론하지 않는다(`#1169` 원칙).
+    `#1281` — 확정 건강도 H 번호(`H4`)도 받아 R 뒤에 둔다. `Fixes-Review` 트레일러는 여전히 R 만이다.
     """
-    return parse_trailers(body, line=_ITEMS_LINE)
+    items, bad = parse_trailers(body, line=_ITEMS_LINE)
+    rest = []
+    for tok in bad:
+        got = _HEALTH_ITEM.match(tok)
+        if got is None:
+            rest.append(tok)
+        elif f"H{int(got.group(1))}" not in items:
+            items.append(f"H{int(got.group(1))}")
+    return items, rest
 
 
 def missing_line(body: str, out: dict) -> str:
@@ -228,7 +238,8 @@ def missing_line(body: str, out: dict) -> str:
     if not (declared or bad) or out.get("scan_error"):
         return ""
     fixed = {e["item"] for e in out.get("entries") or ()}
-    missing = [x for x in declared if x not in fixed]
+    # #1281 — H 는 트레일러로 닫지 않는다(#1282 전까지 대조하지 않는다)
+    missing = [x for x in declared if x not in fixed and not x.startswith("H")]
     parts = []
     if missing:
         parts.append(f"리뷰 항목 누락 — {REVIEW_ITEMS} 에 있고 트레일러에 없다: " + ", ".join(missing))

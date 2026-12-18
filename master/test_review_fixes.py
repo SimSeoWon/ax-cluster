@@ -176,6 +176,18 @@ def t_review_items_1176():
     check("#1176 None 본문", R.missing_line(None, out) == "")
 
 
+def t_review_items_health_1281():
+    """`#1281` — Review-Items 만 H 를 받고(R 뒤), Fixes-Review 는 H 를 형식 아닌 토큰으로 둔다 · 누락 경고에서 H 제외."""
+    items, bad = R.parse_review_items("Review-Items: H4, R1-1, h4, H12 Hx\n")
+    check("#1281 Review-Items H 정규형·중복 제거", items == ["R1-1", "H4", "H12"] and bad == ["Hx"], f"{items} {bad}")
+    items, bad = R.parse_trailers("fix\n\nFixes-Review: R1-1, H4\n")
+    check("#1281 Fixes-Review 는 H 를 받지 않는다", items == ["R1-1"] and bad == ["H4"], f"{items} {bad}")
+    line = R.missing_line("Review-Items: R1-1, H4", {"entries": [{"item": "R1-1", "commit": "c"}]})
+    check("#1281 누락 경고에서 H 제외", line == "", line)
+    line = R.missing_line("Review-Items: R1-2, H4", {"entries": []})
+    check("#1281 R 누락은 그대로 알린다", line.endswith("R1-2") and "H4" not in line, line)
+
+
 def t_rules_other_states_1264():
     """R685-12 — 상태 규칙 표의 accepted·stale·failed 도 applied 로 옮긴다."""
     root = make_root()
@@ -261,7 +273,7 @@ def t_retry_1264():
 
 
 if __name__ == "__main__":
-    for t in (t_parse, t_plan_entries, t_rules, t_failures, t_git_range, t_review_items_1176,
+    for t in (t_parse, t_plan_entries, t_rules, t_failures, t_git_range, t_review_items_1176, t_review_items_health_1281,
               t_rules_other_states_1264, t_non_utf8_message_1264, t_lines_1264, t_retry_1264):
         t()
     print(f"{PASS}/{PASS + FAIL} 통과")

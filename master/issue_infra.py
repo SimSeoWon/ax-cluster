@@ -259,7 +259,13 @@ def review_link_gate(issue_id, *, getter, project: str, log: Log) -> dict | None
     except Exception as e:                              # noqa: BLE001 — 경로 해석·색인 읽기
         return refuse(log, "review", f"리뷰 항목 색인을 못 읽었다 — {type(e).__name__}: {e}")
     n, unlinked = int(issue_id), []
-    for item in declared:
+    health = [item for item in declared if item.startswith("H")]
+    if health:                                          # #1281 — 확정 H 는 건강도 저장소로 대조한다
+        try:
+            unlinked += _unlinked_health(project, health, n)
+        except Exception as e:                          # noqa: BLE001 — 경로 해석·저장소 읽기
+            return refuse(log, "review", f"건강도 기록을 못 읽었다 — {type(e).__name__}: {e}")
+    for item in (x for x in declared if not x.startswith("H")):
         entry = status.get(item) or {}
         if entry.get("state", "open") in ("applied", "dismissed"):
             continue
@@ -272,6 +278,20 @@ def review_link_gate(issue_id, *, getter, project: str, log: Log) -> dict | None
                       unlinked=unlinked)
     log("review", f"{RF.REVIEW_ITEMS} {len(declared)}건 — 열린 항목 모두 #{n} 에 연결됨")
     return None
+
+
+def _unlinked_health(project: str, items: list, n: int) -> list:
+    """`#1281` — 확정인데 #n 에 연결 안 된 H. 확정이 아닌 것(고침·오판·의심)은 보지 않는다."""
+    from master import health_check
+    from master.context_search.paths import resolve
+    paths, out = resolve(project), []
+    for item in items:
+        got = health_check.linkable(paths, item, n)
+        if got.get("ok") or ("status" in got and got["status"] != "accepted"):
+            continue
+        linked = got.get("issue")
+        out.append(item + (f"(#{linked})" if linked else "" if "status" in got else "(확인 불가)"))
+    return out
 
 
 def lock_gate(lroot, n: int, *, log: Log) -> tuple[dict | None, dict | None, dict]:

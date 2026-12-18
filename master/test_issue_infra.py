@@ -978,6 +978,41 @@ def t_review_link_gate_1268(tmp):
         check("#1268 Review-Items 없는 일감은 색인을 읽지 않고 통과", r.get("ok") is True, str(r)[:300])
 
 
+def t_review_link_gate_health_1281(tmp):
+    """`#1281` — 본문 Review-Items 의 확정 H 가 이 일감에 연결 안 됐으면 착수 거절 · 확정 아닌 H 는 보지 않는다."""
+    from unittest.mock import patch
+    from master.context_synth import fix_index as FX
+    twin = tmp / "twin1281"
+    (twin / FX.FIXES_DIRNAME).mkdir(parents=True)
+    FX._save(twin, FX._empty())
+    lk = tmp / "lock1281"
+    lk.mkdir()
+    marks = {"H4": {"ok": False, "status": "accepted", "issue": None, "reason": "새 일감 자리"},
+             "H5": {"ok": False, "status": "accepted", "issue": 99, "reason": "다른 일감"},
+             "H6": {"ok": False, "status": "applied", "issue": 7, "reason": "수정 완료"},
+             "H9": {"ok": False, "reason": "H9 는 없는 번호다"}}
+    seen = []
+
+    def linkable(_paths, item, issue=None):
+        seen.append((item, issue))
+        return marks[item]
+
+    body = SPEC + PLAN + "\nReview-Items: H4, H5, H6, H9\n"
+    with patch.object(INF, "project_root", lambda _p: twin), \
+            patch("master.context_search.paths.resolve", lambda _p: "PATHS"), \
+            patch("master.health_check.linkable", linkable):
+        iss = Issue(body)
+        r = INF.infra_start(P, 7, check_only=True, getter=iss.get, noter=iss.note, lock_root=lk)
+        check("[중요] #1281 미연결 확정 H 거절(다른 일감 표시 · 확정 아닌 H6 제외 · 없는 번호는 확인 불가)",
+              r.get("ok") is False and r.get("step") == "review"
+              and r.get("unlinked") == ["H4", "H5(#99)", "H9(확인 불가)"], str(r)[:400])
+        check("#1281 이 일감 번호로 대조", all(issue == 7 for _, issue in seen), str(seen))
+        marks.update(H4={"ok": True, "already": True}, H5={"ok": True, "already": True},
+                     H9={"ok": False, "status": "dismissed", "reason": "오판"})
+        r = INF.infra_start(P, 7, check_only=True, getter=iss.get, noter=iss.note, lock_root=lk)
+        check("#1281 연결 뒤 착수 점검 통과", r.get("ok") is True, str(r)[:300])
+
+
 def t_verify_handover_gaps_1263(tmp):
     """`#1263` — 복수 점유에서 당사자 시작 관문 통과 · 넘김 거절은 실패로 · 점유 실패한 넘김 항목은 장부에 되돌린다."""
     from unittest.mock import patch
@@ -1030,7 +1065,7 @@ def t_review_link_gate_getter_1274(tmp):
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265, t_review_link_gate_1268, t_review_link_gate_getter_1274,
+               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265, t_review_link_gate_1268, t_review_link_gate_getter_1274, t_review_link_gate_health_1281,
                t_verify_handover_gaps_1263):
         run(fn)
     t_span_source()

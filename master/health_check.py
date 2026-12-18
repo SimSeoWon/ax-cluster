@@ -1116,7 +1116,7 @@ def linkable(paths: ProjectPaths, serial, issue: int | None = None, *, git=_git)
         return {"ok": False, "reason": str(e)}
     label, linked = finding["label"], finding.get("issue")
     out = {"id": label, "path": record["path"], "unit": finding["unit"], "issue": linked,
-           "description": finding["detail"], "line": finding["line"]}
+           "status": finding["status"], "description": finding["detail"], "line": finding["line"]}
     if finding["status"] != "accepted":
         return {**out, "ok": False, "reason": f"{label} 는 {finding['state']} 상태다 — 확정한 것만 일감으로 만든다"}
     if linked and linked != issue:
