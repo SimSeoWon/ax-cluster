@@ -334,5 +334,103 @@ class ReviewTicketsTest(unittest.TestCase):
         get.assert_not_called()
 
 
+class FakeHealth:
+    """`#1281` — 건강도 저장소 대역: H 번호 → 상태·연결 일감."""
+
+    def __init__(self, **marks):
+        self.marks = {k: dict(v) for k, v in marks.items()}
+        self.calls = []
+
+    def linkable(self, _paths, serial, issue=None):
+        m = self.marks.get(serial)
+        if m is None:
+            return {"ok": False, "reason": f"{serial} 는 없는 번호다"}
+        out = {"id": serial, "path": m["path"], "unit": "", "issue": m.get("issue"), "description": "섞였다", "line": 1}
+        if m["state"] != "accepted":
+            return {**out, "ok": False, "reason": f"{serial} 는 확정이 아니다 — 확정한 것만 일감으로 만든다"}
+        if m.get("issue") and m["issue"] != issue:
+            return {**out, "ok": False, "reason": f"{serial} 는 다른 일감 #{m['issue']} 에 연결돼 있다"}
+        return {**out, "ok": True, "already": bool(m.get("issue") and m["issue"] == issue)}
+
+    def link_issue(self, _paths, serial, issue, *, by):
+        self.calls.append((serial, issue, by))
+        self.marks[serial]["issue"] = issue
+        return {"ok": True, "id": serial, "issue": issue}
+
+
+class HealthTicketsTest(unittest.TestCase):
+    """`#1281` — 확정 H 의 대응 일감 생성·연결. R 쪽 색인(fix_index)은 건드리지 않는다."""
+
+    def setUp(self):
+        ReviewTicketsTest.setUp(self)
+        self.health = FakeHealth(H4={"path": "master/a.py", "state": "accepted"},
+                                 H5={"path": "master/b.py", "state": "open"},
+                                 H6={"path": "master/c.py", "state": "accepted", "issue": 77})
+
+    def run_tickets(self, items, *, confirm=False, milestone="마일스톤 9 - 버그/개선", subject=""):
+        return RT.create_review_tickets(self.paths, items, confirm=confirm, by="tester",
+                                        milestone=milestone, subject=subject, project_lookup=self.project,
+                                        commit_title=self.title, create=self.create,
+                                        versions=self.versions, health=self.health)
+
+    def test_health_preview_create_and_reject(self):
+        before = FX.load(self.root)["status"]
+        got = self.run_tickets(["H4", "h4", "H5", "H6"])
+        self.assertEqual([(g["review"], g["status"]) for g in got["groups"]],
+                         [("H4", "preview"), ("H5", "failed"), ("H6", "failed")], got)
+        group = got["groups"][0]
+        self.assertIn("트레일러 대상이 아니다", group["description"])
+        self.assertNotIn("행 번호까지", group["description"])
+        self.assertEqual((group["status"], group["subject"]), ("preview", "[건강도 대응] H4 — master/a.py"))
+        self.assertIn("Review-Items: H4", group["description"])
+        self.assertEqual({r["item"] for r in got["rejected"]}, {"H5", "H6"})
+        self.assertFalse(got["ok"])
+        self.create.assert_not_called()
+        got = self.run_tickets(["H4"], confirm=True)
+        self.assertTrue(got["ok"], got)
+        self.assertEqual((got["groups"][0]["status"], got["groups"][0]["issue"]), ("created", 20))
+        self.assertEqual(self.health.calls, [("H4", 20, "tester")])
+        self.assertEqual(FX.load(self.root)["status"], before)        # H 는 fix_index 에 쓰지 않는다
+        self.assertIsNone(FX.load(self.root).get(RT._PENDING))
+        again = self.run_tickets(["H4"], confirm=True)
+        self.assertFalse(again["ok"])
+        self.assertEqual(self.create.call_count, 1)
+
+    def test_health_rejected_writes_nothing(self):
+        got = self.run_tickets(["H5"], confirm=True)
+        self.assertFalse(got["ok"])
+        self.create.assert_not_called()
+        self.assertEqual(self.health.calls, [])
+
+    def test_health_bundle_with_review(self):
+        got = self.run_tickets(["R1-2", "H4"], confirm=True, subject="섞음")
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(self.create.call_count, 1)
+        self.assertIn("Review-Items: R1-2, H4", self.create.call_args.args[1])
+        status = FX.load(self.root)["status"]
+        self.assertEqual(status["R1-2"]["issue"], 20)
+        self.assertNotIn("H4", status)
+        self.assertEqual(self.health.calls, [("H4", 20, "tester")])
+
+    def test_health_link_existing_issue_all_or_nothing(self):
+        get = Mock(return_value={"id": 31})
+        link = lambda items, confirm: RT.create_review_tickets(
+            self.paths, items, issue=31, confirm=confirm, by="t", issue_get=get,
+            project_lookup=self.project, health=self.health)
+        got = link(["H4", "H5"], True)
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["not_linked"], ["H4"])
+        self.assertEqual(self.health.calls, [])
+        got = link(["H4", "R2-3"], False)
+        self.assertEqual(sorted(got["linked"]), ["H4", "R2-3"])
+        self.assertEqual(self.health.calls, [])
+        got = link(["H4", "R2-3"], True)
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(self.health.calls, [("H4", 31, "t")])
+        self.assertNotIn("H4", FX.load(self.root)["status"])
+        self.assertEqual(FX.load(self.root)["status"]["R2-3"]["issue"], 31)
+        self.assertEqual(link(["H4"], True)["already"], ["H4"])
+
+
 if __name__ == "__main__":
     unittest.main()

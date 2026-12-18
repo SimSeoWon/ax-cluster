@@ -3,6 +3,9 @@
 `#1268` — `subject` 를 주면 여러 문서를 일감 하나로 묶고, `issue` 를 주면 이미 있는 일감에 연결만 한다.
 리뷰 대응 일감은 이 경로로만 만든다 — 일반 일감 생성은 본문 `Review-Items` 줄을 거절하고,
 일감 착수는 본문 항목이 그 일감에 연결되지 않았으면 거절한다.
+
+`#1281` — 사람이 확정한 건강도 H 번호(`H4`)도 받는다. 확정이 아니거나 다른 일감에 연결된 H 는 거절하고,
+연결은 fix_index 가 아니라 건강도 저장소(`health_check.link_issue`)에 남긴다.
 """
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from .. import redmine
 from . import fix_index as FX
 
 _HASH = re.compile(r"[0-9a-f]{7,40}")
+_HEALTH = re.compile(r"^\s*[Hh](\d+)\s*$")
 _PENDING = "review_ticket_pending"
 # create_issue는 이 HTTP 오류와 POST 전의 입력 오류를 문자열로 돌려준다.
 _REJECTED = {"HTTP 400", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 405",
@@ -59,8 +63,12 @@ def _body(rows: list[dict]) -> str:
             recommendation = " ".join(row["recommendation"].split())
             lines.append(f"  - 권장 수정: {recommendation}")
     ids = ", ".join(row["id"] for row in rows)
-    lines.extend(["", "수정한 항목만 해당 커밋의 `Fixes-Review:` 트레일러에 행 번호까지 적는다.",
-                  "", f"Review-Items: {ids}"])
+    guide = []
+    if any(not row["id"].startswith("H") for row in rows):
+        guide.append("수정한 항목만 해당 커밋의 `Fixes-Review:` 트레일러에 행 번호까지 적는다.")
+    if any(row["id"].startswith("H") for row in rows):      # #1281 — H 는 트레일러 대상이 아니다
+        guide.append("건강도 항목(H)은 `Fixes-Review:` 트레일러 대상이 아니다 — 고친 뒤 재검사로 정리한다.")
+    lines.extend(["", *guide, "", f"Review-Items: {ids}"])
     return "\n".join(lines)
 
 
@@ -78,6 +86,54 @@ def _selection(items):
         item = f"{serial}-{parsed[2]}"
         groups.setdefault(serial, {})[item] = None
     return groups, rejected
+
+
+def _split_health(items) -> tuple[list, list]:
+    """`#1281` — 건강도 H 번호(`H4`)를 떼어 낸다(등장 순·중복 제거). 나머지는 R 규칙(`_selection`)으로 간다."""
+    health, rest = [], []
+    for raw in items:
+        m = _HEALTH.match(raw) if isinstance(raw, str) else None
+        if m is None:
+            rest.append(raw)
+        elif f"H{int(m.group(1))}" not in health:
+            health.append(f"H{int(m.group(1))}")
+    return health, rest
+
+
+def _health_module(health):
+    """H 연결의 읽기·쓰기 자리 — 검사가 대역을 넣지 않으면 `master.health_check` 다."""
+    if health is None:
+        from .. import health_check as health
+    return health
+
+
+def _health_rows(paths, ids, rejected, health, issue=None) -> tuple[list, list]:
+    """`#1281` — 확정 H 만 `(연결할 번호, 본문 행)`. 확정 아님·다른 일감 연결은 `rejected` 에 싣는다.
+
+    `issue` 를 주면 그 일감에 이미 연결된 번호는 `already` 로 따로 돌려준다(행 없음).
+    """
+    valid, rows, already = [], [], []
+    for item in ids:
+        got = health.linkable(paths, item, issue)
+        if not got.get("ok"):
+            rejected.append({"item": item, "reason": got.get("reason") or "확인하지 못했다"})
+        elif got.get("already"):
+            already.append(item)
+        else:
+            valid.append(item)
+            rows.append({"id": item, "file": got["path"], "line": got.get("line") or "",
+                         "description": f"[건강도] {got.get('description') or ''}", "recommendation": ""})
+    return (valid, rows, already) if issue is not None else (valid, rows)
+
+
+def _link_health(paths, ids, issue: int, by: str, health) -> list:
+    """확정 H 에 일감 번호를 남긴다. 실패한 번호와 사유 목록(성공이면 빈 목록)."""
+    failed = []
+    for item in ids:
+        got = health.link_issue(paths, item, issue, by=by or "create_review_tickets")
+        if not got.get("ok"):
+            failed.append({"item": item, "reason": got.get("reason") or "기록하지 못했다"})
+    return failed
 
 
 def _pending_serials(pending: dict) -> set:
@@ -122,17 +178,18 @@ def _preview(paths, data, serial, items, rejected, commit_title):
             "description": _body([rows_by_id[item] for item in valid_ids])}
 
 
-def _preview_bundle(paths, data, groups: dict, rejected: list, subject: str) -> dict:
+def _preview_bundle(paths, data, groups: dict, rejected: list, subject: str, health=((), ())) -> dict:
     """`#1268` — 여러 리뷰 문서의 항목을 일감 하나로 묶는 미리보기. 제목은 사람이 준 `subject` 다.
 
     이미 일감이 연결된 항목은 묶지 않고 거절한다(그 일감에 이어 붙이려면 `issue` 연결을 쓴다).
     결론 난 항목(applied·dismissed)도 거절한다 — 사람의 결정을 덮지 않는다(#1169 · #1274 R903-1).
     """
     serials = sorted(groups)
-    key = "+".join(serials)
-    group = {"review": key, "items": [item for ids in groups.values() for item in ids]}
+    key = "+".join(serials + list(health[0]))                   # #1281 — 확정 H 도 묶는다
+    group = {"review": key, "items": [item for ids in groups.values() for item in ids] + list(health[0])}
     pending = data.get(_PENDING, {})
-    if not isinstance(pending, dict) or key in pending or any(s in _pending_serials(pending) for s in serials):
+    if not isinstance(pending, dict) or key in pending or any(s in _pending_serials(pending)
+                                                              for s in serials + list(health[0])):
         return {**group, "status": "pending", "reason": "이전 생성 결과를 Redmine에서 확인해야 한다"}
     valid, rows = [], []
     for serial in serials:
@@ -153,6 +210,7 @@ def _preview_bundle(paths, data, groups: dict, rejected: list, subject: str) -> 
             else:
                 valid.append(item)
                 rows.append(rows_by_id[item])
+    valid, rows = valid + list(health[0]), rows + list(health[1])
     if not valid:
         return {**group, "status": "failed", "reason": "처리할 리뷰 항목을 찾을 수 없다"}
     return {**group, "items": valid, "status": "preview", "subject": f"[리뷰 대응] {subject}"[:250],
@@ -171,7 +229,7 @@ def _skipped(raw) -> list[str]:
 
 
 def link_review_items(paths, items, *, issue: int, confirm: bool = False, by: str = "",
-                      issue_get=None) -> dict:
+                      issue_get=None, health=None) -> dict:
     """`#1268` — 이미 있는 일감에 리뷰 항목을 연결만 한다(새 일감 0). 기본은 미리보기다.
 
     연결 = `accepted` + 그 일감 번호. 결론 난 항목(applied·dismissed)과 다른 일감에 연결된 항목은
@@ -181,13 +239,20 @@ def link_review_items(paths, items, *, issue: int, confirm: bool = False, by: st
     """
     preview = confirm is not True
     out = {"ok": False, "preview": preview, "issue": issue, "linked": [], "already": [], "rejected": []}
-    groups, out["rejected"] = _selection(items)
-    if not groups:
+    hids, rest = _split_health(items)                   # #1281 — 확정 H 도 연결한다
+    groups, out["rejected"] = _selection(rest)
+    if not groups and not hids:
         return {**out, "reason": "연결할 리뷰 항목이 없다"}
     got = (issue_get or redmine.get_issue)(issue)
     if not isinstance(got, dict) or got.get("error") or not got.get("id"):
         why = got.get("error") if isinstance(got, dict) else ""
         return {**out, "reason": f"일감 #{issue} 을 Redmine 에서 확인하지 못했다{' — ' + str(why) if why else ''}"}
+    hmod = _health_module(health) if hids else None
+    hlink = []
+    if hids:
+        hlink, _, hal = _health_rows(paths, hids, out["rejected"], hmod, issue)
+        out["linked"].extend(hlink)
+        out["already"].extend(hal)
     with FX._locked(paths.root):
         data = FX.load(paths.root)
         for serial, ids in groups.items():
@@ -215,9 +280,14 @@ def link_review_items(paths, items, *, issue: int, confirm: bool = False, by: st
         elif not preview and out["linked"]:
             entry = FX._status_entry("accepted", by=by, note=f"리뷰 대응 일감 #{issue}", issue=issue)
             for item in out["linked"]:
-                data["status"][item] = dict(entry)
+                if not item.startswith("H"):            # H 는 건강도 저장소에 남긴다(#1281)
+                    data["status"][item] = dict(entry)
             FX._save(paths.root, data)
-    out["ok"] = not out["rejected"] and bool(out["linked"] or out["already"])
+    if not preview and hlink and not out["rejected"]:
+        failed = _link_health(paths, hlink, issue, by, hmod)
+        if failed:
+            out["health_failed"] = failed
+    out["ok"] = not out["rejected"] and not out.get("health_failed") and bool(out["linked"] or out["already"])
     return out
 
 
@@ -237,7 +307,8 @@ def _recommend(names: list) -> str:
     return hits[-1] if hits else ""
 
 
-def _create_group(paths, data, group: dict, *, project: str, by: str, create, milestone: str = "") -> dict:
+def _create_group(paths, data, group: dict, *, project: str, by: str, create, milestone: str = "",
+                  health=None) -> dict:
     serial = group["review"]
     pending = data.setdefault(_PENDING, {})
     pending[serial] = {"items": group["items"], "project": project, "subject": group["subject"]}
@@ -269,7 +340,8 @@ def _create_group(paths, data, group: dict, *, project: str, by: str, create, mi
     else:
         entry = FX._status_entry("accepted", by=by, note=f"리뷰 대응 일감 #{issue}", issue=issue)
         for item in group["items"]:
-            data["status"][item] = entry
+            if not item.startswith("H"):                # H 는 건강도 저장소에 남긴다(#1281)
+                data["status"][item] = entry
 
     # POST 결과가 확실할 때만 예약을 해제한다. 성공한 묶음의 항목은 한 번에 기록한다.
     del pending[serial]
@@ -285,13 +357,29 @@ def _create_group(paths, data, group: dict, *, project: str, by: str, create, mi
             out["skipped"] = skipped
         return out
     if type(issue) is int and issue > 0:
-        return {**group, "status": "created", "issue": issue, **({"skipped": skipped} if skipped else {})}
+        hids = [item for item in group["items"] if item.startswith("H")]
+        failed = _link_health(paths, hids, issue, by, _health_module(health)) if hids else []
+        return {**group, "status": "created", "issue": issue, **({"skipped": skipped} if skipped else {}),
+                **({"health_failed": failed} if failed else {})}
     return {**group, "status": "failed", "reason": f"Redmine 생성 거절: {error}"}
+
+
+def _preview_health(paths, data, item: str, rejected: list, health) -> dict:
+    """`#1281` — 확정 H 하나를 일감 하나로 만드는 미리보기."""
+    group = {"review": item, "items": [item]}
+    pending = data.get(_PENDING, {})
+    if not isinstance(pending, dict) or item in _pending_serials(pending):
+        return {**group, "status": "pending", "reason": "이전 생성 결과를 Redmine에서 확인해야 한다"}
+    valid, rows = _health_rows(paths, [item], rejected, health)
+    if not valid:
+        return {**group, "status": "failed", "reason": "처리할 건강도 항목이 없다"}
+    return {**group, "status": "preview", "subject": f"[건강도 대응] {item} — {rows[0]['file']}"[:250],
+            "description": _body(rows)}
 
 
 def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "", milestone: str = "",
                           subject: str = "", issue: int = 0, create=None, project_lookup=None,
-                          commit_title=None, versions=None, issue_get=None) -> dict:
+                          commit_title=None, versions=None, issue_get=None, health=None) -> dict:
     """선택 항목의 미리보기를 돌려주고, 확인된 요청에서만 일감을 만들고 색인을 갱신한다.
 
     `#1183` — 일감은 사람이 고른 마일스톤에 속한다. 미리보기는 그 Redmine 프로젝트의 열린 버전
@@ -309,7 +397,8 @@ def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "", 
             return {"ok": False, "preview": confirm is not True, "reason": f"issue 는 양의 일감 번호다 (받은 값 {issue!r})"}
         if subject:
             return {"ok": False, "preview": confirm is not True, "reason": "subject(묶음 생성)와 issue(연결)는 함께 줄 수 없다"}
-        return link_review_items(paths, items, issue=issue, confirm=confirm, by=by, issue_get=issue_get)
+        return link_review_items(paths, items, issue=issue, confirm=confirm, by=by, issue_get=issue_get,
+                                 health=health)
     preview = confirm is not True
     out = {"ok": False, "preview": preview, "redmine_project": "", "groups": [], "rejected": []}
     if not isinstance(items, (list, tuple)) or not items:
@@ -327,21 +416,25 @@ def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "", 
         if milestone not in names:
             return {**out, "reason": f"열린 버전이 아니다: {milestone!r} — 후보 {names or '없음(조회 실패 또는 열린 버전 없음)'}"}
         out["milestone"] = milestone
-    groups, out["rejected"] = _selection(items)
+    hids, rest = _split_health(items)                   # #1281 — 확정 H 는 건강도 저장소로 확인한다
+    groups, out["rejected"] = _selection(rest)
+    hmod = _health_module(health) if hids else None
     title = commit_title or _commit_title
-    if subject and groups:
+    if subject and (groups or hids):
         with FX._locked(paths.root):
             data = FX.load(paths.root)
+            hrows = _health_rows(paths, hids, out["rejected"], hmod) if hids else ((), ())
             group = _preview_bundle(paths, data, {s: list(ids) for s, ids in groups.items()},
-                                    out["rejected"], subject)
+                                    out["rejected"], subject, hrows)
             if not preview and group["status"] == "preview":
                 group = _create_group(paths, data, group, project=project, by=by,
-                                      create=create or redmine.create_issue, milestone=milestone)
+                                      create=create or redmine.create_issue, milestone=milestone, health=hmod)
         out["groups"].append(group)
     elif preview:
         data = FX.load(paths.root)
         out["groups"] = [_preview(paths, data, serial, list(ids), out["rejected"], title)
                          for serial, ids in groups.items()]
+        out["groups"] += [_preview_health(paths, data, item, out["rejected"], hmod) for item in hids]
     else:
         for serial, ids in groups.items():
             with FX._locked(paths.root):
@@ -351,8 +444,16 @@ def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "", 
                     group = _create_group(paths, data, group, project=project, by=by,
                                           create=create or redmine.create_issue, milestone=milestone)
             out["groups"].append(group)
+        for item in hids:
+            with FX._locked(paths.root):
+                data = FX.load(paths.root)
+                group = _preview_health(paths, data, item, out["rejected"], hmod)
+                if group["status"] == "preview":
+                    group = _create_group(paths, data, group, project=project, by=by,
+                                          create=create or redmine.create_issue, milestone=milestone, health=hmod)
+            out["groups"].append(group)
     out["ok"] = not out["rejected"] and all(group["status"] not in ("failed", "pending")
-                                            for group in out["groups"])
+                                            and not group.get("health_failed") for group in out["groups"])
     # R711-1 — 마일스톤 등이 붙지 않은 일감을 최상위에서도 알린다(최상위 milestone 은 요청값이다)
     unattached = [f"{g['review']} #{g.get('issue')}: {s}" for g in out["groups"] for s in g.get("skipped") or ()]
     if unattached:
