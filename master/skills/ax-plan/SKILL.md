@@ -45,7 +45,7 @@ description: AX 마스터에서 Redmine 일감을 **시작·재개·진행 마�
     ax-projects:plan_propose_tool(issue_id, tasks, checklist, why, autonomy, strategy)   플랜 제안 노트 — 태스크·완료 체크리스트·자율성·전략 (#963·#1107)
     ax-projects:health_suspects_tool(project)                   코드베이스 의심 목록 — 저장된 진단만 읽는다 (#1107)
     ax-projects:health_get_tool(serial, project)                  H 번호의 클래스·이유·상태를 조회 (#1116)
-    ax-projects:health_set_state_tool(serial, state, reason, user_answer, project)   사람의 확정·오판을 기록 (#1116)
+    ax-projects:health_set_state_tool(serial, state, reason, user_answer, project, commit, branch)   사람의 확정·오판·수정 완료를 기록 (#1116·#1284)
     ax-projects:plan_set_tool(issue_id, tasks, why, user_answer)   등록 — 최신 제안과 같은 목록 + 사용자 동의 (#963)
     ax-projects:plan_autonomy_tool(issue_id, value, why, tasks)    자율성 변경 → 대기 태스크만 재제안(스킬 ax-autonomy)
     ax-projects:plan_transition_tool(issue_id, task_id, to, note)   상태 전이 — 상태를 바꾸는 유일한 쓰기
@@ -237,7 +237,7 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
   `#1282` — 마감 응답에 `health_ask` 가 있으면 이 일감에 연결된 확정 H 가 있다. 마무리 명령 뒤(색인 미러가 끝 커밋을
   받은 뒤) 그 `question` 을 `ax-projects:interview_ask_tool`(stage=decision)로 묻는다 — 파일당 상용 LLM 1회다. 동의하면
   운영 저장소에서 `command` 를 돌리고 `after`(`health_check linked <프로젝트> <N>`, 읽기)로 판정을 보인다. 「고침 기록 제안」인
-  H 만 사용자에게 다시 묻고, 동의하면 `ax-projects:health_set_state_tool`(state=`applied`, `user_answer`)로 기록한다.
+  H 만 사용자에게 다시 묻고, 동의하면 `ax-projects:health_set_state_tool`(state=`applied`, `user_answer`, 고친 `commit`)로 기록한다.
   「확정 유지」·「재검사 전」은 그대로 둔다 — 자동으로 닫지 않는다(`#1116`). 거절이면 아무것도 돌리지 않는다.
 - 등록이 실패하면 잠금이 **남고 일감도 열린 채다**(`registered: false` · `closed: false` · `why`) — 리뷰가
   이어지지 않은 채 다음으로 가지 않게 하는 장치다. 사유를 보고하고 묻는다(같은 인자로 다시 부르면 같은

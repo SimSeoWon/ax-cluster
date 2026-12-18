@@ -71,6 +71,8 @@ LLM 호출 없이 결과를 저장한다. 코드 건강도 화면 `/health-check
    - 사용자에게 결론과 근거를 보여 주고 확정 또는 오판인지 이유와 함께 묻는다.
 4. 사용자가 정한 뒤 `ax-projects:health_set_state_tool(serial, state, reason, user_answer, project)`로 기록한다.
    확정은 `accepted`, 오판은 `dismissed`, H 상태를 되돌릴 때는 `open` 이다. `user_answer` 에 사용자 답 원문을 넣는다.
+   고친 뒤 재검사가 기준 미만이면(`health_check linked` 의 「고침 기록 제안」) 사용자에게 묻고 `applied` 에 고친
+   `commit`·`branch` 를 함께 준다 — 확정한 H 만 된다(`#1284`).
    확정은 고칠 때까지 착수 전 알림에 나오고, 오판은 그 코드가 바뀔 때까지 목록에서 빠진다.
 
 ## 하지 않는 것
