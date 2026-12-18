@@ -27,7 +27,7 @@ def _query(issue: dict) -> str:
 
 def default_rag(query: str, issue_id: int = 0) -> dict:
     from master.context_search import search_log
-    from master.projects import mcp_server
+    from master.projects.mcp_tools import search as mcp_server   # #1279 — 검색 보조가 사는 모듈
     # `#855` — 재료 검색은 어느 일감의 착수 전 인터뷰인지 안다. 그 번호를 관측값으로 남긴다
     links = mcp_server._search_links(issue_id, "착수 전 인터뷰 재료", source="interview") if issue_id else {}
     with search_log.search_context(caller="interview", task_type="interview_materials",

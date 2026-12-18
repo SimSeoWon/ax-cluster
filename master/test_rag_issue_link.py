@@ -13,7 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import interview_materials as IM                      # noqa: E402
 from master.context_search import search_log as log              # noqa: E402
-from master.projects import mcp_server as M                      # noqa: E402
+from master.projects.mcp_tools import search as M               # noqa: E402  #1279 검색 도구 모듈
 
 
 class IssueLinkTests(unittest.TestCase):

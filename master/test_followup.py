@@ -1450,7 +1450,7 @@ def test_register_tool_carries_wait_command():
     """등재 응답이 대기 명령을 싣는다 — 등재와 대기를 한 입구로 (`#798` ①)."""
     import json as _json
     try:
-        from master.projects import mcp_server as pj
+        from master.projects.mcp_tools import registry as pj   # #1279 — 등재 도구가 사는 모듈을 패치한다
     except ImportError as e:                       # mcp SDK 가 없는 환경 — 실패로 남긴다
         check("register_work_tool import", False, str(e))
         return
