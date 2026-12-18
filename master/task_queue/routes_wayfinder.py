@@ -58,7 +58,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             branch, start_rev = assignment.get("child_branch") or "", assignment.get("child_base") or ""
             if not branch or not start_rev:
                 raise HTTPException(409, "assignment has no child branch — dispatch must create it from the Root branch")
-            git, _ = ctx.node_git()
+            git, _ = ctx.node_git(assignment["root_id"])
             rc, tip = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}")
             if rc != 0:
                 raise HTTPException(409, f"child branch {branch} is missing")
@@ -89,7 +89,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         with ctx.node_ticket(request, issue_id) as (lock_root, assignment, _):
             if not assignment.get("start_rev"):
                 raise HTTPException(409, "node work has not been started")
-            git, _ = ctx.node_git()
+            git, _ = ctx.node_git(assignment["root_id"])
             branch = assignment["branch"]
             rc, end = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}")
             end = end.strip().lower()

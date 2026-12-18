@@ -90,12 +90,16 @@ class ServerContext:
             yield lock_root, assignment, issue
 
     @staticmethod
-    def node_git():
-        from .. import issue_infra
-        from ..work.runner import SELF_PROJECT
+    def node_git(root_id: int):
+        """`#1095` — 배정 Root 일감의 프로젝트 저장소(종전 `SELF_PROJECT` 고정)."""
+        from .. import issue_infra, redmine, wayfinder_project
 
         try:
-            git, _, main = issue_infra.span_source(SELF_PROJECT)
+            project = wayfinder_project.for_root(root_id, rm=redmine)
+        except wayfinder_project.RootProjectRefused as error:
+            raise HTTPException(409, f"node project refused: {error}")
+        try:
+            git, _, main = issue_infra.span_source(project.name)
         except issue_infra.SpanError:
             raise HTTPException(502, "node repository lookup failed")
         return git, main

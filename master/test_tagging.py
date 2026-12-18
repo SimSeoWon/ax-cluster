@@ -844,10 +844,13 @@ def test_wayfinder_node_start_submit_live() -> None:
     from unittest.mock import patch
 
     from client.runtime import client_mcp
-    from master import issue_infra, issue_lock, plan_block, redmine, spec_block
+    from types import SimpleNamespace
+
+    from master import issue_infra, issue_lock, plan_block, redmine, spec_block, wayfinder_project
     from master.auth import auth_headers, issue_node_ticket_grant
 
     iid, root_id = 1050, 1008
+    resolved = []   # #1095 — node_git 이 배정 Root 로 프로젝트를 해석한다
     base = f"/api/v1/wayfinder/issue/{iid}"
     spec = "\n".join(f"## {h}\n승인된 내용" for h in ("문제", "분류", "관측", "범위", "완료 조건", "열린 결정"))
     approved = plan_block.append(
@@ -891,7 +894,9 @@ def test_wayfinder_node_start_submit_live() -> None:
                                                         expires_at=int(time.time()) + 60))
 
         with patch.object(issue_lock, "default_root", return_value=lock_root), \
-                patch.object(issue_infra, "span_source", return_value=(git, str(bare), "main")), \
+                patch.object(issue_infra, "span_source", return_value=(git, str(bare), "main")) as span, \
+                patch.object(wayfinder_project, "for_root",
+                             side_effect=lambda rid, **kw: resolved.append(rid) or SimpleNamespace(name="Proj1095")), \
                 patch.object(redmine, "api_key", return_value="test-key"), \
                 patch.object(redmine, "_request", side_effect=lambda method, url, _key, payload=None, **kw:
                              sender(method, url, payload)):
@@ -980,6 +985,15 @@ def test_wayfinder_node_start_submit_live() -> None:
                   res.status_code == 200 and res.json()["start_rev"] == want[-1]
                   and res.json()["branch"] == branch2
                   and res.json()["family"] == "claude" and len(notes) == 3, res.text)
+            check("#1095 node_git 은 배정 Root 로 프로젝트를 해석해 그 프로젝트 저장소를 연다",
+                  resolved and set(resolved) == {root_id}
+                  and {call.args[0] for call in span.call_args_list} == {"Proj1095"}, f"{resolved} {span.call_args_list}")
+            with patch.object(wayfinder_project, "for_root",
+                              side_effect=wayfinder_project.RootProjectRefused("Root 프로젝트 X 가 마운트되어 있지 않다")):
+                before = len(notes)
+                res = c.post(base + "/submit", headers=H3, json={"summary": "비마운트"})
+            check("#1095 Root 프로젝트 거절이면 409 · 쓰기 0",
+                  res.status_code == 409 and "마운트" in res.text and len(notes) == before, res.text)
 
 
 if __name__ == "__main__":
