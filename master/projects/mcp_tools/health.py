@@ -54,20 +54,23 @@ def health_get_tool(serial: str, project: str = "") -> str:
 
 
 @mcp.tool()
-def health_set_state_tool(serial: str, state: Literal["accepted", "dismissed", "open"],
-                          reason: str, user_answer: str, project: str = "") -> str:
-    """H 번호를 확정(accepted)·오판(dismissed)·되돌리기(open)로 기록한다.
+def health_set_state_tool(serial: str, state: Literal["accepted", "dismissed", "applied", "open"],
+                          reason: str, user_answer: str, project: str = "", commit: str = "",
+                          branch: str = "") -> str:
+    """H 번호를 확정(accepted)·오판(dismissed)·수정 완료(applied)·되돌리기(open)로 기록한다.
 
     사용자가 직접 결정한 뒤 호출한다. `reason` 은 이유, `user_answer` 는 사용자 답 원문이다.
+    수정 완료는 확정한 H 만 된다 — 재검사가 「고침 기록 제안」을 냈을 때 고친 `commit`·`branch` 를 함께 준다(#1284).
     `project` 를 비우면 마운트된 프로젝트를 쓴다.
     """
     from ... import health_check
     from ...context_search.paths import resolve_mounted_only
-    if state not in ("accepted", "dismissed", "open") or not reason.strip() or not user_answer.strip():
-        return _fail(ValueError("확정·오판·되돌리기 중 하나와 이유, 사용자 답 원문이 필요하다"))
+    if state not in ("accepted", "dismissed", "applied", "open") or not reason.strip() or not user_answer.strip():
+        return _fail(ValueError("확정·오판·수정 완료·되돌리기 중 하나와 이유, 사용자 답 원문이 필요하다"))
+    fixed = {k: v.strip() for k, v in (("commit", commit), ("branch", branch)) if v.strip()}
     try:
         return json.dumps(health_check.set_state(resolve_mounted_only(project), serial, state,
-                                                 note=reason, by=user_answer), ensure_ascii=False)
+                                                 note=reason, by=user_answer, **fixed), ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 

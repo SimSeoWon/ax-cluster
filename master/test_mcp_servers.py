@@ -213,6 +213,18 @@ def _health_tools() -> None:
               and record_review.call_args.args == ("트윈:AX", "H12")
               and record_review.call_args.kwargs == payload
               and set_state.call_count == 1)
+        got = json.loads(pj.health_set_state_tool("H12", "applied", "재검사 0.35", "고침으로 기록해", "AX",
+                                                  commit=" 9367eb8 ", branch="issue/1280"))
+        check("  #1284 수정 완료 인자(commit·branch) 전달", got.get("id") == "H12"
+              and set_state.call_args.args == ("트윈:AX", "H12", "applied")
+              and set_state.call_args.kwargs == {"note": "재검사 0.35", "by": "고침으로 기록해",
+                                                 "commit": "9367eb8", "branch": "issue/1280"})
+        calls = set_state.call_count
+        bad = json.loads(pj.health_set_state_tool("H12", "applied", "", "고침으로 기록해", "AX", commit="9367eb8"))
+        check("  #1284 수정 완료도 이유가 없으면 거절", bad.get("ok") is False and set_state.call_count == calls)
+        set_state.return_value = {"ok": False, "reason": "H12 는 확정되지 않았다 — 확정한 것만 고친다"}
+        bad = json.loads(pj.health_set_state_tool("H12", "applied", "이유", "고침", "AX"))
+        check("  #1284 미확정 거절은 set_state 응답 그대로", bad.get("ok") is False and "확정되지 않았다" in bad.get("reason", ""))
 
 
 _health_tools()
