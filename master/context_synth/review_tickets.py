@@ -278,15 +278,22 @@ def link_review_items(paths, items, *, issue: int, confirm: bool = False, by: st
             out["not_linked"], out["linked"] = out["linked"], []
             out["reason"] = f"거절 항목 {len(out['rejected'])}건 — 아무것도 연결하지 않았다(전부 아니면 무)"
         elif not preview and out["linked"]:
-            entry = FX._status_entry("accepted", by=by, note=f"리뷰 대응 일감 #{issue}", issue=issue)
-            for item in out["linked"]:
-                if not item.startswith("H"):            # H 는 건강도 저장소에 남긴다(#1281)
-                    data["status"][item] = dict(entry)
-            FX._save(paths.root, data)
-    if not preview and hlink and not out["rejected"]:
-        failed = _link_health(paths, hlink, issue, by, hmod)
-        if failed:
-            out["health_failed"] = failed
+            # `#1289` — H 를 먼저 잇는다. 하나라도 실패하면 R 은 저장하지 않는다(전부 아니면 무 · 쓰기 0).
+            # H 쓰기는 되돌리는 함수가 없어 앞서 성공한 H 는 남는다 — linked 에 그대로 드러낸다.
+            failed = _link_health(paths, hlink, issue, by, hmod) if hlink else []
+            if failed:
+                bad = {row["item"] for row in failed}
+                out["health_failed"] = failed
+                out["not_linked"] = [item for item in out["linked"] if not item.startswith("H")]
+                out["linked"] = [item for item in hlink if item not in bad]
+                out["reason"] = (f"건강도 연결 실패 {len(failed)}건 — 리뷰 항목 {len(out['not_linked'])}건은 "
+                                 "저장하지 않았다(전부 아니면 무)")
+            else:
+                entry = FX._status_entry("accepted", by=by, note=f"리뷰 대응 일감 #{issue}", issue=issue)
+                for item in out["linked"]:
+                    if not item.startswith("H"):        # H 는 건강도 저장소에 남긴다(#1281)
+                        data["status"][item] = dict(entry)
+                FX._save(paths.root, data)
     out["ok"] = not out["rejected"] and not out.get("health_failed") and bool(out["linked"] or out["already"])
     return out
 
