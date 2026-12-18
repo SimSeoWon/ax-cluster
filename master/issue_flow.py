@@ -657,7 +657,8 @@ def _span(repo: Path, branch: str) -> tuple[str, str, list]:
 def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=None, register=None, link=None,
            review_root=None, events_path=None, logf=None, fetch: bool = True,
            lock_root=None, project: str = REVIEW_PROJECT, worktree_root=None, map_hook=None,
-           fixes_hook=None, ledger_root=None, merge_main: bool = False, structure_hook=None) -> dict:
+           fixes_hook=None, ledger_root=None, merge_main: bool = False, structure_hook=None,
+           health_link_hook=None) -> dict:
     """일감 작업을 마친다. `confirm=False` 면 보고만 한다(쓰기 0).
 
     `#982` T5 — 닫기가 성공하면 `map_hook`(기본 `wayfinder.on_node_closed`)이 노드 표지 있는 일감의 Root 맵을
@@ -693,6 +694,10 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     `#1198` T3 — 경량 플랜 일감은 쓰기 전에 T1·T2 가 완료이고 각 최신 실행이 통과·「다음」인지 본다(`_lightweight_gate`).
     결과의 `lightweight` 구획이 승인 범위와 단계별 근거를 보이고, 승인 시 push 뒤 `[ax:lightweight-close]` 노트 한 건을
     단다(실패는 `problems`). 장부 위치는 `ledger_root` → 없으면 `interview_ledger.default_root(project)`.
+
+    `#1282` — 승인 시 `health_link_hook(N, project=)`(기본 `issue_record.default_health_link_hook`)이 이 일감에
+    연결된 확정 H 를 모으면 반환에 `health_ask`(재검사 질문·명령·판정 조회)를 싣고 마감 노트에 한 줄 남긴다.
+    재검사·고침 기록은 사람이 동의한 뒤다. 실패는 생략 한 줄이다(마감은 그대로). 대역 주입 실행은 훅을 줄 때만.
     """
     repo, wt_root, ws_why = _workspace(repo, worktree_root, project)
     injected = noter is not None or register is not None or link is not None
@@ -908,6 +913,9 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
             raise IssueFlowError("대역 주입 실행에 review_root 가 없다 — 운영 트윈을 건드리지 않는다")
         return Path(review_root) if review_root is not None else _default_review_root(project)
 
+    wrap_repo = Path(repo).resolve() if repo is not None else REPO
+    hask, hline = REC.health_ask(health_link_hook if (health_link_hook is not None or injected)
+                                 else REC.default_health_link_hook, n, project=project, repo=wrap_repo, log=log)
     got = INF.finish_record(issue_id, project=project, track_root_fn=_track_root, lroot=lroot,
                             lock_held=lock_held, base=base, end=end, commits=commits, branch=branch,
                             deleted="" if deleted else " 실패", register=register, link=link,
@@ -915,7 +923,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                             map_hook=map_hook if (map_hook is not None or injected) else _default_map_hook,
                             health_hook=None if injected else INF.default_health_hook,
                             fixes_hook=fixes_hook if (fixes_hook is not None or injected) else _default_fixes_hook(repo),
-                            body_get=body_get, live=found.get("live"), structure=structure)
+                            body_get=body_get, live=found.get("live"), structure=structure, health_line=hline)
     if light is not None:                               # #1198 T3 — 별도 리포트 대신 이 노트가 근거다
         posted = INF.call_redmine(noter, n, notes=lightweight_note(light))
         if posted.startswith("[주의]"):
@@ -925,7 +933,6 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
             done.append("lightweight_note")
             log("lightweight", "경량 마감 근거 노트")
     # `#921` — 마감 뒤 단계(신선도 판정·재기동·인수인계 확인·배달·기록)는 이 명령이 집행한다(§1.9)
-    wrap_repo = Path(repo).resolve() if repo is not None else REPO
     next_cmd = f"AX_PROJECTS_ROOT={wrap_repo} {wrap_repo}/.venv/bin/python -m master.issue_wrapup {issue_id} --project {project}"
     # `#1203` — 인수인계서는 자동으로 쓰지 않는다: 사용자에게 갱신 여부를 묻고 그 답으로 갈래를 고른다
     handoff_ask = {"question": f"#{issue_id} 작업 완료분을 인수인계서(docs/orchestrator-handoff.md)에 적을까요?",
@@ -935,7 +942,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
             "registered": got["registered"], "round": got["round"],
             "lock_released": got["lock_released"], "verify_held": got.get("verify_held", False),
             "closed": got.get("closed", False), "map": got.get("map"), "fixes": got.get("fixes"),
-            "next": next_cmd, "handoff_ask": handoff_ask,
+            "next": next_cmd, "handoff_ask": handoff_ask, **({"health_ask": hask} if hask else {}),
             "why": " · ".join(problems), "log": log.lines}
 
 

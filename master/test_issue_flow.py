@@ -387,6 +387,53 @@ def t_finish_structure_failure_1138(tmp):
     check("#1138 대역 주입 실행에 훅이 없으면 구획도 없다(운영 트윈을 읽지 않는다)", "structure" not in r, str(r)[:300])
 
 
+def t_finish_health_ask_1282(tmp):
+    """`#1282` — 연결 확정 H 가 있으면 승인 응답 health_ask · 노트·로그 한 줄 · 없거나 실패면 마감 그대로."""
+    repo, iss, base, end = started(tmp)
+    seen = []
+
+    def hook(n, *, project):
+        seen.append((n, project))
+        return {"ok": True, "items": [{"id": "H8", "path": "master/health_check.py", "unit": "", "score": 0.65}],
+                "paths": ["master/health_check.py"]}
+    r = IF.finish(7, repo=repo, noter=iss.note, review_root=twin(tmp), health_link_hook=hook)
+    check("#1282 미리보기는 묻지 않는다(훅 안 부름)", "health_ask" not in r and seen == [], str(seen))
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, review_root=twin(tmp), health_link_hook=hook)
+    ask = r.get("health_ask") or {}
+    check("[중요] #1282 승인 → health_ask(항목·질문·호출 수·재검사·조회 명령)",
+          r.get("closed") is True and seen == [(7, IF.REVIEW_PROJECT)] and ask.get("calls") == 1
+          and [x["id"] for x in ask.get("items", [])] == ["H8"] and "재검사할까요" in ask.get("question", "")
+          and ask.get("command", "").endswith(f"health_check run {IF.REVIEW_PROJECT} --paths master/health_check.py")
+          and ask.get("after", "").endswith(f"health_check linked {IF.REVIEW_PROJECT} 7")
+          and "handoff_ask" in r, str(r)[:600])
+    check("#1282 마감 노트·로그 한 줄", "연결 확정 H H8 — 재검사 권고" in iss.notes[-1][0]
+          and any("[health]" in x or "health" in x for x in r["log"] if "H8" in x), iss.notes[-1][0][-300:])
+    repo2 = make_repo(tmp / "two")
+    iss2 = Issue(SPEC + PLAN)
+    IF.start(7, repo=repo2, getter=iss2.get, noter=iss2.note)
+    (repo2 / "b.txt").write_text("b")
+    sh(repo2, "add", "b.txt")
+    sh(repo2, "commit", "-q", "-m", "b")
+
+    def none(n, *, project):
+        return {"ok": True, "items": [], "paths": []}
+    r = IF.finish(7, confirm=True, repo=repo2, noter=iss2.note, review_root=tmp / "two" / "twin", health_link_hook=none)
+    check("#1282 연결 H 없음 → 키·노트 줄 없음", r["ok"] and "health_ask" not in r
+          and "재검사" not in iss2.notes[-1][0], str(r)[:300])
+    repo3 = make_repo(tmp / "three")
+    iss3 = Issue(SPEC + PLAN)
+    IF.start(7, repo=repo3, getter=iss3.get, noter=iss3.note)
+    (repo3 / "c.txt").write_text("c")
+    sh(repo3, "add", "c.txt")
+    sh(repo3, "commit", "-q", "-m", "c")
+
+    def boom(n, *, project):
+        raise OSError("진단 DB 잠김")
+    r = IF.finish(7, confirm=True, repo=repo3, noter=iss3.note, review_root=tmp / "three" / "twin", health_link_hook=boom)
+    check("#1282 수집 실패 → 생략 한 줄 · 마감 ok·closed", r["ok"] and r.get("closed") is True and "health_ask" not in r
+          and "연결 H 재검사 권고 생략 — OSError: 진단 DB 잠김" in iss3.notes[-1][0], str(r)[:400])
+
+
 def t_finish_structure_default_hook_1138(tmp):
     """`#1138` — 기본 훅: AXCluster 트윈을 마운트와 무관하게 resolve 하고 플랜 대상 칸을 계획 근거로 넘긴다."""
     from master import health_delta as HD
@@ -1870,7 +1917,7 @@ def main() -> int:
                t_workspace_operational_refusals, t_start_requires_mcp_client,
                t_authors_reach_track_round, t_unknown_client_warns,
                t_finish_lightweight_1198, t_finish_lightweight_note_failure_1198, t_finish_lightweight_no_code_1263,
-               t_finish_structure_1138, t_finish_structure_failure_1138, t_finish_structure_default_hook_1138,
+               t_finish_structure_1138, t_finish_structure_failure_1138, t_finish_structure_default_hook_1138, t_finish_health_ask_1282,
                t_structure_report_one_line_1260, t_structure_default_hook_note_on_summary_1260):
         run(fn)
     for tpl in _TPL:

@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import shlex
 from functools import partial
 
 from master.issue_common import NO_LOCK, Log, call_redmine, lock_logf
@@ -27,6 +28,8 @@ STATE_CLOSE_FAIL = "닫기 실패 — {why}. 사람이 확인한다(main 적용�
 TRACK_OK = ("라운드 {round} 에 해시 {n}개 등록{already} — 해시별 커밋 리뷰가 끝날 때마다 이 일감에 진행 노트가 "
             "남고, 모두 끝나면 `{base12}..{end12}` 종합 리뷰 1회의 결과가 노트로 남는다")
 TRACK_FAIL = "등록 실패 — {why}. 해시별·종합 리뷰가 이 일감에 이어지지 않는다"
+# `#1282` — 연결 확정 H 의 재검사는 묻고 동의 뒤에만 돈다(상용 LLM · 상태 기록은 사람, #1116)
+HEALTH_ASK = "연결된 확정 H {n}건({ids}) — 대상 파일 {m}개를 재검사할까요? (파일당 상용 LLM 1회 · 동의 뒤에만)"
 
 
 def default_health_hook(root, issue_id, *, base: str, end: str) -> dict:
@@ -76,6 +79,45 @@ def structure_report(hook, issue_id, *, repo, base: str, end: str, body_get, log
     return got
 
 
+def default_health_link_hook(issue_id, *, project: str) -> dict:
+    """`#1282` — 이 일감에 연결된 확정 H(읽기만)."""
+    from master import health_check as hc
+    from master.context_search.paths import resolve
+    return hc.linked_for_issue(resolve(project), int(issue_id))
+
+
+def health_ask(hook, issue_id, *, project: str, repo, log: Log) -> tuple:
+    """Build the re-check question for linked accepted H (`#1282`).
+
+    Return `(health_ask | None, note line)`. Nothing is asked when no H is
+    linked; a failure becomes a one-line skip notice and never blocks the
+    closing.
+    """
+    if hook is None:
+        return None, ""
+    try:
+        got = hook(issue_id, project=project)
+        if not isinstance(got, dict) or not got.get("ok"):
+            raise RuntimeError(got.get("reason") if isinstance(got, dict) else f"반환 형식 오류 {got!r}"[:200])
+    except Exception as e:                              # noqa: BLE001 — 마감을 막지 않는다
+        line = f"연결 H 재검사 권고 생략 — {type(e).__name__}: {' '.join(str(e).split())}"[:300]
+        log("health", line)
+        return None, line
+    items = got.get("items") or []
+    if not items:
+        return None, ""
+    ids, files = [x["id"] for x in items], list(got.get("paths") or ())
+    py = f"AX_PROJECTS_ROOT={repo} {repo}/.venv/bin/python -m master.health_check"
+    ask = {"items": items, "calls": len(files),
+           "question": HEALTH_ASK.format(n=len(ids), ids=", ".join(ids), m=len(files)),
+           "command": f"{py} run {project} --paths {shlex.join(files)}",
+           "after": f"{py} linked {project} {int(issue_id)}"}
+    line = (f"연결 확정 H {', '.join(ids)} — 재검사 권고(파일 {len(files)}개, 동의 뒤) · "
+            f"판정 조회 `health_check linked {project} {int(issue_id)}` · 고침 기록은 사람")
+    log("health", line)
+    return ask, line
+
+
 def default_register(root, issue_id, **kw) -> dict:
     from master.context_synth import issue_track as it
     return it.register(root, issue_id, **kw)
@@ -89,7 +131,7 @@ def default_link(root, issue_id, **kw) -> dict:
 def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bool, base: str, end: str,
                   commits: list, branch: str, deleted: str, register, link, noter, log: Log,
                   done: list, problems: list, by: str, map_hook=None, health_hook=None, fixes_hook=None,
-                  body_get=None, live=None, structure=None) -> dict:
+                  body_get=None, live=None, structure=None, health_line: str = "") -> dict:
     """종료의 기록 쪽 — 마감 추적 등록 → 리뷰 연결 → 잠금 해제(등록 성공 시만) → 「리뷰 요청」 노트 + 닫기.
 
     `#982` T5 — `map_hook(issue_id, logf=)` 를 주면 **닫기가 성공한 뒤에만** 부른다(웨이파인더 노드면 그
@@ -121,7 +163,8 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
     lock_text = _finish_lock_text(lroot, n, lock_held=lock_held, registered=registered, round=track_round,
                                   log=log, done=done, problems=problems, by=by, live=live)
     note = partial(_finish_note, base=base, end=end, commits=commits, branch=branch, deleted=deleted,
-                   track=track_text, lock=lock_text, fixes=fixes, live=live, structure=structure)
+                   track=track_text, lock=lock_text, fixes=fixes, live=live, structure=structure,
+                   health_line=health_line)
     closed, res = _close_or_note(noter, issue_id, close=registered, note=note, log=log, done=done,
                                  problems=problems)
     map_result = _run_map(map_hook, n, log=log, done=done, unchanged=True) if closed else None
@@ -353,7 +396,7 @@ def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round
 
 
 def _finish_note(state: str, *, base: str, end: str, commits: list, branch: str, deleted: str, track: str,
-                 lock: str, fixes, live=None, structure=None) -> str:
+                 lock: str, fixes, live=None, structure=None, health_line: str = "") -> str:
     """`finish_record` 의 「리뷰 요청」 노트 — `state` 문단만 닫기 결과에 따라 다르다."""
     from master import plan_checklist as PC
     lines = "\n".join(f"- `{c[:12]}` {c[41:]}" for c in commits)
@@ -362,7 +405,8 @@ def _finish_note(state: str, *, base: str, end: str, commits: list, branch: str,
                               deleted=deleted, commits=lines, track=track, lock=lock, state=state) \
         + (f"\n{fixes['line']}" if fixes and fixes.get("line") else "") \
         + (f"\n{pending}" if pending else "") \
-        + (f"\n{structure['text']}" if structure and structure.get("text") else "")
+        + (f"\n{structure['text']}" if structure and structure.get("text") else "") \
+        + (f"\n{health_line}" if health_line else "")
 
 
 def _close_or_note(noter, issue_id, *, close: bool, note, log: Log, done: list, problems: list) -> tuple:
