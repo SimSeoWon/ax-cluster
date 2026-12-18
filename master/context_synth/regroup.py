@@ -23,6 +23,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 from ..context_search.paths import ProjectPaths, resolve_mounted_only
 from ..graph import class_graph as cg
@@ -114,14 +115,25 @@ def _rewrite_domain_refs(paths: ProjectPaths, rows: list) -> int:
         text = p.read_text(encoding="utf-8")
         text = _DOMAIN_REF_RE.sub(
             lambda m: m.group(1) + mapping.get(m.group(2), m.group(2)) + m.group(3), text)
-        p.write_text(text, encoding="utf-8")
-        _log(f"도메인 참조 {doc} — {len(mapping)}건 치환")
+        # `#1290` R765-8 — 갈린 두 반쪽이 같은 새 경로로 바뀌면 그 참조 줄은 첫 줄만 남긴다
+        targets, seen, kept, dropped = set(mapping.values()), set(), [], 0
+        for line in text.splitlines(keepends=True):
+            m = _DOMAIN_REF_RE.match(line.rstrip("\n"))
+            if m and m.group(2) in targets:
+                if m.group(2) in seen:
+                    dropped += 1
+                    continue
+                seen.add(m.group(2))
+            kept.append(line)
+        p.write_text("".join(kept), encoding="utf-8")
+        _log(f"도메인 참조 {doc} — {len(mapping)}건 치환" + (f" · 중복 줄 {dropped}개 제거" if dropped else ""))
     return len(by_doc)
 
 
 def apply(paths: ProjectPaths, pl: Plan) -> dict:
     """LLM 0 단계 — sources 기입·이동·이동분 도메인 참조. 합치기(merge)는 `regen` 몫이다."""
     done = {"stamp": 0, "move": 0, "domain_docs": 0}
+    moved: set[str] = set()
     for rel, group in pl.stamp:
         p = paths.context / rel
         p.write_text(md_mod.set_sources(p.read_text(encoding="utf-8"), group), encoding="utf-8")
@@ -135,9 +147,9 @@ def apply(paths: ProjectPaths, pl: Plan) -> dict:
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text(md_mod.set_sources(src.read_text(encoding="utf-8"), group), encoding="utf-8")
         src.unlink()
+        moved.add(old)                                  # `#1290` R765-6 — 실제로 옮긴 것만 참조를 바꾼다
         done["move"] += 1
         _log(f"이동 {old} → {new}")
-    moved = {old for old, _n, _g in pl.move}
     done["domain_docs"] = _rewrite_domain_refs(
         paths, [r for r in pl.domain_refs if r[1] in moved])
     return done
@@ -164,8 +176,10 @@ def merged_seed(paths: ProjectPaths, olds: list[str]) -> str:
 def regen(paths: ProjectPaths, pl: Plan, *, limit: int | None = None, synthesize=None) -> dict:
     """갈린 짝을 한 문서로 다시 합성한다. 성공한 짝만 옛 반쪽을 지우고 도메인 참조를 바꾼다."""
     synthesize = synthesize or synth.synthesize_group
+    if limit is not None and limit < 0:                 # `#1290` R765-5 — 0 은 0건, 음수는 거절
+        raise ValueError(f"limit 은 0 이상이다 (받은 값 {limit})")
     done = {"written": 0, "failed": []}
-    rows = pl.merge[:limit] if limit else pl.merge
+    rows = pl.merge if limit is None else pl.merge[:limit]
     for key, group, olds in rows:
         target = paths.context / f"{key}.md"
         if target.exists():
@@ -174,9 +188,12 @@ def regen(paths: ProjectPaths, pl: Plan, *, limit: int | None = None, synthesize
         target.parent.mkdir(parents=True, exist_ok=True)   # Public/X·Private/X 짝 — 새 키 폴더가 아직 없다
         target.write_text(merged_seed(paths, olds), encoding="utf-8")
         _log(f"합성 시작 {key} — 옛 반쪽 {', '.join(olds)}")
-        r = synthesize(paths, key, group)
+        try:
+            r = synthesize(paths, key, group)
+        except Exception as e:                          # noqa: BLE001 — `#1290` R765-4 예외도 실패다
+            r = SimpleNamespace(written=False, reason=f"{type(e).__name__}: {e}")
         if not getattr(r, "written", False):
-            target.unlink()
+            target.unlink(missing_ok=True)
             done["failed"].append((key, getattr(r, "reason", "")))
             _log(f"[실패] {key} — {getattr(r, 'reason', '')} · 옛 반쪽 유지, 씨앗 제거")
             continue
@@ -222,6 +239,9 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--verify", action="store_true", help="처분 뒤 어긋남을 센다")
     ap.add_argument("--limit", type=int, default=None)
     a = ap.parse_args(argv)
+    if a.limit is not None and a.limit < 0:             # `#1290` R765-5
+        _log(f"[거절] --limit 은 0 이상이다 (받은 값 {a.limit})")
+        return 2
     # 드라이런·검증도 마운트된 프로젝트만 읽는다 — 마운트 규칙에 예외를 두지 않는다(사용자 2026-12-11).
     try:
         paths = resolve_mounted_only(a.project)
