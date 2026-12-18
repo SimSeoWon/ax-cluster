@@ -50,7 +50,7 @@
 ## 5. MCP 도구는 서버 이름과 함께
 
 - 도구는 `서버:도구` 로 적는다 — `ax-projects:issue_start_tool` · `ax-client:issue_start`. 비슷한 이름이 두 서버에
-  있어 혼동을 막는다. 서버 목록은 `master/projects/mcp_server.py`(@mcp.tool) · `client/runtime/client_mcp.py`(name).
+  있어 혼동을 막는다. 서버 목록은 `master/projects/mcp_server.py`·`master/projects/mcp_tools/*.py`(@mcp.tool, #1279) · `client/runtime/client_mcp.py`(name).
 - 요청자 세션에는 `ax-client` 만 붙는다(`spec.MCP_BY_ROLE`). 요청자 스킬이 `ax-projects:` 도구를 부르면 그 세션에서는
   도구가 없다 — 쓰기 전에 확인한다.
 

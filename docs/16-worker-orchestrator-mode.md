@@ -132,7 +132,7 @@
 [중요] **MCP 와 스킬은 양자택일이 아니다** (사용자 정정 2026-09-08): *"서버에는 모드 조회·변경
 기능을 한 벌 두고, 양쪽 스킬이 그것을 호출하면 네가 요청한 사용 방식이 돼."*
 
-    서버 한 벌   `get_worker_mode_tool` · `set_worker_mode_tool`  (`master/projects/mcp_server.py`)
+    서버 한 벌   `get_worker_mode_tool` · `set_worker_mode_tool`  (`master/projects/mcp_tools/conductor.py`)
                  정본 로직은 `master/work/mode.py`
     스킬 한 벌   `master/skills/ax-mode` — `~/.claude/skills` 와 `~/.codex/skills` 양쪽에서
                  **링크로** 본다. [완료] 실측 2026-09-08: Codex 새 세션이 지시 없이 집어

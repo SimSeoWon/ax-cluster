@@ -30,7 +30,7 @@ README·CLAUDE·AGENTS·온보딩·인수인계서는 각 문서의 역할과 �
 
 - 운영 모듈: `master/**/*.py` 경로 + docstring 첫 줄. `test_*`·`tests/`·`__pycache__`·비밀 경로 제외
 - 스킬: `master/skills/*/SKILL.md` 이름 + `description`
-- MCP 도구: `master/projects/mcp_server.py`·`master/task_queue/mcp_server.py`의 `@mcp.tool()` 함수 이름(AST, import 안 함)
+- MCP 도구: `master/projects/mcp_server.py`·`master/projects/mcp_tools/*.py`(#1279)·`master/task_queue/mcp_server.py`의 `@mcp.tool()` 함수 이름(AST, import 안 함). 도구 없는 ax-projects 파일은 절을 만들지 않는다
 
 정렬된 현재 작업 트리 기준이라 같은 트리면 같은 해시이며, 적용 때 다른 근거처럼 재수집·대조된다.
 인용은 `inventory:master:줄번호`다. 문서·근거 크기 한도에 함께 센다.
@@ -100,7 +100,7 @@ rename은 이전·이후 경로를 모두 포함하며 삭제 경로도 보존�
 `excluded`를 담는다. 포함 사유는 `registered-dependency-changed`·`registry-changed`·
 `inventory-source-changed`, 제외 사유는 `explicit-id-filter` 또는 `no-registered-dependency-change`다.
 `inventory-source-changed`(#1016)는 인벤토리 문서에 등록 의존 변경이 없을 때, 변경 경로에 인벤토리
-원천(운영 모듈 경로 모양 · `master/skills/*/SKILL.md` · 두 `mcp_server.py`)이 있으면 붙는다. 경로 모양으로
+원천(운영 모듈 경로 모양 · `master/skills/*/SKILL.md` · 두 `mcp_server.py` · `master/projects/mcp_tools/*.py`)이 있으면 붙는다. 경로 모양으로
 판정하므로 삭제된 모듈도 포함되며, 그 경로가 `matched_paths`에 실린다. 테스트 파일만 바뀌면 붙지 않는다.
 `matched_paths`로 대조 근거를 확인한다. 영향 없음으로 제외된 문서는 LLM에 보내지 않으며,
 LLM이 읽고 판단한 `decision=unchanged`와 구분한다. Git 범위 조회 실패는 오류로 보고한다.
