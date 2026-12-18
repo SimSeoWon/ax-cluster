@@ -868,6 +868,21 @@ class SearchWarningTests(Base):
             self.assertEqual(got["health_warnings"], [])
             self.assertEqual(got["health_warnings_error"], f"입력 불일치: 문자열 아닌 히트 {n}건 — 경고 계산을 멈췄다")
 
+    def test_input_shape_never_raises_1287(self):
+        """#1287 R716-1 — 단일 문자열은 입력 불일치, 비반복·반복 중 예외는 사유만 싣고 밖으로 던지지 않는다."""
+        for one in ("pkg/a.md", b"pkg/a.md"):
+            got = self.warn(one)
+            self.assertEqual(got["health_warnings"], [])
+            self.assertEqual(got["health_warnings_error"], "입력 불일치: 히트 목록이 아니다 — 경고 계산을 멈췄다")
+
+        def broken():
+            yield "pkg/a.md"
+            raise RuntimeError("반복 중 실패")
+        for bad, kind in ((42, "TypeError"), (broken(), "RuntimeError")):
+            got = self.warn(bad)
+            self.assertEqual(got["health_warnings"], [])
+            self.assertEqual(got["health_warnings_error"], f"{kind}: 저장된 진단을 읽지 못했다")
+
     def test_no_accepted_hit_reads_no_git(self):
         def boom(*a):
             raise AssertionError("git 을 읽으면 안 된다")
