@@ -115,7 +115,7 @@
       "role": "공개 흐름도 — 웨이파인더 지도·사이클",
       "protected": false,
       "instructions": "공개 흐름도 정의(무인증 8103 공개). 표 머리(레인·단계·연결의 열)와 레인·단계 키, 연결 쌍, {{자리표시자}} 를 그대로 둔다 — 적용 단계가 바뀐 것을 거절한다(#1088). 사실값(모델·횟수·규칙 이름)은 문장에 숫자·이름으로 박지 않고 자리표시자로 둔다. 근거 코드와 달라진 설명 문장·요약·입력·출력 칸만 고친다. IP·절대경로·토큰·이메일은 넣지 않는다. 근거로 확인되지 않으면 unchanged.",
-      "evidence": ["master/webui/wayfinder_flow.py", "master/webui/flow_guide.py", "master/wayfinder.py", "master/map_block.py", "master/wayfinder_branches.py", "master/wayfinder_dispatch.py"]
+      "evidence": ["master/webui/wayfinder_flow.py", "master/webui/flow_guide.py", "master/wayfinder.py", "master/map_block.py", "master/wayfinder_branches.py", "master/wayfinder_dispatch.py", "master/wayfinder_review.py"]
     },
     {
       "id": "flow-issue",
