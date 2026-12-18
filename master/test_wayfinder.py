@@ -2766,6 +2766,53 @@ def test_dispatch_branch_only_reserved_1094():
           and assigned[9001].get("child_base") == "c" * 40 and 9002 not in assigned, str(assigned))
 
 
+def test_injected_ports_1293():
+    """`#1293` — 정리·마감이 주입받은 rm 으로 Root 프로젝트를 풀고, 가용 워커가 모드를 거른다(운영 접근 0)."""
+    import tempfile
+    from types import SimpleNamespace
+    from master import wayfinder_dispatch as dispatch
+    sent, proj, seen = object(), SimpleNamespace(name="X", checkout="/nonexistent", checks=()), []
+    orig = (dispatch._root_project, dispatch.prune_targets)
+    dispatch._root_project = lambda root_id, rm=None, **kw: (seen.append(rm), proj)[1]
+    dispatch.prune_targets = lambda name: []
+    try:
+        class Remote:
+            def prune_remote(self, root_id, *, confirm, base_tip=""):
+                return SimpleNamespace(base_tip="", as_dict=lambda: {}, deleted=[], kept=[], planned=[], errors=[])
+        try:
+            dispatch.prune_cycle(1, branches=Remote(), rm=sent)
+        except Exception:                            # noqa: BLE001 — 대역 결과 모양은 판정 대상이 아니다
+            pass
+        check("#1293 R938-1 정리가 주입받은 rm 으로 Root 프로젝트를 푼다", seen[:1] == [sent], str(seen))
+
+        class Real(dispatch.GitBranches):
+            def __init__(self):
+                pass
+
+            def promote_to_main(self, root_id, *, check, confirm):
+                return SimpleNamespace(ok=True, merged="", already=True, as_dict=lambda: {})
+        seen.clear()
+        refused, trial = dispatch._close_trial(1, {}, rm=sent, branches=Real(), check=lambda t: {"ok": True},
+                                               project=None)
+        check("#1293 R938-2 실경로 branches+check 마감은 Root 프로젝트를 푼다",
+              refused is None and trial.project is proj and seen == [sent], str((refused, trial, seen)))
+
+        class Fake:
+            def promote_to_main(self, root_id, *, check, confirm):
+                return SimpleNamespace(ok=True, merged="", already=True, as_dict=lambda: {})
+        seen.clear()
+        refused, trial = dispatch._close_trial(1, {}, rm=sent, branches=Fake(), check=lambda t: {"ok": True},
+                                               project=None)
+        check("#1293 대역 branches+check 마감은 지금처럼 Root 프로젝트를 풀지 않는다",
+              refused is None and trial.project is None and seen == [], str((refused, trial, seen)))
+    finally:
+        dispatch._root_project, dispatch.prune_targets = orig
+    with tempfile.TemporaryDirectory() as tmp:
+        got = dispatch.available_worker(tmp, [SimpleNamespace(host="h", driven="ssh")], mode="lane")
+    check("#1293 R860-1 가용 워커는 reserve_worker 와 같이 지원 밖 모드를 거절한다",
+          not got["ok"] and "지휘자 모드" in got["why"], str(got))
+
+
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
                test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
@@ -2783,7 +2830,7 @@ def main() -> int:
                test_linear_root_map_no_reverify_1096, test_pending_section_1096,
                test_judge_impact_1096, test_close_queues_impact_1096, test_impact_gate_1096,
                test_basis_on_claim_1096, test_close_basis_candidate_1096,
-               test_goal_change_buckets_1096):
+               test_goal_change_buckets_1096, test_injected_ports_1293):
         try:
             fn()
         except Exception as e:                       # noqa: BLE001
