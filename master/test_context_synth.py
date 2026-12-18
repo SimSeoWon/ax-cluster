@@ -538,6 +538,49 @@ def main() -> int:
           and not (p2.context / "Source/Ed/A.md").exists())
     check("verify 는 처분 전 상태를 어긋남으로 센다", len(regroup.verify(p2, srcs[:2])) >= 2)
 
+    def halves(tag, domain="# Ed\n- Source/Ed/Public/A.md\n"):
+        q = make_project(tmp / tag)
+        for rel, body in (("Source/Ed/Public/A.md", GOOD), ("Source/Ed/Private/A.md", GOOD),
+                          ("_domains/Ed.md", domain)):
+            (q.context / rel).parent.mkdir(parents=True, exist_ok=True)
+            (q.context / rel).write_text(body, encoding="utf-8")
+        return q
+    calls = []
+    q = halves("regroup-limit0")
+    res = regroup.regen(q, regroup.plan(q, srcs[:2]), limit=0,
+                        synthesize=lambda *a: calls.append(a) or fake(*a))
+    check("[중요] #1290 R765-5 — --limit 0 은 재합성 0건(상용 호출 0)", calls == [] and res["written"] == 0, str(res))
+    try:
+        regroup.regen(q, regroup.plan(q, srcs[:2]), limit=-1, synthesize=fake)
+        neg = "통과"
+    except ValueError:
+        neg = "ValueError"
+    check("#1290 R765-5 — 음수 limit 은 ValueError", neg == "ValueError", neg)
+    q = halves("regroup-raise")
+
+    def raising(*_a):
+        raise RuntimeError("합성기 죽음")
+    res = regroup.regen(q, regroup.plan(q, srcs[:2]), synthesize=raising)
+    check("[중요] #1290 R765-4 — 합성 예외는 실패로 센다 · 씨앗 제거 · 옛 반쪽 유지",
+          len(res["failed"]) == 1 and "RuntimeError" in res["failed"][0][1]
+          and not (q.context / "Source/Ed/A.md").exists() and (q.context / "Source/Ed/Public/A.md").exists(), str(res))
+    q = make_project(tmp / "regroup-skip")
+    for rel, body in (("Source/Ed/Public/B.md", GOOD), ("Source/Ed/B.md", GOOD),
+                      ("_domains/Ed.md", "# Ed\n- Source/Ed/Public/B.md\n")):
+        (q.context / rel).parent.mkdir(parents=True, exist_ok=True)
+        (q.context / rel).write_text(body, encoding="utf-8")
+    pl = regroup.plan(q, ["Source/Ed/Public/B.h"])
+    pl.move = [("Source/Ed/Public/B.md", "Source/Ed/B.md", ["Source/Ed/Public/B.h"])]
+    pl.domain_refs = [("_domains/Ed.md", "Source/Ed/Public/B.md", "Source/Ed/B.md")]
+    regroup.apply(q, pl)
+    check("[중요] #1290 R765-6 — 건너뛴 이동은 도메인 참조를 바꾸지 않는다",
+          "- Source/Ed/Public/B.md" in (q.context / "_domains/Ed.md").read_text())
+    q = halves("regroup-dup", "# Ed\n- Source/Ed/Public/A.md\n- Source/Ed/Private/A.md\n- Source/Game/C.md\n")
+    regroup.regen(q, regroup.plan(q, srcs[:2]), synthesize=fake)
+    dom = (q.context / "_domains/Ed.md").read_text()
+    check("#1290 R765-8 — 두 반쪽 참조는 새 경로 한 줄 · 다른 줄은 그대로",
+          dom.count("- Source/Ed/A.md") == 1 and "- Source/Game/C.md" in dom, dom)
+
     print("\n[1-2] #272 — 머리말 sources: 코드가 적고, 없으면 대응 불명(None)")
     check("sources 칸이 없으면 None — 짐작하지 않는다", md.read_sources(GOOD) is None)
     doc, verdict = md.finalize(GOOD, sources=split)
