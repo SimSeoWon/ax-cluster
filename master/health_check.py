@@ -858,6 +858,8 @@ def _suspected(paths: ProjectPaths, targets: list | None = None, git=_git, *, in
                 entry["review"] = {**review, "stale": review["revision"] != head,
                                    "verdict_label": REVIEW_VERDICTS[review["verdict"]],
                                    "severity_label": REVIEW_SEVERITIES.get(review["severity"])}
+            if mark and mark.get("issue"):
+                entry["issue"] = mark["issue"]                 # #1281 — 대응 일감
             if include_hidden:
                 entry["mark_id"] = mark["id"] if mark else None
             findings.append(entry)
@@ -1102,6 +1104,48 @@ def set_state(paths: ProjectPaths, serial, state: str, *, note: str = "", by: st
     return {"ok": True, "id": label, "path": target, "state": state}
 
 
+def linkable(paths: ProjectPaths, serial, issue: int | None = None, *, git=_git) -> dict:
+    """확정 H 를 대응 일감에 연결할 수 있는지 본다(`#1281`, 읽기만).
+
+    확정이 아니거나 다른 일감에 연결돼 있으면 `ok: false` 와 사유다. 같은 일감에 이미 연결돼 있으면
+    `already: true` 다. `issue` 를 비우면 새 일감을 만들 자리로 본다.
+    """
+    try:
+        _, record, finding = _lookup(paths, serial, git)
+    except HealthError as e:
+        return {"ok": False, "reason": str(e)}
+    label, linked = finding["label"], finding.get("issue")
+    out = {"id": label, "path": record["path"], "unit": finding["unit"], "issue": linked,
+           "description": finding["detail"], "line": finding["line"]}
+    if finding["status"] != "accepted":
+        return {**out, "ok": False, "reason": f"{label} 는 {finding['state']} 상태다 — 확정한 것만 일감으로 만든다"}
+    if linked and linked != issue:
+        return {**out, "ok": False, "reason": f"{label} 는 다른 일감 #{linked} 에 연결돼 있다"}
+    return {**out, "ok": True, "already": bool(linked and linked == issue)}
+
+
+def link_issue(paths: ProjectPaths, serial, issue: int, *, by: str, git=_git) -> dict:
+    """확정 H 에 대응 일감 번호를 남긴다(`#1281`). 상태는 확정 그대로다. 거절은 `ok: false` + 사유다."""
+    if type(issue) is not int or issue <= 0:
+        return {"ok": False, "reason": f"issue 는 양의 일감 번호다 (받은 값 {issue!r})"}
+    if not by.strip():
+        return {"ok": False, "reason": "누가 연결했는지(by)가 필요하다"}
+    try:
+        head, record, finding = _lookup(paths, serial, git)
+    except HealthError as e:
+        return {"ok": False, "reason": str(e)}
+    check = linkable(paths, serial, issue, git=git)
+    if not check["ok"] or check["already"]:
+        return check
+    evidence = {k: finding[k] for k in ("unit", "score", "verdict", "line", "detail", "family", "source_revision")}
+    if not store.mark(paths, record["path"], finding["unit"], "accepted", run_id=record["run_id"], revision=head,
+                      findings=[evidence], note=f"리뷰 대응 일감 #{issue}", by=by, previous=finding["mark_id"],
+                      issue=issue):
+        return {"ok": False, "reason": f"{finding['label']} 상태가 바뀌었다. 다시 조회한 뒤 연결한다"}
+    log(f"연결 {paths.name} · {finding['label']} {record['path']} → 일감 #{issue} · {by.strip()[:40]}")
+    return {"ok": True, "id": finding["label"], "path": record["path"], "issue": issue}
+
+
 def record_review(paths: ProjectPaths, serial: str, *, revision: str, verdict: str, impact: str, side_effects: str,
                   evidence: list[str], severity: str | None = None, git=_git) -> dict:
     """검토자가 확인한 코드 근거·영향·심각도를 기록한다. 사람의 상태 결정은 set_state가 기록한다."""
@@ -1159,6 +1203,8 @@ def get(paths: ProjectPaths, serial, *, git=_git) -> dict:
             f"- 대상 파일: {', '.join(files)}", f"- 검사 리비전: {revision[:12]}"
             + (" (검사 뒤 바뀌었다)" if stale else ""), "", "## 이유", "",
             f"- [{finding['score']:g}] {unit}: {finding['detail']}"]
+    if finding.get("issue"):
+        body[3:3] = [f"- 대응 일감: #{finding['issue']}"]
     review = finding.get("review")
     if review:
         body.extend(["", "## 진위 검토", "",
@@ -1169,7 +1215,7 @@ def get(paths: ProjectPaths, serial, *, git=_git) -> dict:
     return {"ok": True, "serial": label, "kind": "health", "path": target, "state": finding["state"],
             "status": finding["status"], "items": 1, "items_detail": [item], "target_file": ",".join(files),
             "revision": revision[:12], "current_revision": head, "stale": stale, "review": review,
-            "body": "\n".join(body) + "\n"}
+            "issue": finding.get("issue"), "body": "\n".join(body) + "\n"}
 
 
 # ── 즉시 검사의 대상 (`#1113`) — LLM 0 ─────────────────────────────────────────────

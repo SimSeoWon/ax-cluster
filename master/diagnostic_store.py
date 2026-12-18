@@ -208,8 +208,17 @@ CREATE TABLE IF NOT EXISTS marks (
     by TEXT NOT NULL,
     branch TEXT NOT NULL,
     commit_sha TEXT NOT NULL,
-    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    issue INTEGER
 )"""
+
+
+def _ensure_marks(conn: sqlite3.Connection) -> None:
+    """marks 표를 만들고, `issue` 열이 없던 기존 DB 에는 그 열을 더한다(`#1281`)."""
+    conn.execute(_MARKS)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(marks)")}
+    if "issue" not in columns:
+        conn.execute("ALTER TABLE marks ADD COLUMN issue INTEGER")
 
 
 def numbers(paths: ProjectPaths) -> dict[tuple[str, str], int]:
@@ -231,20 +240,26 @@ def numbers(paths: ProjectPaths) -> dict[tuple[str, str], int]:
 
 
 def mark(paths: ProjectPaths, target: str, unit: str, state: str, *, run_id: str, revision: str,
-         findings: list, note: str, by: str, previous: int | None, branch: str = "", commit: str = "") -> bool:
-    """클래스의 상태를 남긴다. 읽은 뒤 다른 상태가 기록됐으면 다시 읽도록 거절한다."""
+         findings: list, note: str, by: str, previous: int | None, branch: str = "", commit: str = "",
+         issue: int | None = None) -> bool:
+    """클래스의 상태를 남긴다. 읽은 뒤 다른 상태가 기록됐으면 다시 읽도록 거절한다.
+
+    `issue` 는 대응 일감 번호다(`#1281`). 주지 않으면 직전 기록의 번호를 이어 받는다.
+    """
     with _write_connection(paths) as conn:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute(_MARKS)
+            _ensure_marks(conn)
             last = conn.execute("SELECT MAX(id) FROM marks WHERE target = ? AND unit = ?", (target, unit)).fetchone()
             if last[0] != previous:
                 return False
+            if issue is None and last[0] is not None:
+                issue = conn.execute("SELECT issue FROM marks WHERE id = ?", (last[0],)).fetchone()[0]
             conn.execute(
-                "INSERT INTO marks(target, unit, state, run_id, revision, findings, note, by, branch, commit_sha) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO marks(target, unit, state, run_id, revision, findings, note, by, branch, commit_sha, issue) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (target, unit, state, run_id, revision, json.dumps(findings, ensure_ascii=False), note.strip(), by.strip(),
-                 branch.strip(), commit.strip()))
+                 branch.strip(), commit.strip(), issue))
     return True
 
 

@@ -6,6 +6,7 @@ import json
 from contextlib import closing, nullcontext, redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -713,6 +714,66 @@ class SuspectsTests(Base):
         self.assertEqual(got["state"], "수정 완료")
         self.assertEqual(got["review"]["verdict_label"], "판단 보류")
         self.assertFalse(got["review"]["stale"])
+
+
+class LinkIssueTests(Base):
+    """`#1281` — 확정 H 에 대응 일감 번호를 남기고 보존한다."""
+
+    list = SuspectsTests.list
+    scan = SuspectsTests.scan
+
+    def accepted(self):
+        self.scan("pkg/a.py", unit(0.8))
+        label = self.list()["files"][0]["findings"][0]["label"]
+        self.assertTrue(quiet(hc.set_state, self.paths, label, "accepted", note="고친다", by="사용자")["ok"])
+        return label
+
+    def test_only_accepted_and_one_issue(self):
+        self.scan("pkg/a.py", unit(0.8))
+        label = self.list()["files"][0]["findings"][0]["label"]
+        got = quiet(hc.link_issue, self.paths, label, 7, by="사용자")
+        self.assertFalse(got["ok"])
+        self.assertIn("확정한 것만", got["reason"])
+        self.assertNotIn("issue", self.list()["files"][0]["findings"][0])
+        self.assertTrue(quiet(hc.set_state, self.paths, label, "accepted", note="고친다", by="사용자")["ok"])
+        for bad in (0, -1, True, "7"):
+            self.assertFalse(quiet(hc.link_issue, self.paths, label, bad, by="사용자")["ok"])
+        self.assertFalse(quiet(hc.link_issue, self.paths, label, 7, by=" ")["ok"])
+        self.assertEqual(quiet(hc.link_issue, self.paths, label, 7, by="사용자"),
+                         {"ok": True, "id": label, "path": "pkg/a.py", "issue": 7})
+        again = quiet(hc.linkable, self.paths, label, 7)
+        self.assertTrue(again["ok"] and again["already"])
+        self.assertTrue(quiet(hc.link_issue, self.paths, label, 7, by="사용자")["already"])
+        other = quiet(hc.linkable, self.paths, label, 8)
+        self.assertFalse(other["ok"])
+        self.assertIn("#7", other["reason"])
+        self.assertIn("#7", quiet(hc.linkable, self.paths, label)["reason"])     # 새 일감 자리도 거절
+        finding = self.list()["files"][0]["findings"][0]
+        self.assertEqual((finding["issue"], finding["status"]), (7, "accepted"))
+        got = quiet(hc.get, self.paths, label)
+        self.assertEqual(got["issue"], 7)
+        self.assertIn("- 대응 일감: #7", got["body"])
+
+    def test_issue_survives_later_states(self):
+        label = self.accepted()
+        self.assertTrue(quiet(hc.link_issue, self.paths, label, 9, by="사용자")["ok"])
+        self.assertTrue(quiet(hc.set_state, self.paths, label, "applied", by="사용자", commit="abc1234")["ok"])
+        mark = next(iter(store.marks(self.paths).values()))
+        self.assertEqual((mark["state"], mark["issue"]), ("applied", 9))
+
+    def test_old_marks_table_without_issue_column(self):
+        """칸 없는 옛 DB — 읽기는 그대로, 첫 쓰기에서 issue 열을 더한다."""
+        label = self.accepted()
+        conn = sqlite3.connect(self.paths.diagnostic_db)
+        try:
+            conn.execute("ALTER TABLE marks DROP COLUMN issue")
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertNotIn("issue", self.list()["files"][0]["findings"][0])
+        self.assertIsNone(quiet(hc.get, self.paths, label)["issue"])
+        self.assertTrue(quiet(hc.link_issue, self.paths, label, 11, by="사용자")["ok"])
+        self.assertEqual(self.list()["files"][0]["findings"][0]["issue"], 11)
 
 
 class SearchWarningTests(Base):
