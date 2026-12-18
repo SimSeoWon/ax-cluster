@@ -2017,6 +2017,159 @@ def test_work_node_basis_1079():
           str(reg))
 
 
+
+def test_other_project_full_cycle_1095():
+    """`#1095` C2 — AXCluster 가 아닌 대역 프로젝트(requester: master)로 발주 → 착수·제출 → 검수 → 사이클 마감.
+
+    실제 git(bare+작업 저장소)·실제 issue_lock·실제 GitBranches·선언 검수 검사로 끝까지 돈다. 워커 SSH·운영
+    Redmine·운영 Gitea·트윈 쓰기 0 — 프로젝트 해석(Root Redmine 프로젝트 77 → Other)만 대역 레지스트리로 준다.
+    거절 3종(requester≠master·비마운트·master_workspace 없음)은 브랜치·Redmine 쓰기 0.
+    """
+    import os
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from master import issue_lock, plan_block, redmine, spec_block
+    from master import wayfinder_dispatch as dispatch
+    from master.client import bundle
+    from master.client.bundle import HostFacts
+    from master.projects.config import ProjectConfig, Registry
+    from master.work import conductor, mode, runner
+
+    def sh(cwd, *args):
+        return subprocess.run(args, cwd=str(cwd), capture_output=True, text=True, check=True).stdout.strip()
+
+    rm = _fresh()
+    _build(rm, "목적", [{"key": "a", "title": "작업 A", "type": "작업", "parent": "Root", "deps": [], "summary": "A",
+                         "basis": BASIS}])
+    _, logf = _quiet()
+    spec = "\n".join(f"## {h}\n승인된 내용" for h in ("문제", "분류", "관측", "범위", "완료 조건", "열린 결정"))
+    nid = WF.claim(ROOT, "P1", prepare_only=True, rm=rm, logf=logf)["id"]
+    rm.issues[nid]["description"] = plan_block.append(
+        spec_block.put(rm.issues[nid]["description"], spec), [plan_block.IssuePlanTask("T1", "대기", "구현")],
+        checklist=[plan_block.IssuePlanCheck("C1", "미확인", "검사")])
+    rm.issues[ROOT]["project_id"] = 77
+    old_env = os.environ.get("AX_PROJECTS_ROOT")
+    with TemporaryDirectory() as d:
+        d = Path(d)
+        bare, repo, wclone, lock, ops = d / "other.git", d / "other", d / "worker", d / "locks", d / "ops"
+        lock.mkdir()
+        (ops / ".venv" / "bin").mkdir(parents=True)
+        (ops / ".venv" / "bin" / "python").symlink_to(sys.executable)
+        sh(d, "git", "init", "-q", "--bare", "-b", "main", str(bare))
+        sh(d, "git", "clone", "-q", str(bare), str(repo))
+        for k, v in (("user.name", "t"), ("user.email", "t@t")):
+            sh(repo, "git", "config", k, v)
+        (repo / "a.txt").write_text("a\n")
+        sh(repo, "git", "add", "a.txt")
+        sh(repo, "git", "commit", "-q", "-m", "init")
+        sh(repo, "git", "push", "-q", "origin", "HEAD:main")
+        sh(d, "git", "clone", "-q", str(bare), str(wclone))
+        for k, v in (("user.name", "w"), ("user.email", "w@w")):
+            sh(wclone, "git", "config", k, v)
+
+        def cfg(name, body):
+            p = d / f"{name}.yaml"
+            p.write_text(f"version: 1\nname: {name}\n" + body, encoding="utf-8")
+            return ProjectConfig.load(p)
+        shops = "workshops:\n  wo:\n    driven: ssh\n    role: worker\n    user: u\n    path: /other\n"
+        good = (f"redmine:\n  project: other\nrequester: master\nmaster_workspace:\n  checkout: {repo}\n"
+                "wayfinder:\n  checks:\n  - name: unit\n    args: ['{python}', '-c', 'print(1)']\n" + shops)
+        configs = {"AXCluster": cfg("AXCluster", "redmine:\n  project: ax-cluster\nrequester: master\n"),
+                   "Other": cfg("Other", good)}
+        registry = SimpleNamespace(names=list(configs), active="Other", config_of=lambda n: configs[n])
+        seen = {"readiness": [], "clean": [], "register": []}
+
+        def readiness(worker_mode, project, *, registry, prober):
+            seen["readiness"].append(project)
+            prober("wo", "u", "/other")
+            return {"hosts": [{"host": "wo", "ok": True}]}
+
+        def run_assignment(lock_root, record, worker, *, mode):
+            # 워커 대역 — 서버가 만든 자식 브랜치에 커밋·push 하고 착수·제출을 기록한다
+            child = record["child_branch"]
+            issue_lock.start_node_work(lock_root, record["issue_id"], assignment_id=record["assignment_id"],
+                                       worker=worker.host, start_rev=record["child_base"], branch=child)
+            sh(wclone, "git", "fetch", "-q", "origin")
+            sh(wclone, "git", "checkout", "-q", "-B", "w", f"origin/{child}")
+            (wclone / "n.txt").write_text("node\n")
+            sh(wclone, "git", "add", "n.txt")
+            sh(wclone, "git", "commit", "-q", "-m", "node work")
+            head = sh(wclone, "git", "rev-parse", "HEAD")
+            sh(wclone, "git", "push", "-q", "origin", f"HEAD:{child}")
+            issue_lock.submit_node_result(lock_root, record["issue_id"], assignment_id=record["assignment_id"],
+                                          worker=worker.host, end=head, hashes=[head], subjects=["node work"],
+                                          summary="ok")
+            return {"rc": 0, "termination_confirmed": True, "why": "워커 실행 종료 확인 (rc=0)"}
+
+        os.environ["AX_PROJECTS_ROOT"] = str(ops)
+        try:
+            with patch.object(Registry, "load", return_value=registry), \
+                    patch.object(redmine, "project_identifier", side_effect={77: "other", 3: "ax-cluster"}.get), \
+                    patch.object(mode, "current", return_value=("codex", "t")), \
+                    patch.object(conductor, "worker_mode_readiness", side_effect=readiness), \
+                    patch.object(bundle, "probe", side_effect=lambda *a: HostFacts(
+                        "wo", "u", "/other", "ssh", codex="codex 1", checkout_ok=True)), \
+                    patch.object(runner, "cleanliness", side_effect=lambda n: seen["clean"].append(n)), \
+                    patch.object(dispatch, "run_assignment", side_effect=run_assignment), \
+                    patch.object(issue_lock, "default_root", return_value=lock), \
+                    patch.object(WF, "_port", return_value=rm):
+                # 거절 3종 — 브랜치·Redmine 쓰기 0
+                writes = len(rm.writes())
+                variants = {
+                    "requester≠master": (dict(configs, Other=cfg("O2", good.replace("requester: master\n", "")
+                                                                  .replace(f"master_workspace:\n  checkout: {repo}\n", ""))),
+                                         "Other", "검수 주체가 마스터가 아니다"),
+                    "비마운트": (configs, "AXCluster", "마운트되어 있지 않다"),
+                    "master_workspace 없음": (dict(configs, Other=cfg("O3", good.replace(
+                        f"master_workspace:\n  checkout: {repo}\n", ""))), "Other", "master_workspace.checkout"),
+                }
+                for label, (cfgs, active, want) in variants.items():
+                    registry.config_of, registry.active = (lambda c: lambda n: c[n])(cfgs), active
+                    out = dispatch.dispatch_cycle(ROOT, [nid], "발주해", rm=rm, lock_root=lock)
+                    check(f"#1095 거절 {label} — 쓰기 0",
+                          not out["ok"] and want in out["why"] and len(rm.writes()) == writes
+                          and not sh(repo, "git", "ls-remote", "--heads", "origin", "wayfinder/*"), str(out))
+                registry.config_of, registry.active = (lambda n: configs[n]), "Other"
+
+                pv = dispatch.preview(ROOT, [nid])
+                check("#1095 미리보기 — Root 프로젝트 Other 의 등록 워커",
+                      pv["project"] == "Other" and pv["worker_candidates"] == [{"id": nid, "worker": "wo"}], str(pv))
+                out = dispatch.dispatch_cycle(ROOT, [nid], "발주해", rm=rm, lock_root=lock)
+                heads = sh(repo, "git", "ls-remote", "--heads", "origin", "wayfinder/*")
+                check("#1095 발주 — Other 작업 저장소의 origin 에 Root·자식 브랜치 · 준비 검사·cleanliness 도 Other",
+                      out["ok"] and f"wayfinder/{ROOT}/root" in heads and f"wayfinder/{ROOT}/r1/n{nid}" in heads
+                      and seen["readiness"] == ["Other"] and seen["clean"] == ["Other"]
+                      and issue_lock.node_assignments(lock)[nid]["state"] == issue_lock.NODE_REVIEW, f"{out} {heads}")
+
+                rv = dispatch.review(nid, "pass", "검수 통과", confirm=True, user_answer="통과", rm=rm, lock_root=lock)
+                root_tip = sh(repo, "git", "ls-remote", "origin", f"refs/heads/wayfinder/{ROOT}/root").split()[0]
+                check("#1095 검수 — Other 작업 저장소에서 선언 검사로 시험 머지 → Root push",
+                      rv["ok"] and rv["steps"][0] == "merged"
+                      and subprocess.run(["git", "-C", str(bare), "cat-file", "-e", f"{root_tip}:n.txt"]).returncode == 0,
+                      str(rv))
+
+                def register(root, n, **kw):
+                    seen["register"].append(kw["project"])
+                    return {"ok": True}
+                closing = dispatch.cycle_decide(ROOT, "close", confirm=True, user_answer="마감해", why="끝",
+                                                rm=rm, lock_root=lock, targets=[], register=register,
+                                                link=lambda root, n, **kw: {"linked": True})
+                main_tip = sh(repo, "git", "ls-remote", "origin", "refs/heads/main").split()[0]
+                check("#1095 사이클 마감 — Other main 반영 · 작업 저장소 fast-forward · 리뷰 트윈 Other · 브랜치 정리",
+                      closing["ok"] and closing["promote"]["pushed"]
+                      and subprocess.run(["git", "-C", str(bare), "cat-file", "-e", f"{main_tip}:n.txt"]).returncode == 0
+                      and sh(repo, "git", "rev-parse", "HEAD") == main_tip and "fast-forward" in closing["ops"]
+                      and seen["register"] == ["Other"]
+                      and not sh(repo, "git", "ls-remote", "--heads", "origin", "wayfinder/*"), str(closing)[:600])
+        finally:
+            if old_env is None:
+                os.environ.pop("AX_PROJECTS_ROOT", None)
+            else:
+                os.environ["AX_PROJECTS_ROOT"] = old_env
+
 def _fresh_at(rid):
     rm = FakeRedmine()
     rm.add(rid, description="## 요청\n\n원문\n", subject="Root")
@@ -2625,6 +2778,7 @@ def main() -> int:
                test_fog_cleared_close_root, test_fake_refuses_blocked_close, test_node_out_propose,
                test_node_out_apply, test_node_out_close_fails, test_node_out_changed_between,
                test_distributed_node_display_and_guards, test_distributed_dispatch_preflight, test_dispatch_branch_only_reserved_1094,
+               test_other_project_full_cycle_1095,
                test_distributed_review_1050, test_parent_consent_1236,
                test_linear_root_map_no_reverify_1096, test_pending_section_1096,
                test_judge_impact_1096, test_close_queues_impact_1096, test_impact_gate_1096,
