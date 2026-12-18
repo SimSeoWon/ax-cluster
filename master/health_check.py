@@ -73,19 +73,22 @@ def resolve_scope(paths: ProjectPaths, *, rev: str = "", base: str = "", only=()
     revision = git(repo, "rev-parse", "--verify", f"{rev or 'HEAD'}^{{commit}}").strip()
     if base:
         base_sha = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
-        names = git(repo, "diff", "--name-status", "--no-renames", base_sha, revision).splitlines()
+        # `#1292` R610-4 — -z: 한글 경로를 따옴표·이스케이프 없이 원래 이름으로 받는다
+        # `#1292` R610-5 — --paths 를 함께 주면 그 경로 안의 변경만(교집합)
+        fields = git(repo, "diff", "--name-status", "--no-renames", "-z", base_sha, revision,
+                     "--", *only).split("\0")
         candidates, deleted = [], []
-        for line in names:
-            status, _, name = line.partition("\t")
+        for status, name in zip(fields[0::2], fields[1::2]):
+            status = status.strip()
             if status.startswith("D"):
                 if name.endswith(EXTS):
                     deleted.append(name)
             elif name:
                 candidates.append(name)
-        label = f"{base_sha[:12]}..{revision[:12]} 변경 파일"
+        label = f"{base_sha[:12]}..{revision[:12]} 변경 파일" + (f" · 지정 경로 {' '.join(only)}" if only else "")
     else:
         base_sha, deleted = "", []
-        listed = git(repo, "ls-tree", "-r", "--name-only", revision, "--", *only).splitlines()
+        listed = git(repo, "ls-tree", "-r", "--name-only", "-z", revision, "--", *only).split("\0")
         candidates = [n for n in listed if n]
         if not candidates:
             raise HealthError(f"지정한 경로가 리비전 {revision[:12]} 에 없다: {' '.join(only)}")
