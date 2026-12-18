@@ -70,15 +70,15 @@ prerequisites before offering dispatch; an unready path needs preparation. Selec
 source boundaries and checks from registered `kind` (`unreal`/`code`/`index_only`).
 Details: [`../master/skills/distribute/SKILL.md`](../master/skills/distribute/SKILL.md).
 
-**M1–M8 all closed (M8 versions closed 2026-11-29). M9 (개선·확장, continues M8) is open — numbers
-live in Redmine (version *마일스톤 9 — 개선·확장*; bugs → *마일스톤 9 - 버그/개선*). M9 has no doc of its
+**M1–M9 all closed (M9 versions closed 2026-12-19). M10 (개선·확장, M9's 7 open issues carried over) is open — numbers
+live in Redmine (version *마일스톤 10 — 개선·확장*; bugs → *마일스톤 10 - 버그/개선*). M10 has no doc of its
 own yet — `7-improvements.md` still carries the goal and rules. A separate dateless bucket
 *아이디어 — 추후 검토 수집* holds not-yet-decided ideas (issue body/comments only — no wiki) — items there
 are NOT work.**
 
 | | |
 |---|---|
-| Current milestone — **read only this one** | `~/ax-cluster/docs/milestones/7-improvements.md` (M8·M9 continue it; no `8-*`·`9-*.md`) |
+| Current milestone — **read only this one** | `~/ax-cluster/docs/milestones/7-improvements.md` (M8–M10 continue it; no `8-*`·`9-*`·`10-*.md`) |
 | Closed, kept as reference | `6-improvements.md` (「여기서 배운 것」 — 호출부 0 · 실경로 재현 · 코드가 강제) · `5-version-reconcile.md` (「여기서 배운 것」 — 전제가 죽은 선택 · 허위 인용 · 중앙화의 새 좌표) · `4-origin-reconciliation.md` (왕복이 계약 · 원전 기본값 · census 한계) · `3-work-pipeline.md` (gates/grounding 실측) · `2-twin-restoration.md` · `1-infrastructure.md` |
 
 > [주의] **Below are the traps that still bind, not the closed milestones' records.** Progress and
