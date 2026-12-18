@@ -987,7 +987,8 @@ def t_review_link_gate_health_1281(tmp):
     FX._save(twin, FX._empty())
     lk = tmp / "lock1281"
     lk.mkdir()
-    marks = {"H4": {"ok": False, "status": "accepted", "issue": None, "reason": "새 일감 자리"},
+    # `#1286` — 대역은 실물 계약대로: 확정·미연결은 ok:true(연결 가능)·already:false 다
+    marks = {"H4": {"ok": True, "already": False, "status": "accepted", "issue": None},
              "H5": {"ok": False, "status": "accepted", "issue": 99, "reason": "다른 일감"},
              "H6": {"ok": False, "status": "applied", "issue": 7, "reason": "수정 완료"},
              "H9": {"ok": False, "reason": "H9 는 없는 번호다"}}
@@ -1011,6 +1012,25 @@ def t_review_link_gate_health_1281(tmp):
                      H9={"ok": False, "status": "dismissed", "reason": "오판"})
         r = INF.infra_start(P, 7, check_only=True, getter=iss.get, noter=iss.note, lock_root=lk)
         check("#1281 연결 뒤 착수 점검 통과", r.get("ok") is True, str(r)[:300])
+
+
+def t_unlinked_health_real_linkable_1286(tmp):
+    """`#1286` — 실물 linkable 로 대조한다: 확정·미연결 H 는 거절 목록에, 이 일감에 연결된 H 는 통과."""
+    from unittest.mock import patch
+    from master import health_marks
+    rec = {"path": "master/x.py"}
+    finding = {"label": "H4", "unit": "X", "status": "accepted", "state": "확정", "issue": None,
+               "detail": "d", "line": 1}
+    with patch.object(health_marks, "_lookup", lambda _p, _s, _g: ("HEAD", rec, finding)), \
+            patch("master.context_search.paths.resolve", lambda _p: "PATHS"):
+        got = INF._unlinked_health(P, ["H4"], 7)
+        check("[중요] #1286 실물 linkable — 확정·미연결 H 는 착수 거절 목록", got == ["H4"], str(got))
+        finding["issue"] = 7
+        got = INF._unlinked_health(P, ["H4"], 7)
+        check("#1286 이 일감에 연결된 확정 H 는 통과", got == [], str(got))
+        finding["issue"] = 99
+        got = INF._unlinked_health(P, ["H4"], 7)
+        check("#1286 다른 일감에 연결된 확정 H 는 그 번호와 함께 거절", got == ["H4(#99)"], str(got))
 
 
 def t_verify_handover_gaps_1263(tmp):
@@ -1065,7 +1085,7 @@ def t_review_link_gate_getter_1274(tmp):
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265, t_review_link_gate_1268, t_review_link_gate_getter_1274, t_review_link_gate_health_1281,
+               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265, t_review_link_gate_1268, t_review_link_gate_getter_1274, t_review_link_gate_health_1281, t_unlinked_health_real_linkable_1286,
                t_verify_handover_gaps_1263):
         run(fn)
     t_span_source()
