@@ -40,8 +40,11 @@ STRATEGY_ID = "C0"                  # 체크리스트의 전략 항목 — 서�
 DECIDE_HOW = {"plan": "이 플랜에서 정함(answer = 사용자 답)", "task": "태스크에서 묻고 정함(task = T<n>)"}
 
 
-def _diag_findings(diag) -> tuple[dict, list]:
+def _diag_findings(diag, own=frozenset()) -> tuple[dict, list]:
     """`#1167` — 진단 응답을 검증한 뒤 `(suspected, asks)` 를 **한 번에** 만든다.
+
+    `#1283` — `own`(이 일감에 연결된 H 번호)은 이 일감이 고칠 대상이라 전략 질문에서 뺀다. 진단 표시에는
+    `own: true` 와 안내 `note` 로 남긴다.
 
     오입력(사전 아닌 항목 · 문자열 아닌 say/unit · 문자열/None 아닌 note · 같은 (파일, 단위) 중복)은 모호한 상태다 —
     부분 상태를 남긴 채 제안하지 않고 `ProposalError` 로 멈춘다(쓰기 0). 사유에 파일·단위·칸을 싣는다.
@@ -70,6 +73,10 @@ def _diag_findings(diag) -> tuple[dict, list]:
                 bad(where, f"note 칸이 문자열이 아니다({type(f['note']).__name__})")
             if where in suspected:
                 bad(where, "같은 파일·단위 진단이 중복됐다")
+            if f.get("label") in own:
+                f["own"] = True
+                f["note"] = "이 일감이 고치는 H — 전략 질문 대상이 아니다 (#1283)"
+                continue
             suspected[where] = f["say"]
             # `#1132` — 묻는 글에만 표지(확정: 모방 금지 · 의심: 예측)를 잇는다. 전략 비교 키(suspected)는 say 그대로.
             asks.append(" — ".join(filter(None, (f["say"], f.get("note")))))
@@ -323,6 +330,16 @@ def _read(issue_id, getter) -> dict:
     return got
 
 
+def _default_linked(project: str, issue_id: int) -> list[str]:
+    """`#1283` — 이 일감에 연결된 확정 H 번호(`#1281` marks.issue). 읽기 실패는 예외다."""
+    from master import health_check
+    from master.context_search.paths import resolve_mounted_only
+    got = health_check.linked_for_issue(resolve_mounted_only(project), int(issue_id))
+    if not got["ok"]:
+        raise RuntimeError(got["reason"])
+    return [x["id"] for x in got["items"]]
+
+
 def _default_diagnose(project: str, targets: list[str]) -> dict | None:
     from master import health_check
     from master.context_search.paths import resolve_mounted_only
@@ -330,7 +347,8 @@ def _default_diagnose(project: str, targets: list[str]) -> dict | None:
 
 
 def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None, noter=None,
-            project: str = "", diagnose=None, strategy: dict | None = None, open_decisions=None) -> dict:
+            project: str = "", diagnose=None, strategy: dict | None = None, open_decisions=None,
+            linked=None) -> dict:
     """플랜 제안을 노트로 남긴다. `autonomy` 를 비우면 지금 플랜 값(없으면 0.5).
 
     `#1106` — 태스크 대상 파일의 기존 건강도 진단을 응답 `diagnostics` 에 싣는다(`ask` 가 있으면 사용자에게
@@ -341,9 +359,12 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
     `#1056` — 스펙 「열린 결정」에 플랜·구현으로 미룬 줄(D1..Dn)이 있으면 새 플랜은 줄마다 처리 지정
     `open_decisions=[{id, how: plan, answer} | {id, how: task, task}]` 이 있어야 등록된다. 빠지면 제안은 남고
     응답 `open_decisions_ask` 로 묻는다. 이미 플랜이 있는 일감의 재제안은 지정을 기록만 한다(소급 없음).
+    `#1283` — `linked(project, issue_id)`(기본 `_default_linked`)가 돌려준 H 는 이 일감이 고칠 대상이라 전략 질문에서
+    뺀다. 읽기 실패면 빼지 않고 지금처럼 묻는다(`diagnostics.linked_error`). 대역 호출은 `linked` 를 줄 때만 읽는다.
     """
     if diagnose is None and getter is None and noter is None:
         diagnose = _default_diagnose
+        linked = linked or _default_linked
     getter, noter = getter or _default_getter, noter or _default_noter
     if not (why or "").strip():
         raise ProposalError("why 가 비었다 — 무엇을 근거로 이 표를 제안하는지 노트로 남긴다")
@@ -368,7 +389,15 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
         except Exception as e:                           # noqa: BLE001 — 조회 실패로 제안을 막지 않는다
             diag = {"error": f"건강도 진단을 조회하지 못했다 — {type(e).__name__}: {e}"}
         else:
-            suspected, asks = _diag_findings(diag)       # `#1167` — 오입력은 여기서 멈춘다(쓰기 0)
+            own, why_not = frozenset(), ""
+            if linked is not None and diag:
+                try:
+                    own = frozenset(linked(project, issue_id))
+                except Exception as e:                   # noqa: BLE001 — 빼지 않고 지금처럼 묻는다
+                    why_not = f"연결 H 를 읽지 못해 전략 질문에서 빼지 않았다 — {type(e).__name__}: {e}"
+            suspected, asks = _diag_findings(diag, own)  # `#1167` — 오입력은 여기서 멈춘다(쓰기 0)
+            if why_not:
+                diag["linked_error"] = why_not
     lines = deferred(body)
     prop = _proposal(norm, cl, value, strategy=strategy, suspected=suspected, prev=latest(got.get("journals")),
                      lines=lines, open_decisions=open_decisions)

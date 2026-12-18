@@ -99,6 +99,40 @@ def _diag(*units):
         {"unit": u, "say": f"{u or 'a.py'} 의심 [0.7]"} for u in units]}]}
 
 
+def _diag_h(*pairs):
+    """`#1283` — (unit, label) 쌍의 의심 진단."""
+    return lambda *_: {"summary": "대상", "files": [{"path": "a.py", "findings": [
+        {"unit": u, "label": h, "say": f"{u} 의심 [0.7]"} for u, h in pairs]}]}
+
+
+def test_linked_h_not_strategy_1283():
+    """`#1283` — 이 일감에 연결된 H 는 전략 질문에서 빠지고, 진단에는 표시로 남는다. 읽기 실패면 지금처럼 묻는다."""
+    def run(diag, linked):
+        iss = TK.FakeIssue(TK.spec_body())
+        out = PP.propose(1, TASKS, ["c"], "근거", getter=iss.get, noter=iss.note, diagnose=diag, linked=linked)
+        return out, iss
+    seen = []
+
+    def own(project, issue_id):
+        seen.append(issue_id)
+        return ["H8"]
+    out, iss = run(_diag_h(("Big", "H8")), own)
+    d = out["diagnostics"]
+    check("#1283 연결 H 만 → 전략 질문 없음", "strategy_ask" not in d and seen == [1], str(d))
+    f = d["files"][0]["findings"][0]
+    check("#1283 진단에 own 표시·안내", f.get("own") is True and "이 일감이 고치는 H" in f.get("note", ""), str(f))
+    check("#1283 연결 H 만이면 전략 없이 등록", _set(iss)["ok"])
+    out, _ = run(_diag_h(("Big", "H8"), ("Other", "H9")), own)
+    ask = out["diagnostics"].get("strategy_ask", "")
+    check("#1283 다른 H 는 그대로 묻는다", "Other 의심" in ask and "Big 의심" not in ask, ask)
+    out, _ = run(_diag_h(("Big", "H8")), lambda *_: 1 / 0)
+    d = out["diagnostics"]
+    check("#1283 연결 읽기 실패 → 지금처럼 묻고 사유", "Big 의심" in d.get("strategy_ask", "")
+          and "연결 H 를 읽지 못해" in d.get("linked_error", ""), str(d))
+    out, _ = run(_diag_h(("Big", "H8")), None)
+    check("#1283 대역에서 linked 없으면 묻는다", "Big 의심" in out["diagnostics"].get("strategy_ask", ""))
+
+
 def test_strategy_required_for_suspects():
     """#1107·#1111 — 의심 기록이 있으면 고른 전략이 있어야 등록되고, 체크리스트에 남는다."""
     iss = TK.FakeIssue(TK.spec_body())
@@ -439,7 +473,7 @@ def test_open_decisions_existing_plan_and_autonomy_1056():
 
 def main() -> int:
     for fn in (test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
-               test_strategy_required_for_suspects, test_static_notice_does_not_ask_strategy_1211, test_strategy_ask_carries_notes_1132, test_strategy_carries_over,
+               test_strategy_required_for_suspects, test_static_notice_does_not_ask_strategy_1211, test_strategy_ask_carries_notes_1132, test_strategy_carries_over, test_linked_h_not_strategy_1283,
                test_set_requires_proposal_and_consent,
                test_latest_proposal_wins, test_edit_after_flow_needs_new_proposal_and_keeps_states,
                test_legacy_plan_edit_unchanged, test_broken_latest_proposal, test_proposal_missing_keys_is_broken, test_blank_checklist_id_falls_back_970,
