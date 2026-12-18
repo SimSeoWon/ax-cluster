@@ -116,7 +116,8 @@ def _restart(unit: str):
 
 # `#1275` — 열린 대화 세션이 시작 때 한 번 읽는 MCP 소스. 바뀌면 그 세션은 재연결 전까지 옛 코드·도구 목록이다
 SESSION_MCP = (("ax-client", ("client/runtime/client_mcp.py", "client/runtime/ontology_cache.py")),
-               ("ax-projects", ("master/projects/mcp_server.py",)))
+               ("ax-projects", ("master/projects/mcp_server.py", "master/projects/mcp_tools/")))
+# 끝이 `/` 인 항목은 그 디렉토리 아래 파일 전부다(`#1279` — ax-projects 도구 정의가 `mcp_tools/` 로 나뉘었다).
 
 
 def _session_mcp(git: Callable, repo: Path, base: str, end: str) -> str:
@@ -129,7 +130,7 @@ def _session_mcp(git: Callable, repo: Path, base: str, end: str) -> str:
     changed = set(out.split())
     hits = []
     for server, files in SESSION_MCP:
-        got = [f for f in files if f in changed]
+        got = sorted(f for f in changed if any(f == p or (p.endswith("/") and f.startswith(p)) for p in files))
         if got:
             hits.append(f"{server} ({', '.join(got)})")
     return f"세션 MCP 재연결 필요 — {' · '.join(hits)}" if hits else ""

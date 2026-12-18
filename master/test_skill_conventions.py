@@ -47,7 +47,9 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 
 def tool_names() -> dict:
-    proj = re.findall(r"@mcp\.tool\(\)\s*\ndef (\w+)", (REPO / "master/projects/mcp_server.py").read_text(encoding="utf-8"))
+    # `#1279` — ax-projects 도구 정의는 mcp_server.py(진입·재수출)와 mcp_tools/*.py 에 있다
+    srcs = [REPO / "master/projects/mcp_server.py", *sorted((REPO / "master/projects/mcp_tools").glob("*.py"))]
+    proj = [n for p in srcs for n in re.findall(r"@mcp\.tool\(\)\s*\ndef (\w+)", p.read_text(encoding="utf-8"))]
     cli = re.findall(r'\{"name": "(\w+)",', (REPO / "client/runtime/client_mcp.py").read_text(encoding="utf-8"))
     return {**{n: "ax-projects" for n in proj}, **{n: "ax-client" for n in cli}}
 

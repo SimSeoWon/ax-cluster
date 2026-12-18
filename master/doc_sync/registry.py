@@ -23,6 +23,8 @@ _DENIED_PARTS = {'.git', '.ax', '.codex', '.claude', '.ssh', '.aws',
 INVENTORY_PATH = 'inventory:master'
 INVENTORY_REASON = 'inventory-source-changed'
 _MCP_SERVERS = ('master/projects/mcp_server.py', 'master/task_queue/mcp_server.py')
+# `#1279` — ax-projects 도구 정의는 이 디렉토리의 *.py 에 있다(mcp_server.py 는 진입·재수출).
+_MCP_TOOLS_DIR = 'master/projects/mcp_tools'
 
 
 def _root(root):
@@ -157,7 +159,16 @@ def _is_skill_path(path):
 
 def is_inventory_source(path):
     """--since 대조용: 이 경로가 바뀌면 인벤토리 문서가 영향을 받는다."""
-    return _is_module_path(path) or _is_skill_path(path) or path in _MCP_SERVERS
+    return (_is_module_path(path) or _is_skill_path(path) or path in _MCP_SERVERS
+            or (PurePosixPath(path).parent.as_posix() == _MCP_TOOLS_DIR and path.endswith('.py')))
+
+
+def _mcp_sources(root):
+    """MCP 도구 정의 파일: ax-projects 진입 · 그 도구 디렉토리의 *.py(정렬) · task_queue 진입."""
+    base = root / _MCP_TOOLS_DIR
+    tools = sorted(p.relative_to(root).as_posix() for p in base.glob('*.py')
+                   if p.is_file() and not p.is_symlink()) if base.is_dir() else []
+    return (_MCP_SERVERS[0], *tools, *_MCP_SERVERS[1:])
 
 
 def _modules(root):
@@ -240,15 +251,17 @@ def build_inventory(root):
     out += ['', '# 스킬 (master/skills/*/SKILL.md) — 이름 — description']
     out += [f'{PurePosixPath(path).parts[2]} — {_skill_line(root, path)}' for path in skills]
     tool_count = 0
-    for server in _MCP_SERVERS:
+    for server in _mcp_sources(root):
         if not (root / server).is_file():
             continue
         tree = _parse(root, server)
+        names = [] if tree in (None, False) else _tools(tree)
+        if tree not in (None, False) and not names and server not in _MCP_SERVERS[1:]:
+            continue    # `#1279` — 도구 없는 ax-projects 진입·공용 파일은 절을 만들지 않는다
         out += ['', f'# MCP 도구 ({server}, @*.tool() 데코레이터)']
         if tree in (None, False):
             out.append(_docline(tree))
             continue
-        names = _tools(tree)
         tool_count += len(names)
         out += names or ['(도구 없음)']
     print(f'[doc-sync] 인벤토리: 모듈 {len(modules)} · 스킬 {len(skills)} · '

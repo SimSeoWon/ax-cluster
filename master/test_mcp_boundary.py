@@ -31,7 +31,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 PASS = FAIL = 0
-BOUNDARY = ("projects/mcp_server.py", "task_queue/mcp_server.py")
+_HERE = Path(__file__).resolve().parent
+# `#1279` — ax-projects 도구 정의는 mcp_tools/*.py 로 나뉘었다(mcp_server.py 는 진입·재수출)
+BOUNDARY = ("projects/mcp_server.py",
+            *sorted(p.relative_to(_HERE).as_posix() for p in (_HERE / "projects/mcp_tools").glob("*.py")),
+            "task_queue/mcp_server.py")
 LONE = "\ud800"          # lone high surrogate
 
 
@@ -87,6 +91,7 @@ def test_boundary_dumps_are_explicit():
     `ensure_ascii=False` 개수를 비교한다 — 같아야 한다.
     """
     root = Path(__file__).resolve().parent
+    total = 0
     for rel in BOUNDARY:
         p = root / rel
         if not p.exists():
@@ -96,8 +101,12 @@ def test_boundary_dumps_are_explicit():
         body = "\n".join(l for l in t.splitlines() if not l.strip().startswith("#"))
         n_dumps = len(re.findall(r"json\.dumps\(", body))
         n_safe = body.count("ensure_ascii=False")
+        if n_dumps == 0:    # `#1279` — 진입·재수출만 하는 파일(projects/mcp_server.py · mcp_tools/__init__.py)
+            continue
+        total += n_dumps
         check(f"{rel}: dumps {n_dumps}건 전부 ensure_ascii=False ({n_safe}건)",
-              n_dumps > 0 and n_safe >= n_dumps, f"dumps={n_dumps} safe={n_safe}")
+              n_safe >= n_dumps, f"dumps={n_dumps} safe={n_safe}")
+    check("경계 파일에 json.dumps 가 있다", total > 0, f"dumps={total}")
 
 
 def test_no_silent_replacement_crept_in():
