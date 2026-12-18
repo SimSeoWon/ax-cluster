@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import io
+import itertools
 import re
 import tokenize
 from pathlib import PurePosixPath
@@ -19,12 +20,21 @@ from .health_common import DUP_MIN_CHARS, DUP_WINDOW, LIMITS, LOG_CALLS, _git, _
 # ── 구조 지표 (LLM 0) ──────────────────────────────────────────────────────────────
 
 
+_NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def _own_nodes(node: ast.AST):
+    """`node` 와 그 자손 — 중첩 함수·클래스·람다 안으로는 내려가지 않는다(`#1292` R610-7)."""
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        yield cur
+        stack.extend(child for child in ast.iter_child_nodes(cur) if not isinstance(child, _NESTED))
+
+
 def _complexity(node: ast.AST) -> int:
     n = 1
-    for sub in ast.walk(node):
-        if sub is not node and isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef,
-                                                ast.ClassDef, ast.Lambda)):
-            continue
+    for sub in _own_nodes(node):
         if isinstance(sub, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.IfExp,
                             ast.ExceptHandler, ast.Assert)):
             n += 1
@@ -174,8 +184,12 @@ def duplicates(texts: dict) -> dict:
         if len(places) < 2:
             continue
         for path, line in places:
-            others = [f"{p}:{l}" for p, l in places if (p, l) != (path, line)]
-            found.setdefault(path, {}).setdefault(line, others)
+            if line in found.get(path, {}):
+                continue
+            # `#1292` R610-8 — 보고는 최대 3곳만 쓴다. k곳마다 k-1 목록을 만들지 않는다
+            others = [f"{p}:{l}" for p, l in itertools.islice(
+                ((p, l) for p, l in places if (p, l) != (path, line)), 3)]
+            found.setdefault(path, {})[line] = others
     out = {}
     for path, lines in found.items():
         merged, last = [], -10 ** 9
