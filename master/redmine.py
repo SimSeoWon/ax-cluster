@@ -146,6 +146,23 @@ def resolve_tracker_id(name: str, *, key: str = "", url: str = "", sender=None):
     return None
 
 
+def project_identifier(numeric_id, *, key: str = "", url: str = "", sender=None) -> str:
+    """`#1095` 프로젝트 **숫자 id → 식별자**(예 3 → `ax-cluster`). 이슈 응답의 `project_id` 는 숫자다.
+
+    못 찾거나 조회가 실패하면 빈 문자열 — 호출자가 사유를 찍고 멈춘다(추정 없음).
+    """
+    if isinstance(numeric_id, bool) or not isinstance(numeric_id, int) or numeric_id <= 0:
+        return ""
+    try:
+        if not key and sender is None:
+            key = api_key()
+        got = _request("GET", f"{url or base_url()}/projects/{numeric_id}.json", key, sender=sender)
+    except Exception:                                        # noqa: BLE001
+        return ""
+    project = (got or {}).get("project") or {}
+    return str(project.get("identifier") or "").strip() if project.get("id") == numeric_id else ""
+
+
 def resolve_priority_id(name: str, *, key: str = "", url: str = "", sender=None):
     """우선순위 **이름 → id** (enumerations API)."""
     if not name:

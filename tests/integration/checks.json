@@ -1135,6 +1135,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_wayfinder_project.py",
+    "count_pattern": "(?m)^OK test_wayfinder_project: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_flow_labels.py",
     "count_pattern": "(?m)^(?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180
