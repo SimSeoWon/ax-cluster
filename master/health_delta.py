@@ -204,8 +204,11 @@ def _plumb(repo: Path, *args: str, env=None, data: bytes | None = None) -> str:
 
 
 def _clean_path(name: str) -> str:
-    p = PurePosixPath(str(name).replace("\\", "/"))
-    if not str(name) or p.is_absolute() or ".." in p.parts or p.parts[:1] == (".git",):
+    """저장소 상대 경로만 받는다 — `--index-info` 줄 입력을 깨는 값도 거절한다(`#1294` R874-1)."""
+    text = str(name)
+    p = PurePosixPath(text.replace("\\", "/"))
+    if (not text or p.is_absolute() or not p.parts or ".." in p.parts or ".git" in p.parts
+            or any(c in text for c in "\n\r\0") or text.startswith('"')):
         raise ValueError(f"저장소 상대 경로가 아니다: {name!r}")
     return p.as_posix().removeprefix("./")
 
