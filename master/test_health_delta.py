@@ -264,9 +264,13 @@ class FilesDeltaTests(DeltaBase):
     def test_base_missing_and_bad_paths(self):
         with self.assertRaisesRegex(hc.HealthError, "미러에 없다"):
             self.files_delta("0" * 40, {"pkg/a.py": "x = 1\n"})
-        for bad in ("../x.py", "/etc/x.py", ".git/config"):
-            with self.assertRaisesRegex(ValueError, "상대 경로"):
+        # `#1294` R874-1 — index-info 줄 입력을 깨는 값·하위 .git·부분 없는 경로도 거절한다
+        for bad in ("../x.py", "/etc/x.py", ".git/config", "pkg/.git/config", ".", "./",
+                    "pkg/a\nb.py", "pkg/a\rb.py", "pkg/a\x00b.py", '"pkg/a.py'):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "상대 경로"):
                 self.files_delta(self.c0, {bad: "x = 1\n"})
+        for good, want in (("pkg/a.py", "pkg/a.py"), ("./pkg/a.py", "pkg/a.py"), ("pkg\\b.py", "pkg/b.py")):
+            self.assertEqual(hd._clean_path(good), want)
 
 
 class FilesAcceptedTests(AcceptedZoneTests):
