@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from pathlib import Path
+from typing import NamedTuple
 
 from . import auth, issue_lock, map_block, plan_block, plan_start, spec_block, wayfinder
 from . import wayfinder_branches as WB
@@ -634,43 +635,95 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
     status = cycle_status(root_id, lock_root=lock_root)
     if decision == "status":
         return status
-    if status["state"] != "open":
-        return {**status, "ok": False, "why": f"사이클 r{status['cycle']} 은 이미 마감됐다"}
-    if not status["all_done"]:
-        return {**status, "ok": False, "why": "실행 중이거나 검수가 끝나지 않은 배정이 있다 — 사이클이 끝나지 않았다"}
-    if decision == "close" and status["rework"]:
-        return {**status, "ok": False,
-                "why": "재작업 대기 노드가 있다 — 다음 사이클로 재배정하거나 정리한 뒤 마감한다"}
+    refused = _cycle_refusal(status, decision)
+    if refused:
+        return {**status, "ok": False, "why": refused}
     out = {**status, "decision": decision}
-    promote = None
-    if decision == "close":
-        if project is None and (branches is None or check is None):
-            # `#1095` — Root 의 프로젝트 작업 저장소·선언 검수 검사·등록 워커·리뷰 트윈으로 마감한다.
-            try:
-                project = _root_project(root_id, rm)
-            except WP.RootProjectRefused as error:
-                return {**out, "ok": False, "why": str(error)}
-        branches = GitBranches(project.checkout) if branches is None else branches
-        check = _project_check(project) if check is None else check
-        promote = branches.promote_to_main(root_id, check=check, confirm=False)
-        out["promote"] = promote.as_dict()
-        if not promote.ok:
-            return {**out, "ok": False, "why": "Root → main 시험 머지·검사가 통과하지 않았다"}
-    real = isinstance(branches, GitBranches)
-    if targets is None and decision == "close" and not real:
+    if decision == "next":
+        return _cycle_next(root_id, status, out, lock_root, confirm=confirm, user_answer=user_answer, why=why)
+    return _cycle_close(root_id, status, out, lock_root, confirm=confirm, user_answer=user_answer, why=why,
+                        rm=rm, branches=branches, check=check, targets=targets, ssh=ssh,
+                        review_root=review_root, register=register, link=link, project=project)
+
+
+# `#1277` — cycle_decide 를 판정·단계별로 나눈 내부 함수. 외부 계약(인자·응답 키·거절 문구)은 그대로다.
+
+APPROVAL_NEEDED = "사용자 승인 원문과 판정 근거가 필요하다"
+
+
+class _CloseTrial(NamedTuple):
+    """close 시험 머지 결과 — 해석된 작업 저장소·검수 검사·프로젝트와 시험 머지."""
+
+    branches: object
+    check: object
+    project: object
+    promote: object
+
+
+def _cycle_refusal(status: dict, decision: str) -> str:
+    """next·close 공용 관문. 진행할 수 있으면 빈 문자열."""
+    if status["state"] != "open":
+        return f"사이클 r{status['cycle']} 은 이미 마감됐다"
+    if not status["all_done"]:
+        return "실행 중이거나 검수가 끝나지 않은 배정이 있다 — 사이클이 끝나지 않았다"
+    if decision == "close" and status["rework"]:
+        return "재작업 대기 노드가 있다 — 다음 사이클로 재배정하거나 정리한 뒤 마감한다"
+    return ""
+
+
+def _approved(user_answer: str, why: str) -> bool:
+    """확정에는 사용자 승인 원문과 판정 근거가 둘 다 있어야 한다."""
+    return bool(user_answer.strip() and why.strip())
+
+
+def _cycle_next(root_id: int, status: dict, out: dict, lock_root, *, confirm: bool, user_answer: str,
+                why: str) -> dict:
+    """next — 미리보기는 쓰기 0, 확정은 사이클 번호를 올린다."""
+    if not confirm:
+        return {**out, "dry_run": True}
+    if not _approved(user_answer, why):
+        return {**out, "ok": False, "why": APPROVAL_NEEDED}
+    got = issue_lock.set_wayfinder_cycle(lock_root, root_id, cycle=status["cycle"] + 1, state="open",
+                                         by="master", why=f"{why} · 사용자: {user_answer}")
+    return {**out, "ok": got["ok"], "cycle": status["cycle"] + 1, "why": got.get("why", "")}
+
+
+def _close_trial(root_id: int, out: dict, *, rm, branches, check, project):
+    """close 시험 머지(push 0). (거절 응답 또는 None, _CloseTrial 또는 None) 을 돌려준다.
+
+    `#1095` — 대역(branches·check)을 주지 않으면 Root 의 프로젝트 작업 저장소·선언 검수 검사로 마감한다.
+    """
+    if project is None and (branches is None or check is None):
+        try:
+            project = _root_project(root_id, rm)
+        except WP.RootProjectRefused as error:
+            return {**out, "ok": False, "why": str(error)}, None
+    branches = GitBranches(project.checkout) if branches is None else branches
+    check = _project_check(project) if check is None else check
+    promote = branches.promote_to_main(root_id, check=check, confirm=False)
+    out["promote"] = promote.as_dict()
+    if not promote.ok:
+        return {**out, "ok": False, "why": "Root → main 시험 머지·검사가 통과하지 않았다"}, None
+    return None, _CloseTrial(branches, check, project, promote)
+
+
+def _cycle_close(root_id: int, status: dict, out: dict, lock_root, *, confirm: bool, user_answer: str,
+                 why: str, rm, branches, check, targets, ssh, review_root, register, link, project) -> dict:
+    """close — 시험 머지 → (미리보기: 정리 목록) → 확정: push · 마감 기록 · 운영 main 따라 세우기 · 마감 뒤 처리."""
+    refused, trial = _close_trial(root_id, out, rm=rm, branches=branches, check=check, project=project)
+    if refused is not None:
+        return refused
+    branches, check, project, promote = trial
+    real = isinstance(branches, GitBranches)     # 대역/실경로 판정은 여기 한 곳이다
+    if targets is None and not real:
         targets = []                 # 대역 브랜치로 부르면 실제 워커에 SSH 하지 않는다(#1068 대역 사고와 같은 부류)
     if not confirm:
-        if decision == "close":
-            out["cleanup"] = prune_cycle(root_id, confirm=False, branches=branches, targets=targets, ssh=ssh,
-                                         base_tip=promote.merged if promote and not promote.already else "",
-                                         project=project)
+        out["cleanup"] = prune_cycle(root_id, confirm=False, branches=branches, targets=targets, ssh=ssh,
+                                     base_tip=promote.merged if promote and not promote.already else "",
+                                     project=project)
         return {**out, "dry_run": True}
-    if not user_answer.strip() or not why.strip():
-        return {**out, "ok": False, "why": "사용자 승인 원문과 판정 근거가 필요하다"}
-    if decision == "next":
-        got = issue_lock.set_wayfinder_cycle(lock_root, root_id, cycle=status["cycle"] + 1, state="open",
-                                             by="master", why=f"{why} · 사용자: {user_answer}")
-        return {**out, "ok": got["ok"], "cycle": status["cycle"] + 1, "why": got.get("why", "")}
+    if not _approved(user_answer, why):
+        return {**out, "ok": False, "why": APPROVAL_NEEDED}
     pushed = branches.promote_to_main(root_id, check=check, confirm=True)
     out["promote"] = pushed.as_dict()
     if not pushed.ok or not (pushed.pushed or pushed.already):
@@ -679,27 +732,35 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
                                          by="master", why=f"{why} · 사용자: {user_answer}")
     out["ops"] = _ff_ops_main(project.checkout if project else OPS_REPO) if pushed.pushed and real else ""
     if got["ok"]:
-        # `#1071` — 노드 커밋이 이제 main 에 있다. 대역 branches 로 부르면 주입한 register 가 있을 때만 등록한다
-        #    (#1068·#1070 대역 사고 부류 — 검사가 운영 트윈의 마감 추적에 쓰지 않게).
-        if real or register is not None:
-            out["tracked"] = track_cycle_nodes(root_id, status["cycle"], lock_root=lock_root, review_root=review_root,
-                                               register=register, link=link, logf=_tlog, include_previous=True,
-                                               project=project.name if project else REVIEW_PROJECT)
-        else:
-            out["tracked"] = {"ok": True, "skipped": "대역 branches — 마감 추적 등록 생략", "nodes": [], "errors": []}
-        try:
-            out["cleanup"] = prune_cycle(root_id, confirm=True, branches=branches, targets=targets, ssh=ssh,
-                                         project=project)
-        except Exception as error:                                   # noqa: BLE001 — 마감은 이미 끝났다
-            out["cleanup"] = {"ok": False, "confirmed": True, "errors": [f"{type(error).__name__}: {error}"],
-                              "remote": {"deleted": [], "kept": []}, "workers": []}
-        if rm is not None or real:
-            try:
-                out["cleanup"]["redmine"] = str(wayfinder._port(rm).update_issue(
-                    root_id, notes=prune_note(out["cleanup"]) + "\n" + track_note(out["tracked"])))
-            except Exception as error:                               # noqa: BLE001
-                out["cleanup"]["redmine"] = f"[주의] Root 노트 실패 — {type(error).__name__}: {error}"
+        _after_close(root_id, status["cycle"], out, lock_root, real=real, rm=rm, branches=branches,
+                     targets=targets, ssh=ssh, review_root=review_root, register=register, link=link,
+                     project=project)
     return {**out, "ok": got["ok"], "state": "closed", "why": got.get("why", "")}
+
+
+def _after_close(root_id: int, cycle: int, out: dict, lock_root, *, real: bool, rm, branches, targets, ssh,
+                 review_root, register, link, project) -> None:
+    """마감 기록 뒤 — 마감 추적 등록 · 브랜치 정리 · Root 노트. 여기 실패는 마감을 되돌리지 않는다(#1070)."""
+    # `#1071` — 노드 커밋이 이제 main 에 있다. 대역 branches 로 부르면 주입한 register 가 있을 때만 등록한다
+    #    (#1068·#1070 대역 사고 부류 — 검사가 운영 트윈의 마감 추적에 쓰지 않게).
+    if real or register is not None:
+        out["tracked"] = track_cycle_nodes(root_id, cycle, lock_root=lock_root, review_root=review_root,
+                                           register=register, link=link, logf=_tlog, include_previous=True,
+                                           project=project.name if project else REVIEW_PROJECT)
+    else:
+        out["tracked"] = {"ok": True, "skipped": "대역 branches — 마감 추적 등록 생략", "nodes": [], "errors": []}
+    try:
+        out["cleanup"] = prune_cycle(root_id, confirm=True, branches=branches, targets=targets, ssh=ssh,
+                                     project=project)
+    except Exception as error:                                   # noqa: BLE001 — 마감은 이미 끝났다
+        out["cleanup"] = {"ok": False, "confirmed": True, "errors": [f"{type(error).__name__}: {error}"],
+                          "remote": {"deleted": [], "kept": []}, "workers": []}
+    if rm is not None or real:
+        try:
+            out["cleanup"]["redmine"] = str(wayfinder._port(rm).update_issue(
+                root_id, notes=prune_note(out["cleanup"]) + "\n" + track_note(out["tracked"])))
+        except Exception as error:                               # noqa: BLE001
+            out["cleanup"]["redmine"] = f"[주의] Root 노트 실패 — {type(error).__name__}: {error}"
 
 
 # ── `#1070` 사이클 마감 뒤 브랜치 정리 ─────────────────────────────────────────────────────────
