@@ -110,7 +110,9 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 - 분류 문서: [`reference/category-bug.md`](reference/category-bug.md) ·
   [`reference/category-modify.md`](reference/category-modify.md) ·
   [`reference/category-feature.md`](reference/category-feature.md) ·
-  [`reference/category-verify.md`](reference/category-verify.md)(코드 무변경 실물 판정 — 웨이파인더 검증 노드, `#1025`)
+  [`reference/category-verify.md`](reference/category-verify.md)(코드 무변경 실물 판정 — 웨이파인더 검증 노드, `#1025`) ·
+  [`reference/category-refactor.md`](reference/category-refactor.md)(동작 불변 건강도 리팩터 — 조사·명세만, 스펙 완료 조건에
+  「동작 보존」 줄이 없으면 스펙 기록 거절, `#1283`)
   — 분류를 더할 때는 문서 하나를 더한다(머리말 `name`·`label`·`steps`).
 
 질문하는 방식(#939)은 그대로다:
@@ -154,6 +156,9 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
    🔴 **전략**(`#1107`·`#1111`) — `diagnostics.strategy_ask` 가 있으면 파일·클래스별 `say`(예: 「… 망가진 것으로 의심 [0.7]」)와
    이유를 보이고 셋 중 무엇으로 할지 묻는다. 의심은 모델의 예측이며 확정은 사람만 한다. 답을 `strategy={choice, why, how}` 로
    실어 다시 제안한다 — 없으면 등록이 거절된다. 대신 고르지 않는다.
+   `#1283` — 이 일감에 연결된 H(`#1281` 일감화)는 그 H 를 고치는 것이 이 일감이라 전략 질문에서 빠진다. 진단에는
+   `own: true` 와 「이 일감이 고치는 H」 `note` 로 남으니 표에 함께 보인다. 연결을 못 읽으면 지금처럼 묻고
+   `diagnostics.linked_error` 를 보인다.
 
        기존 구조 유지    그냥 기존 방식대로 · how = 최소 수정 범위와 회귀 검사
        국소 개선         이번 작업 범위만 최소로 고치기 · how = 고칠 범위 · 유지할 동작 · 따라 쓰지 않을 문제 패턴
