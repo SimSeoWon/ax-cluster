@@ -431,6 +431,23 @@ class HealthTicketsTest(unittest.TestCase):
         self.assertEqual(FX.load(self.root)["status"]["R2-3"]["issue"], 31)
         self.assertEqual(link(["H4"], True)["already"], ["H4"])
 
+    def test_health_link_failure_writes_no_review_1289(self):
+        """#1289 — H 연결이 실패하면 R 은 저장하지 않는다(전부 아니면 무). 실패 H 는 linked 에 남기지 않는다."""
+        def fail(_paths, serial, issue, *, by):
+            self.health.calls.append((serial, issue, by))
+            return {"ok": False, "reason": "상태가 바뀌었다"}
+        self.health.link_issue = fail
+        before = FX.load(self.root)["status"].get("R2-3")
+        got = RT.create_review_tickets(self.paths, ["H4", "R2-3"], issue=31, confirm=True, by="t",
+                                       issue_get=Mock(return_value={"id": 31}),
+                                       project_lookup=self.project, health=self.health)
+        self.assertFalse(got["ok"], got)
+        self.assertEqual(FX.load(self.root)["status"].get("R2-3"), before)
+        self.assertEqual(got["linked"], [], got)
+        self.assertEqual(got["not_linked"], ["R2-3"], got)
+        self.assertEqual([row["item"] for row in got["health_failed"]], ["H4"], got)
+        self.assertIn("저장하지 않았다", got["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()
