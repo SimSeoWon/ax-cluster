@@ -1320,7 +1320,10 @@ def test_distributed_dispatch_preflight():
                      "c": Workshop("worker-c", driven="ssh", user="sim", path="/repo")}
         config = SimpleNamespace(workshops=workshops)
         registry = SimpleNamespace(config_of=lambda _: config)
+        # `#1095` — 미리보기는 Root 의 프로젝트 설정에서 워커를 읽는다(종전 SELF_PROJECT 고정)
+        project = SimpleNamespace(name="AXCluster", config=config)
         with patch.object(Registry, "load", return_value=registry), \
+                patch.object(dispatch, "_root_project", return_value=project), \
                 patch.object(mode, "current", return_value=("codex", "test")), \
                 patch.object(issue_lock, "default_root", return_value=tmp), \
                 patch.object(WF, "_port", return_value=rm):

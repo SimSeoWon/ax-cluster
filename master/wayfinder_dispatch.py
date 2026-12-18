@@ -9,9 +9,24 @@ from pathlib import Path
 
 from . import auth, issue_lock, map_block, plan_block, plan_start, spec_block, wayfinder
 from . import wayfinder_branches as WB
+from . import wayfinder_project as WP
 from .work import runner
 
-OPS_REPO = Path(__file__).resolve().parents[1]     # 운영 체크아웃 — origin 이 Gitea 정본
+OPS_REPO = Path(__file__).resolve().parents[1]     # 운영 체크아웃 — origin 이 Gitea 정본 (대역·CLI 기본값)
+
+
+def _root_project(root_id: int, rm=None, *, require_mount: bool = True) -> WP.RootProject:
+    """`#1095` Root 일감의 프로젝트 — 발주·검수·마감·정리가 쓰는 워커·작업 저장소·검수 검사·리뷰 트윈의 출처.
+
+    종전의 `runner.SELF_PROJECT`·Redmine 프로젝트 id 3 고정을 대신한다. 못 풀면 `WP.RootProjectRefused`.
+    """
+    return WP.for_root(root_id, rm=wayfinder._port(rm), require_mount=require_mount)
+
+
+def _project_check(project: WP.RootProject):
+    """선언된 검수 검사(`wayfinder.checks`)로 `check(tree) -> dict` 를 만든다."""
+    from .wayfinder_checks import declared_check
+    return declared_check(project.checks)
 
 
 class GitBranches:
@@ -135,16 +150,20 @@ def candidates(root_id: int, node_ids, *, rm=None, lock_root=None, registered_wo
     return result
 
 
-def preview(root_id: int, node_ids) -> dict:
+def preview(root_id: int, node_ids, *, project: WP.RootProject | None = None) -> dict:
     """레지스트리와 잠금 장부로 예상 배정을 계산한다. 워커 연결 상태는 발주 시 확인한다."""
-    from .projects.config import Registry
     from .work import mode
 
-    config = Registry.load().config_of(runner.SELF_PROJECT)
+    if project is None:
+        try:
+            project = _root_project(root_id)
+        except WP.RootProjectRefused as error:
+            return {"ok": False, "dry_run": True, "root_id": root_id, "why": str(error)}
+    config = project.config
     selected, _ = mode.current()
     registered = [shop.host for shop in config.workshops.values() if shop.drivable and shop.user and shop.path]
     result = candidates(root_id, node_ids, registered_workers=registered if selected in runner.SESSION1_MODES else ())
-    result.update(dry_run=True, worker_mode=selected)
+    result.update(dry_run=True, worker_mode=selected, project=project.name)
     if selected not in runner.SESSION1_MODES:
         result["worker_reason"] = f"티켓 발주를 지원하는 워커 지휘자 모드가 아니다 ({selected})"
     return result
@@ -255,7 +274,7 @@ def _run_and_handoff(lock_root, rm, reservation: dict, mode: str) -> dict:
 
 
 def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_root=None,
-                   workers=None, worker_mode=None, clean=None, branches=None) -> dict:
+                   workers=None, worker_mode=None, clean=None, branches=None, project=None) -> dict:
     """승인된 사이클을 실행하고 확인된 종료를 착수 여부에 따라 인계한다."""
     if not user_answer.strip():
         return {"ok": False, "why": "사용자의 실제 발주 요청 원문이 필요하다"}
@@ -274,17 +293,18 @@ def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_ro
                 "why": f"티켓 발주를 지원하는 워커 지휘자 모드가 아니다 ({worker_mode})"}
     injected = workers is not None
     if workers is None:
-        from . import redmine
         from .client import bundle
         from .projects.config import Registry
         from .work import conductor
 
+        # `#1095` — Root 일감의 프로젝트로 해석한다(비마운트·requester≠master·작업 저장소/검수 검사 없음은 거절).
         registry = Registry.load()
-        config = registry.config_of(runner.SELF_PROJECT)
-        if registry.active != runner.SELF_PROJECT:
-            return {"ok": False, "why": "AXCluster가 마운트되어 있어야 한다"}
-        if wayfinder._get(rm, checked["root_id"]).get("project_id") != redmine.AX_PROJECT_NUMERIC_ID:
-            return {"ok": False, "why": "AXCluster Redmine 프로젝트의 Root만 발주할 수 있다"}
+        if project is None:
+            try:
+                project = WP.for_root(checked["root_id"], rm=rm, registry=registry)
+            except WP.RootProjectRefused as error:
+                return {"ok": False, "root_id": checked["root_id"], "why": str(error)}
+        config = project.config
         probed = {}
 
         def probe(*registration):
@@ -293,10 +313,10 @@ def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_ro
             return facts
 
         readiness = conductor.worker_mode_readiness(
-            worker_mode, runner.SELF_PROJECT, registry=registry, prober=probe)
+            worker_mode, project.name, registry=registry, prober=probe)
         configured = {shop.host for shop in config.workshops.values() if shop.drivable and shop.user and shop.path}
         workers = [probed[row["host"]] for row in readiness["hosts"] if row["ok"] and row["host"] in configured]
-        clean = runner.cleanliness(runner.SELF_PROJECT)
+        clean = runner.cleanliness(project.name)
     if not workers:
         return {"ok": False, "root_id": checked["root_id"], "why": "발주할 수 있는 등록 워커가 없다",
                 "waiting": checked["waiting"]}
@@ -306,7 +326,7 @@ def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_ro
         if injected:
             # 검사가 대역 워커로 부르면서 브랜치 대역을 빠뜨리면 운영 Gitea 에 push 된다(실측 #1068) — 막는다
             return {"ok": False, "root_id": checked["root_id"], "why": "대역 워커에는 branches 대역이 필요하다"}
-        branches = GitBranches()
+        branches = GitBranches(project.checkout)
     cycle = checked["cycle"]
     try:
         root_made = branches.ensure_root(checked["root_id"])
@@ -377,7 +397,7 @@ def _pass_note(record: dict, why: str, user_answer: str) -> str:
 
 
 def review(issue_id: int, verdict: str, why: str = "", *, confirm: bool = False, user_answer: str = "",
-           rm=None, lock_root=None, map_hook=None, branches=None, check=None) -> dict:
+           rm=None, lock_root=None, map_hook=None, branches=None, check=None, project=None) -> dict:
     """요청자 검수 — 통과(Root 머지·마감·해제) 또는 문제 지적(재작업 대기). 기본은 미리보기(쓰기 0).
 
     `#1068` — 작업 노드의 pass 는 자식 브랜치를 Root 위에 시험 머지하고 요청자 검사(`check`, 기본 공식 통합)를
@@ -419,10 +439,15 @@ def review(issue_id: int, verdict: str, why: str = "", *, confirm: bool = False,
         if problem:
             return {"ok": False, "why": problem, "node": view}
         merge_needed = verdict == "pass" and node_type in NEEDS_RESULT
-        if merge_needed:
-            branches = GitBranches() if branches is None else branches
-            if check is None:
-                from .wayfinder_checks import integration_check as check
+        if merge_needed and (branches is None or check is None):
+            # `#1095` — Root 의 프로젝트 작업 저장소·선언 검수 검사로 머지·검사한다.
+            if project is None:
+                try:
+                    project = _root_project(record["root_id"], rm)
+                except WP.RootProjectRefused as error:
+                    return {"ok": False, "why": str(error), "node": view}
+            branches = GitBranches(project.checkout) if branches is None else branches
+            check = _project_check(project) if check is None else check
         if not confirm:
             out = {"ok": True, "dry_run": True, "verdict": verdict, "node": view}
             if merge_needed and record["state"] == issue_lock.NODE_REVIEW:
@@ -502,11 +527,11 @@ def note_node(lock_root, record: dict) -> dict:
                                       end=result.get("end") or "", hashes=result.get("hashes") or ())
 
 
-REVIEW_PROJECT = "AXCluster"        # issue_flow.REVIEW_PROJECT 와 같다 — 노드 커밋도 AXCluster 트윈에서 리뷰된다
+REVIEW_PROJECT = "AXCluster"        # 대역 branches 경로의 기본 트윈 — 실경로는 Root 프로젝트(#1095)
 
 
 def track_cycle_nodes(root_id: int, cycle: int, *, lock_root, review_root=None, register=None, link=None,
-                      logf=None, include_previous: bool = False) -> dict:
+                      logf=None, include_previous: bool = False, project: str = REVIEW_PROJECT) -> dict:
     """`#1071` 사이클 close 의 main push 뒤 — 노드마다 마감 추적 라운드(authors=[family])를 등록하고 잇는다.
 
     최종 마감(`#1092`)은 그 사이클까지의 노드를 모두 처리한다. 연결은 해당 노드의 최신 라운드를 읽으므로
@@ -527,7 +552,7 @@ def track_cycle_nodes(root_id: int, cycle: int, *, lock_root, review_root=None, 
     for node_cycle, node in records:
         n = node["issue_id"]
         try:
-            got = register(review_root, n, project=REVIEW_PROJECT, base=node["base"], end=node["end"],
+            got = register(review_root, n, project=project, base=node["base"], end=node["end"],
                            hashes=node["hashes"], by="wayfinder-cycle", authors=[node["family"]])
         except Exception as error:                                    # noqa: BLE001 — 한 노드가 나머지를 막지 않는다
             got = {"ok": False, "why": f"{type(error).__name__}: {error}"}
@@ -591,7 +616,7 @@ def _ff_ops_main(repo=OPS_REPO) -> str:
 
 def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = False, user_answer: str = "",
                  why: str = "", lock_root=None, branches=None, check=None, rm=None, targets=None,
-                 ssh=None, review_root=None, register=None, link=None) -> dict:
+                 ssh=None, review_root=None, register=None, link=None, project=None) -> dict:
     """사이클 판정. 기본은 미리보기(쓰기 0) — `next`·`close` 는 confirm + 사용자 원문 + 근거로만 쓴다.
 
     next  — 이번 사이클이 모두 끝났을 때 사이클 번호를 올린다. 재작업 대기 노드는 다음 발주에서 전진한 Root 의
@@ -619,9 +644,14 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
     out = {**status, "decision": decision}
     promote = None
     if decision == "close":
-        branches = GitBranches() if branches is None else branches
-        if check is None:
-            from .wayfinder_checks import integration_check as check
+        if project is None and (branches is None or check is None):
+            # `#1095` — Root 의 프로젝트 작업 저장소·선언 검수 검사·등록 워커·리뷰 트윈으로 마감한다.
+            try:
+                project = _root_project(root_id, rm)
+            except WP.RootProjectRefused as error:
+                return {**out, "ok": False, "why": str(error)}
+        branches = GitBranches(project.checkout) if branches is None else branches
+        check = _project_check(project) if check is None else check
         promote = branches.promote_to_main(root_id, check=check, confirm=False)
         out["promote"] = promote.as_dict()
         if not promote.ok:
@@ -632,7 +662,8 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
     if not confirm:
         if decision == "close":
             out["cleanup"] = prune_cycle(root_id, confirm=False, branches=branches, targets=targets, ssh=ssh,
-                                         base_tip=promote.merged if promote and not promote.already else "")
+                                         base_tip=promote.merged if promote and not promote.already else "",
+                                         project=project)
         return {**out, "dry_run": True}
     if not user_answer.strip() or not why.strip():
         return {**out, "ok": False, "why": "사용자 승인 원문과 판정 근거가 필요하다"}
@@ -646,17 +677,19 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
         return {**out, "ok": False, "why": "Root → main push 안 함 — " + (pushed.error or pushed.conflict or "검사")}
     got = issue_lock.set_wayfinder_cycle(lock_root, root_id, cycle=status["cycle"], state="closed",
                                          by="master", why=f"{why} · 사용자: {user_answer}")
-    out["ops"] = _ff_ops_main() if pushed.pushed and real else ""
+    out["ops"] = _ff_ops_main(project.checkout if project else OPS_REPO) if pushed.pushed and real else ""
     if got["ok"]:
         # `#1071` — 노드 커밋이 이제 main 에 있다. 대역 branches 로 부르면 주입한 register 가 있을 때만 등록한다
         #    (#1068·#1070 대역 사고 부류 — 검사가 운영 트윈의 마감 추적에 쓰지 않게).
         if real or register is not None:
             out["tracked"] = track_cycle_nodes(root_id, status["cycle"], lock_root=lock_root, review_root=review_root,
-                                               register=register, link=link, logf=_tlog, include_previous=True)
+                                               register=register, link=link, logf=_tlog, include_previous=True,
+                                               project=project.name if project else REVIEW_PROJECT)
         else:
             out["tracked"] = {"ok": True, "skipped": "대역 branches — 마감 추적 등록 생략", "nodes": [], "errors": []}
         try:
-            out["cleanup"] = prune_cycle(root_id, confirm=True, branches=branches, targets=targets, ssh=ssh)
+            out["cleanup"] = prune_cycle(root_id, confirm=True, branches=branches, targets=targets, ssh=ssh,
+                                         project=project)
         except Exception as error:                                   # noqa: BLE001 — 마감은 이미 끝났다
             out["cleanup"] = {"ok": False, "confirmed": True, "errors": [f"{type(error).__name__}: {error}"],
                               "remote": {"deleted": [], "kept": []}, "workers": []}
@@ -678,11 +711,11 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
 PRUNE_TIMEOUT = 90
 
 
-def prune_targets(registry=None) -> list:
-    """그 프로젝트(AXCluster)의 등록 워커 체크아웃 전부 — [(host, user, path)]. 파견 가용성(dispatch)과 무관하다."""
+def prune_targets(project: str, registry=None) -> list:
+    """그 프로젝트의 등록 워커 체크아웃 전부 — [(host, user, path)]. 파견 가용성(dispatch)과 무관하다."""
     from .projects.config import DRIVEN_SSH, ROLE_WORKER, Registry
 
-    config = (registry or Registry.load()).config_of(runner.SELF_PROJECT)
+    config = (registry or Registry.load()).config_of(project)
     return [(shop.host, shop.user, shop.path) for shop in config.workshops.values()
             if shop.role == ROLE_WORKER and shop.driven == DRIVEN_SSH and shop.user and shop.path]
 
@@ -759,11 +792,18 @@ def prune_worker(host: str, user: str, path: str, root_id: int, *, confirm: bool
 
 
 def prune_cycle(root_id: int, *, confirm: bool = False, branches=None, targets=None, ssh=None,
-                base_tip: str = "") -> dict:
+                base_tip: str = "", project=None) -> dict:
     """원격(Gitea) → 워커 순서로 정리한다. 기본은 미리보기(쓰기 0). 실패는 모아서 돌려주고 되돌리지 않는다."""
     root_id = wayfinder._issue_id(root_id, "Root")
-    branches = GitBranches() if branches is None else branches
-    targets = prune_targets() if targets is None else targets
+    if project is None and (branches is None or targets is None):
+        # `#1095` — Root 프로젝트의 작업 저장소·등록 워커. 못 풀면 아무것도 지우지 않는다.
+        try:
+            project = _root_project(root_id)
+        except WP.RootProjectRefused as error:
+            return {"ok": False, "confirmed": confirm, "root_id": root_id, "why": str(error),
+                    "remote": {"deleted": [], "kept": []}, "workers": [], "errors": [str(error)]}
+    branches = GitBranches(project.checkout) if branches is None else branches
+    targets = prune_targets(project.name) if targets is None else targets
     remote = branches.prune_remote(root_id, confirm=confirm, base_tip=base_tip)
     judge = getattr(branches, "reachable", None)
     reachable = (lambda tip: judge(tip, remote.base_tip)) if judge and remote.base_tip else None

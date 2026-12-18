@@ -103,8 +103,46 @@ def test_integration_check(tmp: Path) -> None:
             os.environ["AX_PROJECTS_ROOT"] = old
 
 
+def test_declared_check(tmp: Path) -> None:
+    """`#1095` — 프로젝트 선언 검사: {python} 치환 · cwd=트리 · 첫 실패에서 멈춤 · 선언 없으면 통과 아님."""
+    import os
+    old = os.environ.get("AX_PROJECTS_ROOT")
+    ops = tmp / "ops"
+    (ops / ".venv" / "bin").mkdir(parents=True)
+    (ops / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
+    os.environ["AX_PROJECTS_ROOT"] = str(ops)
+    try:
+        calls = []
+
+        def runner(rcs):
+            def run(argv, **kw):
+                calls.append((argv, kw.get("cwd")))
+                return subprocess.CompletedProcess(argv, rcs.pop(0), stdout="", stderr="Ran 1 tests\n\nOK\n")
+            return run
+        one = WC.declared_check([{"name": "integration", "args": ["{python}", "-B", "-m", "unittest"]}],
+                                runner=runner([0]))(tmp)
+        check("단일 선언 — {python} 을 운영 venv 로 치환 · cwd=트리 · 종전 모양",
+              one["ok"] and one["name"] == "integration" and calls[-1][0][0] == str(ops / ".venv" / "bin" / "python")
+              and calls[-1][0][1:] == ["-B", "-m", "unittest"] and calls[-1][1] == str(tmp), str(calls))
+        calls.clear()
+        many = WC.declared_check([{"name": "a", "args": ["x"]}, {"name": "b", "args": ["y"]},
+                                  {"name": "c", "args": ["z"]}], runner=runner([0, 1, 0]))(tmp)
+        check("여러 선언 — 첫 실패에서 멈추고 실패 검사 이름을 싣는다",
+              not many["ok"] and many["failed_check"] == "b" and len(many["checks"]) == 2 and len(calls) == 2,
+              str(many))
+        none = WC.declared_check([], runner=runner([]))(tmp)
+        check("선언 없음 → 통과 아님", none["ok"] is False and "선언된 검수 검사가 없다" in none["why"], str(none))
+    finally:
+        if old is None:
+            os.environ.pop("AX_PROJECTS_ROOT", None)
+        else:
+            os.environ["AX_PROJECTS_ROOT"] = old
+
+
 def main() -> int:
     test_failure_detail()
+    with tempfile.TemporaryDirectory(prefix="ax-wf-declared-") as d:
+        test_declared_check(Path(d))
     with tempfile.TemporaryDirectory(prefix="ax-wf-checks-") as d:
         test_integration_check(Path(d))
     total = PASS + FAIL
