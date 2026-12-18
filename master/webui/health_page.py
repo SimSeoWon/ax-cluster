@@ -8,7 +8,7 @@ from __future__ import annotations
 import html
 from urllib.parse import quote
 
-from .. import diagnostic_store, health_check
+from .. import diagnostic_store, health_check, health_common, health_marks
 from ..status import _CSS
 from .fixes_page import _COPY_JS, _EXTRA, _copy_btn, _resolve
 from .nav import SIDE_CSS, nav_html
@@ -95,7 +95,7 @@ def _body(project: str, registry) -> str:
         if static:
             return tabs + static + '<div class="note">상세 검사 기록이 없습니다.</div>'
         return tabs + '<div class="note">아직 검사하지 않았다 — 정상이라는 뜻이 아니다.</div>'
-    got = health_check.suspects(paths)
+    got = health_marks.suspects(paths)
     detail_heading = "<h2>상세 검사</h2>" if static else ""
     return (f'{tabs}{static}{detail_heading}<div class="note">{_e(got["summary"])}<br>{_e(got["note"])}</div>'
             + "".join(map(_row, got["files"])))
@@ -107,7 +107,7 @@ def render(project: str = "", *, registry=None) -> tuple:
     try:
         body = _body(project, registry)
     except Exception as e:                                   # noqa: BLE001
-        health_check.log(f"웹 목록 실패 ({project or '마운트'}): {type(e).__name__}: {e}")
+        health_common.log(f"웹 목록 실패 ({project or '마운트'}): {type(e).__name__}: {e}")
         status, body = 500, '<div class="note">목록을 읽지 못했다 — 마스터 로그를 본다.</div>'
     return status, f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

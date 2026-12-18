@@ -5,7 +5,7 @@
 일감 착수는 본문 항목이 그 일감에 연결되지 않았으면 거절한다.
 
 `#1281` — 사람이 확정한 건강도 H 번호(`H4`)도 받는다. 확정이 아니거나 다른 일감에 연결된 H 는 거절하고,
-연결은 fix_index 가 아니라 건강도 저장소(`health_check.link_issue`)에 남긴다.
+연결은 fix_index 가 아니라 건강도 저장소(`health_marks.link_issue`)에 남긴다.
 """
 from __future__ import annotations
 
@@ -101,9 +101,9 @@ def _split_health(items) -> tuple[list, list]:
 
 
 def _health_module(health):
-    """H 연결의 읽기·쓰기 자리 — 검사가 대역을 넣지 않으면 `master.health_check` 다."""
+    """H 연결의 읽기·쓰기 자리 — 검사가 대역을 넣지 않으면 `master.health_marks` 다."""
     if health is None:
-        from .. import health_check as health
+        from .. import health_marks as health
     return health
 
 

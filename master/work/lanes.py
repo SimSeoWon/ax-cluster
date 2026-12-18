@@ -154,7 +154,7 @@ class LaneRun:
 def build_prompt(skeleton: dict, note: str = "") -> str:
     """`{경로: 골조 본문}` → 프롬프트. [중요] 골조 주석이 지시서다(매니페스트 없음).
 
-    `note` (`#1133`) — 대상 파일의 확정 H 사실 블록(`health_check.lane_note`). 비면 글자가 종전 그대로다.
+    `note` (`#1133`) — 대상 파일의 확정 H 사실 블록(`health_warnings.lane_note`). 비면 글자가 종전 그대로다.
     """
     if not skeleton:
         raise LaneError("골조가 비었다 — 무엇을 채울지 모른다")

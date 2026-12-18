@@ -45,13 +45,13 @@ def default_structure_hook(issue_id, *, repo, base: str, end: str, body_get=None
     flow's own diagnostics only. A plan-body read failure leaves every
     accepted H as unplanned and says so.
     """
-    from master import health_check as hc
     from master import health_delta as hd
+    from master import health_warnings as hw
     from master.context_search.paths import resolve
     planned, note = [], ""
     if body_get is not None:
         try:
-            planned = hc.plan_target_files(body_get(issue_id))
+            planned = hw.plan_target_files(body_get(issue_id))
         except Exception as e:                          # noqa: BLE001 — 판정 근거만 빠진다
             note = f" (플랜 대상 칸을 읽지 못함 — {type(e).__name__}: 계획 포함 판정 없음)"
     delta = hd.structure_delta(resolve("AXCluster"), repo, base, end, planned=planned)
@@ -81,9 +81,9 @@ def structure_report(hook, issue_id, *, repo, base: str, end: str, body_get, log
 
 def default_health_link_hook(issue_id, *, project: str) -> dict:
     """`#1282` — 이 일감에 연결된 확정 H(읽기만)."""
-    from master import health_check as hc
+    from master import health_marks as hm
     from master.context_search.paths import resolve
-    return hc.linked_for_issue(resolve(project), int(issue_id))
+    return hm.linked_for_issue(resolve(project), int(issue_id))
 
 
 def health_ask(hook, issue_id, *, project: str, repo, log: Log) -> tuple:

@@ -282,11 +282,11 @@ def review_link_gate(issue_id, *, getter, project: str, log: Log) -> dict | None
 
 def _unlinked_health(project: str, items: list, n: int) -> list:
     """`#1281` — 확정인데 #n 에 연결 안 된 H. 확정이 아닌 것(고침·오판·의심)은 보지 않는다."""
-    from master import health_check
+    from master import health_marks
     from master.context_search.paths import resolve
     paths, out = resolve(project), []
     for item in items:
-        got = health_check.linkable(paths, item, n)
+        got = health_marks.linkable(paths, item, n)
         if got.get("ok") or ("status" in got and got["status"] != "accepted"):
             continue
         linked = got.get("issue")

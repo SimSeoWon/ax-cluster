@@ -725,11 +725,11 @@ def dispatch_marks(files) -> list:
         return []
     try:
         from ..context_search import paths as _P
-        from .. import health_check as _HC
-        got = _HC.dispatch_warnings(_P.resolve_mounted_only(), [str(f) for f in files])
+        from .. import health_warnings as _HW
+        got = _HW.dispatch_warnings(_P.resolve_mounted_only(), [str(f) for f in files])
         if got.get("health_warnings_error"):
             print(f"[dispatch] [주의] 건강도 경고 생략 — {got['health_warnings_error']}", flush=True)
-        marks = _HC.health_marks(got.get("health_warnings"))
+        marks = _HW.health_marks(got.get("health_warnings"))
         if marks:
             print(f"[dispatch] 확정 H {len(marks)}건을 지휘자 지시문에 싣는다 — "
                   + ", ".join(m["label"] for m in marks), flush=True)

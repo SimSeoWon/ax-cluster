@@ -332,18 +332,18 @@ def _read(issue_id, getter) -> dict:
 
 def _default_linked(project: str, issue_id: int) -> list[str]:
     """`#1283` — 이 일감에 연결된 확정 H 번호(`#1281` marks.issue). 읽기 실패는 예외다."""
-    from master import health_check
+    from master import health_marks
     from master.context_search.paths import resolve_mounted_only
-    got = health_check.linked_for_issue(resolve_mounted_only(project), int(issue_id))
+    got = health_marks.linked_for_issue(resolve_mounted_only(project), int(issue_id))
     if not got["ok"]:
         raise RuntimeError(got["reason"])
     return [x["id"] for x in got["items"]]
 
 
 def _default_diagnose(project: str, targets: list[str]) -> dict | None:
-    from master import health_check
+    from master import health_warnings
     from master.context_search.paths import resolve_mounted_only
-    return health_check.preflight(resolve_mounted_only(project), targets)
+    return health_warnings.preflight(resolve_mounted_only(project), targets)
 
 
 def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None, noter=None,

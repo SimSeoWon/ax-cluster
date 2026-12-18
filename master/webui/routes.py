@@ -661,8 +661,8 @@ def _api_search(paths, query: str, limit: int) -> dict:
 def search_warning_fields(paths, hits) -> dict:
     """MCP·웹 검색의 확정 H 경고 필드. 경고 조회가 실패해도 검색 결과는 유지한다."""
     try:
-        from .. import health_check
-        return health_check.search_warnings(paths, [h.file_id for h in hits])
+        from .. import health_warnings
+        return health_warnings.search_warnings(paths, [h.file_id for h in hits])
     except Exception as e:                                   # noqa: BLE001 — 검색 응답은 계속
         kind = type(e).__name__
         logging.getLogger(__name__).warning("검색 경고 조회 실패 — %s: %s", kind, e)

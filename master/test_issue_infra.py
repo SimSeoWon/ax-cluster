@@ -1000,7 +1000,7 @@ def t_review_link_gate_health_1281(tmp):
     body = SPEC + PLAN + "\nReview-Items: H4, H5, H6, H9\n"
     with patch.object(INF, "project_root", lambda _p: twin), \
             patch("master.context_search.paths.resolve", lambda _p: "PATHS"), \
-            patch("master.health_check.linkable", linkable):
+            patch("master.health_marks.linkable", linkable):
         iss = Issue(body)
         r = INF.infra_start(P, 7, check_only=True, getter=iss.get, noter=iss.note, lock_root=lk)
         check("[중요] #1281 미연결 확정 H 거절(다른 일감 표시 · 확정 아닌 H6 제외 · 없는 번호는 확인 불가)",

@@ -90,7 +90,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
 
         `#1180` — 쿼리 필터(일감·번호·기간·미결만 · `#1181` 작성자 · `#1270` 대조 대기만)는 `fix_index.filter_docs` 하나가 건다. 없으면 전체다.
         """
-        from .. import health_check
+        from .. import health_marks
         from ..context_synth import fix_index as FX
         from ..projects.config import ConfigError
         try:
@@ -106,7 +106,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             return {"ok": False, "status": "index_error", "reason": str(e), "project": paths.name}
         if paths.diagnostic_db.is_file():
             try:
-                health = health_check.suspects(paths)
+                health = health_marks.suspects(paths)
                 out["docs"].extend(
                     {"serial": f["label"], "kind": "health", "items": 1, "path": x["path"],
                      "unit": f["unit"], "score": f["score"], "states": {f["status"]: 1}, "stale": x["stale"],
@@ -134,7 +134,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
     @app.get("/fixes/{serial}")
     def fixes_get_ep(serial: str, project: str = ""):
         """문서 하나 — 항목(파일·라인·설명·권장 수정)과 본문 전체. `.33` 이 내려받는 자리."""
-        from .. import health_check
+        from .. import health_marks
         from ..context_synth import fix_index as FX
         from ..projects.config import ConfigError
         try:
@@ -145,7 +145,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         is_health = serial.strip().upper().startswith("H")
         try:
             if is_health:
-                out = health_check.get(paths, serial)
+                out = health_marks.get(paths, serial)
             else:
                 out = FX.get_doc(paths.root, serial)
         except FX.FixIndexError as e:
@@ -230,7 +230,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         to it. Planned files are that number's targets. Every failure is
         200 + `ok:false` with a one-line skip notice — fix_flow never blocks.
         """
-        from .. import health_check, health_delta
+        from .. import health_delta, health_marks
         from ..context_synth import fix_index as FX
         from ..projects.config import ConfigError
         try:
@@ -240,7 +240,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             return {"ok": False, "status": "not_mounted", "reason": str(e), "project": req.project,
                     "text": f"구조 증감 생략 — 마운트 거부: {health_delta.one_line(e)}"[:300]}
         try:
-            doc = health_check.get(paths, serial) if serial.strip().upper().startswith("H") \
+            doc = health_marks.get(paths, serial) if serial.strip().upper().startswith("H") \
                 else FX.get_doc(paths.root, serial)
         except Exception as e:                               # noqa: BLE001 — 계획 칸만 비운다
             doc = {"ok": False, "reason": f"{type(e).__name__}: {e}"}
@@ -263,7 +263,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
     @app.post("/fixes/{item}/status")
     def fixes_status_ep(item: str, req: FixStatusReq):
         """사람이 정한 상태 또는 H 번호 검토를 기록한다. 요청 프로젝트 태그가 필요하다."""
-        from .. import health_check
+        from .. import health_marks
         from ..context_synth import fix_index as FX
         from ..context_synth import review_close as RC
         bad, _ = ctx._mount_gate(req.project, require=True)
@@ -276,9 +276,9 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             if is_health and req.state == "review":
                 if req.review is None:
                     return {"ok": False, "reason": "검토 결과(review)가 필요하다", "project": paths.name}
-                out = health_check.record_review(paths, item, **req.review.model_dump())
+                out = health_marks.record_review(paths, item, **req.review.model_dump())
             elif is_health:
-                out = health_check.set_state(paths, item, req.state, note=req.note, by=req.by,
+                out = health_marks.set_state(paths, item, req.state, note=req.note, by=req.by,
                                              branch=req.branch, commit=req.commit)
             elif RC.handles(item, req.state):
                 # `#1269` — 리뷰 항목 직접 닫기는 원 일감 코멘트가 성공해야 상태를 쓴다

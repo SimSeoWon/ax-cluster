@@ -1710,14 +1710,14 @@ def test_fact_failure_moves_to_next_cloud_840_2() -> None:
 
 def test_health_note_fail_open_1133() -> None:
     """#1133 — 확정 H 는 lane 블록으로, 조회 실패·예외는 빈 글 + [dispatch] 로그(파견은 계속)."""
-    from master import health_check as HC
+    from master import health_warnings as HW
     w = [{"file": "a.py", "label": "H3", "reason": "섞는다"}]
-    for case, ret, want in (("확정", {"health_warnings": w}, HC.lane_note(w)),
+    for case, ret, want in (("확정", {"health_warnings": w}, HW.lane_note(w)),
                             ("실패", {"health_warnings": [], "health_warnings_error": "OSError: x"}, ""),
                             ("예외", RuntimeError("boom"), "")):
         logs = []
         kw = {"side_effect": ret} if isinstance(ret, Exception) else {"return_value": ret}
-        with patch.object(HC, "dispatch_warnings", **kw):
+        with patch.object(HW, "dispatch_warnings", **kw):
             got = I._health_note(object(), {"a.py": "x"}, "t1", logs.append)
         check(f"#1133 {case} → 노트", got == want, got[:80])
         if case != "확정":

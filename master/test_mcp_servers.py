@@ -178,13 +178,13 @@ check("  #1116 H 번호 검토 결과 기록", "health_record_review_tool" in _p
 
 def _dismiss_tool() -> None:
     from unittest.mock import patch
-    from master import health_check
+    from master import health_marks
     from master.context_search import paths
     from master.projects import mcp_server as ms
     with patch.object(paths, "resolve_mounted_only", side_effect=lambda p: f"트윈:{p}"), \
-            patch.object(health_check, "dismiss", side_effect=lambda *a: {"got": list(a)}):
+            patch.object(health_marks, "dismiss", side_effect=lambda *a: {"got": list(a)}):
         got = json.loads(ms.health_dismiss_tool("id1", "이유", "오판이야", "AX"))
-    check("  #1108 도구 → health_check.dismiss", got == {"ok": True, "got": ["트윈:AX", "id1", "이유", "오판이야"]}, str(got))
+    check("  #1108 도구 → health_marks.dismiss", got == {"ok": True, "got": ["트윈:AX", "id1", "이유", "오판이야"]}, str(got))
 
 
 _dismiss_tool()
@@ -192,12 +192,12 @@ _dismiss_tool()
 
 def _health_tools() -> None:
     from unittest.mock import patch
-    from master import health_check
+    from master import health_marks
     from master.context_search import paths
     with patch.object(paths, "resolve_mounted_only", return_value="트윈:AX"), \
-            patch.object(health_check, "get", return_value={"ok": True, "serial": "H12"}) as get, \
-            patch.object(health_check, "set_state", return_value={"ok": True, "id": "H12"}) as set_state, \
-            patch.object(health_check, "record_review", return_value={"ok": True, "id": "H12"}) as record_review:
+            patch.object(health_marks, "get", return_value={"ok": True, "serial": "H12"}) as get, \
+            patch.object(health_marks, "set_state", return_value={"ok": True, "id": "H12"}) as set_state, \
+            patch.object(health_marks, "record_review", return_value={"ok": True, "id": "H12"}) as record_review:
         got = json.loads(pj.health_get_tool("H12", "AX"))
         check("  #1116 조회 인자와 응답", got.get("serial") == "H12" and get.call_args.args == ("트윈:AX", "H12"))
         bad = json.loads(pj.health_set_state_tool("H12", "accepted", "이유", "", "AX"))

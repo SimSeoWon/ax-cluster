@@ -19,7 +19,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from .. import health_check
+from .. import health_check, health_common
 from ..context_search.paths import ProjectPaths
 
 LEDGER = "health_week.json"
@@ -30,7 +30,7 @@ SECONDS_PER_CALL = 90
 
 
 def log(msg: str) -> None:
-    health_check.log(f"[주간] {msg}")
+    health_common.log(f"[주간] {msg}")
 
 
 def _now(now: datetime | None = None) -> datetime:
@@ -96,21 +96,21 @@ def add_range(root: Path, *, issue: int, base: str, end: str, now: datetime | No
     return {"ok": True, "ranges": len(ranges)}
 
 
-def expand(paths: ProjectPaths, data: dict, *, git=health_check._git) -> bool:
+def expand(paths: ProjectPaths, data: dict, *, git=health_common._git) -> bool:
     """쌓인 범위를 검사 대상 파일로 푼다. 저장소에 아직 없는 범위는 남긴다. 바뀌었으면 참."""
     left, changed = [], False
     for r in data["ranges"]:
         try:
             names = git(paths.repo, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d",
                         r["base"], r["end"]).split("\0")
-        except health_check.HealthError as e:
+        except health_common.HealthError as e:
             log(f"[주의] #{r['issue']} 범위 {r['base'][:12]}..{r['end'][:12]} 를 아직 풀지 못했다 — {e}")
             left.append(r)
             continue
         changed = True
         for name in names:
-            if name and health_check.in_scope(paths, name):
-                t = health_check.target_of(name)
+            if name and health_common.in_scope(paths, name):
+                t = health_common.target_of(name)
                 cur = data["files"].get(t)
                 if cur is None or cur["at"] < r["at"]:
                     data["files"][t] = {"at": r["at"], "issue": r["issue"]}
@@ -128,7 +128,7 @@ def _python_due(data: dict, cutoff: str) -> list[str]:
 
 
 def screening_input(paths: ProjectPaths, *, now: datetime | None = None,
-                    git=health_check._git) -> tuple[str, list[str]]:
+                    git=health_common._git) -> tuple[str, list[str]]:
     """Read the weekly Python targets without consuming or updating the ledger."""
     now = _now(now)
     data = read_ledger(paths.root)
@@ -145,7 +145,7 @@ def week_done(root: Path, now: datetime | None = None) -> bool:
         return False
 
 
-def count_input(paths: ProjectPaths, *, now: datetime | None = None, git=health_check._git) -> int:
+def count_input(paths: ProjectPaths, *, now: datetime | None = None, git=health_common._git) -> int:
     """검사할 파일 수. 평일에도 매시간 불리므로 쌓인 범위를 여기서 푼다(LLM 0)."""
     now = _now(now)
     with ledger_lock(paths.root):
@@ -181,7 +181,7 @@ def execute_local(paths: ProjectPaths) -> dict:
 
 def execute(paths: ProjectPaths, *, callers: dict | None = None, file_limit: int = FILES_PER_RUN,
             call_limit: int = CALLS_PER_RUN, deadline: float | None = None, now: datetime | None = None,
-            git=health_check._git) -> dict:
+            git=health_common._git) -> dict:
     """기준선 전 파일을 상한까지 검사하고, 검사한 것을 목록에서 지운다."""
     static = paths.name == health_check.STATIC_PROJECT
     pending_files = _python_due if static else due
@@ -203,13 +203,13 @@ def execute(paths: ProjectPaths, *, callers: dict | None = None, file_limit: int
             if static:
                 tree = {
                     name for name in git(paths.repo, "ls-tree", "-rz", "--name-only", head).split("\0")
-                    if name and health_check.in_scope(paths, name)
+                    if name and health_common.in_scope(paths, name)
                 }
                 # #1215 — 정적도 같은 내용으로 이미 hc-static 검사된 것은 다시 보지 않는다
                 fresh = health_check.checked_unchanged(paths, [t for t in pending if t in tree], git=git,
                                                        rule_version=health_check.STATIC_RULE_VERSION)
             else:
-                tree = health_check._tree(paths, head, git)
+                tree = health_common._tree(paths, head, git)
                 fresh = health_check.checked_unchanged(paths, [t for t in pending if t in tree], git=git)
             gone = [t for t in pending if t not in tree]
             for t in [*gone, *fresh]:
@@ -230,7 +230,7 @@ def execute(paths: ProjectPaths, *, callers: dict | None = None, file_limit: int
         if static:
             result = health_check.run_static(paths, head, targets, git=git)
         else:
-            scope = health_check.Scope(revision=head, base="", targets=targets, excluded={}, deleted=[],
+            scope = health_common.Scope(revision=head, base="", targets=targets, excluded={}, deleted=[],
                                        label=f"주간 목록 {today} · 기준선 {baseline}")
             budget = health_check.CallBudget(call_limit, deadline if deadline is not None
                                              else time.monotonic() + SECONDS_PER_RUN)

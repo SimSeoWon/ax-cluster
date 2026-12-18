@@ -16,10 +16,10 @@ def health_suspects_tool(project: str = "") -> str:
     `stale` 은 검사 뒤 파일이 바뀐 기록이다. 확정은 사람만 한다.
     `note` 를 함께 전한다. `project` 를 비우면 마운트된 프로젝트.
     """
-    from ... import health_check
+    from ... import health_marks
     from ...context_search.paths import resolve_mounted_only
     try:
-        return json.dumps({"ok": True, **health_check.suspects(resolve_mounted_only(project))}, ensure_ascii=False)
+        return json.dumps({"ok": True, **health_marks.suspects(resolve_mounted_only(project))}, ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 
@@ -33,10 +33,10 @@ def health_dismiss_tool(finding_id: str, reason: str, user_answer: str, project:
     오판인지는 사용자가 정한다. `finding_id` 는 `health_suspects_tool`·`plan_propose_tool` 응답의 의심 `id`, `reason` 은
     왜 오판인지, `user_answer` 는 사용자 답 원문이다(셋 다 필수). 플랜 제안 중이었으면 기록한 뒤 다시 제안한다.
     """
-    from ... import health_check
+    from ... import health_marks
     from ...context_search.paths import resolve_mounted_only
     try:
-        return json.dumps({"ok": True, **health_check.dismiss(resolve_mounted_only(project), finding_id, reason,
+        return json.dumps({"ok": True, **health_marks.dismiss(resolve_mounted_only(project), finding_id, reason,
                                                               user_answer)}, ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
@@ -45,10 +45,10 @@ def health_dismiss_tool(finding_id: str, reason: str, user_answer: str, project:
 @mcp.tool()
 def health_get_tool(serial: str, project: str = "") -> str:
     """H 번호 하나의 대상 파일·클래스·이유·상태를 조회한다. 예: H12. 비우면 마운트된 프로젝트를 쓴다."""
-    from ... import health_check
+    from ... import health_marks
     from ...context_search.paths import resolve_mounted_only
     try:
-        return json.dumps(health_check.get(resolve_mounted_only(project), serial), ensure_ascii=False)
+        return json.dumps(health_marks.get(resolve_mounted_only(project), serial), ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 
@@ -63,13 +63,13 @@ def health_set_state_tool(serial: str, state: Literal["accepted", "dismissed", "
     수정 완료는 확정한 H 만 된다 — 재검사가 「고침 기록 제안」을 냈을 때 고친 `commit`·`branch` 를 함께 준다(#1284).
     `project` 를 비우면 마운트된 프로젝트를 쓴다.
     """
-    from ... import health_check
+    from ... import health_marks
     from ...context_search.paths import resolve_mounted_only
     if state not in ("accepted", "dismissed", "applied", "open") or not reason.strip() or not user_answer.strip():
         return _fail(ValueError("확정·오판·수정 완료·되돌리기 중 하나와 이유, 사용자 답 원문이 필요하다"))
     fixed = {k: v.strip() for k, v in (("commit", commit), ("branch", branch)) if v.strip()}
     try:
-        return json.dumps(health_check.set_state(resolve_mounted_only(project), serial, state,
+        return json.dumps(health_marks.set_state(resolve_mounted_only(project), serial, state,
                                                  note=reason, by=user_answer, **fixed), ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
@@ -84,10 +84,10 @@ def health_record_review_tool(serial: str, revision: str, verdict: Literal["supp
     `impact`는 현재 문제의 영향 범위, `side_effects`는 수정 시 부작용, `evidence`는 확인한 파일·줄과 관측 사실이다.
     검토 결론이 supported일 때 심각도를 정한다. 사람의 확정·오판·수정 상태는 그대로다.
     """
-    from ... import health_check
+    from ... import health_marks
     from ...context_search.paths import resolve_mounted_only
     try:
-        return json.dumps(health_check.record_review(resolve_mounted_only(project), serial, revision=revision,
+        return json.dumps(health_marks.record_review(resolve_mounted_only(project), serial, revision=revision,
                                                      verdict=verdict, impact=impact, side_effects=side_effects,
                                                      evidence=evidence, severity=severity), ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001

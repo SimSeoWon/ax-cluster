@@ -20,8 +20,8 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
     def node_ticket_get_ep(request: Request, issue_id: int):
         with ctx.node_ticket(request, issue_id) as (_, _, issue):
             # `#1133` — 플랜 대상 파일의 확정 H(사실 기록). 조회 실패는 응답을 막지 않는다
-            from .. import health_check
-            return {**issue, **health_check.ticket_warnings(issue.get("description") or "")}
+            from .. import health_warnings
+            return {**issue, **health_warnings.ticket_warnings(issue.get("description") or "")}
 
     @app.post("/api/v1/wayfinder/issue/{issue_id}/note")
     def node_ticket_note_ep(request: Request, issue_id: int, req: NodeTicketNoteReq):

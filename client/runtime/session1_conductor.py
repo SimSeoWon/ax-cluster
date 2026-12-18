@@ -188,7 +188,7 @@ def _mark_ok(m) -> bool:
 def health_marks_of(job: dict) -> tuple[list, int]:
     """`#1167` R665-1 — job 의 확정 H → `(유효 항목, 어긋난 수)`. 키가 없거나 null 이면 `([], 0)`.
 
-    마스터(`health_check.health_marks`)가 ASCII·형식을 걸러 보내므로 어긋난 항목은 계약 위반이다 —
+    마스터(`health_warnings.health_marks`)가 ASCII·형식을 걸러 보내므로 어긋난 항목은 계약 위반이다 —
     호출자는 모호한 상태로 보고 지휘자를 띄우지 않는다.
     """
     raw = job.get("health_marks")

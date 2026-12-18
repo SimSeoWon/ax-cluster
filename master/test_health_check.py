@@ -17,6 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import diagnostic_store as store
 from master import health_check as hc
+from master import health_warnings as hw
 from master import health_static
 from master.context_search.paths import resolve
 from master.graph import class_graph, db as graph_db
@@ -906,7 +907,7 @@ class SearchWarningTests(Base):
             with warning_patch or nullcontext():
                 mcp = json.loads(quiet(mcp_server._search_context, "질의", 5))
                 web = quiet(routes._api_search, self.paths, "질의", 5)
-            with patch.object(hc, "search_warnings", lambda *a, **k: {}):
+            with patch.object(hw, "search_warnings", lambda *a, **k: {}):
                 base = (json.loads(quiet(mcp_server._search_context, "질의", 5)), quiet(routes._api_search, self.paths, "질의", 5))
         return mcp, web, base
 
@@ -936,7 +937,7 @@ class SearchWarningTests(Base):
         original_import = builtins.__import__
 
         def fail_health_import(name, globals=None, locals=None, fromlist=(), level=0):
-            if level == 2 and "health_check" in (fromlist or ()) and (globals or {}).get("__name__") in {
+            if level == 2 and "health_warnings" in (fromlist or ()) and (globals or {}).get("__name__") in {
                 "master.projects.mcp_server", "master.webui.routes",
             }:
                 raise ImportError(f"{self.repo}에서 건강도 모듈을 불러올 수 없다")
@@ -948,7 +949,7 @@ class SearchWarningTests(Base):
         self.assertEqual(len(logs.output), 2)
 
     def test_both_entrances_keep_hits_when_warning_lookup_raises(self):
-        warning_patch = patch.object(hc, "search_warnings", side_effect=RuntimeError(f"{self.repo} 읽기 실패"))
+        warning_patch = patch.object(hw, "search_warnings", side_effect=RuntimeError(f"{self.repo} 읽기 실패"))
         with self.assertLogs("master.webui.routes", level="WARNING") as logs:
             self.assert_search_survives_warning_failure(warning_patch, "RuntimeError")
         self.assertEqual(len(logs.output), 2)
