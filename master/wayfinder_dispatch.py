@@ -641,23 +641,13 @@ def cycle_decide(root_id: int, decision: str = "status", *, confirm: bool = Fals
     out = {**status, "decision": decision}
     if decision == "next":
         return _cycle_next(root_id, status, out, lock_root, confirm=confirm, user_answer=user_answer, why=why)
-    return _cycle_close(root_id, status, out, lock_root, confirm=confirm, user_answer=user_answer, why=why,
-                        rm=rm, branches=branches, check=check, targets=targets, ssh=ssh,
-                        review_root=review_root, register=register, link=link, project=project)
+    return _cycle_close(root_id, status, out, lock_root, confirm=confirm, user_answer=user_answer, why=why, rm=rm,
+                        branches=branches, check=check, targets=targets, ssh=ssh, review_root=review_root,
+                        register=register, link=link, project=project)
 
 
-# `#1277` — cycle_decide 를 판정·단계별로 나눈 내부 함수. 외부 계약(인자·응답 키·거절 문구)은 그대로다.
 
-APPROVAL_NEEDED = "사용자 승인 원문과 판정 근거가 필요하다"
-
-
-class _CloseTrial(NamedTuple):
-    """close 시험 머지 결과 — 해석된 작업 저장소·검수 검사·프로젝트와 시험 머지."""
-
-    branches: object
-    check: object
-    project: object
-    promote: object
+_CloseTrial = NamedTuple("_CloseTrial", [(n, object) for n in ("branches", "check", "project", "promote")])
 
 
 def _cycle_refusal(status: dict, decision: str) -> str:
@@ -671,28 +661,20 @@ def _cycle_refusal(status: dict, decision: str) -> str:
     return ""
 
 
-def _approved(user_answer: str, why: str) -> bool:
-    """확정에는 사용자 승인 원문과 판정 근거가 둘 다 있어야 한다."""
-    return bool(user_answer.strip() and why.strip())
-
-
 def _cycle_next(root_id: int, status: dict, out: dict, lock_root, *, confirm: bool, user_answer: str,
                 why: str) -> dict:
     """next — 미리보기는 쓰기 0, 확정은 사이클 번호를 올린다."""
     if not confirm:
         return {**out, "dry_run": True}
-    if not _approved(user_answer, why):
-        return {**out, "ok": False, "why": APPROVAL_NEEDED}
+    if not (user_answer.strip() and why.strip()):
+        return {**out, "ok": False, "why": "사용자 승인 원문과 판정 근거가 필요하다"}
     got = issue_lock.set_wayfinder_cycle(lock_root, root_id, cycle=status["cycle"] + 1, state="open",
                                          by="master", why=f"{why} · 사용자: {user_answer}")
     return {**out, "ok": got["ok"], "cycle": status["cycle"] + 1, "why": got.get("why", "")}
 
 
 def _close_trial(root_id: int, out: dict, *, rm, branches, check, project):
-    """close 시험 머지(push 0). (거절 응답 또는 None, _CloseTrial 또는 None) 을 돌려준다.
-
-    `#1095` — 대역(branches·check)을 주지 않으면 Root 의 프로젝트 작업 저장소·선언 검수 검사로 마감한다.
-    """
+    """close 시험 머지(push 0) → (거절 응답|None, _CloseTrial|None). 대역이 없으면 Root 프로젝트로(#1095)."""
     if project is None and (branches is None or check is None):
         try:
             project = _root_project(root_id, rm)
@@ -718,12 +700,12 @@ def _cycle_close(root_id: int, status: dict, out: dict, lock_root, *, confirm: b
     if targets is None and not real:
         targets = []                 # 대역 브랜치로 부르면 실제 워커에 SSH 하지 않는다(#1068 대역 사고와 같은 부류)
     if not confirm:
+        base_tip = promote.merged if promote and not promote.already else ""
         out["cleanup"] = prune_cycle(root_id, confirm=False, branches=branches, targets=targets, ssh=ssh,
-                                     base_tip=promote.merged if promote and not promote.already else "",
-                                     project=project)
+                                     base_tip=base_tip, project=project)
         return {**out, "dry_run": True}
-    if not _approved(user_answer, why):
-        return {**out, "ok": False, "why": APPROVAL_NEEDED}
+    if not (user_answer.strip() and why.strip()):
+        return {**out, "ok": False, "why": "사용자 승인 원문과 판정 근거가 필요하다"}
     pushed = branches.promote_to_main(root_id, check=check, confirm=True)
     out["promote"] = pushed.as_dict()
     if not pushed.ok or not (pushed.pushed or pushed.already):
@@ -741,12 +723,11 @@ def _cycle_close(root_id: int, status: dict, out: dict, lock_root, *, confirm: b
 def _after_close(root_id: int, cycle: int, out: dict, lock_root, *, real: bool, rm, branches, targets, ssh,
                  review_root, register, link, project) -> None:
     """마감 기록 뒤 — 마감 추적 등록 · 브랜치 정리 · Root 노트. 여기 실패는 마감을 되돌리지 않는다(#1070)."""
-    # `#1071` — 노드 커밋이 이제 main 에 있다. 대역 branches 로 부르면 주입한 register 가 있을 때만 등록한다
-    #    (#1068·#1070 대역 사고 부류 — 검사가 운영 트윈의 마감 추적에 쓰지 않게).
+    # `#1071` — 대역 branches 면 주입한 register 가 있을 때만 등록한다(#1068·#1070 — 운영 트윈에 쓰지 않게)
     if real or register is not None:
-        out["tracked"] = track_cycle_nodes(root_id, cycle, lock_root=lock_root, review_root=review_root,
-                                           register=register, link=link, logf=_tlog, include_previous=True,
-                                           project=project.name if project else REVIEW_PROJECT)
+        name = project.name if project else REVIEW_PROJECT
+        out["tracked"] = track_cycle_nodes(root_id, cycle, lock_root=lock_root, review_root=review_root, logf=_tlog,
+                                           register=register, link=link, include_previous=True, project=name)
     else:
         out["tracked"] = {"ok": True, "skipped": "대역 branches — 마감 추적 등록 생략", "nodes": [], "errors": []}
     try:
