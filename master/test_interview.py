@@ -58,7 +58,7 @@ def test_feature_full_flow_with_skip():
     fi = FakeIssue()
     st = IV.status(1, getter=fi.get, cats=CATS)
     check("처음엔 분류", st["next"] == "classify" and not st["category"], str(st))
-    check("분류 목록이 문서에서", {c["name"] for c in st["categories"]} == {"bug", "modify", "feature", "verify"})
+    check("분류 목록이 문서에서", {c["name"] for c in st["categories"]} == {"bug", "modify", "feature", "verify", "refactor"})
     out = _rec(fi, "classify", "feature")
     check("분류 뒤 조사", out["next"] == "investigate", str(out))
     _rec(fi, "investigate")
@@ -571,6 +571,30 @@ def test_ask_order_route_1273():
           and spec.json().get("content") == SIX.strip(), spec.text)
 
 
+def test_refactor_short_path_1283():
+    """`#1283` — 건강도 리팩터: 조사 뒤 바로 스펙 · 완료 조건에 「동작 보존」 없으면 거절 · 다른 분류는 관문 없음."""
+    fi = FakeIssue()
+    _rec(fi, "classify", "refactor")
+    out = _rec(fi, "investigate")
+    check("#1283 조사 뒤 명세", out["next"] == "specify", str(out))
+    out = _rec(fi, "specify")
+    check("#1283 명세 뒤 재현·파급 건너뜀 → 스펙", out["next"] == IV.SPEC
+          and out["written"] == ["specify", "reproduce(건너뜀)", "impact(건너뜀)"], str(out))
+
+    def spec(f, content):
+        return IV.write_spec(1, content, "승인", getter=f.get, updater=f.update, cats=CATS, gate=False)
+    check("#1283 동작 보존 줄 없음 → 거절·쓰기 0", _raises(lambda: spec(fi, SIX), "동작 보존")
+          and "ax:spec:begin" not in fi.body, fi.body[-200:])
+    elsewhere = SIX.replace("### 열린 결정\n\n없음", "### 열린 결정\n\n동작 보존은 나중")
+    check("#1283 다른 절의 「동작 보존」은 세지 않는다", _raises(lambda: spec(fi, elsewhere), "동작 보존"))
+    kept = SIX.replace("### 완료 조건\n\n검사", "### 완료 조건\n\n- 동작 보존: 도구 76개 스키마 스냅샷 비교")
+    got = spec(fi, kept)
+    check("#1283 동작 보존 줄 있음 → 기록", got["ok"] and got["category"] == "refactor"
+          and "동작 보존: 도구 76개" in fi.body, str(got)[:300])
+    other = _spec_ready()
+    check("#1283 다른 분류는 관문 없음", spec(other, SIX)["ok"])
+
+
 def main() -> int:
     for fn in (test_feature_full_flow_with_skip, test_wayfinder_ask_on_feature_classify_982, test_bug_has_reproduce, test_rejections,
                test_redo_latest_wins_and_invalidates_later, test_resume_after_interrupt,
@@ -578,7 +602,7 @@ def main() -> int:
                test_missing_skip_note_does_not_deadlock, test_record_decision_1057,
                test_lightweight_spec_1198, test_inherited_constraints_1190,
                test_inherited_constraints_route_1190, test_ask_order_1273, test_ask_order_route_1273,
-               test_same_turn_rerecord_1273):
+               test_same_turn_rerecord_1273, test_refactor_short_path_1283):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_interview: {PASS}/{total} 통과")

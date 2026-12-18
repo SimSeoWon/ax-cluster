@@ -491,6 +491,25 @@ def _lightweight_body(body: str, question_id: str, approved: dict) -> str:
     return out
 
 
+PRESERVE_CATEGORIES = ("refactor",)    # #1283 — 동작 불변 리팩터: 완료 조건에 동작 보존 확인이 있어야 스펙을 쓴다
+PRESERVE_WORD = "동작 보존"
+
+
+def _done_section(content: str) -> str:
+    """스펙 글의 「완료 조건」 절 본문(`#1283`). 제목 열쇠말은 plan_start.SPEC_SECTIONS 의 done 과 같다."""
+    from master.plan_start import SPEC_SECTIONS
+    words = dict(SPEC_SECTIONS)["done"]
+    out, inside = [], False
+    for line in (content or "").splitlines():
+        if line.lstrip().startswith("#"):
+            head = line.lstrip().lstrip("#").strip().lower()
+            inside = any(w in head for w in words)
+            continue
+        if inside:
+            out.append(line)
+    return "\n".join(out)
+
+
 def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater=None, cats=None,
                divergence: str = "", divergence_reason: str = "", project: str = "", ledger_root=None,
                gate=None, answer_context: dict | None = None) -> dict:
@@ -517,6 +536,10 @@ def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater
     lack = SB.missing(content)
     if lack:
         raise InterviewError(f"스펙 여섯 항목 중 빠진 것 {lack} — docs/issue-spec.md §2 제목으로 쓴다")
+    if st.category in PRESERVE_CATEGORIES and PRESERVE_WORD not in _done_section(content):
+        raise InterviewError(f"「{cats[st.category].label.split(' — ')[0]}」 스펙은 완료 조건에 「{PRESERVE_WORD}」 확인 줄이 "
+                             "있어야 한다 — 도구·스키마 스냅샷 비교 · AST·호출자 대조 · 기존 검사 기대값 불변 중 무엇으로 "
+                             "볼지 적는다 (#1283)")
     try:
         new_body = SB.put(body, content)
     except SB.SpecError as e:
