@@ -1,4 +1,5 @@
 """health_check 검사 — 임시 트윈·실제 git·실제 SQLite, LLM 은 대역 (`#1103`)."""
+import ast
 import builtins
 import hashlib
 import io
@@ -1129,6 +1130,47 @@ class RunTests(Base):
         self.assertEqual(rc, 2)
         self.assertIn("마운트되지 않은", err)
         self.assertFalse(self.paths.diagnostic_db.exists())
+
+
+class Review610Tests(Base):
+    """`#1292` — R610-4·5·7·8 회귀."""
+
+    def test_korean_path_in_scope_and_deleted(self):
+        self.write("pkg/한글.py", SMALL)
+        c1 = self.commit("c1")
+        self.assertIn("pkg/한글.py", hc.resolve_scope(self.paths, base=self.c0).targets)
+        self.assertIn("pkg/한글.py", hc.resolve_scope(self.paths, only=("pkg",)).targets)
+        (self.repo / "pkg/한글.py").unlink()
+        self.commit("c2")
+        self.assertIn("pkg/한글.py", hc.resolve_scope(self.paths, base=c1).deleted)
+
+    def test_base_and_paths_intersect(self):
+        self.write("pkg/a.py", SMALL + "# c\n")
+        self.write("pkg/b.py", SMALL)
+        self.commit("c1")
+        s = hc.resolve_scope(self.paths, base=self.c0, only=("pkg/a.py",))
+        self.assertEqual(s.targets, ["pkg/a.py"])
+        self.assertIn("pkg/a.py", s.label)
+
+    def test_complexity_skips_nested_definitions(self):
+        inner = "".join(f"        if x == {i}:\n            return {i}\n" for i in range(10))
+        src = (f"def outer(x):\n    def inner(x):\n{inner}        return 0\n"
+               "    f = lambda y: 1 if y else 2\n    return inner(x)\n")
+        outer = ast.parse(src).body[0]
+        self.assertEqual(hmet._complexity(outer), 1)
+        self.assertEqual(hmet._complexity(outer.body[0]), 11)
+
+    def test_duplicates_keep_three_others(self):
+        import tracemalloc
+        texts = {f"pkg/m{i}.py": dup_block("f") for i in range(600)}
+        tracemalloc.start()
+        out = hmet.duplicates(texts)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        self.assertEqual(len(out), 600)
+        detail = out["pkg/m0.py"][0]["detail"]
+        self.assertEqual(detail.count("pkg/m"), 3, detail)
+        self.assertLess(peak, 8_000_000, f"{peak / 1e6:.1f}MB")
 
 
 if __name__ == "__main__":
