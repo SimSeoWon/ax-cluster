@@ -287,7 +287,8 @@ def _unlinked_health(project: str, items: list, n: int) -> list:
     paths, out = resolve(project), []
     for item in items:
         got = health_marks.linkable(paths, item, n)
-        if got.get("ok") or ("status" in got and got["status"] != "accepted"):
+        # `#1286` — ok 는 「연결 가능」이다. 이 일감에 이미 연결된 것(already)만 통과시킨다
+        if got.get("already") or ("status" in got and got["status"] != "accepted"):
             continue
         linked = got.get("issue")
         out.append(item + (f"(#{linked})" if linked else "" if "status" in got else "(확인 불가)"))
