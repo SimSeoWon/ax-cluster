@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import health_check as hc
+from master import health_marks as hmk
 from master import health_delta as hd
 from master import test_health_check as th
 
@@ -156,7 +157,7 @@ class AcceptedZoneTests(DeltaBase):
         labels = {(f["path"], x["unit"]): x["label"] for f in self.list()["files"] for x in f["findings"]}
         self.foo, self.whole = labels[("pkg/k.py", "Foo")], labels[("pkg/w.py", "")]
         for label in (self.foo, self.whole):
-            self.assertTrue(th.quiet(hc.set_state, self.paths, label, "accepted", note="확정", by="사용자")["ok"])
+            self.assertTrue(th.quiet(hmk.set_state, self.paths, label, "accepted", note="확정", by="사용자")["ok"])
 
     def test_change_inside_class_names_h_and_plan(self):
         """③ 확정 H 구역 변경 — H 번호 · 계획 포함/밖."""
@@ -194,7 +195,7 @@ class AcceptedZoneTests(DeltaBase):
         self.assertEqual(where["pkg/k.py"], "파일 삭제")
 
     def test_only_accepted_counts_and_state_is_untouched(self):
-        th.quiet(hc.set_state, self.paths, self.foo, "dismissed", note="오판", by="사용자")
+        th.quiet(hmk.set_state, self.paths, self.foo, "dismissed", note="오판", by="사용자")
         before = hc.store.marks(self.paths)
         self.write("pkg/k.py", CLASS_FILE.replace("return 2", "return 22"))
         self.commit("클래스 안")

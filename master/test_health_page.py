@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import diagnostic_store as store
+from master import health_marks as hmk
 from master import health_check as hc
 from master.test_health_check import SMALL, Base, quiet
 from master.webui import app, health_page
@@ -48,10 +49,10 @@ class HealthPageTests(Base):
     def test_class_review_is_shown_with_state_and_escaped(self):
         store.record(self.paths, store.Attempt("r", self.c0, hc.RULE_VERSION, 1, "success", checked={
             "pkg/a.py": [finding(0.75, unit="A"), finding(0.8, unit="B")]}))
-        units = quiet(hc.suspects, self.paths)["files"][0]["findings"]
+        units = quiet(hmk.suspects, self.paths)["files"][0]["findings"]
         a, b = (f["label"] for f in units)
         self.assertNotEqual(a, b)
-        review = quiet(hc.record_review, self.paths, b, revision=self.c0, verdict="supported", severity="high",
+        review = quiet(hmk.record_review, self.paths, b, revision=self.c0, verdict="supported", severity="high",
                        impact="<공유 흐름>", side_effects="<입력 기본값>", evidence=["pkg/a.py:1 <근거>"])
         self.assertTrue(review["ok"])
         status, text = self.render()
@@ -81,7 +82,7 @@ class HealthPageTests(Base):
             self.assertNotIn("pkg/gone.py", text)
             store.record(self.paths, store.Attempt("detailed", self.c0, hc.RULE_VERSION, 1, "success",
                                                   checked={"pkg/a.py": [finding(0.8, unit="A")]}))
-            label = quiet(hc.suspects, self.paths)["files"][0]["findings"][0]["label"]
+            label = quiet(hmk.suspects, self.paths)["files"][0]["findings"][0]["label"]
             status, text = self.render()
             self.assertEqual(status, 200)
             self.assertIn("정적 의심", text)

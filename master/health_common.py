@@ -1,4 +1,4 @@
-"""건강도 검사 바닥 — 상수·기준·로그·오류·git 읽기·대상 범위 (`#1280`, H8 분리). `health_check` 가 같은 이름으로 다시 노출한다."""
+"""건강도 검사 바닥 — 상수·기준·로그·오류·git 읽기·대상 범위 (`#1280`, H8 분리). 호출부는 이 모듈을 직접 쓴다(`#1285` — `health_check` 재노출 철거)."""
 from __future__ import annotations
 
 import hashlib

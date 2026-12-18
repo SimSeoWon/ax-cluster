@@ -16,6 +16,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master import diagnostic_store as store
+from master import health_common as hcom
+from master import health_marks as hmk
+from master import health_metrics as hmet
 from master import health_check as hc
 from master import health_warnings as hw
 from master import health_static
@@ -332,10 +335,10 @@ class StaticFilesCommandTests(Base):
 
 class MetricTests(Base):
     def test_metrics_are_evidence(self):
-        self.assertEqual([(f["metric"], f["value"]) for f in hc.metrics(branchy(50))], [("function_complexity", 51)])
+        self.assertEqual([(f["metric"], f["value"]) for f in hmet.metrics(branchy(50))], [("function_complexity", 51)])
         noisy = "def f():\n" + "    print(1)\n" * 11
-        self.assertEqual([(f["metric"], f["value"]) for f in hc.metrics(noisy)], [("function_logs", 11)])
-        self.assertEqual(hc.metrics(SMALL), [])
+        self.assertEqual([(f["metric"], f["value"]) for f in hmet.metrics(noisy)], [("function_logs", 11)])
+        self.assertEqual(hmet.metrics(SMALL), [])
 
     def test_signals_find_copies_outside_the_targets(self):
         self.write("pkg/a.py", dup_block("one"))
@@ -347,11 +350,11 @@ class MetricTests(Base):
 
     def test_comment_ratio(self):
         text = '"""doc\nmore\nmore"""\n# a\n# b\nx = 1\n'
-        found = hc.metrics(text)
+        found = hmet.metrics(text)
         self.assertEqual([f["metric"] for f in found], ["comment_ratio"])
 
     def test_duplicates_across_files(self):
-        out = hc.duplicates({"a.py": dup_block("f"), "b.py": dup_block("g"), "c.py": SMALL})
+        out = hmet.duplicates({"a.py": dup_block("f"), "b.py": dup_block("g"), "c.py": SMALL})
         self.assertEqual(sorted(out), ["a.py", "b.py"])
         self.assertTrue(all(f["metric"] == "duplicate_block" for fs in out.values() for f in fs))
         self.assertIn("b.py:", out["a.py"][0]["detail"])
@@ -533,21 +536,21 @@ class CppTests(Base):
     def test_either_file_makes_the_record_stale(self):
         self.scan("Source/G/Public/AccountManager.h")
         target = ["Source/G/Private/AccountManager.cpp 의 Init"]
-        self.assertEqual(quiet(hc.preflight, self.paths, target)["need_check"], [])
+        self.assertEqual(quiet(hw.preflight, self.paths, target)["need_check"], [])
         self.write("Source/G/Public/AccountManager.h", HEADER + "// 바뀜\n")
         self.commit("헤더만")
-        got = quiet(hc.preflight, self.paths, target)
+        got = quiet(hw.preflight, self.paths, target)
         self.assertEqual((got["need_check"], got["files"][0]["stale"]), (["Source/G/Private/AccountManager.cpp"], True))
 
     def test_metrics(self):
         branches = "".join(f"  if (x == {i} && y) {{ return; }}\n" for i in range(25))
-        found = hc.cpp_metrics("void F(int x, bool y)\n{\n" + branches + "}\n")
+        found = hmet.cpp_metrics("void F(int x, bool y)\n{\n" + branches + "}\n")
         self.assertEqual([(f["metric"], f["value"]) for f in found], [("function_complexity", 51)])
 
 
 class PreflightTests(Base):
     def check(self, *texts):
-        return quiet(hc.preflight, self.paths, texts)
+        return quiet(hw.preflight, self.paths, texts)
 
     def test_missing_then_checked_then_changed(self):
         target = "pkg/a.py, pkg/new.py, docs/x.py 및 기존 pkg/gone.py에서"
@@ -584,15 +587,15 @@ class PreflightTests(Base):
         self.commit("bcd")
         calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
         quiet(hc.run, self.paths, only=("pkg/a.py", "pkg/b.py", "pkg/c.py", "pkg/d.py"), callers=calls.callers())
-        lab = {f["path"]: f["findings"][0]["label"] for f in quiet(hc.suspects, self.paths)["files"]}
-        quiet(hc.set_state, self.paths, lab["pkg/a.py"], "accepted", note="확정", by="사용자")
-        quiet(hc.set_state, self.paths, lab["pkg/b.py"], "dismissed", note="오판", by="사용자")
-        quiet(hc.set_state, self.paths, lab["pkg/d.py"], "accepted", note="확정", by="사용자")
-        quiet(hc.set_state, self.paths, lab["pkg/d.py"], "applied", note="고침", by="사용자")
+        lab = {f["path"]: f["findings"][0]["label"] for f in quiet(hmk.suspects, self.paths)["files"]}
+        quiet(hmk.set_state, self.paths, lab["pkg/a.py"], "accepted", note="확정", by="사용자")
+        quiet(hmk.set_state, self.paths, lab["pkg/b.py"], "dismissed", note="오판", by="사용자")
+        quiet(hmk.set_state, self.paths, lab["pkg/d.py"], "accepted", note="확정", by="사용자")
+        quiet(hmk.set_state, self.paths, lab["pkg/d.py"], "applied", note="고침", by="사용자")
         got = self.check("pkg/a.py pkg/b.py pkg/c.py pkg/d.py")
         seen = {x["path"]: (f["state"], f["note"], f["say"]) for x in got["files"] for f in x["findings"]}
         self.assertEqual(set(seen), {"pkg/a.py", "pkg/c.py"})
-        self.assertEqual(seen["pkg/a.py"][:2], ("확정", hc.SEARCH_WARNING_NOTE))
+        self.assertEqual(seen["pkg/a.py"][:2], ("확정", hw.SEARCH_WARNING_NOTE))
         self.assertIn("망가졌다", seen["pkg/a.py"][2])
         self.assertEqual(seen["pkg/c.py"][:2], ("의심", "모델의 예측 — 확정 아님, 확정은 사람만"))
         self.assertNotIn("모델의 예측", seen["pkg/c.py"][2])
@@ -616,10 +619,10 @@ class PreflightTests(Base):
             self.assertEqual((row["score"], row["revision"], row["stale"]), (0.7, self.c0[:12], False))
             self.assertEqual(row["signals"], [{"signal": "S2", "label": "불필요 주석", "score": 0.7,
                                                "detail": signal["detail"]}])
-            self.assertEqual(static["note"], hc.STATIC_NOTE)
+            self.assertEqual(static["note"], hw.STATIC_NOTE)
             self.assertEqual(got["files"], [])
             self.assertIn("pkg/a.py (정적 의심), pkg/gone.py — 검사할까요?", got["ask"])
-            self.assertIsNone(quiet(hc.preflight, self.paths, ["pkg/gone.py"]).get("static"))
+            self.assertIsNone(quiet(hw.preflight, self.paths, ["pkg/gone.py"]).get("static"))
 
             self.write("pkg/a.py", SMALL + "# 바뀜\n")
             self.commit("바뀜")
@@ -629,7 +632,7 @@ class PreflightTests(Base):
 
 class SuspectsTests(Base):
     def list(self):
-        return quiet(hc.suspects, self.paths)
+        return quiet(hmk.suspects, self.paths)
 
     def scan(self, path, *units):
         out = ("ok", answer(*units))
@@ -654,23 +657,23 @@ class SuspectsTests(Base):
         store.record(self.paths, store.Attempt("old", self.c0, "hc1:x", 1, "success", checked={
             "pkg/a.py": [{"kind": "drift", "verdict": "확인", "rule": "R8", "line": 1, "evidence": "x"}]}))
         self.assertEqual(self.list()["files"], [])
-        self.assertEqual(quiet(hc.preflight, self.paths, ["pkg/a.py"])["need_check"], ["pkg/a.py"])
+        self.assertEqual(quiet(hw.preflight, self.paths, ["pkg/a.py"])["need_check"], ["pkg/a.py"])
 
     def test_dismissed_until_file_changes(self):
         self.scan("pkg/a.py", unit(0.8))
         fid = self.list()["files"][0]["findings"][0]["id"]
         for args in ((fid, " ", "오판이야"), (fid, "이유", "")):
             with self.assertRaises(ValueError):
-                quiet(hc.dismiss, self.paths, *args)
+                quiet(hmk.dismiss, self.paths, *args)
         with self.assertRaises(hc.HealthError):
-            quiet(hc.dismiss, self.paths, "없는id", "이유", "오판이야")
-        got = quiet(hc.dismiss, self.paths, fid, "의도한 구조다", "오판이야")
+            quiet(hmk.dismiss, self.paths, "없는id", "이유", "오판이야")
+        got = quiet(hmk.dismiss, self.paths, fid, "의도한 구조다", "오판이야")
         self.assertEqual(got["path"], "pkg/a.py")
         # #1134 — 오판은 marks 한 곳에만 남고, set_state 로 기록한 오판과 같은 상태로 보인다
         mark = store.marks(self.paths)[("pkg/a.py", got["unit"])]
         self.assertEqual(mark["state"], "dismissed")
         self.assertTrue(got["id"].startswith("H"))
-        self.assertEqual(quiet(hc.get, self.paths, got["id"])["state"], hc.STATE_LABEL["dismissed"])
+        self.assertEqual(quiet(hmk.get, self.paths, got["id"])["state"], hcom.STATE_LABEL["dismissed"])
         conn = store._read(self.paths)
         try:
             self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'dismissals'").fetchone())
@@ -679,10 +682,10 @@ class SuspectsTests(Base):
         self.scan("pkg/a.py", unit(0.8))
         self.assertEqual(self.list()["files"], [])
         # 두 입구를 번갈아 — 마지막 결정 하나
-        quiet(hc.set_state, self.paths, got["id"], "open", by="사용자")
+        quiet(hmk.set_state, self.paths, got["id"], "open", by="사용자")
         self.assertEqual(len(self.list()["files"]), 1)
         fid2 = self.list()["files"][0]["findings"][0]["id"]
-        quiet(hc.dismiss, self.paths, fid2, "다시 오판", "오판이야")
+        quiet(hmk.dismiss, self.paths, fid2, "다시 오판", "오판이야")
         self.assertEqual(self.list()["files"], [])
         self.write("pkg/a.py", SMALL + "# 바뀜\n")
         self.commit("변경")
@@ -693,25 +696,25 @@ class SuspectsTests(Base):
         label = self.list()["files"][0]["findings"][0]["label"]
         payload = {"revision": self.c0, "verdict": "supported", "severity": "mid",
                    "impact": "공유 계산 호출", "side_effects": "입력 기본값의 기존 동작", "evidence": ["pkg/a.py:1 계산 경로"]}
-        bad = quiet(hc.record_review, self.paths, label, **{**payload, "severity": None})
+        bad = quiet(hmk.record_review, self.paths, label, **{**payload, "severity": None})
         self.assertFalse(bad["ok"])
-        self.assertIsNone(quiet(hc.get, self.paths, label)["review"])
-        self.assertTrue(quiet(hc.record_review, self.paths, label, **payload)["ok"])
-        got = quiet(hc.get, self.paths, label)
+        self.assertIsNone(quiet(hmk.get, self.paths, label)["review"])
+        self.assertTrue(quiet(hmk.record_review, self.paths, label, **payload)["ok"])
+        got = quiet(hmk.get, self.paths, label)
         self.assertEqual((got["state"], got["current_revision"]), ("의심", self.c0))
         self.assertEqual(got["review"]["severity_label"], "중간")
         self.assertIn("입력 기본값의 기존 동작", got["body"])
-        self.assertTrue(quiet(hc.set_state, self.paths, label, "accepted", note="근거 확인", by="사용자")["ok"])
-        self.assertTrue(quiet(hc.set_state, self.paths, label, "applied", by="사용자")["ok"])
-        self.assertEqual(quiet(hc.get, self.paths, label)["state"], "수정 완료")
+        self.assertTrue(quiet(hmk.set_state, self.paths, label, "accepted", note="근거 확인", by="사용자")["ok"])
+        self.assertTrue(quiet(hmk.set_state, self.paths, label, "applied", by="사용자")["ok"])
+        self.assertEqual(quiet(hmk.get, self.paths, label)["state"], "수정 완료")
 
         self.write("pkg/gone.py", SMALL + "# 호출 경로 변경\n")
         head = self.commit("다른 파일 변경")
-        self.assertFalse(quiet(hc.record_review, self.paths, label, **payload)["ok"])
-        self.assertTrue(quiet(hc.get, self.paths, label)["review"]["stale"])
+        self.assertFalse(quiet(hmk.record_review, self.paths, label, **payload)["ok"])
+        self.assertTrue(quiet(hmk.get, self.paths, label)["review"]["stale"])
         fresh = {**payload, "revision": head, "verdict": "uncertain", "severity": None, "evidence": []}
-        self.assertTrue(quiet(hc.record_review, self.paths, label, **fresh)["ok"])
-        got = quiet(hc.get, self.paths, label)
+        self.assertTrue(quiet(hmk.record_review, self.paths, label, **fresh)["ok"])
+        got = quiet(hmk.get, self.paths, label)
         self.assertEqual(got["state"], "수정 완료")
         self.assertEqual(got["review"]["verdict_label"], "판단 보류")
         self.assertFalse(got["review"]["stale"])
@@ -726,39 +729,39 @@ class LinkIssueTests(Base):
     def accepted(self):
         self.scan("pkg/a.py", unit(0.8))
         label = self.list()["files"][0]["findings"][0]["label"]
-        self.assertTrue(quiet(hc.set_state, self.paths, label, "accepted", note="고친다", by="사용자")["ok"])
+        self.assertTrue(quiet(hmk.set_state, self.paths, label, "accepted", note="고친다", by="사용자")["ok"])
         return label
 
     def test_only_accepted_and_one_issue(self):
         self.scan("pkg/a.py", unit(0.8))
         label = self.list()["files"][0]["findings"][0]["label"]
-        got = quiet(hc.link_issue, self.paths, label, 7, by="사용자")
+        got = quiet(hmk.link_issue, self.paths, label, 7, by="사용자")
         self.assertFalse(got["ok"])
         self.assertIn("확정한 것만", got["reason"])
         self.assertNotIn("issue", self.list()["files"][0]["findings"][0])
-        self.assertTrue(quiet(hc.set_state, self.paths, label, "accepted", note="고친다", by="사용자")["ok"])
+        self.assertTrue(quiet(hmk.set_state, self.paths, label, "accepted", note="고친다", by="사용자")["ok"])
         for bad in (0, -1, True, "7"):
-            self.assertFalse(quiet(hc.link_issue, self.paths, label, bad, by="사용자")["ok"])
-        self.assertFalse(quiet(hc.link_issue, self.paths, label, 7, by=" ")["ok"])
-        self.assertEqual(quiet(hc.link_issue, self.paths, label, 7, by="사용자"),
+            self.assertFalse(quiet(hmk.link_issue, self.paths, label, bad, by="사용자")["ok"])
+        self.assertFalse(quiet(hmk.link_issue, self.paths, label, 7, by=" ")["ok"])
+        self.assertEqual(quiet(hmk.link_issue, self.paths, label, 7, by="사용자"),
                          {"ok": True, "id": label, "path": "pkg/a.py", "issue": 7})
-        again = quiet(hc.linkable, self.paths, label, 7)
+        again = quiet(hmk.linkable, self.paths, label, 7)
         self.assertTrue(again["ok"] and again["already"])
-        self.assertTrue(quiet(hc.link_issue, self.paths, label, 7, by="사용자")["already"])
-        other = quiet(hc.linkable, self.paths, label, 8)
+        self.assertTrue(quiet(hmk.link_issue, self.paths, label, 7, by="사용자")["already"])
+        other = quiet(hmk.linkable, self.paths, label, 8)
         self.assertFalse(other["ok"])
         self.assertIn("#7", other["reason"])
-        self.assertIn("#7", quiet(hc.linkable, self.paths, label)["reason"])     # 새 일감 자리도 거절
+        self.assertIn("#7", quiet(hmk.linkable, self.paths, label)["reason"])     # 새 일감 자리도 거절
         finding = self.list()["files"][0]["findings"][0]
         self.assertEqual((finding["issue"], finding["status"]), (7, "accepted"))
-        got = quiet(hc.get, self.paths, label)
+        got = quiet(hmk.get, self.paths, label)
         self.assertEqual(got["issue"], 7)
         self.assertIn("- 대응 일감: #7", got["body"])
 
     def test_issue_survives_later_states(self):
         label = self.accepted()
-        self.assertTrue(quiet(hc.link_issue, self.paths, label, 9, by="사용자")["ok"])
-        self.assertTrue(quiet(hc.set_state, self.paths, label, "applied", by="사용자", commit="abc1234")["ok"])
+        self.assertTrue(quiet(hmk.link_issue, self.paths, label, 9, by="사용자")["ok"])
+        self.assertTrue(quiet(hmk.set_state, self.paths, label, "applied", by="사용자", commit="abc1234")["ok"])
         mark = next(iter(store.marks(self.paths).values()))
         self.assertEqual((mark["state"], mark["issue"]), ("applied", 9))
 
@@ -772,8 +775,8 @@ class LinkIssueTests(Base):
         finally:
             conn.close()
         self.assertNotIn("issue", self.list()["files"][0]["findings"][0])
-        self.assertIsNone(quiet(hc.get, self.paths, label)["issue"])
-        self.assertTrue(quiet(hc.link_issue, self.paths, label, 11, by="사용자")["ok"])
+        self.assertIsNone(quiet(hmk.get, self.paths, label)["issue"])
+        self.assertTrue(quiet(hmk.link_issue, self.paths, label, 11, by="사용자")["ok"])
         self.assertEqual(self.list()["files"][0]["findings"][0]["issue"], 11)
 
 
@@ -785,20 +788,20 @@ class LinkedStatusTests(Base):
     accepted = LinkIssueTests.accepted
 
     def test_collect_only_accepted_and_this_issue(self):
-        self.assertEqual(hc.linked_for_issue(self.paths, 5), {"ok": True, "items": [], "paths": []})
+        self.assertEqual(hmk.linked_for_issue(self.paths, 5), {"ok": True, "items": [], "paths": []})
         label = self.accepted()
-        self.assertEqual(hc.linked_for_issue(self.paths, 5)["items"], [])          # 확정이지만 연결 없음
-        quiet(hc.link_issue, self.paths, label, 5, by="사용자")
-        got = hc.linked_for_issue(self.paths, 5)
+        self.assertEqual(hmk.linked_for_issue(self.paths, 5)["items"], [])          # 확정이지만 연결 없음
+        quiet(hmk.link_issue, self.paths, label, 5, by="사용자")
+        got = hmk.linked_for_issue(self.paths, 5)
         self.assertEqual(got, {"ok": True, "paths": ["pkg/a.py"],
                                "items": [{"id": label, "path": "pkg/a.py", "unit": "", "score": 0.8}]})
-        self.assertEqual(hc.linked_for_issue(self.paths, 6)["items"], [])
-        quiet(hc.set_state, self.paths, label, "applied", by="사용자", commit="abc1234")
-        self.assertEqual(hc.linked_for_issue(self.paths, 5)["items"], [])          # 고침 뒤엔 안 모은다
+        self.assertEqual(hmk.linked_for_issue(self.paths, 6)["items"], [])
+        quiet(hmk.set_state, self.paths, label, "applied", by="사용자", commit="abc1234")
+        self.assertEqual(hmk.linked_for_issue(self.paths, 5)["items"], [])          # 고침 뒤엔 안 모은다
 
     def test_status_before_and_after_rescan(self):
         label = self.accepted()
-        quiet(hc.link_issue, self.paths, label, 5, by="사용자")
+        quiet(hmk.link_issue, self.paths, label, 5, by="사용자")
         before = store.marks(self.paths)
         got = hc.linked_status(self.paths, 5)
         self.assertEqual([(x["id"], x["verdict"]) for x in got["items"]], [(label, "재검사 전")])
@@ -840,11 +843,11 @@ class SearchWarningTests(Base):
         for name in ("a", "b", "c"):
             self.scan(f"pkg/{name}.py", unit(0.8, reason=f"{name} 는 여러 일을 섞는다"))
         self.labels = {f["path"]: f["findings"][0]["label"] for f in self.list()["files"]}
-        quiet(hc.set_state, self.paths, self.labels["pkg/a.py"], "accepted", note="확정", by="사용자")
-        quiet(hc.set_state, self.paths, self.labels["pkg/b.py"], "dismissed", note="오판", by="사용자")
+        quiet(hmk.set_state, self.paths, self.labels["pkg/a.py"], "accepted", note="확정", by="사용자")
+        quiet(hmk.set_state, self.paths, self.labels["pkg/b.py"], "dismissed", note="오판", by="사용자")
 
     def warn(self, files, git=hc._git):
-        return quiet(hc.search_warnings, self.paths, files, git=git)
+        return quiet(hw.search_warnings, self.paths, files, git=git)
 
     def test_only_accepted_is_warned(self):
         got = self.warn(["pkg/a.md", "pkg/b.md", "pkg/c.md", "pkg/a.md", "pkg.md"])
@@ -854,7 +857,7 @@ class SearchWarningTests(Base):
         w = got["health_warnings"][0]
         self.assertIn("a 는 여러 일을 섞는다", w["reason"])
         self.assertIn("망가졌다", w["say"])
-        self.assertEqual(w["note"], hc.SEARCH_WARNING_NOTE)
+        self.assertEqual(w["note"], hw.SEARCH_WARNING_NOTE)
 
     def test_input_mismatch_stops_warnings_1167(self):
         """#1167 R662-1 — 반복자는 정상 처리, 문자열 아닌·빈 원소는 경고 계산을 멈추고 원인을 싣는다."""
@@ -955,27 +958,27 @@ class SearchWarningTests(Base):
         self.assertEqual(len(logs.output), 2)
 
     def test_dispatch_note_and_marks_1133(self):
-        got = quiet(hc.dispatch_warnings, self.paths, ["pkg/a.py", "pkg/b.py", "pkg/c.py"])["health_warnings"]
+        got = quiet(hw.dispatch_warnings, self.paths, ["pkg/a.py", "pkg/b.py", "pkg/c.py"])["health_warnings"]
         self.assertEqual([(w["file"], w["label"]) for w in got], [("pkg/a.py", self.labels["pkg/a.py"])])
-        note = hc.lane_note(got)
-        self.assertTrue(note.startswith(hc.LANE_NOTE_HEAD))
+        note = hw.lane_note(got)
+        self.assertTrue(note.startswith(hw.LANE_NOTE_HEAD))
         self.assertIn(f"- {self.labels['pkg/a.py']} pkg/a.py: a 는 여러 일을 섞는다", note)
-        self.assertEqual(hc.health_marks(got + got), [{"file": "pkg/a.py", "label": self.labels["pkg/a.py"]}])
-        self.assertEqual(hc.health_marks([{"file": "pkg/한글.py", "label": "H9"}]), [])
-        self.assertEqual((hc.lane_note([]), hc.health_marks([])), ("", []))
+        self.assertEqual(hw.health_marks(got + got), [{"file": "pkg/a.py", "label": self.labels["pkg/a.py"]}])
+        self.assertEqual(hw.health_marks([{"file": "pkg/한글.py", "label": "H9"}]), [])
+        self.assertEqual((hw.lane_note([]), hw.health_marks([])), ("", []))
 
     def test_ticket_warnings_from_plan_targets_1133(self):
         body = ("<!-- ax:plan:begin v=1 -->\n| ID | 상태 | 목표 | 대상 | 선행 | 검증 | 근거 |\n|---|---|---|---|---|---|---|\n"
                 "| T1 | 대기 | x | `pkg/a.py`, (pkg/b.py) · `Source/G/Private/Foo.cpp` | — | y | |\n"
                 "| T2 | 대기 | z | pkg/<번호>/a.py · `<root>/loose.hpp` · pkg/stub.py<종류> · reports/<번호>-x.md | T1 | y | |\n"
                 "<!-- ax:plan:end -->")
-        self.assertEqual(hc.plan_target_files(body), ["Source/G/Private/Foo.cpp", "pkg/a.py", "pkg/b.py"])
-        got = quiet(hc.ticket_warnings, body, resolve=lambda: self.paths)
+        self.assertEqual(hw.plan_target_files(body), ["Source/G/Private/Foo.cpp", "pkg/a.py", "pkg/b.py"])
+        got = quiet(hw.ticket_warnings, body, resolve=lambda: self.paths)
         self.assertEqual([w["file"] for w in got["health_warnings"]], ["pkg/a.py"])
-        self.assertEqual(hc.ticket_warnings("플랜 없음"), {"health_warnings": []})
+        self.assertEqual(hw.ticket_warnings("플랜 없음"), {"health_warnings": []})
         def boom():
             raise RuntimeError("x")
-        bad = quiet(hc.ticket_warnings, body, resolve=boom)
+        bad = quiet(hw.ticket_warnings, body, resolve=boom)
         self.assertEqual(bad["health_warnings"], [])
         self.assertIn("RuntimeError", bad["health_warnings_error"])
 

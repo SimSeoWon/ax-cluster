@@ -22,35 +22,26 @@ from __future__ import annotations
 
 import argparse
 import ast
-import hashlib  # noqa: F401 — #1280 분할 전 모듈 속성 유지
-import io  # noqa: F401 — #1280 분할 전 모듈 속성 유지
 import json
 import re
-import subprocess  # noqa: F401 — #1280 분할 전 모듈 속성 유지
 import sys
 import time
-import tokenize  # noqa: F401 — #1280 분할 전 모듈 속성 유지
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath  # noqa: F401 — #1280 분할 전 모듈 속성 유지
+from pathlib import PurePosixPath
 
-from . import diagnostic_store as store, source_text  # noqa: F401 — #1280 분할 전 모듈 속성 유지
+from . import diagnostic_store as store
 from .context_synth import md as md_mod
 from .context_search.paths import ProjectPaths, resolve_mounted_only
 from .graph import db as graph_db, parse as cpp
-from .health_common import (  # noqa: F401 — #1280 옮긴 이름을 그대로 다시 노출한다
+from .health_common import (
     EXTS,
-    SOURCE_PATH,
-    LIMITS,
     SEARCH_LIMIT,
-    DUP_WINDOW,
-    DUP_MIN_CHARS,
-    LOG_CALLS,
     SUSPECTED,
     SUSPECT_AT,
     CRITERIA,
     SIBLINGS,
-    RULE_VERSION,
+    RULE_VERSION,  # 기준 값 — health_common.setting() 이 이 모듈에서 읽는다(검사가 바꿔 끼운다)
     STATIC_PROJECT,
     STATIC_RULE_VERSION,
     log,
@@ -62,56 +53,15 @@ from .health_common import (  # noqa: F401 — #1280 옮긴 이름을 그대로 
     target_of,
     _tree,
     _same_content,
-    STATE_LABEL,
-    REVIEW_VERDICTS,
-    REVIEW_SEVERITIES,
 )
-from .health_metrics import (  # noqa: F401 — #1280 옮긴 이름을 그대로 다시 노출한다
-    _complexity,
-    _span,
-    _metric,
-    _comment_lines,
-    metrics,
-    _CPP_BRANCHES,
-    cpp_metrics,
-    _windows,
-    duplicates,
+from .health_metrics import (
     signals,
-    severity,
     worst_first,
 )
-from .health_marks import (  # noqa: F401 — #1280 옮긴 이름을 그대로 다시 노출한다
-    _state,
+from .health_marks import (
     _suspected,
-    suspects,
-    _number,
-    _lookup,
-    set_state,
-    linkable,
-    link_issue,
-    linked_for_issue,
     linked_status,
     report_linked,
-    record_review,
-    dismiss,
-    get,
-)
-from .health_warnings import (  # noqa: F401 — #1280 옮긴 이름을 그대로 다시 노출한다
-    SEARCH_WARNING_NOTE,
-    search_warnings,
-    LANE_NOTE_HEAD,
-    dispatch_warnings,
-    lane_note,
-    health_marks,
-    _PATH_TOKEN_RE,
-    _PATH_RE,
-    plan_target_files,
-    ticket_warnings,
-    PLAN_NOTE,
-    STATIC_NOTE,
-    STATIC_LABELS,
-    _static_notice,
-    preflight,
 )
 
 

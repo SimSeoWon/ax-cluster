@@ -505,6 +505,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_no_health_reexport.py",
+    "count_pattern": "(?m)^OK test_no_health_reexport: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_no_integrator.py",
     "count_pattern": "(?m)^OK test_no_integrator: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180

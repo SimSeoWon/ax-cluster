@@ -247,7 +247,8 @@ def _entry(signal, strength, detail):
 
 
 def _size(source):
-    from .health_check import LIMITS, metrics
+    from .health_common import LIMITS
+    from .health_metrics import metrics
 
     found = [item for item in metrics(source) if item["metric"] in _SIZE_METRICS]
     if found:

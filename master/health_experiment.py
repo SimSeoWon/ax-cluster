@@ -12,7 +12,7 @@ import sys
 import time
 from unittest.mock import patch
 
-from . import health_check, health_static
+from . import health_check, health_common, health_static
 from .context_search.paths import ProjectPaths, scope_of
 from .graph import pyparse
 
@@ -229,7 +229,7 @@ def _tier_two(tree, source):
     for node in ast.walk(tree):
         if isinstance(node, health_static._FUNCTIONS):
             span = (node.end_lineno or node.lineno) - node.lineno + 1
-            if span > health_check.LIMITS["function_lines"]:
+            if span > health_common.LIMITS["function_lines"]:
                 logical = _logical_lines(node, lines)
                 if logical > LOGICAL_FUNCTION_LINES:
                     findings.append({"function": node.name, "lines": span, "logical": logical})
@@ -247,8 +247,8 @@ def _tier_two(tree, source):
 
 def _history(paths, revision):
     """Read a bounded, reproducible Git history without changing the checkout."""
-    end = int(health_check._git(paths.repo, "show", "-s", "--format=%ct", revision))
-    raw = health_check._git(
+    end = int(health_common._git(paths.repo, "show", "-s", "--format=%ct", revision))
+    raw = health_common._git(
         paths.repo, "log", "--first-parent", "--no-renames", "--numstat", "-z",
         "--format=%x00%ct", f"--since=@{end - HISTORY_DAYS * DAY}", revision, "--", "*.py",
     )
@@ -268,11 +268,11 @@ def _history(paths, revision):
 
 def measure(paths, revision, experiment):
     """Compare full and incremental results on the same immutable Git input."""
-    revision = health_check._git(paths.repo, "rev-parse", "--verify", "--end-of-options",
+    revision = health_common._git(paths.repo, "rev-parse", "--verify", "--end-of-options",
                                  f"{revision}^{{commit}}").strip()
     start = time.perf_counter()
     blobs, operating = health_check._static_blobs(paths, revision)
-    texts = health_check._texts(paths.repo, revision, list(blobs), blobs=blobs)
+    texts = health_common._texts(paths.repo, revision, list(blobs), blobs=blobs)
     history = _history(paths, revision)
     result = experiment.compare(texts, blobs, operating, history)
     elapsed = time.perf_counter() - start
@@ -328,7 +328,7 @@ def main(argv=None):
     try:
         for revision in args.revisions:
             print(json.dumps(measure(paths, revision, experiment), ensure_ascii=False), flush=True)
-    except health_check.HealthError as exc:
+    except health_common.HealthError as exc:
         print(f"[health experiment] {exc}", file=sys.stderr)
         return 2
     return 0

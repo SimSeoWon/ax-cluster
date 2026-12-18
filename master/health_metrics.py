@@ -1,6 +1,6 @@
 """건강도 수치(LLM 0) — 크기·복잡도·주석·로그·중복과 판정 근거 `signals`·심각도 정렬
 
-`#1280` H8 분리. `health_check` 가 같은 이름으로 다시 노출한다.
+`#1280` H8 분리. 호출부는 이 모듈을 직접 쓴다(`#1285` — `health_check` 재노출 철거).
 """
 from __future__ import annotations
 

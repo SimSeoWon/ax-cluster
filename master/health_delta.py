@@ -7,7 +7,7 @@
     확정 H     변경 구간이 확정(accepted) H 의 클래스(또는 파일 전체)에 걸린 것 — 플랜 대상 칸에 있었나
 
 [중요] 판정하지 않는다 — 마감을 막지 않고, H 상태를 쓰지 않는다(확정은 사람만, `#1116`). 모델을 부르지 않는다.
-재료는 `health_check` 의 지표·중복 창·검사 경계를 그대로 쓰고 그 파일에는 책임을 더하지 않는다(전략 C0).
+재료는 `health_metrics`·`health_common` 의 지표·중복 창·검사 경계를 그대로 쓰고 그 파일에는 책임을 더하지 않는다(전략 C0).
 git 은 넘겨받은 `repo`(일감 worktree)에서 읽는다 — `paths.repo`(색인 미러)에는 일감 커밋이 아직 없을 수 있다.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
 from . import diagnostic_store as store
-from . import health_check as hc
+from . import health_common as common, health_metrics as hmet
 
 SHOW = 10                      # 노트에 펼쳐 적는 줄 수 — 나머지는 건수로
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.M)
@@ -29,7 +29,8 @@ _NUM = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")   # 수치만 — 식별자에 붙
 
 
 def _scoped(paths, repo, rev: str, git) -> list:
-    return [n for n in git(repo, "ls-tree", "-r", "--name-only", rev).splitlines() if n and hc.in_scope(paths, n)]
+    names = git(repo, "ls-tree", "-r", "--name-only", rev).splitlines()
+    return [n for n in names if n and common.in_scope(paths, n)]
 
 
 def _changed(paths, repo, base: str, end: str, git) -> tuple[list, list]:
@@ -37,7 +38,7 @@ def _changed(paths, repo, base: str, end: str, git) -> tuple[list, list]:
     changed, deleted = [], []
     for line in git(repo, "diff", "--name-status", "--no-renames", base, end).splitlines():
         status, _, name = line.partition("\t")
-        if name and hc.in_scope(paths, name):
+        if name and common.in_scope(paths, name):
             (deleted if status.startswith("D") else changed).append(name)
     return sorted(changed), sorted(deleted)
 
@@ -57,13 +58,13 @@ def _key(f: dict) -> tuple:
 
 
 def _metrics(name: str, text: str) -> list:
-    return (hc.metrics if name.endswith(".py") else hc.cpp_metrics)(text)
+    return (hmet.metrics if name.endswith(".py") else hmet.cpp_metrics)(text)
 
 
 def _dup_counts(texts: dict) -> dict:
     seen: dict = {}
     for path, text in texts.items():
-        for line, h in hc._windows(text):
+        for line, h in hmet._windows(text):
             seen.setdefault(h, []).append((path, line))
     return seen
 
@@ -94,7 +95,7 @@ def one_line(e: Exception) -> str:
     return " ".join(str(e).split())
 
 
-def structure_delta(paths, repo, base: str, end: str, *, planned=(), git=hc._git) -> dict:
+def structure_delta(paths, repo, base: str, end: str, *, planned=(), git=common._git) -> dict:
     """`base..end` 의 구조 증감. 실패는 호출자가 받는다(`HealthError`·git 오류) — 마감 쪽이 사유 한 줄로 바꾼다."""
     changed, deleted = _changed(paths, repo, base, end, git)
     out = {"base": base, "end": end, "files": len(changed) + len(deleted), "new": [], "existing": 0,
@@ -102,8 +103,8 @@ def structure_delta(paths, repo, base: str, end: str, *, planned=(), git=hc._git
     if not changed and not deleted:
         return out
     end_files, base_files = _scoped(paths, repo, end, git), set(_scoped(paths, repo, base, git))
-    end_texts = hc._texts(repo, end, end_files)
-    base_texts = hc._texts(repo, base, sorted(base_files))
+    end_texts = common._texts(repo, end, end_files)
+    base_texts = common._texts(repo, base, sorted(base_files))
 
     for name in changed:
         try:
@@ -127,25 +128,25 @@ def structure_delta(paths, repo, base: str, end: str, *, planned=(), git=hc._git
     dups_end, dups_base = _dup_counts(end_texts), _dup_counts(base_texts)
     for name in changed:
         last = {"existing": -10 ** 9, "new": -10 ** 9}  # 같은 종류의 이어진 창만 한 건으로 접는다
-        for line, h in hc._windows(end_texts[name]):
+        for line, h in hmet._windows(end_texts[name]):
             if len(dups_end.get(h, ())) < 2:
                 continue
             kind = "existing" if len(dups_base.get(h, ())) >= 2 else "new"
-            if line - last[kind] >= hc.DUP_WINDOW:
+            if line - last[kind] >= common.DUP_WINDOW:
                 if kind == "existing":
                     out["existing"] += 1
                 else:
                     others = [f"{p}:{l}" for p, l in dups_end[h] if (p, l) != (name, line)]
-                    out["new"].append({"path": name, "metric": "duplicate_block", "value": hc.DUP_WINDOW,
+                    out["new"].append({"path": name, "metric": "duplicate_block", "value": common.DUP_WINDOW,
                                        "line": line,
-                                       "detail": f"{hc.DUP_WINDOW}줄 이상 같은 블록 — 다른 위치 {', '.join(others[:3])}"})
+                                       "detail": f"{common.DUP_WINDOW}줄 이상 같은 블록 — 다른 위치 {', '.join(others[:3])}"})
             last[kind] = line
     out["new"].sort(key=lambda f: (f["path"], f["line"], f["metric"]))
 
-    planned_targets = {hc.target_of(p.removeprefix("./")) for p in planned}
-    touched_targets = {hc.target_of(n): [] for n in changed + deleted}
+    planned_targets = {common.target_of(p.removeprefix("./")) for p in planned}
+    touched_targets = {common.target_of(n): [] for n in changed + deleted}
     for n in changed + deleted:
-        touched_targets[hc.target_of(n)].append(n)
+        touched_targets[common.target_of(n)].append(n)
     numbers = store.numbers(paths)
     for (target, unit), mark in sorted(store.marks(paths).items()):
         if mark["state"] != "accepted" or target not in touched_targets:
@@ -175,7 +176,7 @@ def _accepted_hit(repo, base, end, target, unit, files, deleted, end_texts, git)
     return None
 
 
-def report(project: str, repo, base: str, end: str, *, planned=(), resolve=None, git=hc._git) -> dict:
+def report(project: str, repo, base: str, end: str, *, planned=(), resolve=None, git=common._git) -> dict:
     """Compute one range's structure delta for a closing path and never raise (`#1258`).
 
     Resolve the project's twin by name regardless of the mounted project: it
@@ -198,7 +199,7 @@ def _plumb(repo: Path, *args: str, env=None, data: bytes | None = None) -> str:
     p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, input=data,
                        env={**os.environ, **(env or {})})
     if p.returncode != 0:
-        raise hc.HealthError(f"git {args[0]} 실패: {p.stderr.decode(errors='replace').strip()[:200]}")
+        raise common.HealthError(f"git {args[0]} 실패: {p.stderr.decode(errors='replace').strip()[:200]}")
     return p.stdout.decode()
 
 
@@ -209,7 +210,7 @@ def _clean_path(name: str) -> str:
     return p.as_posix().removeprefix("./")
 
 
-def files_delta(paths, base: str, files: dict, *, planned=(), git=hc._git) -> dict:
+def files_delta(paths, base: str, files: dict, *, planned=(), git=common._git) -> dict:
     """Return the structure delta of `base` → `base + files` for unpushed work (`#1259`).
 
     `files` maps repo-relative paths to new text, or `None` for a deleted
@@ -225,8 +226,8 @@ def files_delta(paths, base: str, files: dict, *, planned=(), git=hc._git) -> di
         (tmp / "objects" / "info" / "alternates").write_text(f"{objects}\n", encoding="utf-8")
         try:
             base = _plumb(tmp, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").strip()
-        except hc.HealthError:
-            raise hc.HealthError(f"base {str(base)[:12]} 가 마스터 미러에 없다 — 미러가 뒤처졌을 수 있다") from None
+        except common.HealthError:
+            raise common.HealthError(f"base {str(base)[:12]} 가 마스터 미러에 없다 — 미러가 뒤처졌을 수 있다") from None
         env = {"GIT_INDEX_FILE": str(tmp / "ax-index"), "GIT_AUTHOR_NAME": "ax", "GIT_AUTHOR_EMAIL": "ax@local",
                "GIT_COMMITTER_NAME": "ax", "GIT_COMMITTER_EMAIL": "ax@local"}
         _plumb(tmp, "read-tree", base, env=env)
