@@ -890,7 +890,7 @@ def tool_create_review_tickets(api, args: dict) -> dict:
         raw = raw.replace(",", " ").split()
     items = [str(i).strip() for i in (raw or []) if str(i or "").strip()]
     if not items:
-        raise ClientError("items 가 비었다 — 리뷰 항목 번호를 행까지 고른다(R12-3)")
+        raise ClientError("items 가 비었다 — 리뷰 항목 번호를 행까지 고른다(R12-3) · 확정 건강도는 H12")
     confirm = args.get("confirm", False)
     if confirm is not True and confirm not in (None, False):
         raise ClientError(f"confirm 은 불리언 true(생성) 또는 생략(미리보기)이다 (받은 값 {confirm!r})")
@@ -1859,10 +1859,12 @@ TOOLS = [
                     "없거나 열린 버전이 아니면 거절된다. "
                     "🔴 `#1268` — 리뷰 대응 일감은 **이 도구로만** 만든다(redmine_create_issue 는 본문 "
                     "Review-Items 를 거절하고, 착수는 본문 항목이 그 일감에 연결 안 됐으면 거절한다). "
-                    "여러 문서를 한 일감으로 묶으려면 subject, 이미 있는 일감에 붙이려면 issue 를 준다.",
+                    "여러 문서를 한 일감으로 묶으려면 subject, 이미 있는 일감에 붙이려면 issue 를 준다. "
+                    "`#1281` — 사람이 **확정**한 건강도 항목(H12)도 받는다: H 하나에 일감 하나(묶음·연결도 같다), "
+                    "확정이 아니거나 다른 일감에 연결된 H 는 거절하고, 연결은 건강도 기록에 남는다.",
      "inputSchema": {"type": "object", "required": ["items"], "properties": {
          "items": {"type": "array", "items": {"type": "string"},
-                   "description": "고른 리뷰 항목 — 행까지 R12-3"},
+                   "description": "고른 리뷰 항목 — 행까지 R12-3 · 확정한 건강도 항목은 H12"},
          "confirm": {"type": "boolean", "description": "true = 생성 (사용자 승인 뒤) · 생략 = 미리보기"},
          "milestone": {"type": "string", "description": "생성 시 필수 — 사용자가 고른 열린 버전 이름(미리보기 milestones 중)"},
          "subject": {"type": "string", "description": "#1268 — 주면 여러 리뷰 문서의 항목을 이 제목의 일감 **하나**로 묶는다(사용자가 정한 제목)"},
