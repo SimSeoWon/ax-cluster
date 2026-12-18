@@ -776,6 +776,55 @@ class LinkIssueTests(Base):
         self.assertEqual(self.list()["files"][0]["findings"][0]["issue"], 11)
 
 
+class LinkedStatusTests(Base):
+    """`#1282` — 일감에 연결된 확정 H 수집과 재검사 판정(읽기만 · 상태 쓰기 0)."""
+
+    list = SuspectsTests.list
+    scan = SuspectsTests.scan
+    accepted = LinkIssueTests.accepted
+
+    def test_collect_only_accepted_and_this_issue(self):
+        self.assertEqual(hc.linked_for_issue(self.paths, 5), {"ok": True, "items": [], "paths": []})
+        label = self.accepted()
+        self.assertEqual(hc.linked_for_issue(self.paths, 5)["items"], [])          # 확정이지만 연결 없음
+        quiet(hc.link_issue, self.paths, label, 5, by="사용자")
+        got = hc.linked_for_issue(self.paths, 5)
+        self.assertEqual(got, {"ok": True, "paths": ["pkg/a.py"],
+                               "items": [{"id": label, "path": "pkg/a.py", "unit": "", "score": 0.8}]})
+        self.assertEqual(hc.linked_for_issue(self.paths, 6)["items"], [])
+        quiet(hc.set_state, self.paths, label, "applied", by="사용자", commit="abc1234")
+        self.assertEqual(hc.linked_for_issue(self.paths, 5)["items"], [])          # 고침 뒤엔 안 모은다
+
+    def test_status_before_and_after_rescan(self):
+        label = self.accepted()
+        quiet(hc.link_issue, self.paths, label, 5, by="사용자")
+        before = store.marks(self.paths)
+        got = hc.linked_status(self.paths, 5)
+        self.assertEqual([(x["id"], x["verdict"]) for x in got["items"]], [(label, "재검사 전")])
+        self.assertIn("재검사 전", hc.report_linked(got))
+        self.write("pkg/a.py", SMALL + "# 고침\n")
+        self.commit("fix")
+        self.scan("pkg/a.py", unit(0.3))
+        item = hc.linked_status(self.paths, 5)["items"][0]
+        self.assertEqual((item["verdict"], item["before"], item["score"]), ("고침 기록 제안", 0.8, 0.3))
+        self.scan("pkg/a.py", unit(hc.SUSPECT_AT))
+        self.assertEqual(hc.linked_status(self.paths, 5)["items"][0]["verdict"], "확정 유지")   # 경계는 유지
+        empty = {"pkg/a.py": {"run_id": "hc-new", "revision": "f" * 40, "findings": []}}
+        with patch.object(store, "latest_checked", return_value=empty):        # 그 단위 지적 없음
+            item = hc.linked_status(self.paths, 5)["items"][0]
+        self.assertEqual((item["verdict"], item["score"]), ("고침 기록 제안", 0.0))
+        self.assertEqual(store.marks(self.paths), before)                         # 상태 쓰기 0
+        self.assertIn("health_set_state", hc.report_linked(hc.linked_status(self.paths, 5)))
+        self.assertIn("없음", hc.report_linked(hc.linked_status(self.paths, 6)))
+
+    def test_read_failure_is_reason(self):
+        with patch.object(store, "marks", side_effect=OSError("잠김")):
+            got = hc.linked_status(self.paths, 5)
+        self.assertFalse(got["ok"])
+        self.assertIn("잠김", got["reason"])
+        self.assertIn("거절", hc.report_linked(got))
+
+
 class SearchWarningTests(Base):
     """검색 응답의 확정 H 경고 (`#1131`) — 확정만 · 실패는 검색을 막지 않는다."""
 

@@ -1146,6 +1146,63 @@ def link_issue(paths: ProjectPaths, serial, issue: int, *, by: str, git=_git) ->
     return {"ok": True, "id": finding["label"], "path": record["path"], "issue": issue}
 
 
+def linked_for_issue(paths: ProjectPaths, issue: int) -> dict:
+    """`#1282` — 이 일감에 연결된 확정 H(읽기만). `{ok, items:[{id, path, unit, score}], paths}` · 실패는 `ok: false`."""
+    try:
+        numbers, decided = store.numbers(paths), store.marks(paths)
+    except Exception as e:                              # noqa: BLE001 — 마감은 이 실패로 막히지 않는다
+        return {"ok": False, "reason": f"건강도 기록을 못 읽었다 — {type(e).__name__}: {e}"}
+    items = []
+    for (path, unit), mark in decided.items():
+        if mark.get("issue") != issue or mark["state"] != "accepted" or (path, unit) not in numbers:
+            continue
+        score = next(iter(mark["findings"]), {}).get("score")
+        items.append({"id": f"H{numbers[path, unit]}", "path": path, "unit": unit, "score": score})
+    items.sort(key=lambda x: int(x["id"][1:]))
+    return {"ok": True, "items": items, "paths": sorted({x["path"] for x in items})}
+
+
+def linked_status(paths: ProjectPaths, issue: int) -> dict:
+    """`#1282` — 연결 확정 H 의 재검사 판정(읽기만). 상태는 쓰지 않는다 — 고침 기록은 사람이 `set_state` 로 한다.
+
+        재검사 전        연결 뒤 그 파일의 새 검사가 없다
+        고침 기록 제안   새 검사에서 그 클래스 지적이 없거나 점수가 SUSPECT_AT 미만
+        확정 유지        새 검사 점수가 SUSPECT_AT 이상
+    """
+    got = linked_for_issue(paths, issue)
+    if not got["ok"]:
+        return got
+    try:
+        decided, latest = store.marks(paths), store.latest_checked(paths, RULE_VERSION)
+    except Exception as e:                              # noqa: BLE001
+        return {"ok": False, "reason": f"건강도 기록을 못 읽었다 — {type(e).__name__}: {e}"}
+    out = []
+    for item in got["items"]:
+        mark, run = decided[item["path"], item["unit"]], latest.get(item["path"])
+        row = {**item, "before": item["score"]}
+        if run is None or run["run_id"] == mark["run_id"]:
+            out.append({**row, "verdict": "재검사 전"})
+            continue
+        now = next((f for f in run["findings"] if f["unit"] == item["unit"]), None)    # 기준 미만은 verdict 가 비어도 점수가 있다
+        score = now["score"] if now else 0.0
+        verdict = "고침 기록 제안" if score < SUSPECT_AT else "확정 유지"
+        out.append({**row, "score": score, "run_id": run["run_id"], "revision": run["revision"][:12], "verdict": verdict})
+    return {"ok": True, "issue": issue, "items": out}
+
+
+def report_linked(res: dict) -> str:
+    if not res["ok"]:
+        return f"[health] 거절: {res['reason']}"
+    if not res["items"]:
+        return f"[health] #{res['issue']} 에 연결된 확정 H 없음"
+    lines = [f"[health] #{res['issue']} 연결 확정 H {len(res['items'])}건 — 상태 기록은 사람이 health_set_state 로 한다"]
+    for x in res["items"]:
+        at = f" · 재검사 {x['run_id']} @{x['revision']}" if "run_id" in x else ""
+        lines.append(f"- {x['id']} {x['path']}{' · ' + x['unit'] if x['unit'] else ''} — {x['verdict']}"
+                     f" (전 {x['before']} → 지금 {x['score']}{at})")
+    return "\n".join(lines)
+
+
 def record_review(paths: ProjectPaths, serial: str, *, revision: str, verdict: str, impact: str, side_effects: str,
                   evidence: list[str], severity: str | None = None, git=_git) -> dict:
     """검토자가 확인한 코드 근거·영향·심각도를 기록한다. 사람의 상태 결정은 set_state가 기록한다."""
@@ -1341,6 +1398,9 @@ def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
     files.add_argument("project", choices=[STATIC_PROJECT], help="마운트된 프로젝트 이름")
     files.add_argument("--rev", required=True, help="대상 커밋 리비전")
     files.add_argument("--paths", nargs="+", required=True, help="정확한 저장소 상대 파일 경로")
+    linked = sub.add_parser("linked", help="일감에 연결된 확정 H 의 재검사 판정 (읽기 · LLM 0, #1282)")
+    linked.add_argument("project", help="마운트된 프로젝트 이름")
+    linked.add_argument("issue", type=int, help="Redmine 일감 번호")
     a = ap.parse_args(argv)
     try:
         paths = resolve_mounted_only(a.project, registry=registry)
@@ -1356,6 +1416,10 @@ def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
             screening = _screen_files(paths, a.rev, a.paths)
             print(json.dumps(screening, ensure_ascii=False, indent=2))
             return int(bool(screening["unexamined"]))
+        if a.cmd == "linked":
+            res = linked_status(paths, a.issue)
+            print(report_linked(res))
+            return 0 if res["ok"] else 2
         if a.all:
             head, need, _, _ = find(paths)
             res = run_scope(paths, Scope(head, "", list(need), {}, [], "수치가 기준을 넘은 것 전체"),
