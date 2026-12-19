@@ -1753,6 +1753,25 @@ def t_finish_lightweight_no_code_1263(tmp):
           str([x[:40] for x, _ in iss.notes[n0:]]) + str(r)[:300])
 
 
+def t_finish_lightweight_no_code_note_failure_1299(tmp):
+    """`#1299` R887-1 — 커밋 0 경량 마감의 노트 실패도 일반 마감처럼 ok=False · why 에 사유(닫기는 그대로)."""
+    repo = make_repo(tmp)
+    lk, led = tmp / "lk", tmp / "ledger"
+    iss = Classified(_light_issue().get(7)["description"], "verify")
+    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
+    _light_ledger(led)
+
+    def noter(iid, *, notes, status_name="", done_ratio=None):
+        if notes.startswith(IF.LIGHTWEIGHT_NOTE):
+            return "[주의] 레드마인 갱신 실패 — HTTP 500"
+        return iss.note(iid, notes=notes, status_name=status_name, done_ratio=done_ratio)
+    r = IF.finish(7, confirm=True, repo=repo, noter=noter, getter=iss.get, review_root=twin(tmp), lock_root=lk,
+                  ledger_root=led, map_hook=lambda n, logf=None: {"ok": True})
+    check("[중요] #1299 커밋 0 경량 노트 실패 → ok=False · why 사유 · 닫기는 그대로",
+          not r["ok"] and r.get("no_code") and "경량 마감 노트" in r.get("why", "")
+          and r.get("closed") is True and "lightweight_note" not in r.get("done", []), str(r)[:400])
+
+
 def t_finish_lightweight_1198(tmp):
     """#1198 T3 — 경량 플랜 마감: 단계 근거가 없으면 쓰기 0 으로 거절, 미리보기에 근거, 승인 뒤 노트 한 건."""
     repo, iss, base, end = started(tmp)
@@ -1917,6 +1936,7 @@ def main() -> int:
                t_workspace_operational_refusals, t_start_requires_mcp_client,
                t_authors_reach_track_round, t_unknown_client_warns,
                t_finish_lightweight_1198, t_finish_lightweight_note_failure_1198, t_finish_lightweight_no_code_1263,
+               t_finish_lightweight_no_code_note_failure_1299,
                t_finish_structure_1138, t_finish_structure_failure_1138, t_finish_structure_default_hook_1138, t_finish_health_ask_1282,
                t_structure_report_one_line_1260, t_structure_default_hook_note_on_summary_1260):
         run(fn)

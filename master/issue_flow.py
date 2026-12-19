@@ -800,6 +800,9 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                 posted = INF.call_redmine(noter, issue_id, notes=lightweight_note(light))
                 if posted.startswith("[주의]"):
                     out.setdefault("problems", []).append(f"경량 마감 노트: {posted[:200]}")
+                    # `#1299` R887-1 — 일반 마감처럼 실패를 ok·why 에 싣는다(마감 자체는 되돌리지 않는다)
+                    out["ok"] = False
+                    out["why"] = " · ".join(x for x in (out.get("why"), f"경량 마감 노트: {posted[:200]}") if x)
                     log("lightweight", f"노트 실패 — {posted[:200]}")
                 else:
                     out.setdefault("done", []).append("lightweight_note")

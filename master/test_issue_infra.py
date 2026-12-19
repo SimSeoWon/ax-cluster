@@ -1069,6 +1069,50 @@ def t_verify_handover_gaps_1263(tmp):
           and not any(x.startswith("실측 넘김:") for x in lines) and "실측 넘김 실패" in lines[0], f"{problems} {lines}")
 
 
+def t_handover_exception_scope_1299(tmp):
+    """`#1299` R886-1·R886-2·R887-2·R887-3 — 실측 넘김 예외를 일감마다 가둔다(나머지 진행 · 유실 0)."""
+    from unittest.mock import patch
+    from master import issue_record as IR
+    log = INF.Log("finish", 9, tag="test")
+    a = tmp / "a"
+    IL.note_handover(a, 9, 4, [{"id": "C9", "item": "실측", "when": "#9"}])
+    real_note = IL.note_handover
+
+    def note_k5_raises(lroot, k, n, items, **kw):
+        if k == 5:
+            raise OSError("lock busy")
+        return real_note(lroot, k, n, items, **kw)
+    problems: list = []
+    with patch.object(IL, "note_handover", note_k5_raises):
+        IR.pass_handover(a, 9, live=[{"id": "C2", "item": "x", "when": "#5"}, {"id": "C3", "item": "y", "when": "#6"}],
+                         log=log, problems=problems, by="t")
+    check("[중요] #1299 넘김 #5 예외 → #6 넘김은 진행",
+          [(i["issue_id"], i["id"]) for i in IL.peek_handover(a, 6)] == [(9, "C3")], str(IL.peek_handover(a, 6)))
+    check("[중요] #1299 넘김 예외 → 이 마감의 넘겨받기도 진행(#4 실측 점유)", 4 in IL.verifying(a)
+          and not IL.peek_handover(a, 9), f"{IL.verifying(a)} {IL.peek_handover(a, 9)}")
+    check("#1299 넘김 예외는 problems 에 일감 번호와 함께", any("#5" in p and "OSError" in p for p in problems), str(problems))
+
+    b = tmp / "b"
+    IL.note_handover(b, 9, 7, [{"id": "C1", "item": "실측", "when": "#9"}])
+    IL.note_handover(b, 9, 8, [{"id": "C4", "item": "실측", "when": "#9"}])
+    real_hold = IL.hold_verify
+
+    def hold_7_raises(lroot, m, items, **kw):
+        if m == 7:
+            raise OSError("io")
+        return real_hold(lroot, m, items, **kw)
+
+    def note_back_raises(lroot, k, n, items, **kw):
+        raise OSError("lock busy")
+    problems = []
+    with patch.object(IL, "hold_verify", hold_7_raises), patch.object(IL, "note_handover", note_back_raises):
+        lines = IR.pass_handover(b, 9, live=[], log=log, problems=problems, by="t")
+    check("[중요] #1299 #7 점유·되돌림 둘 다 예외 → #8 은 실측 점유로 전환(유실 0)", 8 in IL.verifying(b),
+          str(IL.verifying(b)))
+    check("[중요] #1299 되돌림 예외는 「되돌림도 실패」로 problems·주의 줄", any("#7" in p and "되돌림도 실패" in p for p in problems)
+          and any(x.startswith("[주의]") and "#7" in x for x in lines), f"{problems} {lines}")
+
+
 def t_review_link_gate_getter_1274(tmp):
     """`#1274` R905-1·R906-6 — 본문 읽기 예외는 전파하지 않고 착수 거절(step review)로 바꾼다."""
     def boom(_issue_id):
@@ -1085,7 +1129,7 @@ def t_review_link_gate_getter_1274(tmp):
 def main() -> int:
     for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265, t_review_link_gate_1268, t_review_link_gate_getter_1274, t_review_link_gate_health_1281, t_unlinked_health_real_linkable_1286,
+               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265, t_review_link_gate_1268, t_review_link_gate_getter_1274, t_handover_exception_scope_1299, t_review_link_gate_health_1281, t_unlinked_health_real_linkable_1286,
                t_verify_handover_gaps_1263):
         run(fn)
     t_span_source()
