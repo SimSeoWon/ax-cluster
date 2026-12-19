@@ -273,7 +273,7 @@ def ask_order(issue_id, stage: str, *, getter=None, cats=None) -> None:
         return
     got = _read(issue_id, getter or _default_getter)
     st = state_of(got.get("journals") or [], cats if cats is not None else IC.load())
-    if stage == st.next or (stage in ORDER and stage in st.records):
+    if stage == st.next or (stage in ORDER and stage in st.records and not st.records[stage].skipped):   # #1306 G
         return
     raise InterviewError(f"질문 순서 — #{issue_id} 의 다음 단계는 {LABELS.get(st.next, '스펙 영역')}({st.next})다. "
                          f"{LABELS.get(stage, '스펙 영역')}({stage}) 질문은 앞 단계를 기록한 뒤 등록한다 (#1273)")
@@ -499,13 +499,26 @@ def _done_section(content: str) -> str:
     """스펙 글의 「완료 조건」 절 본문(`#1283`). 제목 열쇠말은 plan_start.SPEC_SECTIONS 의 done 과 같다."""
     from master.plan_start import SPEC_SECTIONS
     words = dict(SPEC_SECTIONS)["done"]
-    out, inside = [], False
+    out, level, fence = [], 0, ""                     # level 0 = 절 밖 · #1306 I 제목 레벨·펜스를 본다
     for line in (content or "").splitlines():
-        if line.lstrip().startswith("#"):
-            head = line.lstrip().lstrip("#").strip().lower()
-            inside = any(w in head for w in words)
+        s = line.lstrip()
+        if fence or s.startswith(("```", "~~~")):      # 펜스 안 줄은 제목이 아니다 — 절 안이면 그대로 싣는다
+            if fence and s.startswith(fence):
+                fence = ""
+            elif not fence:
+                fence = s[:3]
+            if level:
+                out.append(line)
             continue
-        if inside:
+        if s.startswith("#"):
+            n = len(s) - len(s.lstrip("#"))
+            head = s.lstrip("#").strip().lower()
+            if level and n > level:                    # 완료 조건 아래 하위 제목 — 절 안이다
+                out.append(line)
+                continue
+            level = n if any(w in head for w in words) else 0
+            continue
+        if level:
             out.append(line)
     return "\n".join(out)
 

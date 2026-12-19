@@ -159,6 +159,10 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
         missing = SB.missing(body)
         if missing:
             raise LedgerError(f"스펙 여섯 항목 중 빠진 것 {missing} — 보이기 전에 채운다 (#1273)")
+        try:
+            SB.put("", body)                           # #1306 F — 기록 단계가 거절할 본문은 보이기 전에 거절
+        except SB.SpecError as exc:
+            raise LedgerError(str(exc)) from exc
         item["content"] = body
     if lightweight is not None:
         from master import plan_block as PB

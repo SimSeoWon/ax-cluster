@@ -456,8 +456,20 @@ def t_runs_1198(root):
           and kept[-1]["id"] == f"x{L.CAP + 4}", str([r["id"] for r in kept[:3]]))
 
 
+def t_spec_put_check_1306(root):
+    """#1306 F — 비경량 스펙 질문도 기록 단계(SB.put)가 거절할 본문이면 등록 때 거절한다."""
+    six = ("### 문제·맥락\n\n왜\n\n### 초반 분류\n\n신규\n\n### 관측 결과\n\n명령\n\n"
+           "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n검사\n\n### 열린 결정\n\n없음")
+    pid = prompt(root, "스펙 보자")
+    bad = six + "\n<!-- ax:plan:begin v=1 -->\n"
+    check("#1306 F 표지 섞인 스펙 질문 거절", "표지" in refused(L.ask, root, 3, "spec", "q", "기록", [], 80,
+                                                         prompt_id=pid, content=bad))
+    q = L.ask(root, 3, "spec", "q", "기록", [], 80, prompt_id=pid, content=six)
+    check("#1306 F 정상 스펙 질문은 등록", q.get("content") == six, str(q)[:200])
+
+
 def main() -> int:
-    for fn in (t_ask_rules, t_no_question, t_session_answers, t_fabricated_answer, t_unrelated_answer,
+    for fn in (t_spec_put_check_1306, t_ask_rules, t_no_question, t_session_answers, t_fabricated_answer, t_unrelated_answer,
                t_choices_and_confidence, t_open_questions, t_record_gate, t_set_plan_gate, t_failures,
                t_stop_check, t_prestart_stop, t_decision_gate_1057, t_hidden_answer_1273, t_spec_content_1273,
                t_lightweight_ask_1198,

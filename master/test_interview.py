@@ -595,8 +595,29 @@ def test_refactor_short_path_1283():
     check("#1283 다른 분류는 관문 없음", spec(other, SIX)["ok"])
 
 
+def test_review_fixes_1306():
+    """#1306 — G 건너뛴 단계 질문은 기록으로 보지 않는다 · I 완료 조건 절은 하위 제목·펜스 안 # 줄에서 끊기지 않는다."""
+    fi = FakeIssue()
+    order = lambda stage: IV.ask_order(1, stage, getter=fi.get, cats=CATS)   # noqa: E731
+    _rec(fi, "classify", "feature")
+    _rec(fi, "investigate")
+    out = _rec(fi, "specify")
+    check("#1306 G 전제 — 신규는 재현을 건너뛴다", "reproduce(건너뜀)" in out["written"], str(out))
+    check("#1306 G 건너뛴 reproduce 질문 거절", _raises(lambda: order("reproduce"), "질문 순서"))
+    check("#1306 G 기록된 specify 재질문은 그대로", not _raises(lambda: order("specify"), "질문 순서"))
+    spec = ("### 완료 조건\n\n- 검사\n\n#### 세부\n\n- 동작 보존: 스냅샷\n\n```\n# 주석\n동작 보존 예시\n```\n"
+            "\n- 끝 줄\n\n### 열린 결정\n\n없음")
+    got = IV._done_section(spec)
+    check("#1306 I 하위 제목 아래도 완료 조건", "동작 보존: 스냅샷" in got, got)
+    check("#1306 I 펜스 안 # 줄에서 끊기지 않는다", "끝 줄" in got and "# 주석" in got
+          and "동작 보존 예시" in got, got)
+    check("#1306 I 같은 레벨 다음 절에서 끝난다", "없음" not in got, got)
+    other = "## 완료 조건\n\n- 검사\n\n# 다른 큰 절\n\n- 동작 보존"
+    check("#1306 I 상위 레벨 제목에서 끝난다", "동작 보존" not in IV._done_section(other))
+
+
 def main() -> int:
-    for fn in (test_feature_full_flow_with_skip, test_wayfinder_ask_on_feature_classify_982, test_bug_has_reproduce, test_rejections,
+    for fn in (test_review_fixes_1306, test_feature_full_flow_with_skip, test_wayfinder_ask_on_feature_classify_982, test_bug_has_reproduce, test_rejections,
                test_redo_latest_wins_and_invalidates_later, test_resume_after_interrupt,
                test_write_failure_is_transport_error, test_foreign_marks_ignored,
                test_missing_skip_note_does_not_deadlock, test_record_decision_1057,
