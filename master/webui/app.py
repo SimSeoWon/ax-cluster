@@ -200,7 +200,7 @@ def _pre_route(path: str):
     return None
 
 
-# [중요] **프로젝트 해석 뒤 페이지 경로** (#1316, H1 분리 N3) — (종류, 키, 처리 메서드).
+# [중요] **프로젝트 해석 뒤 경로 — 페이지·API** (#1316 N3 · #1317 N4, H1 분리) — (종류, 키, 처리 메서드).
 #    위에서부터 첫 일치 행이 이긴다 — 순서가 계약이다. 🔴 `/reviews/candidates` 는
 #    `_REVIEW_DETAIL` 보다 먼저다(#968). 종류: exact(경로 묶음) · prefix(접두어) · regex(정규식).
 _ROUTES = (
@@ -221,11 +221,28 @@ _ROUTES = (
     ("regex", _REVIEW_DETAIL, "_h_review_detail"),
     ("exact", frozenset({"/health-check", "/health-check/"}), "_h_health_check"),
     ("exact", frozenset({"/cluster", "/cluster/", "/cluster.html"}), "_h_cluster"),
+    # ── API: 온톨로지 ──
+    ("exact", frozenset({"/api/v1/ontology/domains"}), "_h_api_domains"),
+    ("regex", _API_DOMAIN, "_h_api_domain"),
+    ("regex", _API_OBJECT, "_h_api_object"),
+    ("regex", _API_ACTION, "_h_api_action"),
+    ("regex", _API_HISTORY, "_h_api_history"),
+    ("exact", frozenset({"/api/v1/ontology/tasks"}), "_h_api_tasks"),
+    ("regex", _API_TASK, "_h_api_task"),
+    # ── API: Context Server 탭 ──
+    ("exact", frozenset({"/api/v1/health"}), "_h_api_health"),
+    ("exact", frozenset({"/api/v1/index/status"}), "_h_api_index_status"),
+    ("exact", frozenset({"/api/v1/tags"}), "_h_api_tags"),
+    ("exact", frozenset({"/api/v1/context/doc"}), "_h_api_context_doc"),
+    ("exact", READ_POST, "_h_search"),
+    # ── API: 게시판 ──
+    ("exact", frozenset({"/api/v1/domains"}), "_h_board_list"),
+    ("regex", _API_BOARD_ONE, "_h_board_one"),
 )
 
 
 def _route(path: str):
-    """해석 뒤 페이지면 `(처리 메서드 이름, 정규식 일치 또는 None)`, 아니면 None."""
+    """해석 뒤 경로면 `(처리 메서드 이름, 정규식 일치 또는 None)`, 아니면 None."""
     for kind, key, handler in _ROUTES:
         if kind == "exact":
             if path in key:
@@ -271,15 +288,16 @@ def _resolve_failure(error: Exception) -> bytes:
 class _Req:
     """처리 함수가 받는 요청 — 메서드 · 경로 · 원본 쿼리 문자열 · 본문 수신기."""
 
-    __slots__ = ("scope", "method", "path", "query", "receive", "paths", "match")
+    __slots__ = ("scope", "method", "path", "query", "receive", "paths", "root", "match")
 
-    def __init__(self, scope, method, path, receive, *, paths=None, match=None):
+    def __init__(self, scope, method, path, receive, *, paths=None, root=None, match=None):
         self.scope = scope
         self.method = method
         self.path = path
         self.query = (scope.get("query_string") or b"").decode("utf-8", "replace")
         self.receive = receive
         self.paths = paths              # 해석 뒤 경로만 — 활성 프로젝트
+        self.root = root                # 해석 뒤 경로만 — paths.root (해석 시점 한 번)
         self.match = match              # regex 행만 — 정규식 일치
 
 
@@ -470,6 +488,150 @@ class WebUI:
         st, body = routes.cluster_page(req.paths)
         return await _send(send, st, body, HTML)
 
+    async def _h_api_domains(self, req, send):
+        """`/api/v1/ontology/domains` — 도메인 목록."""
+        return await _send(send, 200, _j(routes.api_domains(req.root)))
+
+    async def _h_api_domain(self, req, send):
+        """`/api/v1/ontology/domain/{name}` — 도메인 하나."""
+        got = routes.api_domain(req.root, unquote(req.match.group(1)))
+        if got is None:
+            return await _send(send, 404, _j({"detail": "도메인 부재"}))
+        return await _send(send, 200, _j(got))
+
+    async def _h_api_object(self, req, send):
+        """`/api/v1/ontology/object/{domain}/{name}` — 오브젝트 하나."""
+        got = routes.api_object(req.root, unquote(req.match.group(1)), unquote(req.match.group(2)))
+        if got is None:
+            return await _send(send, 404, _j({"detail": "오브젝트 부재"}))
+        return await _send(send, 200, _j(got))
+
+    async def _h_api_action(self, req, send):
+        """`/api/v1/ontology/action/{domain}/{name}` — 액션 하나."""
+        got = routes.api_action(req.root, unquote(req.match.group(1)), unquote(req.match.group(2)))
+        if got is None:
+            return await _send(send, 404, _j({"detail": "액션 부재"}))
+        return await _send(send, 200, _j(got))
+
+    async def _h_api_history(self, req, send):
+        """`/api/v1/ontology/history/{class}` — 변경 이력.
+
+        [중요] `limit` 을 실제로 쓴다 (`#307`) — 프론트가 `?limit=3` 을 보내는데 종전
+        시그니처엔 인자가 없어 **조용히 무시**됐다. 파싱 실패는 기본값으로 떨어진다.
+        """
+        _q = parse_qs(req.query)
+        try:
+            lim = int((_q.get("limit") or ["3"])[0])
+        except (TypeError, ValueError):
+            lim = 3
+        return await _send(send, 200,
+                           _j(routes.api_history(req.paths, unquote(req.match.group(1)), limit=lim)))
+
+    async def _h_api_tasks(self, req, send):
+        """`/api/v1/ontology/tasks` — 태스크 템플릿 목록."""
+        return await _send(send, 200, _j(routes.api_tasks(req.paths)))
+
+    async def _h_api_task(self, req, send):
+        """`/api/v1/ontology/task/{type}` — 태스크 템플릿 하나."""
+        got = routes.api_task(req.paths, unquote(req.match.group(1)))
+        if got is None:
+            # [주의] 자원 부재이지 라우트 부재가 아니다 — 본문이 그것을 말한다
+            return await _send(send, 404, _j({"detail": "그 이름의 태스크 템플릿이 없다",
+                                              "task_type": unquote(req.match.group(1))}))
+        return await _send(send, 200, _j(got))
+
+    async def _h_api_health(self, req, send):
+        """`/api/v1/health` — Context Server 탭 상태."""
+        return await _send(send, 200, _j(routes.api_health(req.root, req.paths)))
+
+    async def _h_api_index_status(self, req, send):
+        """`/api/v1/index/status` — 색인 상태."""
+        return await _send(send, 200, _j(routes.api_index_status(req.paths)))
+
+    async def _h_api_tags(self, req, send):
+        """`/api/v1/tags` — 태그 목록."""
+        return await _send(send, 200, _j(routes.api_tags(req.root, req.paths)))
+
+    async def _h_api_context_doc(self, req, send):
+        """`/api/v1/context/doc` — 검색 결과 「전문 보기」.
+
+        마운트된 프로젝트의 context/*.md 만 (`routes.api_context_doc`).
+        """
+        q = parse_qs(req.query)
+        status, got = routes.api_context_doc(req.paths, (q.get("file") or [""])[0])
+        return await _send(send, status, _j(got))
+
+    async def _h_search(self, req, send):
+        """`READ_POST` — 검색(combined·vector).
+
+        원전은 **본문 JSON** 으로 보낸다(`{query, n, category, tags}`). 편의로 쿼리스트링도 받는다.
+        """
+        body = await _read_body(req.receive)
+        data = {}
+        if body:
+            try:
+                data = json.loads(body.decode("utf-8", "replace")) or {}
+            except ValueError:
+                data = {}
+        q = parse_qs(req.query)
+        query = str(data.get("query") or (q.get("query") or q.get("q") or [""])[0])
+        # 🔴 [중요] **개수 필드는 `n_results` 다** (`#378`). 원전 모델이 그렇고
+        #    (`search_routes.py:32,51` `n_results: int = 5`) 원전 화면도 그것을 보낸다.
+        #    우리는 **우리 클라이언트가 쓰는 `n` 만** 읽고 있었다 — 화면이 48을 보내도
+        #    조용히 5로 떨어졌다. 둘 다 받는다: 원전 이름이 먼저, 우리 이름이 폴백.
+        try:
+            n = int(data.get("n_results") or data.get("n")
+                    or (q.get("n_results") or q.get("n") or ["5"])[0])
+        except (ValueError, TypeError):
+            n = 5
+        # 🔴 [중요] **빈 질의를 거절하지 않는다** (`#378`). 원전 서버는 질의를 검사하지 않고
+        #    (`search_routes.py:66,132`), 원전 화면은 **문서 전체 목록을 빈 질의로** 가져온다
+        #    (`loadDocs`: `query: ' '`, `n_results = indexed_documents`). 그 방어를 여기 넣은
+        #    탓에 **모든 프로젝트에서 문서 목록이 처음부터 비어 있었다** — 에러가 아니라 빈
+        #    목록이라 아무도 몰랐다.
+        #    [주의] 같은 규칙이 **클라이언트에는 남는다**(`client_mcp.tool_search_context`).
+        #    MCP 도구 호출의 빈 질의는 호출자 실수이고 **거기가 옳은 자리다** — 서버는
+        #    원전 화면이라는 다른 호출자도 받는 자리라 규칙을 옮겨 심으면 안 됐다.
+        # 🔴 프로젝트 태그 — 마운트와 다르면 거절한다 (남의 결과로 답하지 않는다)
+        sp, why = search_paths(req.paths, str(data.get("project") or ""))
+        if sp is None:
+            # [주의] 200 + 사유 — `tagging` 의 「거부도 200 + ok:false 로 말한다」와 같은 결
+            return await _send(send, 200, _j({"ok": False, "error": why, "results": []}))
+        if not query.strip():
+            # 원전 계약: 빈 질의는 **문서 목록**이다 (`loadDocs`). 아래 검색은 융합이라
+            # 공백이면 0건이 나온다 — 계약을 지키려면 목록으로 답해야 한다.
+            return await _send(send, 200, _j(routes.api_documents(sp, n)))
+        trace = {key: data[key] for key in
+                 ("task_type", "user_request", "user_request_source", "request_id",
+                  "session_id", "work_id", "caller")
+                 if key in data and isinstance(data[key], str)}
+        if trace:
+            trace["llm_query"] = query
+            result = routes.api_search(sp, query, n, trace=trace)
+        else:
+            result = routes.api_search(sp, query, n)
+        return await _send(send, 200, _j(result))
+
+    async def _h_board_list(self, req, send):
+        """`/api/v1/domains` — 게시판 목록.
+
+        [중요] 게시판은 `_domains/*.md` 다 — 온톨로지 YAML 이 아니다(`board.py` 머리말).
+        """
+        from . import board
+        return await _send(send, 200, _j(board.list_board(req.paths)))
+
+    async def _h_board_one(self, req, send):
+        """`/api/v1/domains/{name}` — 게시판 도메인 하나."""
+        from . import board
+        name = unquote(req.match.group(1)).split("/")[0]
+        try:
+            got = board.get_board_domain(req.paths, name)
+        except board.BoardError as e:
+            return await _send(send, 400, _j({"error": str(e)}))
+        if got is None:
+            return await _send(send, 404, _j({"error": "도메인 없음"}))
+        return await _send(send, 200, _j(got))
+
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
             return await _send(send, 400, b'{"error":"http only"}')
@@ -494,128 +656,11 @@ class WebUI:
         except Exception as e:                               # noqa: BLE001
             return await _send(send, 503, _resolve_failure(e))
 
-        # 해석 뒤 페이지 — 표 순서대로 첫 일치 행(_ROUTES, #1316). API 는 아래 인라인(N4).
+        # 해석 뒤 페이지·API — 표 순서대로 첫 일치 행(_ROUTES, #1316·#1317).
         route = _route(path)
         if route is not None:
             handler, match = route
-            req = _Req(scope, method, path, receive, paths=paths, match=match)
+            req = _Req(scope, method, path, receive, paths=paths, root=root, match=match)
             return await getattr(self, handler)(req, send)
-
-        # ── API: 온톨로지 ──
-        if path == "/api/v1/ontology/domains":
-            return await _send(send, 200, _j(routes.api_domains(root)))
-        m = _API_DOMAIN.match(path)
-        if m:
-            got = routes.api_domain(root, unquote(m.group(1)))
-            if got is None:
-                return await _send(send, 404, _j({"detail": "도메인 부재"}))
-            return await _send(send, 200, _j(got))
-        m = _API_OBJECT.match(path)
-        if m:
-            got = routes.api_object(root, unquote(m.group(1)), unquote(m.group(2)))
-            if got is None:
-                return await _send(send, 404, _j({"detail": "오브젝트 부재"}))
-            return await _send(send, 200, _j(got))
-        m = _API_ACTION.match(path)
-        if m:
-            got = routes.api_action(root, unquote(m.group(1)), unquote(m.group(2)))
-            if got is None:
-                return await _send(send, 404, _j({"detail": "액션 부재"}))
-            return await _send(send, 200, _j(got))
-        m = _API_HISTORY.match(path)
-        if m:
-            # [중요] `limit` 을 실제로 쓴다 (`#307`) — 프론트가 `?limit=3` 을 보내는데 종전
-            #    시그니처엔 인자가 없어 **조용히 무시**됐다. 파싱 실패는 기본값으로 떨어진다
-            _q = parse_qs(scope.get("query_string", b"").decode("utf-8", "replace"))
-            try:
-                lim = int((_q.get("limit") or ["3"])[0])
-            except (TypeError, ValueError):
-                lim = 3
-            return await _send(send, 200,
-                               _j(routes.api_history(paths, unquote(m.group(1)), limit=lim)))
-        if path == "/api/v1/ontology/tasks":
-            return await _send(send, 200, _j(routes.api_tasks(paths)))
-        m = _API_TASK.match(path)
-        if m:
-            got = routes.api_task(paths, unquote(m.group(1)))
-            if got is None:
-                # [주의] 자원 부재이지 라우트 부재가 아니다 — 본문이 그것을 말한다
-                return await _send(send, 404, _j({"detail": "그 이름의 태스크 템플릿이 없다",
-                                                  "task_type": unquote(m.group(1))}))
-            return await _send(send, 200, _j(got))
-
-        # ── API: Context Server 탭 ──
-        if path == "/api/v1/health":
-            return await _send(send, 200, _j(routes.api_health(root, paths)))
-        if path == "/api/v1/index/status":
-            return await _send(send, 200, _j(routes.api_index_status(paths)))
-        if path == "/api/v1/tags":
-            return await _send(send, 200, _j(routes.api_tags(root, paths)))
-        if path == "/api/v1/context/doc":
-            # 검색 결과 「전문 보기」 — 마운트된 프로젝트의 context/*.md 만 (`routes.api_context_doc`)
-            q = parse_qs(scope.get("query_string", b"").decode("utf-8", "replace"))
-            status, got = routes.api_context_doc(paths, (q.get("file") or [""])[0])
-            return await _send(send, status, _j(got))
-        if path in READ_POST:
-            # 원전은 **본문 JSON** 으로 보낸다(`{query, n, category, tags}`). 편의로 쿼리스트링도 받는다.
-            body = await _read_body(receive)
-            data = {}
-            if body:
-                try:
-                    data = json.loads(body.decode("utf-8", "replace")) or {}
-                except ValueError:
-                    data = {}
-            q = parse_qs(scope.get("query_string", b"").decode("utf-8", "replace"))
-            query = str(data.get("query") or (q.get("query") or q.get("q") or [""])[0])
-            # 🔴 [중요] **개수 필드는 `n_results` 다** (`#378`). 원전 모델이 그렇고
-            #    (`search_routes.py:32,51` `n_results: int = 5`) 원전 화면도 그것을 보낸다.
-            #    우리는 **우리 클라이언트가 쓰는 `n` 만** 읽고 있었다 — 화면이 48을 보내도
-            #    조용히 5로 떨어졌다. 둘 다 받는다: 원전 이름이 먼저, 우리 이름이 폴백.
-            try:
-                n = int(data.get("n_results") or data.get("n")
-                        or (q.get("n_results") or q.get("n") or ["5"])[0])
-            except (ValueError, TypeError):
-                n = 5
-            # 🔴 [중요] **빈 질의를 거절하지 않는다** (`#378`). 원전 서버는 질의를 검사하지 않고
-            #    (`search_routes.py:66,132`), 원전 화면은 **문서 전체 목록을 빈 질의로** 가져온다
-            #    (`loadDocs`: `query: ' '`, `n_results = indexed_documents`). 그 방어를 여기 넣은
-            #    탓에 **모든 프로젝트에서 문서 목록이 처음부터 비어 있었다** — 에러가 아니라 빈
-            #    목록이라 아무도 몰랐다.
-            #    [주의] 같은 규칙이 **클라이언트에는 남는다**(`client_mcp.tool_search_context`).
-            #    MCP 도구 호출의 빈 질의는 호출자 실수이고 **거기가 옳은 자리다** — 서버는
-            #    원전 화면이라는 다른 호출자도 받는 자리라 규칙을 옮겨 심으면 안 됐다.
-            # 🔴 프로젝트 태그 — 마운트와 다르면 거절한다 (남의 결과로 답하지 않는다)
-            sp, why = search_paths(paths, str(data.get("project") or ""))
-            if sp is None:
-                # [주의] 200 + 사유 — `tagging` 의 「거부도 200 + ok:false 로 말한다」와 같은 결
-                return await _send(send, 200, _j({"ok": False, "error": why, "results": []}))
-            if not query.strip():
-                # 원전 계약: 빈 질의는 **문서 목록**이다 (`loadDocs`). 아래 검색은 융합이라
-                # 공백이면 0건이 나온다 — 계약을 지키려면 목록으로 답해야 한다.
-                return await _send(send, 200, _j(routes.api_documents(sp, n)))
-            trace = {key: data[key] for key in
-                     ("task_type", "user_request", "user_request_source", "request_id",
-                      "session_id", "work_id", "caller")
-                     if key in data and isinstance(data[key], str)}
-            if trace:
-                trace["llm_query"] = query
-                result = routes.api_search(sp, query, n, trace=trace)
-            else:
-                result = routes.api_search(sp, query, n)
-            return await _send(send, 200, _j(result))
-        # [중요] 게시판은 `_domains/*.md` 다 — 온톨로지 YAML 이 아니다(`board.py` 머리말)
-        from . import board
-        if path == "/api/v1/domains":
-            return await _send(send, 200, _j(board.list_board(paths)))
-        m = _API_BOARD_ONE.match(path)
-        if m:
-            name = unquote(m.group(1)).split("/")[0]
-            try:
-                got = board.get_board_domain(paths, name)
-            except board.BoardError as e:
-                return await _send(send, 400, _j({"error": str(e)}))
-            if got is None:
-                return await _send(send, 404, _j({"error": "도메인 없음"}))
-            return await _send(send, 200, _j(got))
 
         return await _send(send, 404, _j({"error": "no such route", "path": path}))
