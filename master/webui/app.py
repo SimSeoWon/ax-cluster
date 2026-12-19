@@ -412,7 +412,8 @@ class WebUI:
         """`/health-check` — 코드베이스 건강도 화면."""
         from . import health_page
         qs = parse_qs(req.query)
-        st, body = health_page.page((qs.get("project") or [""])[0])
+        # R648-3 — 진단 조회가 git 서브프로세스를 동기로 돌리므로 이벤트 루프 밖 스레드에서 렌더한다(R552-1 과 같다)
+        st, body = await asyncio.to_thread(health_page.page, (qs.get("project") or [""])[0])
         return await _send(send, st, body, HTML)
 
     async def _h_cluster(self, req, send):

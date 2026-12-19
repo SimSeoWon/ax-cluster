@@ -101,6 +101,24 @@ class HealthPageTests(Base):
         self.assertEqual((sent[0]["status"], sent[1]["body"]), (200, b"Other"))
         self.assertIn("/health-check", app.PREFIXES)
 
+    def test_route_renders_off_event_loop_thread_1307(self):
+        """R648-3 — 건강도 화면(git 서브프로세스)은 이벤트 루프 밖 스레드에서 렌더한다."""
+        import threading
+        seen, sent = [], []
+
+        async def send(message):
+            sent.append(message)
+
+        def page(project):
+            seen.append(threading.get_ident())
+            return 200, b"ok"
+        with patch.object(health_page, "page", side_effect=page):
+            asyncio.run(app.WebUI(lambda: self.paths)({"type": "http", "method": "GET", "path": "/health-check",
+                                                       "query_string": b""}, None, send))
+        self.assertEqual(sent[0]["status"], 200)
+        self.assertEqual(len(seen), 1)
+        self.assertNotEqual(seen[0], threading.get_ident())
+
 
 if __name__ == "__main__":
     unittest.main()
