@@ -204,11 +204,10 @@ class ProvenanceTests(unittest.TestCase):
 
     def test_non_utf8_usage_log_is_tolerated_1307(self):
         """R557-1 — 비 UTF-8 바이트가 든 장부도 나머지 줄을 읽는다(예외로 측정 전체가 멈추지 않는다)."""
-        (self.projects / "Demo").mkdir()
-        (self.projects / "Demo" / "usage_log.jsonl").write_bytes(
-            json.dumps({"lane": "codex"}).encode() + b"\n\xff\xfe broken\n")
-        u = sp.usage_log_section(self.projects, ["Demo"], {}, {})
-        self.assertEqual(u["by_project"]["Demo"]["codex"]["rows"], 1)
+        p = self.projects / "NS" / "usage_log.jsonl"
+        p.write_bytes(p.read_bytes() + b"\xff\xfe broken\n")
+        u = sp.usage_log_section(self.projects, ["NS"], {}, {})
+        self.assertEqual(u["by_project"]["NS"]["codex"]["rows"], 1)
         self.assertEqual(u["invalid_lines"], 1)
 
     def test_origin_session_id(self):
