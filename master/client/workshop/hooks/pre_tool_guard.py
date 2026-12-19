@@ -122,13 +122,67 @@ def chat_approved(session: str, kind: str, ledger=LEDGER, now=None) -> bool:
     return False
 
 
-def _staged_has_key(path: str) -> bool:
-    try:
-        out = subprocess.run(["git", "-C", path, "diff", "--cached"], capture_output=True,
-                             text=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return bool(KEY_IN_DIFF.search(out))
+GIT_TIMEOUT = 4                              # 조회 하나 — 둘을 합쳐도 훅 제한(10초)보다 짧게 (R1081-2)
+COMMIT_VALUE_OPTS = {"-m", "-F", "-C", "-c", "-t", "--author", "--date", "--fixup", "--squash", "--cleanup",
+                     "--trailer", "--template", "--message", "--file", "--reuse-message", "--reedit-message"}
+
+
+def _commit_scope(args: list):
+    """(작업 트리 포함 여부, 경로 목록) — commit -a/--all 이나 경로를 주면 스테이징 밖 변경도 커밋된다."""
+    paths, i, raw, every = [], 0, False, False
+    while i < len(args):
+        a = args[i]
+        if raw or not a.startswith("-") or a == "-":
+            paths.append(a)
+        elif a == "--":
+            raw = True
+        elif a.startswith("--"):
+            every = every or a in ("--all", "--include", "--only")
+            i += 1 if a in COMMIT_VALUE_OPTS else 0
+        else:                                           # 짧은 옵션 묶음 — -am x · -aFfile
+            for j, ch in enumerate(a[1:], 1):
+                every = every or ch in "aio"
+                if ch in "mFCct":
+                    i += 0 if a[j + 1:] else 1         # 값이 붙어 있지 않으면 다음 인수가 값이다
+                    break
+        i += 1
+    return every or bool(paths), paths
+
+
+def commit_key_check(path: str, args=()) -> str:
+    """커밋에 실제로 들어갈 **추가 줄**에 API 키가 있나 — "key" · "fail"(조회 실패) · "" (#1336).
+
+    스테이징 diff 에 더해 commit -a·경로 커밋이면 스테이징 밖 변경(추적 파일)도 본다. 삭제 줄은 보지 않는다 —
+    유출된 키를 지우는 커밋은 막지 않는다. git 실패·시간 초과는 「키 없음」이 아니라 조회 실패다.
+    """
+    worktree, paths = _commit_scope(list(args))
+    diffs = [["diff", "--cached"]] + ([["diff"]] if worktree else [])
+    out = []
+    for d in diffs:
+        cmd = ["git", "-C", path] + d + (["--"] + paths if paths else [])
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=GIT_TIMEOUT)
+        except (OSError, subprocess.SubprocessError):
+            return "fail"
+        if r.returncode != 0:
+            return "fail"
+        out.append(r.stdout)
+    added = "\n".join(line[1:] for text in out for line in text.splitlines()
+                      if line.startswith("+") and not line.startswith("+++"))
+    return "key" if KEY_IN_DIFF.search(added) else ""
+
+
+def _staged_has_key(path: str, args=()) -> str:
+    return commit_key_check(path, args)
+
+
+KEY_REASON = {"key": "커밋에 들어갈 변경에 API 키로 보이는 값이 있다 — 키는 문서·커밋에 쓰지 않는다",
+              "fail": "API 키 검사를 하지 못했다(git diff 실패·시간 초과) — 확인할 수 없는 커밋은 막는다"}
+
+
+def _key_verdict(res) -> str:
+    """주입된 staged_key 의 bool 반환(옛 검사)과 문자열 반환을 함께 받는다."""
+    return "key" if res is True else (res if res in KEY_REASON else "")
 
 
 def _judge_regex(cmd: str, cwd: str, issue=None, staged_key=_staged_has_key, approved=lambda kind: False):
@@ -156,11 +210,12 @@ def _judge_regex(cmd: str, cwd: str, issue=None, staged_key=_staged_has_key, app
         if verb not in ("commit", "push"):
             continue
         where = _git_dir(cmd, opts, cwd)
-        if verb == "commit" and staged_key(where):
-            return "deny", "스테이징에 API 키로 보이는 값이 있다 — 키는 문서·커밋에 쓰지 않는다"
         if not _in_issue_tree(where, issue) and not approved(verb):
             return "deny", (f"git {verb} — 활성 일감 worktree 밖이다. 채팅으로 승인을 받은 뒤"
                             "(질문 장부에 등록·답 기록) 다시 실행")
+        key = _key_verdict(staged_key(where, rest.split())) if verb == "commit" else ""
+        if key:
+            return "deny", KEY_REASON[key]
     return None, ""
 
 
@@ -513,11 +568,12 @@ def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda 
                             "(질문 장부에 등록·답 기록) 다시 실행")
         if verb not in ("commit", "push"):
             continue
-        if verb == "commit" and staged_key(where):
-            return "deny", "스테이징에 API 키로 보이는 값이 있다 — 키는 문서·커밋에 쓰지 않는다"
         if not _in_issue_tree(where, issue) and not approved(verb):
             return "deny", (f"git {verb} — 활성 일감 worktree 밖이다. 채팅으로 승인을 받은 뒤"
                             "(질문 장부에 등록·답 기록) 다시 실행")
+        key = _key_verdict(staged_key(where, gargs)) if verb == "commit" else ""
+        if key:
+            return "deny", KEY_REASON[key]
     return None, ""
 
 

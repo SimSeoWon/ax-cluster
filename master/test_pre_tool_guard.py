@@ -27,7 +27,7 @@ def check(name, ok, detail=""):
 
 
 def b(cmd, cwd="/home/sim/ax-cluster", issue=None, key=False, ok=(), url=""):
-    return G.judge_bash(cmd, cwd, issue, staged_key=lambda p: key, approved=lambda kind: kind in ok,
+    return G.judge_bash(cmd, cwd, issue, staged_key=lambda *a: key, approved=lambda kind: kind in ok,
                         remote_url=lambda where, name: url)[0]
 
 
@@ -111,6 +111,38 @@ check("heredoc 본문은 명령이 아니다", b("git commit -F - <<'EOF'\nrm ~/
 check("$( ) 안 cd 는 바깥 위치를 안 바꾼다", b("x=$(cd /tmp && pwd); git status") is None)
 check("짝 없는 따옴표는 옛 판정으로", b("git push github main '") == "deny")
 
+# API 키 검사 (#1336 T3) — 실제 임시 git 저장소로: -am · 경로 커밋 · 삭제 키 · 조회 실패
+def git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
+
+
+FAKE = "api_key = " + "ab" * 20                    # 키 모양만 — 검사 파일 자체가 키 검사에 걸리지 않게 실행 중에 만든다
+with tempfile.TemporaryDirectory() as d:
+    repo = Path(d) / "r"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    git(repo, "config", "user.email", "t@t")
+    git(repo, "config", "user.name", "t")
+    (repo / "a.txt").write_text("x\n", encoding="utf-8")
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-qm", "init")
+    check("키: 변경 없음 → 통과", G.commit_key_check(str(repo), ["-m", "x"]) == "")
+    (repo / "a.txt").write_text("x\n" + FAKE + "\n", encoding="utf-8")
+    check("키: 스테이징 밖 키 + 일반 커밋 → 통과(안 들어간다)", G.commit_key_check(str(repo), ["-m", "x"]) == "")
+    check("키: 스테이징 밖 키 + commit -am → 차단", G.commit_key_check(str(repo), ["-am", "x"]) == "key")
+    check("키: 스테이징 밖 키 + 경로 커밋 → 차단", G.commit_key_check(str(repo), ["-m", "x", "a.txt"]) == "key")
+    git(repo, "add", "a.txt")
+    check("키: 스테이징된 키 → 차단", G.commit_key_check(str(repo), ["-m", "x"]) == "key")
+    git(repo, "commit", "-qm", "leak")
+    (repo / "a.txt").write_text("x\n", encoding="utf-8")
+    git(repo, "add", "a.txt")
+    check("키: 키를 지우는 커밋 → 통과(삭제 줄은 안 본다)", G.commit_key_check(str(repo), ["-m", "x"]) == "")
+    check("키: 저장소 아님 → 조회 실패", G.commit_key_check(d, ["-m", "x"]) == "fail")
+    d2 = b("git commit -m x", cwd=ISSUE_TREE, issue=77, key="fail")
+    check("키: 조회 실패면 커밋 차단", d2 == "deny")
+    check("키: 실제 judge — 저장소 아닌 곳은 worktree 사유 먼저", G.judge_bash("git commit -m x", d, None)[1].startswith("git commit"))
+check("제한 시간: git 조회 둘 합 < 훅 10초", 2 * G.GIT_TIMEOUT < 10)
+
 # 장부 판정 (#1336) — 승인 대상 칸(approves) · 객관식 Y/N · 같은 세션 · 10분 · 최신 답
 TMP = tempfile.TemporaryDirectory()                 # R1080-4 — 검사가 끝나면 지운다
 
@@ -184,7 +216,10 @@ with tempfile.TemporaryDirectory() as d:
     lg = Path(d) / "ledger.json"
     lg.write_text(json.dumps({"questions": [{**Q, "session": "cli", "answered_at": datetime.now(timezone.utc).isoformat()}]}),
                   encoding="utf-8")
-    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -m x"}, "cwd": "/tmp",
+    rr = Path(d) / "r"                              # 키 검사가 실제로 도는 깨끗한 저장소
+    rr.mkdir()
+    subprocess.run(["git", "-C", str(rr), "init", "-q"], check=True)
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -m x"}, "cwd": str(rr),
                           "session_id": "cli"})
     r = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
                         "--lock", str(Path(d) / "none.json")], input=payload, capture_output=True, text=True)
