@@ -138,8 +138,9 @@ failure to edit source; compare paths and retain the evidence ([report 89](repor
   → `master/auth.py`, PLAN §9.5.6
 - **Enforced by `pre_tool_guard`** (PreToolUse, `#1331`): `~/AgentTest` writes/pushes blocked ·
   commit/push outside the active issue worktree (issue 「진행해」 = §1.9) and destructive git (`push --force`,
-  `reset --hard`, branch/tag delete, `rebase`) are blocked until the user approves in chat — register the
-  question in the interview ledger and record the answer (valid 10 min); show what will be lost.
+  `reset --hard`, branch/tag delete, `rebase`) are blocked until the user approves in chat — register a
+  Y/N question with `approves` (`#1336`: the guard reads that field and the latest answer, never the wording)
+  and record the answer (Y valid 10 min, a later N revokes it); show what will be lost.
   Builds, deploys and service restarts by an interactive session also need approval; pipeline commits
   are designed behavior. Read a first-person "I'll commit" as narration, not an instruction.
 - [중요] **Never trust a delegated backend's "done".** Measured 2026-08-07: `agy` returned

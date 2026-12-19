@@ -5,6 +5,8 @@
 import json
 import subprocess
 import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,9 +61,12 @@ check("rebase ask", b("git rebase main") == "deny")
 check("git status 통과", b("git status --short") is None)
 check("git log 통과", b("git log --oneline -3") is None)
 check("채팅 승인 뒤 커밋 통과", b("git commit -m x", ok=("commit",)) is None)
-check("채팅 승인 뒤 push 통과", b("git push origin main", ok=("commit",)) is None)
+check("커밋 승인으로 push 는 안 풀림", b("git push origin main", ok=("commit",)) == "deny")
+check("push 승인 뒤 push 통과", b("git push origin main", ok=("push",)) is None)
 check("커밋 승인으로 파괴적 git 은 안 풀림", b("git reset --hard HEAD~1", ok=("commit",)) == "deny")
-check("파괴적 승인 뒤 reset 통과", b("git reset --hard HEAD~1", ok=("destructive",)) is None)
+check("reset 승인 뒤 reset 통과", b("git reset --hard HEAD~1", ok=("reset",)) is None)
+check("rebase 승인으로 브랜치 삭제 안 풀림", b("git branch -D foo", ok=("rebase",)) == "deny")
+check("force 승인 뒤 +refspec 통과", b("git push origin +x:x", cwd=ISSUE_TREE, issue=77, ok=("force",)) is None)
 check("승인 뒤에도 키 든 커밋 차단", b("git commit -m x", key=True, ok=("commit",)) == "deny")
 
 
@@ -106,28 +111,47 @@ check("heredoc 본문은 명령이 아니다", b("git commit -F - <<'EOF'\nrm ~/
 check("$( ) 안 cd 는 바깥 위치를 안 바꾼다", b("x=$(cd /tmp && pwd); git status") is None)
 check("짝 없는 따옴표는 옛 판정으로", b("git push github main '") == "deny")
 
-# 장부 판정 — 같은 세션 · confirm · 10분 · 질문 문구
-def ledger(qs):
-    import tempfile
-    f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
-    json.dump({"questions": qs}, f, ensure_ascii=False)
-    f.close()
-    return f.name
+# 장부 판정 (#1336) — 승인 대상 칸(approves) · 객관식 Y/N · 같은 세션 · 10분 · 최신 답
+TMP = tempfile.TemporaryDirectory()                 # R1080-4 — 검사가 끝나면 지운다
 
 
-from datetime import datetime, timedelta, timezone   # noqa: E402
+def ledger(qs, raw=None):
+    p = Path(TMP.name) / f"ledger{len(list(Path(TMP.name).iterdir()))}.json"
+    p.write_text(raw if raw is not None else json.dumps({"questions": qs}, ensure_ascii=False), encoding="utf-8")
+    return str(p)
+
+
 NOW = datetime(2026, 12, 19, 14, 0, tzinfo=timezone.utc)
 AT = (NOW - timedelta(minutes=3)).isoformat()
+LATER = (NOW - timedelta(minutes=1)).isoformat()
 OLD = (NOW - timedelta(minutes=30)).isoformat()
-Q = {"session": "s1", "action": "confirm", "answered_at": AT, "question": "#1 을 커밋하고 마감까지 진행할까요?"}
-check("장부: 3분 전 커밋 승인 → 통과", G.chat_approved("s1", "commit", ledger([Q]), NOW))
+Q = {"session": "s1", "action": "confirm", "pick": 1, "answered_at": AT, "approves": ["commit"],
+     "question": "커밋할까요? 1. Y 2. N"}
+check("장부: 3분 전 커밋 Y → 통과", G.chat_approved("s1", "commit", ledger([Q]), NOW))
 check("장부: 다른 세션 → 거절", not G.chat_approved("s2", "commit", ledger([Q]), NOW))
 check("장부: 30분 전 → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "answered_at": OLD}]), NOW))
-check("장부: followup → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "action": "followup"}]), NOW))
-check("장부: 커밋 아닌 질문 → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "question": "스펙 기록할까요?"}]), NOW))
-check("장부: 커밋 승인은 파괴적 아님", not G.chat_approved("s1", "destructive", ledger([Q]), NOW))
+check("장부: followup → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "action": "followup", "pick": 0}]), NOW))
+check("장부: N(stop) → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "action": "stop", "pick": 2}]), NOW))
+check("장부: 승인 대상 칸 없는 질문은 문장에 커밋이 있어도 거절",
+      not G.chat_approved("s1", "commit", ledger([{k: v for k, v in Q.items() if k != "approves"}]), NOW))
+check("장부: 커밋 Y 로 push 는 안 풀림", not G.chat_approved("s1", "push", ledger([Q]), NOW))
+check("장부: commit·push 함께 실은 Y 는 push 도", G.chat_approved("s1", "push", ledger([{**Q, "approves": ["commit", "push"]}]), NOW))
+check("장부: rebase Y 로 reset 안 풀림", not G.chat_approved("s1", "reset", ledger([{**Q, "approves": ["rebase"]}]), NOW))
+check("장부: 나중 N 이면 앞선 Y 무효",
+      not G.chat_approved("s1", "commit", ledger([Q, {**Q, "action": "stop", "pick": 2, "answered_at": LATER}]), NOW))
+check("장부: 다른 작업의 나중 답은 영향 없음",
+      G.chat_approved("s1", "commit", ledger([Q, {**Q, "approves": ["push"], "action": "stop", "pick": 2,
+                                                 "answered_at": LATER}]), NOW))
+check("장부: 모르는 종류 → 거절", not G.chat_approved("s1", "destructive", ledger([Q]), NOW))
 check("장부: 세션 없음 → 거절", not G.chat_approved("", "commit", ledger([Q]), NOW))
 check("장부: 파일 없음 → 거절", not G.chat_approved("s1", "commit", "/nonexistent/x.json", NOW))
+# 형식 오류 내성 (R1080-2 · R1081-18 · R1083-3) — 예외 없이 「없음」으로
+check("장부: 최상위 리스트 → 거절(예외 없음)", not G.chat_approved("s1", "commit", ledger(None, raw="[1, 2]"), NOW))
+check("장부: questions 에 비객체 섞임 → 나머지로 판정", G.chat_approved("s1", "commit", ledger(["x", 3, Q]), NOW))
+check("장부: questions 가 문자열 → 거절", not G.chat_approved("s1", "commit", ledger(None, raw='{"questions": "x"}'), NOW))
+check("잠금: 최상위 리스트 → 활성 없음", G._active_issue(ledger(None, raw="[1]")) is None)
+check("잠금: active 가 문자열 → 활성 없음", G._active_issue(ledger(None, raw='{"active": "x"}')) is None)
+check("잠금: 정상 → 일감 번호", G._active_issue(ledger(None, raw='{"active": {"issue_id": 77, "state": "active"}}')) == 77)
 # 실경로 — 주입 없이 저장소 루트의 장부·잠금·worktree 루트를 가리키는가 (#1331 C2 실측 실패)
 ROOT = Path(__file__).resolve().parents[1]
 check("실경로: REPO = 저장소 루트", G.REPO == ROOT, str(G.REPO))
@@ -156,9 +180,25 @@ r = run(json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push git
 check("CLI codex deny 는 exit 2", r.returncode == 2 and "ax-guard" in r.stderr, r.stderr)
 r = run(json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": "/tmp"}), "claude")
 check("CLI 통과는 출력 없음", r.returncode == 0 and not r.stdout.strip())
+with tempfile.TemporaryDirectory() as d:
+    lg = Path(d) / "ledger.json"
+    lg.write_text(json.dumps({"questions": [{**Q, "session": "cli", "answered_at": datetime.now(timezone.utc).isoformat()}]}),
+                  encoding="utf-8")
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -m x"}, "cwd": "/tmp",
+                          "session_id": "cli"})
+    r = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
+                        "--lock", str(Path(d) / "none.json")], input=payload, capture_output=True, text=True)
+    check("CLI 장부 Y 승인 → 커밋 통과", r.returncode == 0 and not r.stdout.strip(), r.stdout + r.stderr)
+    payload = payload.replace("git commit -m x", "git push origin main")
+    r = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
+                        "--lock", str(Path(d) / "none.json")], input=payload, capture_output=True, text=True)
+    check("CLI 커밋 Y 로 push 는 차단", "deny" in r.stdout, r.stdout + r.stderr)
+r = run('{"tool_name": "Bash", "tool_input": {"command": "rm ~/AgentTest/x"}, "cwd": "/tmp"}', "claude")
+check("CLI 기본 장부·잠금 경로로도 AgentTest 차단", "deny" in r.stdout, r.stdout + r.stderr)
 r = run("{broken", "claude")
 check("CLI 깨진 입력 fail-open", r.returncode == 0 and not r.stdout.strip())
 
+TMP.cleanup()
 total = PASS + len(FAIL)
 print(f"{'OK' if not FAIL else 'FAIL'} test_pre_tool_guard: {PASS}/{total} 통과")
 sys.exit(1 if FAIL else 0)

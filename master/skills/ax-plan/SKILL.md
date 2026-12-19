@@ -197,6 +197,10 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 - 커밋은 worktree 의 `issue/<N>`에 쌓는다. 🔴 사용자가 그 일감에 「진행해」라고 했으면 공용 규칙
   `docs/orchestrator-rules.md` §1.9(일감 완결 흐름)대로 커밋·`confirm=True`·재기동(판정된 것만)·배달까지
   묻지 않고 끝낸다. 그 밖에는 커밋마다 승인을 받는다.
+  🔴 `#1336` — 그 승인은 `ax-projects:interview_ask_tool`(stage=decision, recommended="Y", alternatives=["N"],
+  `approves`=[commit · push · force · reset · branch-delete · tag-delete · rebase 중 대상])로 묻는다. 답은 Y = option 1 +
+  confirm, N = option 2 + stop, Y/N 이 아닌 답은 option 없이 followup 으로 적고 다시 묻는다. PreToolUse 가드는 이 칸과
+  최신 답만 본다 — 칸 없는 질문의 승인으로는 커밋·push·파괴적 git 이 풀리지 않는다.
 - 🔴 `#1169` — 자동 리뷰 지적(R 항목)을 고친 커밋은 메시지 끝 트레일러에 행 번호까지 적는다:
   `Fixes-Review: R660-1, R662-4`. 마감(`ax-projects:issue_finish_tool`, `confirm=True`) 때 범위 커밋의 이 줄만 읽어 그 항목을
   `applied` + 그 커밋으로 기록한다 — 본문·제목의 R 번호 언급은 읽지 않는다. `dismissed`·다른 커밋 `applied` 는

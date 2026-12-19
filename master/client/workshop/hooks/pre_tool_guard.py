@@ -30,8 +30,11 @@ LOCK = REPO / "AXCluster" / "issue_lock.json"
 ISSUES = REPO / ".ax-issues"
 LEDGER = REPO / "AXCluster" / "interview_ledger.json"
 APPROVAL_SEC = 600
-ASK_COMMIT = re.compile(r"(커밋|commit|push|푸시)", re.I)
-ASK_DESTRUCTIVE = re.compile(r"(파괴|force|reset|rebase|브랜치.{0,4}삭제|태그.{0,4}삭제|지울|되돌)", re.I)
+# 승인은 작업 종류별이다(`#1336`) — 커밋 승인으로 push 가, rebase 승인으로 reset 이 풀리지 않는다.
+# 종류는 질문 등록 때 실은 승인 대상 칸(`approves`)으로만 읽는다 — 질문 문장 낱말을 추측하지 않는다.
+APPROVE_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase")
+OLD_KIND = {"push --force/삭제": "force", "reset --hard": "reset", "브랜치 삭제": "branch-delete",
+            "태그 삭제": "tag-delete", "rebase": "rebase"}
 
 AGENTTEST = re.compile(r"(~|/home/sim)/AgentTest\b")
 AT_WRITE = re.compile(r"\b(git\b[^;&|]*\b(commit|push|reset|checkout|add|rm|merge|rebase)|rm|mv|cp|tee|sed\s+-i)\b|>")
@@ -69,12 +72,20 @@ def _git_dir(cmd: str, opts: str, cwd: str) -> str:
     return m.group(1).strip("'\"") if m else cwd
 
 
-def _active_issue():
+def _load(path):
+    """JSON 객체 하나 — 없거나 깨졌거나 객체가 아니면 None. 데이터 하나가 다른 규칙을 끄지 않게 한다(`#1336`)."""
     try:
-        a = json.loads(LOCK.read_text(encoding="utf-8")).get("active") or {}
-        return a.get("issue_id") if a.get("state") == "active" else None
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    return data if isinstance(data, dict) else None
+
+
+def _active_issue(lock=LOCK):
+    a = (_load(lock) or {}).get("active")
+    if not isinstance(a, dict) or a.get("state") != "active":
+        return None
+    return a.get("issue_id") if isinstance(a.get("issue_id"), (int, str)) else None
 
 
 def _in_issue_tree(path: str, issue) -> bool:
@@ -88,25 +99,26 @@ def _in_issue_tree(path: str, issue) -> bool:
 
 
 def chat_approved(session: str, kind: str, ledger=LEDGER, now=None) -> bool:
-    """같은 세션에서 그 작업을 묻는 질문에 채팅 승인(confirm)이 APPROVAL_SEC 안에 기록됐나."""
+    """같은 세션에서 승인 대상(`approves`)에 그 작업이 든 Y/N 질문의 **최신 답**이 APPROVAL_SEC 안의 Y 인가.
+
+    Y = 1번 + confirm. 같은 작업을 물은 더 나중 질문의 답이 N·후속이면 앞선 Y 는 무효다.
+    """
     from datetime import datetime, timezone
-    if not session:
+    qs = (_load(ledger) or {}).get("questions")
+    if not session or kind not in APPROVE_KINDS or not isinstance(qs, list):
         return False
-    try:
-        qs = json.loads(Path(ledger).read_text(encoding="utf-8")).get("questions") or []
-    except (OSError, ValueError):
-        return False
-    pat = ASK_DESTRUCTIVE if kind == "destructive" else ASK_COMMIT
     now = now or datetime.now(timezone.utc)
     for q in reversed(qs):
-        if q.get("session") != session or q.get("action") != "confirm" or not q.get("answered_at"):
+        if not isinstance(q, dict) or q.get("session") != session or not q.get("answered_at"):
+            continue
+        kinds = q.get("approves")
+        if not isinstance(kinds, list) or kind not in kinds:
             continue
         try:
-            age = (now - datetime.fromisoformat(q["answered_at"])).total_seconds()
+            age = (now - datetime.fromisoformat(str(q["answered_at"]))).total_seconds()
         except (TypeError, ValueError):
             continue
-        if 0 <= age <= APPROVAL_SEC and pat.search(str(q.get("question") or "")):
-            return True
+        return q.get("action") == "confirm" and q.get("pick") == 1 and 0 <= age <= APPROVAL_SEC
     return False
 
 
@@ -137,7 +149,7 @@ def _judge_regex(cmd: str, cwd: str, issue=None, staged_key=_staged_has_key, app
         opts, verb, rest = m.group(1), m.group(2), m.group(3)
         what = _destructive(verb, rest)
         if what:
-            if approved("destructive"):
+            if approved(OLD_KIND[what]):
                 continue
             return "deny", (f"파괴적 git({what}) — 지울 목록을 보이고 채팅으로 승인을 받은 뒤 "
                             "(질문 장부에 등록·답 기록) 다시 실행")
@@ -146,7 +158,7 @@ def _judge_regex(cmd: str, cwd: str, issue=None, staged_key=_staged_has_key, app
         where = _git_dir(cmd, opts, cwd)
         if verb == "commit" and staged_key(where):
             return "deny", "스테이징에 API 키로 보이는 값이 있다 — 키는 문서·커밋에 쓰지 않는다"
-        if not _in_issue_tree(where, issue) and not approved("commit"):
+        if not _in_issue_tree(where, issue) and not approved(verb):
             return "deny", (f"git {verb} — 활성 일감 worktree 밖이다. 채팅으로 승인을 받은 뒤"
                             "(질문 장부에 등록·답 기록) 다시 실행")
     return None, ""
@@ -383,22 +395,23 @@ def _short_has(args: list, letters: str) -> bool:
     return any(a.startswith("-") and not a.startswith("--") and set(a[1:]) & set(letters) for a in args)
 
 
-def git_destructive(verb: str, args: list) -> str:
+def git_destructive(verb: str, args: list):
+    """(승인 종류, 표시) — 파괴적이 아니면 ("", "")."""
     if verb == "push":
         if (_short_has(args, "fd") or any(a in ("--force", "--delete", "--mirror", "--prune") or
                                           a.startswith("--force-with-lease") for a in args)):
-            return "push --force/삭제/미러"
+            return "force", "push --force/삭제/미러"
         if any(o.startswith(("+", ":")) for o in _push_operands(args)[1:]):
-            return "push 강제 refspec(+)·원격 참조 삭제(:)"
+            return "force", "push 강제 refspec(+)·원격 참조 삭제(:)"
     if verb == "reset" and "--hard" in args:
-        return "reset --hard"
+        return "reset", "reset --hard"
     if verb == "branch" and (_short_has(args, "dD") or "--delete" in args):
-        return "브랜치 삭제"
+        return "branch-delete", "브랜치 삭제"
     if verb == "tag" and (_short_has(args, "d") or "--delete" in args):
-        return "태그 삭제"
+        return "tag-delete", "태그 삭제"
     if verb == "rebase":
-        return "rebase"
-    return ""
+        return "rebase", "rebase"
+    return "", ""
 
 
 def _push_operands(args: list) -> list:
@@ -492,9 +505,9 @@ def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda 
             if remote and ("github" == remote or "github.com" in remote or
                            (re.fullmatch(r"[\w.-]+", remote) and "github.com" in remote_url(where, remote))):
                 return "deny", "GitHub 는 Gitea 푸시 미러 — origin(Gitea)에만 push 한다"
-        what = git_destructive(verb, gargs)
+        kind, what = git_destructive(verb, gargs)
         if what:
-            if approved("destructive"):
+            if approved(kind):
                 continue
             return "deny", (f"파괴적 git({what}) — 지울 목록을 보이고 채팅으로 승인을 받은 뒤 "
                             "(질문 장부에 등록·답 기록) 다시 실행")
@@ -502,7 +515,7 @@ def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda 
             continue
         if verb == "commit" and staged_key(where):
             return "deny", "스테이징에 API 키로 보이는 값이 있다 — 키는 문서·커밋에 쓰지 않는다"
-        if not _in_issue_tree(where, issue) and not approved("commit"):
+        if not _in_issue_tree(where, issue) and not approved(verb):
             return "deny", (f"git {verb} — 활성 일감 worktree 밖이다. 채팅으로 승인을 받은 뒤"
                             "(질문 장부에 등록·답 기록) 다시 실행")
     return None, ""
@@ -522,13 +535,16 @@ def judge(tool: str, inp: dict, cwd: str, issue=None, staged_key=None, approved=
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    source = argv[argv.index("--source") + 1] if "--source" in argv else "claude"
+    def opt(name, default):
+        return argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else default
+    source = opt("--source", "claude")
+    ledger, lock = opt("--ledger", LEDGER), opt("--lock", LOCK)     # 검사용 — 운영은 기본 경로
     try:
         data = json.loads(sys.stdin.read() or "{}")
         session = str(data.get("session_id") or "")
         decision, reason = judge(str(data.get("tool_name") or ""), data.get("tool_input") or {},
-                                 str(data.get("cwd") or ""), _active_issue(),
-                                 approved=lambda kind: chat_approved(session, kind))
+                                 str(data.get("cwd") or ""), _active_issue(lock),
+                                 approved=lambda kind: chat_approved(session, kind, ledger))
     except Exception as exc:                                    # fail-open
         print(f"[pre_tool_guard] 판정 실패 — 통과: {exc}", file=sys.stderr)
         return 0

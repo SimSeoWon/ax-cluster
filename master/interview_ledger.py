@@ -44,6 +44,10 @@ GAPS_BELOW = 70                             # 이보다 낮으면 「빈 것」�
 NONE, ADD, REVISE, FLIP = "none", "add", "revise", "flip"
 DIVERGENCE = {NONE: "어긋남 없음", ADD: "보강", REVISE: "수정", FLIP: "뒤집기"}
 CONFIRM, FOLLOWUP, STOP = "confirm", "followup", "stop"
+# 승인 질문(`#1336`, 사용자 2026-12-20) — 승인 대상 작업을 칸으로 싣고 객관식 Y/N 으로만 묻는다.
+# 가드(`pre_tool_guard`)는 질문 문장 낱말이 아니라 이 칸과 최신 답(Y=1번 확정)만 본다.
+APPROVE_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase")
+YES, NO = "Y", "N"
 RAISE = 20                                  # 추천 선택·어긋남 없음
 
 GATE_KEY, GATE_ON = "interview_gate", "enforce"
@@ -129,8 +133,11 @@ def _text(value, what: str) -> str:
 
 def ask(root, issue_id, stage: str, question: str, recommended: str, alternatives=(), confidence=None,
         gaps: str = "", *, prompt_id: str = "", require_prompt: bool = False,
-        lightweight: dict | None = None, content: str = "") -> dict:
+        lightweight: dict | None = None, content: str = "", approves=None) -> dict:
     """질문 하나를 등록한다. 같은 일감·단계의 답 안 받은 앞 질문은 이 질문으로 대체된다.
+
+    `#1336` — `approves`(승인 대상 작업 목록, `APPROVE_KINDS`)를 실은 질문은 decision 단계의 객관식 Y/N 이다:
+    추천 1번은 「Y」, 대안은 「N」 하나뿐이어야 한다.
 
     `#1273` — 스펙(spec) 질문은 보일 스펙 본문(`content`)을 함께 받아 여섯 항목 제목을 등록 때 본다.
     승인을 받은 뒤에야 제목 누락으로 기록이 거절되는 일을 막는다.
@@ -152,6 +159,13 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
     item = {"id": uuid4().hex[:12], "issue_id": n, "stage": stage, "at": _now(), "question": q,
             "recommended": rec, "alternatives": alts, "confidence": confidence, "gaps": gaps,
             "status": "open"}
+    if approves is not None:
+        kinds = list(approves) if isinstance(approves, (list, tuple)) else None
+        if not kinds or any(k not in APPROVE_KINDS for k in kinds):
+            raise LedgerError(f"승인 대상(approves)은 {list(APPROVE_KINDS)} 중에서 하나 이상이다 — 받은 {approves!r}")
+        if stage != "decision" or rec != YES or alts != [NO]:
+            raise LedgerError("승인 질문은 decision 단계의 객관식 Y/N 이다 — 추천 「Y」, 대안 「N」 하나만 (#1336)")
+        item["approves"] = sorted(set(kinds))
     if stage == "spec" and lightweight is None:
         from master import spec_block as SB
         from master import spec_cases as SC
@@ -282,7 +296,12 @@ def assess_answer(root, issue_id, stage: str, user_answer: str, *, prompt_id: st
             raise LedgerError("같은 턴의 사용자 답변이 이미 처리됐다")
         if type(option) is not int or not 0 <= option <= len(q["alternatives"]) + 1:
             raise LedgerError("선택 번호가 등록된 보기 범위를 벗어난다")
-        if option > 1 and divergence == NONE:
+        if q.get("approves"):                           # #1336 — 승인 질문은 Y/N 만 확정한다
+            want = {CONFIRM: 1, STOP: 2, FOLLOWUP: 0}[action]
+            if option != want:
+                raise LedgerError("승인 질문(Y/N): Y 는 1번+confirm, N 은 2번+stop, Y/N 이 아닌 답은 "
+                                  "보기 없이 followup 으로 기록하고 다시 묻는다")
+        elif option > 1 and divergence == NONE:
             raise LedgerError("대안 선택에는 추천안과의 차이를 기록한다")
         after = confidence_after(q["confidence"], divergence)
         line = f"확신도 {q['confidence']} → {after} · {DIVERGENCE[divergence]} — {reason}"
