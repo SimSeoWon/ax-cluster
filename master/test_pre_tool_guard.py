@@ -195,6 +195,13 @@ check("Write AgentTest 차단", G.judge("Write", {"file_path": "/home/sim/AgentT
 check("Edit ~/CLAUDE.md 차단", G.judge("Edit", {"file_path": "/home/sim/CLAUDE.md"}, "")[0] == "deny")
 check("Edit 저장소 파일 통과", G.judge("Edit", {"file_path": "/home/sim/ax-cluster/x.py"}, "")[0] is None)
 check("Read 통과", G.judge("Read", {"file_path": "/home/sim/AgentTest/x.py"}, "")[0] is None)
+# D2 (#1336) — 같은 대상을 가리키는 다른 표기
+check("Write ~/AgentTest 차단", G.judge("Write", {"file_path": "~/AgentTest/x.py"}, "")[0] == "deny")
+check("Write /home/sim/./AgentTest 차단", G.judge("Write", {"file_path": "/home/sim/./AgentTest/x.py"}, "")[0] == "deny")
+check("Edit ../CLAUDE.md 차단", G.judge("Edit", {"file_path": "/home/sim/ax-cluster/../CLAUDE.md"}, "")[0] == "deny")
+check("Edit 상대 경로 CLAUDE.md(cwd 홈) 차단", G.judge("Edit", {"file_path": "CLAUDE.md"}, "/home/sim")[0] == "deny")
+check("Edit 저장소 CLAUDE.md 는 통과", G.judge("Edit", {"file_path": "CLAUDE.md"}, "/home/sim/ax-cluster")[0] is None)
+check("Write AgentTestX(다른 폴더) 통과", G.judge("Write", {"file_path": "/home/sim/AgentTestX/a"}, "")[0] is None)
 
 
 # CLI — Claude 출력 형식 · Codex 는 exit 2 · 깨진 입력은 통과(fail-open)

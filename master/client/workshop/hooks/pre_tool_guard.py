@@ -581,8 +581,9 @@ def judge(tool: str, inp: dict, cwd: str, issue=None, staged_key=None, approved=
     if tool == "Bash":
         return judge_bash(str(inp.get("command") or ""), cwd, issue, staged_key, approved)
     if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
-        path = str(inp.get("file_path") or inp.get("notebook_path") or "")
-        if path.startswith(HOME + "/AgentTest/"):
+        raw = str(inp.get("file_path") or inp.get("notebook_path") or "")
+        path = _abs(raw, cwd) if raw else ""            # D2(#1336) — ~ · 상대 · . · .. 를 풀어 비교한다
+        if path == AT_ROOT or path.startswith(AT_ROOT + "/"):
             return "deny", "~/AgentTest 는 참조 전용 — 수정 금지"
         if path == HOME + "/CLAUDE.md":
             return "deny", "~/CLAUDE.md 는 심볼릭 링크 — ~/ax-cluster/machines/sim-desktop.md 를 고친다"
