@@ -334,6 +334,66 @@ class ReviewTicketsTest(unittest.TestCase):
         get.assert_not_called()
 
 
+class TicketPairsTest(unittest.TestCase):
+    """`#1297` — 생성·연결 미리보기와 결과에 고르지 않은 짝 후보 · 선택·생성 대상·ok 불변."""
+
+    def setUp(self):
+        from master.context_synth import issue_track as IT
+        from master.test_review_pairs import commit_review, range_review
+        temp = tempfile.TemporaryDirectory(prefix="review-tickets-pairs-")
+        self.addCleanup(temp.cleanup)
+        self.root = root = Path(temp.name)
+        self.paths = ProjectPaths("AX", root, clone_dir="snapshot")
+        a, c = "a" * 40, "c" * 40
+        au, rg = root / "reviews" / "sim", root / "reviews" / "_range"
+        au.mkdir(parents=True)
+        rg.mkdir(parents=True)
+        (au / "2026-12-18_2251_aaaaaaaa.md").write_text(
+            commit_review(a, [("m/t.py", "423-454"), ("m/u.py", "7")]), encoding="utf-8")
+        FX.sweep(root)
+        (rg / "2026-12-18_2314_issue1281_cccccccc-aaaaaaaa.md").write_text(
+            range_review(c, a, 1281, [("m/t.py", "423-454")]), encoding="utf-8")
+        FX.sweep(root)
+        docs = FX.load(root)["docs"]
+        self.ra = next(s for s, d in docs.items() if d.get("commit") == a)
+        self.rs = next(s for s, d in docs.items() if d.get("range"))
+        self.assertTrue(IT.register(root, 1281, project="AX", base=c, end=a, hashes=[a])["ok"])
+        IT.set_hash(root, 1281, a, state="done", serial=self.ra)
+        self.create = Mock(return_value={"id": 30})
+
+    def run_tickets(self, items, **kw):
+        kw.setdefault("milestone", "M")
+        return RT.create_review_tickets(self.paths, items, by="t", project_lookup=lambda _n: "ax-tests",
+                                        commit_title=lambda _r, _c: "제목", create=self.create,
+                                        versions=lambda _p: [{"name": "M", "status": "open"}],
+                                        issue_get=lambda n: {"id": n}, **kw)
+
+    def cand(self, got):
+        return [c["id"] for p in got.get("pairs") or () for c in p["candidates"]]
+
+    def test_preview_and_create_show_unpicked_pair(self):
+        got = self.run_tickets([f"{self.ra}-1"])
+        self.assertEqual(self.cand(got), [f"{self.rs}-1"])
+        self.assertIn(f"{self.rs}-1 ← {self.ra}-1", got["pairs_line"])
+        self.assertEqual(got["groups"][0]["items"], [f"{self.ra}-1"])
+        got = self.run_tickets([f"{self.ra}-1"], confirm=True)
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(self.cand(got), [f"{self.rs}-1"])
+        self.assertEqual(self.create.call_count, 1)
+        self.assertNotIn(f"{self.rs}-1", FX.load(self.root)["status"])
+
+    def test_picked_pair_is_not_repeated(self):
+        got = self.run_tickets([f"{self.ra}-1", f"{self.rs}-1"], subject="묶음")
+        self.assertNotIn("pairs", got)
+
+    def test_link_shows_pair_and_no_pair_keeps_shape(self):
+        got = self.run_tickets([f"{self.ra}-1"], issue=77)
+        self.assertEqual(self.cand(got), [f"{self.rs}-1"])
+        got = self.run_tickets([f"{self.ra}-2"], issue=77)
+        self.assertNotIn("pairs", got)
+        self.assertNotIn("pairs_line", got)
+
+
 class FakeHealth:
     """`#1281` — 건강도 저장소 대역: H 번호 → 상태·연결 일감."""
 

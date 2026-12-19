@@ -228,6 +228,20 @@ def _skipped(raw) -> list[str]:
     return [f"skipped 형식 오류 — {type(raw).__name__} {str(raw)[:80]}"]
 
 
+def _with_pairs(paths, out: dict, items) -> dict:
+    """`#1297` — 고른 R 항목의 짝 후보(같은 일감 다른 리뷰의 같은 지적·미결) 중 **고르지 않은 것**을
+    `pairs`·`pairs_line` 으로 보인다. 선택 목록·생성·연결·`ok` 는 바꾸지 않는다. 짝이 없으면 그대로."""
+    from . import review_pairs as RP
+    picked = [str(i).strip() for i in items or () if str(i or "").strip().upper().startswith("R")]
+    if not picked:
+        return out
+    got = RP.pairs_for(paths.root, picked, exclude=picked)
+    line = RP.summary_line(got)
+    if line:
+        out["pairs"], out["pairs_line"] = got.get("pairs") or [], line
+    return out
+
+
 def link_review_items(paths, items, *, issue: int, confirm: bool = False, by: str = "",
                       issue_get=None, health=None) -> dict:
     """`#1268` — 이미 있는 일감에 리뷰 항목을 연결만 한다(새 일감 0). 기본은 미리보기다.
@@ -295,7 +309,7 @@ def link_review_items(paths, items, *, issue: int, confirm: bool = False, by: st
                         data["status"][item] = dict(entry)
                 FX._save(paths.root, data)
     out["ok"] = not out["rejected"] and not out.get("health_failed") and bool(out["linked"] or out["already"])
-    return out
+    return _with_pairs(paths, out, items)
 
 
 def _open_milestones(project: str, versions) -> list:
@@ -465,4 +479,4 @@ def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "", 
     unattached = [f"{g['review']} #{g.get('issue')}: {s}" for g in out["groups"] for s in g.get("skipped") or ()]
     if unattached:
         out["skipped"] = unattached
-    return out
+    return _with_pairs(paths, out, items)
