@@ -118,6 +118,30 @@ class AgyLaneTests(unittest.TestCase):
         self.assertEqual((records[0]["input_tokens"], records[0]["model"]),
                          (5, "gemini-4-neon-medium"))
 
+    def test_symlinked_allowed_file_fails_1305(self):
+        """#1305 R743-4·R745-4 — 허용 파일을 사본 밖을 가리키는 링크로 바꾸면 밖의 본문을 회수하지 않는다."""
+        outside = Path(self.tmp.name) / "outside.md"
+        outside.write_text("# 밖\n", encoding="utf-8")
+
+        def action(workdir, allowed):
+            allowed.unlink()
+            allowed.symlink_to(outside)
+            return reply()
+        artifact, seen = self.run_lane(action)
+        self.assert_failed(artifact, "심볼릭 링크")
+        self.assert_clean(seen)
+
+    def test_non_utf8_allowed_file_fails_with_usage_1305(self):
+        """#1305 R743-4·R745-4 — UTF-8 이 아닌 본문은 사유로 실패하고 사용량 기록은 남는다."""
+        def action(workdir, allowed):
+            allowed.write_bytes(b"\xff\xfe")
+            return reply()
+        artifact, seen = self.run_lane(action)
+        self.assert_failed(artifact, "UTF-8")
+        records = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertEqual([(r["lane"], r["input_tokens"]) for r in records], [("agy", 5)])
+        self.assert_clean(seen)
+
     def test_no_change_is_unchanged(self):
         artifact, seen = self.run_lane(lambda workdir, allowed: reply("unchanged", citations=()))
         doc = artifact["documents"][0]

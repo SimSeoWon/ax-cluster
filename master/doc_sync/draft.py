@@ -126,19 +126,22 @@ def _metered(lane, call):
             result = call()
         lines = probe.read_text(encoding="utf-8").splitlines() if probe.exists() else []
     meta = {"cost_unknown": True}
-    if lines:
-        rec = json.loads(lines[-1])
-        if rec.get("measured"):
-            meta = {"source": lane, "usage": {
-                "input_tokens": rec["input_tokens"], "output_tokens": rec["output_tokens"],
-                "cache_read_input_tokens": rec["cache_read"],
-                "cache_creation_input_tokens": rec["cache_create"]}}
-            if rec.get("cost_known"):
-                meta["total_cost_usd"] = rec["cost_usd"]
-            else:
-                meta["cost_unknown"] = True
-        if rec.get("model"):
-            meta["actual_model"] = rec["model"]
+    # #1305 R745-6 — 재시도마다 한 줄씩 남으므로 측정된 줄을 모두 더한다. 비용은 전부 알 때만 합계,
+    # 모델은 마지막 시도의 것이다
+    recs = [json.loads(line) for line in lines]
+    measured = [rec for rec in recs if rec.get("measured")]
+    if measured:
+        meta = {"source": lane, "usage": {
+            key: sum(int(rec.get(field) or 0) for rec in measured)
+            for key, field in (("input_tokens", "input_tokens"), ("output_tokens", "output_tokens"),
+                               ("cache_read_input_tokens", "cache_read"),
+                               ("cache_creation_input_tokens", "cache_create"))}}
+        if all(rec.get("cost_known") for rec in measured):
+            meta["total_cost_usd"] = sum(rec["cost_usd"] for rec in measured)
+        else:
+            meta["cost_unknown"] = True
+    if recs and recs[-1].get("model"):
+        meta["actual_model"] = recs[-1]["model"]
     print(f"[doc-sync] {lane} 계측: {'측정' if 'usage' in meta else '미측정'}", file=sys.stderr)
     return result, meta
 

@@ -1,6 +1,7 @@
 """검증된 문서 수정안을 명시적으로 승인한 정본에 적용한다."""
 from __future__ import annotations
 
+from collections import Counter
 import os
 from pathlib import Path
 import re
@@ -102,8 +103,9 @@ def _check_flow_labels(relative, before, after):
     위반은 구분해 막지 않는다 — 설명 문장만 고치는 수정안까지 막지 않기 위해서다.
     """
     from master.webui import flow_guide, flow_svg
-    was = set(flow_svg.label_problems(flow_guide.parse(before)))
-    new = [p for p in flow_svg.label_problems(flow_guide.parse(after)) if p not in was]
+    # #1305 R727-1 — 같은 문구의 위반이 늘어난 것도 잡도록 건수까지 센다(멀티셋 차집합)
+    was = Counter(flow_svg.label_problems(flow_guide.parse(before)))
+    new = list((Counter(flow_svg.label_problems(flow_guide.parse(after))) - was).elements())
     if new:
         raise DocSyncError(f"공개 흐름 문서 라벨 배치 위반 — 새로 생긴 {new}: {relative}")
 

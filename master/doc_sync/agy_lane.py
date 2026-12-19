@@ -183,15 +183,29 @@ def run(document, prompt, *, root, timeout, caller=None):
             elif not why and response is not None:
                 _log("변경 대조: 허용 파일만 변경" if relative in _status_paths(copy)
                      else "변경 대조: 변경 없음")
-                after = copy_file.read_bytes().decode("utf-8") if copy_file.is_file() else None
-                if after is None:
-                    why = f"허용 파일이 사라졌다: {relative}"
+                after, why = _read_allowed(copy_file, relative)
         finally:
             subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(copy)],
                            capture_output=True, timeout=GIT_TIMEOUT)
             subprocess.run(["git", "-C", str(root), "worktree", "prune"],
                            capture_output=True, timeout=GIT_TIMEOUT)
     return response, after, why
+
+
+def _read_allowed(copy_file, relative):
+    """사본의 허용 파일 본문 `(본문, 사유)`.
+
+    `#1305` R743-4 — 링크면 사본 밖 파일을 읽게 되므로 거절하고, UTF-8 이 아니면 예외 대신 사유로
+    돌려 호출자의 사용량(meta)을 지킨다.
+    """
+    if copy_file.is_symlink():
+        return None, f"허용 파일이 심볼릭 링크로 바뀌었다: {relative}"
+    if not copy_file.is_file():
+        return None, f"허용 파일이 사라졌다: {relative}"
+    try:
+        return copy_file.read_bytes().decode("utf-8"), None
+    except UnicodeDecodeError as exc:
+        return None, f"허용 파일이 UTF-8 이 아니다: {relative} ({exc.reason})"
 
 
 def merge_response(response, before, after):

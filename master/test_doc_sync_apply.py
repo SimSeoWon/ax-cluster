@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master.doc_sync import DocSyncError, digest
@@ -232,6 +233,16 @@ class PublicGuideApplyTests(unittest.TestCase):
         after = self.flow.read_text(encoding='utf-8').replace('막히면 파견되지 않는다', '막히면 보내지 않는다')
         apply_draft(self.root, self.registry, self.draft('flow-gate', after), confirm=True, approved_ids=['flow-gate'])
         self.assertEqual(self.flow.read_text(encoding='utf-8'), after)
+
+    def test_flow_label_same_text_count_increase_rejected_1305(self):
+        """#1305 R727-1 — 원본에 같은 문구 위반이 1건 있어도, 수정안이 같은 문구 위반을 더 만들면 거절한다."""
+        from master.doc_sync import apply as A
+        with patch('master.webui.flow_guide.parse', side_effect=lambda text: text), \
+                patch('master.webui.flow_svg.label_problems',
+                      side_effect=lambda text: ['라벨 겹침: x'] * text.count('!')):
+            with self.assertRaisesRegex(DocSyncError, '라벨 배치 위반'):
+                A._check_flow_labels('docs/webui/flows/gate-flow.md', 'a!', 'a! b!')   # 같은 문구 1 → 2
+            A._check_flow_labels('docs/webui/flows/gate-flow.md', 'a!', 'a! b')        # 1 → 1 은 통과(#1187)
 
     def test_flow_new_label_overflow_rejected_1187(self):
         """#1187 — 라벨이 흐름도 밖으로 나가는 수정안은 거절·쓰기 0."""

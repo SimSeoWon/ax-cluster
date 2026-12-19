@@ -197,6 +197,26 @@ class DraftTests(unittest.TestCase):
                               records[0]["cache_read"]), (11, 3, 2))
             self.assertEqual(records[0]["model"], "opus")
 
+    def test_metered_sums_every_attempt_1305(self):
+        """#1305 R745-6 — 재시도로 사용량 줄이 여럿이면 앞선 시도도 합산한다(모델은 마지막)."""
+        from master.work import usage as U
+
+        def fake(prompt, *, timeout, workdir):
+            U.emit_cli("claude", U.Usage(lane="claude", input_tokens=11, output_tokens=3,
+                                         cache_read=2, cost_usd=0.5), rc=1, model="first")
+            U.emit_cli("claude", U.Usage(lane="claude", input_tokens=7, output_tokens=2,
+                                         cache_read=1, cost_usd=0.25), rc=0, model="opus")
+            return response(), ""
+
+        with tempfile.TemporaryDirectory() as directory:
+            logfile = Path(directory) / "usage.jsonl"
+            with patch("master.doc_sync.draft.L2.call_claude_why", side_effect=fake):
+                generate(plan(), lane="claude", usage_log=logfile)
+            record = json.loads(logfile.read_text().splitlines()[-1])
+            self.assertEqual((record["input_tokens"], record["output_tokens"], record["cache_read"]), (18, 5, 3))
+            self.assertAlmostEqual(record["cost_usd"], 0.75)
+            self.assertEqual(record["model"], "opus")
+
     def test_single_code_fence_unwrapped_only(self):
         fenced = "```json\n" + response() + "\n```\n"
         artifact = generate(plan(), generator=lambda *args: fenced)
