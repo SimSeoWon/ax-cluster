@@ -200,6 +200,46 @@ def _pre_route(path: str):
     return None
 
 
+# [중요] **프로젝트 해석 뒤 페이지 경로** (#1316, H1 분리 N3) — (종류, 키, 처리 메서드).
+#    위에서부터 첫 일치 행이 이긴다 — 순서가 계약이다. 🔴 `/reviews/candidates` 는
+#    `_REVIEW_DETAIL` 보다 먼저다(#968). 종류: exact(경로 묶음) · prefix(접두어) · regex(정규식).
+_ROUTES = (
+    ("prefix", "/ontology-static/", "_h_static"),
+    ("exact", frozenset({"/", ""}), "_h_home"),
+    ("exact", frozenset({"/ontology", "/ontology/"}), "_h_ontology"),
+    ("regex", _DOMAIN_PAGE, "_h_domain_page"),
+    ("regex", _TASK_PAGE, "_h_task_page"),
+    ("exact", frozenset({"/onboarding", "/onboarding/"}), "_h_onboarding"),
+    ("exact", frozenset({"/distributed-work", "/distributed-work/", "/onboarding.html"}),
+     "_h_distributed_work"),
+    ("exact", frozenset({"/commit-flow", "/commit-flow/"}), "_h_commit_flow"),
+    ("exact", frozenset({"/wayfinder-flow", "/wayfinder-flow/"}), "_h_wayfinder_flow"),
+    ("exact", frozenset({"/issue-flow", "/issue-flow/"}), "_h_issue_flow"),
+    ("exact", frozenset({"/gate-flow", "/gate-flow/"}), "_h_gate_flow"),
+    ("exact", frozenset({"/reviews", "/reviews/"}), "_h_reviews"),
+    ("exact", frozenset({"/reviews/candidates", "/reviews/candidates/"}), "_h_review_candidates"),
+    ("regex", _REVIEW_DETAIL, "_h_review_detail"),
+    ("exact", frozenset({"/health-check", "/health-check/"}), "_h_health_check"),
+    ("exact", frozenset({"/cluster", "/cluster/", "/cluster.html"}), "_h_cluster"),
+)
+
+
+def _route(path: str):
+    """해석 뒤 페이지면 `(처리 메서드 이름, 정규식 일치 또는 None)`, 아니면 None."""
+    for kind, key, handler in _ROUTES:
+        if kind == "exact":
+            if path in key:
+                return handler, None
+        elif kind == "prefix":
+            if path.startswith(key):
+                return handler, None
+        else:
+            match = key.match(path)
+            if match:
+                return handler, match
+    return None
+
+
 def _method_refusal(method: str, path: str):
     """메서드 관문(S1) — 거절이면 `(상태, 본문)`, 통과면 None.
 
@@ -231,14 +271,16 @@ def _resolve_failure(error: Exception) -> bytes:
 class _Req:
     """처리 함수가 받는 요청 — 메서드 · 경로 · 원본 쿼리 문자열 · 본문 수신기."""
 
-    __slots__ = ("scope", "method", "path", "query", "receive")
+    __slots__ = ("scope", "method", "path", "query", "receive", "paths", "match")
 
-    def __init__(self, scope, method, path, receive):
+    def __init__(self, scope, method, path, receive, *, paths=None, match=None):
         self.scope = scope
         self.method = method
         self.path = path
         self.query = (scope.get("query_string") or b"").decode("utf-8", "replace")
         self.receive = receive
+        self.paths = paths              # 해석 뒤 경로만 — 활성 프로젝트
+        self.match = match              # regex 행만 — 정규식 일치
 
 
 class WebUI:
@@ -331,6 +373,103 @@ class WebUI:
             return await _send(send, 503, _j({"error": "usage unavailable"}))
         return await _send(send, status, body, ctype)
 
+    async def _h_static(self, req, send):
+        """`/ontology-static/*` — app.css · tree_nav.js · vendor 자산."""
+        body, ctype = routes.read_static(req.path[len("/ontology-static/"):])
+        if body is None:
+            return await _send(send, 404, b'{"error":"not found"}')
+        return await _send(send, 200, body, ctype)
+
+    async def _h_home(self, req, send):
+        """`/` — 원전 Context Server."""
+        return await _send(send, 200, routes.context_server_html(), HTML)
+
+    async def _h_ontology(self, req, send):
+        """`/ontology` — 원전 도메인 목록."""
+        return await _send(send, 200,
+                           routes.inject_cluster_link(routes.page("index.html")), HTML)
+
+    async def _h_domain_page(self, req, send):
+        """`/ontology/domain/{name}` — 원전 도메인 상세."""
+        return await _send(send, 200,
+                           routes.inject_cluster_link(routes.page("domain.html")), HTML)
+
+    async def _h_task_page(self, req, send):
+        """`/ontology/task/{type}` — 원전 태스크 템플릿 상세."""
+        return await _send(send, 200,
+                           routes.inject_cluster_link(routes.page("task.html")), HTML)
+
+    async def _h_onboarding(self, req, send):
+        """`/onboarding` — 온보딩 허브."""
+        from . import onboarding_hub
+        status, body = onboarding_hub.page()
+        return await _send(send, status, body, HTML)
+
+    async def _h_distributed_work(self, req, send):
+        """`/distributed-work` — 분산 작업 안내(옛 `/onboarding.html` 주소 포함)."""
+        from . import onboarding
+        return await _send(send, 200, onboarding.page(), HTML)
+
+    async def _h_commit_flow(self, req, send):
+        """`/commit-flow` — 손 커밋 흐름 (`#633` 축)."""
+        from . import commit_flow
+        return await _send(send, 200, commit_flow.page(), HTML)
+
+    async def _h_wayfinder_flow(self, req, send):
+        """`/wayfinder-flow` — 웨이파인더 지도·사이클 흐름 (`#1081`)."""
+        from . import wayfinder_flow
+        return await _send(send, 200, wayfinder_flow.page(), HTML)
+
+    async def _h_issue_flow(self, req, send):
+        """`/issue-flow` — 일감 생명주기 흐름 (`#1084`)."""
+        from . import issue_flow_page
+        return await _send(send, 200, issue_flow_page.page(), HTML)
+
+    async def _h_gate_flow(self, req, send):
+        """`/gate-flow` — 검증 게이트 흐름 (`#1087`)."""
+        from . import gate_flow_page
+        return await _send(send, 200, gate_flow_page.page(), HTML)
+
+    async def _h_reviews(self, req, send):
+        """`/reviews` — 리뷰·플랜 목록 (`#629`).
+
+        [중요] 요약만 그린다 — 본문은 8101(토큰)이다. `?project=` 로 등록된 프로젝트를 고른다.
+        """
+        from . import fixes_page
+        qs = parse_qs(req.query)
+        st, body = fixes_page.page((qs.get("project") or [""])[0], (qs.get("view") or [""])[0],
+                                   (qs.get("page") or [""])[0])   # #1276 — 해석·보정은 fixes_page
+        return await _send(send, st, body, HTML)
+
+    async def _h_review_candidates(self, req, send):
+        """`/reviews/candidates` — 기각 후보 화면 (`#968`)."""
+        from . import fixes_page
+        qs = parse_qs(req.query)
+        st, body = fixes_page.page_candidates((qs.get("project") or [""])[0])
+        return await _send(send, st, body, HTML)
+
+    async def _h_review_detail(self, req, send):
+        """`/reviews/{번호}` — 리뷰 상세.
+
+        [중요] **LAN 공개다** — 본문이 실리지만 사용자가 공개 범위를 골랐다(`fixes_page` 머리말).
+        """
+        from . import fixes_page
+        qs = parse_qs(req.query)
+        st, body = fixes_page.page_detail(unquote(req.match.group(1)), (qs.get("project") or [""])[0])
+        return await _send(send, st, body, HTML)
+
+    async def _h_health_check(self, req, send):
+        """`/health-check` — 코드베이스 건강도 화면."""
+        from . import health_page
+        qs = parse_qs(req.query)
+        st, body = health_page.page((qs.get("project") or [""])[0])
+        return await _send(send, st, body, HTML)
+
+    async def _h_cluster(self, req, send):
+        """`/cluster` — 클러스터 상태. [중요] `/view` 를 없애고 여기로 모았다 (사용자 지시)."""
+        st, body = routes.cluster_page(req.paths)
+        return await _send(send, st, body, HTML)
+
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
             return await _send(send, 400, b'{"error":"http only"}')
@@ -355,84 +494,12 @@ class WebUI:
         except Exception as e:                               # noqa: BLE001
             return await _send(send, 503, _resolve_failure(e))
 
-        # ── 정적 자산 ──
-        if path.startswith("/ontology-static/"):
-            body, ctype = routes.read_static(path[len("/ontology-static/"):])
-            if body is None:
-                return await _send(send, 404, b'{"error":"not found"}')
-            return await _send(send, 200, body, ctype)
-
-        # ── 페이지 (원전 HTML 그대로) ──
-        if path in ("/", ""):
-            return await _send(send, 200, routes.context_server_html(), HTML)
-        if path in ("/ontology", "/ontology/"):
-            return await _send(send, 200,
-                               routes.inject_cluster_link(routes.page("index.html")), HTML)
-        if _DOMAIN_PAGE.match(path):
-            return await _send(send, 200,
-                               routes.inject_cluster_link(routes.page("domain.html")), HTML)
-        if _TASK_PAGE.match(path):
-            return await _send(send, 200,
-                               routes.inject_cluster_link(routes.page("task.html")), HTML)
-        if path in ("/onboarding", "/onboarding/"):
-            from . import onboarding_hub
-            status, body = onboarding_hub.page()
-            return await _send(send, status, body, HTML)
-
-        # The older .html address still serves the distributed-work guide.
-        if path in ("/distributed-work", "/distributed-work/", "/onboarding.html"):
-            from . import onboarding
-            return await _send(send, 200, onboarding.page(), HTML)
-
-        # 손 커밋 흐름 (`#633` 축).
-        if path in ("/commit-flow", "/commit-flow/"):
-            from . import commit_flow
-            return await _send(send, 200, commit_flow.page(), HTML)
-
-        # 웨이파인더 지도·사이클 흐름 (`#1081`, Root #962 노드).
-        if path in ("/wayfinder-flow", "/wayfinder-flow/"):
-            from . import wayfinder_flow
-            return await _send(send, 200, wayfinder_flow.page(), HTML)
-
-        # 일감 생명주기 흐름 (`#1084`, Root #962 노드).
-        if path in ("/issue-flow", "/issue-flow/"):
-            from . import issue_flow_page
-            return await _send(send, 200, issue_flow_page.page(), HTML)
-
-        # 검증 게이트 흐름 (`#1087`, Root #962 노드).
-        if path in ("/gate-flow", "/gate-flow/"):
-            from . import gate_flow_page
-            return await _send(send, 200, gate_flow_page.page(), HTML)
-        # 🔴 리뷰·플랜 목록 (`#629`, 사용자 요청 2026-09-16) — 번호로 부르는 수정 항목의 입구.
-        #    [중요] 요약만 그린다 — 본문은 8101(토큰)이다. `?project=` 로 등록된 프로젝트를 고른다.
-        if path in ("/reviews", "/reviews/"):
-            from . import fixes_page
-            qs = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
-            st, body = fixes_page.page((qs.get("project") or [""])[0], (qs.get("view") or [""])[0],
-                                       (qs.get("page") or [""])[0])   # #1276 — 해석·보정은 fixes_page
-            return await _send(send, st, body, HTML)
-        if path in ("/reviews/candidates", "/reviews/candidates/"):   # #968 — 상세 정규식보다 먼저
-            from . import fixes_page
-            qs = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
-            st, body = fixes_page.page_candidates((qs.get("project") or [""])[0])
-            return await _send(send, st, body, HTML)
-        #    상세 — 게시판처럼 번호를 누르면 뜬다 (사용자 요청 2026-09-16). [중요] **LAN 공개다** —
-        #    본문이 실리지만 사용자가 공개 범위를 골랐다(`fixes_page` 머리말).
-        m = _REVIEW_DETAIL.match(path)
-        if m:
-            from . import fixes_page
-            qs = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
-            st, body = fixes_page.page_detail(unquote(m.group(1)), (qs.get("project") or [""])[0])
-            return await _send(send, st, body, HTML)
-        if path in ("/health-check", "/health-check/"):
-            from . import health_page
-            qs = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
-            st, body = health_page.page((qs.get("project") or [""])[0])
-            return await _send(send, st, body, HTML)
-        # [중요] 클러스터 상태 — `/view` 를 없애고 여기로 모았다 (사용자 지시)
-        if path in ("/cluster", "/cluster/", "/cluster.html"):
-            st, body = routes.cluster_page(paths)
-            return await _send(send, st, body, HTML)
+        # 해석 뒤 페이지 — 표 순서대로 첫 일치 행(_ROUTES, #1316). API 는 아래 인라인(N4).
+        route = _route(path)
+        if route is not None:
+            handler, match = route
+            req = _Req(scope, method, path, receive, paths=paths, match=match)
+            return await getattr(self, handler)(req, send)
 
         # ── API: 온톨로지 ──
         if path == "/api/v1/ontology/domains":
