@@ -65,10 +65,9 @@ rules:
   - id: "O1.2-a"
     title: "원전 ~/AgentTest 참조 전용 · 기존 자산 먼저"
     layer: judgment
-    reason: "읽기 순서는 판단 — [드리프트] 공용 규칙은 「원전 먼저」, CLAUDE.md 는 「기존 자산 먼저」(리포트 397 틀림)"
-    verdict: 틀림
+    reason: "읽기 순서는 판단 — 세 문서 모두 「기존 자산 먼저 · 원전은 참고」(#1329 에서 공용 규칙 정리)"
     docs:
-      "docs/orchestrator-rules.md": "를 먼저 읽는다.** 안 읽고 만들면 요구를 좁힌다"
+      "docs/orchestrator-rules.md": "만들기 전에 이 저장소의 기존 자산(코드·테스트·리포트)을 먼저 읽는다."
       "CLAUDE.md": ["만들기 전에 기존 자산(이 저장소·테스트·리포트)을 읽는다", "is reference-only — never modify or push to it."]
       "AGENTS.md": "는 참조 전용** — 수정·푸시 금지"
   - id: "O1.2-b"
@@ -84,12 +83,11 @@ rules:
     docs:
       "docs/orchestrator-rules.md": "읽어서 확인하지 말고 돌려서 확인한다"
   - id: "O1.2-d"
-    title: "ax-cluster 는 포팅이다 — 재설계 아님"
+    title: "포팅은 끝났다 — 이후 자체 설계, 원전은 참고 자료"
     layer: judgment
-    reason: "방향 서술 — [드리프트] CLAUDE.md 는 포팅 종료(2026-10-18)(리포트 397 틀림)"
-    verdict: 틀림
+    reason: "방향 서술 — 포팅 종료(사용자 2026-10-18, #1329 에서 공용 규칙 정리)"
     docs:
-      "docs/orchestrator-rules.md": "ax-cluster 는 포팅이다"
+      "docs/orchestrator-rules.md": "포팅은 끝났다"
   - id: "O1.2-e"
     title: "게이트를 더 만들지 않는다"
     layer: judgment
@@ -178,15 +176,14 @@ rules:
     docs:
       "docs/orchestrator-rules.md": "워커는 브랜치를 지우지 않는다"
   - id: "O1.5-e"
-    title: "작성 레인 순서 — 정본은 코드"
+    title: "작성 레인 순서 — 정본은 코드(#788 사용자 결정 2026-10-10)"
     layer: structural
     check: ["master/work/lanes.py:DEFAULT_LANES"]
     health_rule: R6
-    verdict: 틀림
-    note: "문서 문구(codex→agy→로컬, claude 밖)와 DEFAULT_LANES(#840 이후 agy·codex·claude·로컬)가 다르다 — 처방은 문구를 정본 위치 참조로(리포트 396 S11)"
+    note: "문서는 순서를 옮겨 적지 않고 DEFAULT_LANES 를 가리킨다(#1329 — 리포트 396 S11 처방)"
     docs:
-      "docs/orchestrator-rules.md": "작성 레인"
-      "CLAUDE.md": "Bodies are written through a lane chain"
+      "docs/orchestrator-rules.md": "작성 레인 순서의 정본은"
+      "CLAUDE.md": ["Bodies are written through a lane chain", "The order lives in"]
   - id: "O1.5-f"
     title: "「클러스터 작업 하자」로 파견 자발 금지"
     layer: judgment
@@ -478,12 +475,11 @@ rules:
     docs:
       "AGENTS.md": "두 진입 파일은 각각 자족적이어야"
   - id: "A-commitsummary"
-    title: "AGENTS 커밋 요약에 §1.9 예외 없음"
+    title: "AGENTS 커밋 요약 — 매번 승인 · §1.9 「진행해」 예외"
     layer: judgment
-    reason: "[드리프트] 요약에 「진행해」 예외가 없다 — 리포트 397 틀림, 문구 정리 노드 대기"
-    verdict: 틀림
+    reason: "승인은 대화에 있다 — 요약에 §1.9 「진행해」 예외 포함(#1329)"
     docs:
-      "AGENTS.md": "매번 승인을 받는다."
+      "AGENTS.md": ["매번 승인을 받는다.", "그 일감의 커밋부터 배달까지"]
   - id: "A-codexrag"
     title: "Codex RAG·경로 확인 두 단계"
     layer: judgment

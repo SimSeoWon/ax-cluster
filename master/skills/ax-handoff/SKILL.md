@@ -81,7 +81,7 @@ description: AX 마스터 Claude/Codex 세션을 교대하거나 토큰 소진 �
 **마스터 담당**은 `claude`/`codex`의 마지막 인수 기록이다. `antigravity`/`agy` 마스터 타입은
 #829로 제거했다. 과거 기록은 현재 담당으로 자동 승계하지 않는다. 프로세스 생존 판정·잠금·세션
 실행이나 종료 기능이 아니다. **워커 모드**는 `lane`/`claude`/`codex` 전역 선택이며, 대량 생성
-레인 `codex → agy → 로컬` 및 보는 일의 모델 체인과 별개다.
+레인(`master/work/lanes.py` `DEFAULT_LANES`) 및 보는 일의 모델 체인과 별개다.
 
 실행 전 사용할 스킬 경로와 호출을 알린다. 현재 노출된 `ax-projects` MCP를 우선한다:
 

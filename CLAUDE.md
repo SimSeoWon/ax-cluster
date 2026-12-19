@@ -268,10 +268,10 @@ overturned by the measured 35–65s incremental build, because a single build ca
 piece broke it. [주의] The gates are **not** what 정본 7단계 changes; they stay.
 [완료] **Bodies are written through a lane chain, not a hardcoded `claude -p`** (`#346`,
 2026-09-04 · user's order: *"agy, 그다음 로컬로 배선하고, 클로드는 나중에 사용해"*).
-`work/lanes.py` `DEFAULT_LANES` tries **`codex` → `agy` → local `qwen2.5-coder:14b`**
-(reordered 2026-09-06 to spend Codex quota first), fail-forward; `claude` is off the
-default chain because its session limit is a **shared** resource — one 429 killed 3 of 4 pieces
-(measured 00:16). The lane convention is **not new**: `ontology/synth.generate` already picks the
+**The order lives in `work/lanes.py` `DEFAULT_LANES` — read it there, don't copy it here**
+(user decision 2026-10-10, `#788` · `#840`: cloud first, local only when every cloud reports
+quota; it reversed 2026-09-06's "`claude` off the chain", which rested on one 429 killing 3 of 4
+pieces, measured 00:16). The lane convention is **not new**: `ontology/synth.generate` already picks the
 backend from the model string. Measured on one skeleton, same prompt, same 층1 verdict:
 agy **58.5s** 2/2 files · local **117.6s** 2/2 · claude 90–154s then 429.
 [중요] **"Local models can't write bodies" was a claim I made with no measurement behind it** —
