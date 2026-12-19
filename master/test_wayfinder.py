@@ -2642,6 +2642,30 @@ def test_verdict_rows_parent_mentions_1304():
     check("#1304 #N·N·N번은 그대로 부모 언급", all(WF._mentions(s, 1235) for s in ("#1235 아래", "1235 아래", "1235번 아래")))
 
 
+def test_judge_dup_goal_lookup_1304():
+    """`#1304` R854-3·R861-8·R858-1·R861-6 — 영향 판정 대상 중복은 한 번 · 「맞음」 0 이면 근거 조회 0."""
+    rm, c = _tree()
+    lg = _quiet()[1]
+    _pend(rm, (c["A1"], "#9 마감", "부모 사슬"), (c["A"], "#9 마감", "부모 사슬"))
+    got = WF.judge_impact(ROOT, "흔들림", "x", [c["A1"], c["A"], c["A1"]], rm=rm, logf=lg)
+    notes = [j for j in rm.issues[c["A1"]]["journals"] if "영향 판정으로 재검증" in j["notes"]]
+    check("#1304 중복 대상은 순서 유지 한 번 — reverify·재검증 노트", got.get("ok")
+          and got["reverify"] == [c["A1"], c["A"]] and len(notes) == 1, f"{got.get('reverify')} {len(notes)}")
+    root_note = rm.issues[ROOT]["journals"][-1]["notes"]
+    check("#1304 Root 노트 대상 표기도 한 번", root_note.count(MB.label(c["A1"])) == root_note.count(MB.label(c["A"])),
+          root_note)
+    rm, c = _tree()
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    asked = []
+    orig = WF.node_basis
+    WF.node_basis = lambda port, nid: asked.append(nid) or orig(port, nid)
+    try:
+        WF._goal_candidates(blk, rm)
+    finally:
+        WF.node_basis = orig
+    check("#1304 판정 「맞음」 0 이면 완료 작업 노드 근거 조회 0", asked == [], str(asked))
+
+
 def test_close_queues_impact_1096():
     """🔴 `#1096` T3 — 노드 마감은 그 노드의 선행·부모 사슬 완료 노드만 영향 판정 대기에 올리고 next 가 판정을 요구한다."""
     specs = [{"key": f"n{i}", "title": f"라우트 묶음 {i} 분리", "type": "작업", "parent": "Root",
@@ -2886,7 +2910,7 @@ def test_injected_ports_1293():
 
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
-               test_recommend_candidates_1091, test_stopped_created_1301, test_close_confirm_checks_once_1301, test_verdict_rows_parent_mentions_1304, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+               test_recommend_candidates_1091, test_stopped_created_1301, test_close_confirm_checks_once_1301, test_verdict_rows_parent_mentions_1304, test_judge_dup_goal_lookup_1304, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,

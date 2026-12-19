@@ -1163,7 +1163,7 @@ def _goal_candidates(block: MB.MapBlock, rm) -> list:
     for _target, (_verdict, by) in sorted(verdicts.items()):
         add(by, "판정표")
     agreed = {t for t, (v, _by) in verdicts.items() if v == "맞음"}
-    for n in nodes:
+    for n in nodes if agreed else ():           # `#1304` R858-1·R861-6 — 「맞음」 0 이면 근거 조회 없음
         if n.state == DONE and n.type == WORK and n.id not in seen:
             basis = node_basis(rm, n.id)
             if basis and basis["material"] in agreed:
@@ -1904,9 +1904,11 @@ def judge_impact(root_id, decision, why, targets=(), *, rm=None, logf=None) -> d
     picked = []
     for t in (targets or ()):
         try:
-            picked.append(_node_ref(t, "재검증 대상"))
+            ref = _node_ref(t, "재검증 대상")
         except WayfinderError as e:
             return _refuse(log, str(e))
+        if ref not in picked:                       # `#1304` R854-3·R861-8 — 같은 노드는 한 번(순서 유지)
+            picked.append(ref)
     if decision == NO_IMPACT and picked:
         return _refuse(log, f"「{NO_IMPACT}」에는 재검증 대상을 주지 않는다 — 다시 볼 노드가 있으면 「{SHAKEN}」")
     if decision == SHAKEN and not picked:
