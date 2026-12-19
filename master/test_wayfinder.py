@@ -1681,7 +1681,7 @@ def test_distributed_review_1050():
                                        confirm=True, user_answer="마감해", why="전부 통과", rm=rm,
                                        register=reg, link=lambda root, n, **kw: order.append(("link", n)) or {"ok": True})
         check("#1092 close 순서 — push → r1 등록·연결 → r2 등록·연결",
-              order == [("promote", False), ("promote", True),
+              order == [("promote", True),       # `#1301` R560-2 — 확정은 시험 머지 없이 한 번
                         ("register", a, ("codex",), "AXCluster", "2" * 40), ("link", a),
                         ("register", b, ("codex",), "AXCluster", "f" * 40), ("link", b)]
               and closed["tracked"]["ok"]
@@ -2590,6 +2590,26 @@ def test_stopped_created_1301():
           f"{got.get('created')} {wrote}")
 
 
+def test_close_confirm_checks_once_1301():
+    """`#1301` R560-2 — 마감 확정은 인자 검증이 먼저이고 Root → main 머지·검사는 한 번만 돈다."""
+    from tempfile import TemporaryDirectory
+    from master import wayfinder_dispatch as dispatch
+    with TemporaryDirectory() as tmp:
+        rm, ran = _fresh(), []
+        for ua, why, want in (("", "", []), ("마감", "검사", [True])):
+            fake = _MergeBranches()
+            out = dispatch.cycle_decide(ROOT, "close", confirm=True, user_answer=ua, why=why, lock_root=tmp,
+                                        branches=fake, check=lambda t: ran.append(1) or {"ok": True}, rm=rm)
+            got = [x[2] for x in fake.calls if x[0] == "promote"]
+            check(f"#1301 close 확정 user_answer={ua!r} → promote {want}", got == want, f"{got} {out.get('why')}")
+    with TemporaryDirectory() as tmp:
+        fake = _MergeBranches()
+        prev = dispatch.cycle_decide(ROOT, "close", lock_root=tmp, branches=fake, check=lambda t: {"ok": True},
+                                     rm=_fresh())
+        check("#1301 미리보기는 시험 머지 한 번 그대로", [x[2] for x in fake.calls if x[0] == "promote"] == [False]
+              and prev.get("dry_run"), str(prev)[:300])
+
+
 def test_close_queues_impact_1096():
     """🔴 `#1096` T3 — 노드 마감은 그 노드의 선행·부모 사슬 완료 노드만 영향 판정 대기에 올리고 next 가 판정을 요구한다."""
     specs = [{"key": f"n{i}", "title": f"라우트 묶음 {i} 분리", "type": "작업", "parent": "Root",
@@ -2834,7 +2854,7 @@ def test_injected_ports_1293():
 
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
-               test_recommend_candidates_1091, test_stopped_created_1301, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+               test_recommend_candidates_1091, test_stopped_created_1301, test_close_confirm_checks_once_1301, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,

@@ -522,8 +522,11 @@ def _cycle_next(root_id: int, status: dict, out: dict, lock_root, *, confirm: bo
     return {**out, "ok": got["ok"], "cycle": status["cycle"] + 1, "why": got.get("why", "")}
 
 
-def _close_trial(root_id: int, out: dict, *, rm, branches, check, project):
-    """close 시험 머지(push 0) → (거절 응답|None, _CloseTrial|None). 대역이 없으면 Root 프로젝트로(#1095)."""
+def _close_trial(root_id: int, out: dict, *, rm, branches, check, project, confirm=False):
+    """close 시험 머지(push 0) → (거절 응답|None, _CloseTrial|None). 대역이 없으면 Root 프로젝트로(#1095).
+
+    `#1301` R560-2 — confirm 이면 시험 머지를 건너뛴다: 확정 머지가 같은 검사를 한 번 돌린다.
+    """
     # `#1293` R938-2 — 실경로 branches 면 Root 프로젝트를 푼다. 대역 branches+check 둘 다 주입(검사)만 예외
     if project is None and (branches is None or check is None or isinstance(branches, GitBranches)):
         try:
@@ -532,6 +535,8 @@ def _close_trial(root_id: int, out: dict, *, rm, branches, check, project):
             return {**out, "ok": False, "why": str(error)}, None
     branches = GitBranches(project.checkout) if branches is None else branches
     check = _project_check(project) if check is None else check
+    if confirm:
+        return None, _CloseTrial(branches, check, project, None)
     promote = branches.promote_to_main(root_id, check=check, confirm=False)
     out["promote"] = promote.as_dict()
     if not promote.ok:
@@ -542,7 +547,10 @@ def _close_trial(root_id: int, out: dict, *, rm, branches, check, project):
 def _cycle_close(root_id: int, status: dict, out: dict, lock_root, *, confirm: bool, user_answer: str,
                  why: str, rm, branches, check, targets, ssh, review_root, register, link, project) -> dict:
     """close — 시험 머지 → (미리보기: 정리 목록) → 확정: push · 마감 기록 · 운영 main 따라 세우기 · 마감 뒤 처리."""
-    refused, trial = _close_trial(root_id, out, rm=rm, branches=branches, check=check, project=project)
+    if confirm and not (user_answer.strip() and why.strip()):     # `#1301` R560-2 — 검사보다 먼저
+        return {**out, "ok": False, "why": "사용자 승인 원문과 판정 근거가 필요하다"}
+    refused, trial = _close_trial(root_id, out, rm=rm, branches=branches, check=check, project=project,
+                                  confirm=confirm)
     if refused is not None:
         return refused
     branches, check, project, promote = trial
@@ -554,8 +562,6 @@ def _cycle_close(root_id: int, status: dict, out: dict, lock_root, *, confirm: b
         out["cleanup"] = prune_cycle(root_id, confirm=False, branches=branches, targets=targets, ssh=ssh,
                                      base_tip=base_tip, project=project, rm=rm)
         return {**out, "dry_run": True}
-    if not (user_answer.strip() and why.strip()):
-        return {**out, "ok": False, "why": "사용자 승인 원문과 판정 근거가 필요하다"}
     pushed = branches.promote_to_main(root_id, check=check, confirm=True)
     out["promote"] = pushed.as_dict()
     if not pushed.ok or not (pushed.pushed or pushed.already):
