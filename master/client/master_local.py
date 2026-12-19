@@ -500,8 +500,17 @@ def hooks_text(existing: str, p: "Paths", source: str, what: str) -> str:
         if not isinstance(entries, list):
             raise MasterLocalError(f"{what} 의 hooks.{event} 가 배열이 아니다 — 덮지 않는다")
         marker = str(HOOKS_DIR / script)
-        kept = [e for e in entries if not any(marker in str(h.get("command", ""))
-                                              for h in (e.get("hooks") or []) if isinstance(h, dict))]
+        kept = []
+        for e in entries:                               # #1336 — 항목 안의 관리 훅만 빼고 사람 훅·matcher 는 남긴다
+            inner = e.get("hooks") if isinstance(e, dict) else None
+            if not isinstance(inner, list):
+                kept.append(e)
+                continue
+            rest = [h for h in inner if not (isinstance(h, dict) and marker in str(h.get("command", "")))]
+            if len(rest) == len(inner):
+                kept.append(e)
+            elif rest:
+                kept.append({**e, "hooks": rest})
         entry = {"hooks": [{"type": "command", "command": hook_command(p, script, source), "timeout": timeout}]}
         if matcher:
             entry = {"matcher": matcher, **entry}

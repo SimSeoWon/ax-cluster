@@ -723,6 +723,19 @@ def test_master_hooks() -> None:
               str(bad))
         ok, bad = ml.hooks_ok(json.dumps(old), p, "claude")
         check("#1040 관리 훅 없음 → 어긋남", not ok, str(bad))
+        # #1336 — 사람 훅과 관리 훅이 한 항목에 섞여 있어도 사람 훅·matcher 는 남는다 (R1078-1 · R1081-1·24)
+        managed = {"type": "command", "command": ml.hook_command(p, "pre_tool_guard.py", "claude") + " --old"}
+        mixed = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [mine["hooks"][0], managed]}]}}
+        got = json.loads(ml.hooks_text(json.dumps(mixed), p, "claude", "settings.json"))["hooks"]["PreToolUse"]
+        check("#1336 섞인 항목 — 사람 훅·matcher 보존", {"matcher": "Bash", "hooks": [mine["hooks"][0]]} in got, str(got))
+        check("#1336 섞인 항목 — 관리 훅은 새 것 한 벌만",
+              sum("pre_tool_guard.py" in str(h) for e in got for h in e["hooks"]) == 1
+              and not any("--old" in str(e) for e in got), str(got))
+        sys.path.insert(0, str(ml.HOOKS_DIR))
+        import pre_tool_guard as G
+        hook_timeout = next(t for ev, s, t, _ in ml.MASTER_HOOKS if s == "pre_tool_guard.py")
+        check("#1336 가드 git 조회 둘 합 < 훅 제한 시간 (R1081-2)", 2 * G.GIT_TIMEOUT < hook_timeout,
+              f"{G.GIT_TIMEOUT}·{hook_timeout}")
         guard = [e for e in new["hooks"]["PreToolUse"] if "pre_tool_guard.py" in str(e)]
         check("#1331 PreToolUse 가드는 matcher 와 한 벌", len(guard) == 1 and "Bash" in guard[0].get("matcher", ""),
               str(guard))
