@@ -178,6 +178,15 @@ class AgyLaneTests(unittest.TestCase):
                 self.assert_failed(artifact, pattern)
                 self.assert_clean(seen)
 
+    def test_reply_check_failure_keeps_usage_and_raw_1300(self):
+        """#1300 R743-3·R745-3 — 응답 검증 실패도 쓴 사용량(측정값)과 응답 원문을 남긴다."""
+        artifact, seen = self.run_lane(self.edit_allowed(content="x"))
+        self.assert_failed(artifact, "본문\\(content/edits\\)을 싣지 않는다")
+        self.assertIn('"content"', artifact["failures"][0]["raw_response"] or "")
+        record = json.loads(self.log.read_text().splitlines()[-1])
+        self.assertEqual((record["rc"], record["input_tokens"]), (1, 5))
+        self.assert_clean(seen)
+
     def test_fenced_reply_gets_same_checks(self):
         """#1262 — 펜스로 감싼 응답도 본문 합치기·본문 금지·decision 대조를 똑같이 거친다."""
         def fenced(action):

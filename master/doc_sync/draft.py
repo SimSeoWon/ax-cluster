@@ -161,7 +161,11 @@ def _call_agy(document, root, timeout):
         "agy", lambda: agy_lane.run(document, prompt, root=root, timeout=timeout))
     if why or response is None:
         return None, why or "LLM 응답 본문이 없다", meta
-    return agy_lane.merge_response(response, document["before"], after), "", meta
+    try:
+        return agy_lane.merge_response(response, document["before"], after), "", meta
+    except DocSyncError as exc:
+        # `#1300` R743-3·R745-3 — 검증 실패는 문서 실패로 두되 쓴 사용량(meta)과 응답 원문은 돌려준다
+        return response, str(exc), meta
 
 
 def generate(plan, *, lane="codex", timeout=180, generator=None, usage_log=None):
