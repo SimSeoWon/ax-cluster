@@ -99,6 +99,27 @@ class PreflightTests(Repo):
                         before_write=hook)
         self.assertEqual((self.root / "guide.md").read_text(encoding="utf-8"), "edited\n")
 
+    def test_rev_parse_failure_refused_1300(self):
+        """#1300 R729-1·R733-1 — rev-parse 가 같은 오류로 둘 다 실패해도 관문을 열지 않는다."""
+        def fake(root, *args):
+            if args[:1] == ("rev-parse",) and args[1] != "--abbrev-ref":
+                return 1, "TimeoutExpired: git timed out"
+            return (0, "main") if args[:2] == ("rev-parse", "--abbrev-ref") else (0, "")
+        with self.assertRaises(DocSyncError) as e:
+            P.preflight(self.root, ["README.md"], lock_reader=no_lock, git=fake)
+        self.assertIn("rev-parse", str(e.exception))
+        self.assertIn("TimeoutExpired", str(e.exception))
+
+        def one_side(root, *args):
+            if args[:2] == ("rev-parse", "origin/main"):
+                return 128, "fatal: bad revision"
+            return real(root, *args)
+        real = P._git
+        with self.assertRaises(DocSyncError) as e:
+            P.preflight(self.root, ["README.md"], lock_reader=no_lock, git=one_side)
+        self.assertIn("origin/main", str(e.exception))
+        self.assertIn("fatal: bad revision", str(e.exception))
+
     def test_preview_does_not_run_preflight(self):
         calls = []
         apply_draft(self.root, self.registry, self.draft(), confirm=False,

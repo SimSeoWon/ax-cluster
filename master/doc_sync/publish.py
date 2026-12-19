@@ -44,8 +44,13 @@ def preflight(root, paths, *, lock_root=None, lock_reader=None, git=None):
     rc, out = git(root, "fetch", "--quiet", REMOTE, BRANCH)
     if rc:
         raise DocSyncError(f"{REMOTE}/{BRANCH} 조회 실패: {out}")
-    _, local = git(root, "rev-parse", BRANCH)
-    _, remote = git(root, "rev-parse", f"{REMOTE}/{BRANCH}")
+    # `#1300` R729-1·R733-1 — rc 를 버리면 같은 오류 문자열끼리 「같다」로 관문이 열린다
+    rc, local = git(root, "rev-parse", BRANCH)
+    if rc:
+        raise DocSyncError(f"git rev-parse {BRANCH} 실패(rc={rc}): {local}")
+    rc, remote = git(root, "rev-parse", f"{REMOTE}/{BRANCH}")
+    if rc:
+        raise DocSyncError(f"git rev-parse {REMOTE}/{BRANCH} 실패(rc={rc}): {remote}")
     if not local or local != remote:
         raise DocSyncError(f"{BRANCH}({local[:10]}) 가 {REMOTE}/{BRANCH}({remote[:10]}) 와 다르다")
     rc, dirty = git(root, "status", "--porcelain", "--", *paths)
