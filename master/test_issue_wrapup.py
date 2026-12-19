@@ -412,6 +412,61 @@ def test_post_e2e_1333() -> None:
     w3 = World(e2e=[], e2e_why="스펙 영역이 없다")
     r3, log3 = go(w3)
     check("#1333 E2E 를 못 돌리면 멈춘다", r3.rc == W.RC_FAIL and not w3.did("deliver") and "스펙 영역" in log3, log3)
+    check("#1337 못 돌린 E2E 도 실패 기록(Stop · Y/N)", w3.did("post_e2e") == [("post_e2e", 921, ["E2E"], None)]
+          and "기록을 남겼다" in log3, str(w3.calls))
+
+    class Boom(World):
+        def deps(self):
+            d = super().deps()
+            d.e2e = lambda n, repo: (_ for _ in ()).throw(RuntimeError("스펙 조회 실패"))
+            return d
+    w6 = Boom(lock={"issue_id": 1400})
+    r6, log6 = go(w6)
+    check("#1337 E2E 실행 예외도 실패 기록 · rc1", r6.rc == W.RC_FAIL and w6.did("post_e2e") == [("post_e2e", 921, ["E2E"], 1400)]
+          and "RuntimeError" in log6, log6)
+
+
+def test_e2e_targets_ops_1337() -> None:
+    """#1337 — 재기동 뒤 E2E 의 케이스 명령은 AX_MCP_CALL_TARGET=ops 를 받는다(운영 8103 호출)."""
+    from master import case_run as CR
+    from master import issue_infra as INF
+    real_get, real_run = INF.default_getter, CR.run
+    seen = {}
+    body = ("<!-- ax:spec:begin v=1 -->\n## 완료 조건\n\n- K1 [E2E] 화면 · 경로: master/mcp_call.py · 입력: - · "
+            "기대: ops · 명령: python -m master.mcp_call x --args-file a.json\n<!-- ax:spec:end -->")
+    INF.default_getter = lambda n: {"description": body}
+
+    def run(cases, cwd=None, levels=(), runner=None):
+        seen["env"] = runner("echo $AX_MCP_CALL_TARGET", cwd)
+        seen["levels"] = levels
+        return []
+    CR.run = run
+    try:
+        W._e2e(1337, Path("/tmp"))
+    finally:
+        INF.default_getter, CR.run = real_get, real_run
+    check("#1337 재기동 뒤 E2E 는 운영 대상으로 · E2E 만", seen.get("env", (None, ""))[1].strip() == "ops"
+          and seen.get("levels") == ("E2E",), str(seen))
+
+
+def test_cap_keeps_open_1337() -> None:
+    import tempfile
+    from master import interview_ledger as L
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        real = L.CAP
+        L.CAP = 3
+        try:
+            L.record_post_e2e(root, 1, [])
+            for n in range(2, 7):
+                L.record_post_e2e(root, n, [])
+                if n in (3, 4):
+                    L.close_post_e2e(root, n, "no")
+        finally:
+            L.CAP = real
+        rows = L._load(root)["post_e2e"]
+        check("#1337 상한은 닫힌 기록만 지운다 — 열린 기록은 전부 남는다",
+              sorted(r["issue_id"] for r in rows if r["status"] == "open") == [1, 2, 5, 6], str(rows))
     w4 = World()
     go(w4, dry_run=True)
     check("#1333 dry-run 은 E2E 를 안 돌린다", not w4.did("e2e"), str(w4.calls))
@@ -421,7 +476,7 @@ def main() -> int:
     for fn in (test_clean_path, test_restart_only_judged, test_oneshot_wait, test_wait_per_service_922, test_wait_independent_1059, test_master_local_align_1061,
                test_handoff_gate, test_no_handoff_1203,
                test_stops, test_dry_run, test_r298_regressions, test_session_mcp_notice_1275,
-               test_post_e2e_1333):
+               test_post_e2e_1333, test_e2e_targets_ops_1337, test_cap_keeps_open_1337):
         fn()
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_wrapup: {PASS}/{PASS + FAIL} 통과")
     return 1 if FAIL else 0

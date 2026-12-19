@@ -146,7 +146,9 @@ def _e2e(issue_id: int, repo: Path) -> tuple[list, str]:
     cases, why = CR.from_body(got.get("description") or "")
     if why:
         return [], why
-    return CR.run(cases, cwd=str(repo), levels=("E2E",)), ""
+    # #1337 — 재기동 뒤에는 mcp_call 케이스가 새로 띄운 서버가 아니라 재기동된 운영 8103 을 부른다
+    return CR.run(cases, cwd=str(repo), levels=("E2E",),
+                  runner=lambda c, cwd: CR.default_runner(c, cwd, env={"AX_MCP_CALL_TARGET": "ops"})), ""
 
 
 def _post_e2e(issue_id: int, failed: list, occupant) -> None:
@@ -313,9 +315,17 @@ def run(issue_id: int, *, project: str = "AXCluster", repo: Path | None = None, 
         try:
             results, why = d.e2e(issue_id, repo)
         except Exception as e:                                      # noqa: BLE001
-            return fail("e2e", f"재기동 뒤 E2E 를 돌리지 못했다 ({type(e).__name__}: {e})")
+            results, why = [], f"{type(e).__name__}: {e}"
         if why:
-            return fail("e2e", f"재기동 뒤 E2E 를 돌리지 못했다 — {why}")
+            # #1337 — 못 돌린 것도 재기동 뒤 실측 실패로 기록한다(Stop 멈춤 · Y/N 정리가 걸리게)
+            unrun = [{"id": "E2E", "level": "E2E", "command": "-", "expect": "재기동 뒤 E2E 실행", "rc": None,
+                      "tail": [str(why)[:300]], "ok": False}]
+            try:
+                d.post_e2e(issue_id, unrun, (lk or {}).get("issue_id"))
+                kept = "기록을 남겼다(다음 Stop 에서 Y/N)"
+            except Exception as e:                                  # noqa: BLE001
+                kept = f"기록도 실패했다 ({type(e).__name__}: {e})"
+            return fail("e2e", f"재기동 뒤 E2E 를 돌리지 못했다 — {why} · 잠금·일감 상태는 그대로다. {kept}")
         bad = [r for r in results if not r["ok"]]
         if bad:
             occupant = (lk or {}).get("issue_id")

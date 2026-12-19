@@ -68,11 +68,15 @@ def _kill_group(proc) -> None:
     proc.wait()
 
 
-def default_runner(command: str, cwd: str | None, timeout: int = TIMEOUT) -> tuple:
-    """(rc, 출력). 시간 초과는 (None, 사유) — 프로세스 그룹째 끝내고 회수한다 (`#1337`)."""
+def default_runner(command: str, cwd: str | None, timeout: int = TIMEOUT, env: dict | None = None) -> tuple:
+    """(rc, 출력). 시간 초과는 (None, 사유) — 프로세스 그룹째 끝내고 회수한다 (`#1337`).
+
+    `env` 는 덧붙일 환경 변수다(재기동 뒤 E2E 가 `AX_MCP_CALL_TARGET=ops` 를 싣는다).
+    """
+    full = {**os.environ, **env} if env else None
     with tempfile.TemporaryFile() as out:
         proc = subprocess.Popen(command, shell=True, cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, start_new_session=True)
+                                stdin=subprocess.DEVNULL, start_new_session=True, env=full)
         try:
             rc = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:

@@ -625,7 +625,9 @@ def record_post_e2e(root, issue_id, failed: list, *, occupant=None) -> dict:
         rows[:] = [r for r in rows
                    if not (r.get("issue_id") == n and r.get("status") == "open" and not r.get("claim"))]
         rows.append(item)
-        del rows[:max(0, len(rows) - CAP)]
+        closed = [i for i, r in enumerate(rows) if r.get("status") != "open"]   # #1337 — 열린 기록은 남긴다
+        drop = set(closed[:max(0, len(rows) - CAP)])
+        rows[:] = [r for i, r in enumerate(rows) if i not in drop]
         _save(root, data)
     return item
 
