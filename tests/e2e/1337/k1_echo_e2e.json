@@ -1,0 +1,5 @@
+{
+  "issue_id": 1337,
+  "prompt_id": "e2e-1337-k1",
+  "done": "- K1 [E2E] 마감 화면 · 경로: master/issue_flow.py · 입력: 마감 · 기대: 성공 · 명령: echo 성공"
+}

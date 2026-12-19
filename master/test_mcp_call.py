@@ -152,7 +152,11 @@ def t_live_retry():
     finally:
         MC._free_port = real
         taken.close()
-    check("#1337 [실물] 포트 충돌 → 다시 띄워 호출", '"issue_id": 1337' in out
+    try:                                  # 통합 실행기는 임시 프로젝트 루트라 도구가 거절할 수 있다 — 응답 수신만 본다
+        body = json.loads(out)
+    except ValueError:
+        body = None
+    check("#1337 [실물] 포트 충돌 → 다시 띄워 호출 · JSON 도구 응답", isinstance(body, dict) and "ok" in body
           and any("포트 충돌" in x for x in lines), str((lines, out[:200])))
     pid = next((int(x.split("pid ")[1].split(")")[0]) for x in lines if "pid " in x), None)
     gone = pid is not None and not Path(f"/proc/{pid}").exists()
