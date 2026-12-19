@@ -160,7 +160,8 @@ def execute(exe, build_command, runner, *, timeout, model="",
                 if selected not in catalog:
                     raise ValueError(f"model absent from agy models (aliases rejected): {selected}")
                 label = usage.agy_model_id(str(catalog[selected]))
-                if not usage.is_neon_model_id(label):
+                # #1320 — 1.6.1 표시명은 세대 번호가 없다. 계열·등급이 요청과 같을 때만 통과.
+                if not usage.neon_label_matches(selected, label):
                     raise ValueError(f"model resolves to a non-Neon catalog label: {selected}")
         for selected in models:
             result.requested_model = selected
@@ -184,6 +185,8 @@ def execute(exe, build_command, runner, *, timeout, model="",
             trace = usage.parse_agy_log(log)
             parsed = usage.parse_agy_json(raw or out or "")
             actual = trace["model"] or (parsed[3] if parsed else "")
+            if actual and actual != selected and usage.neon_label_matches(selected, actual):
+                actual = selected               # #1320 — 세대 없는 표시명을 정본 id 로 적는다
             source = trace.get("model_source", "log") if trace["model"] else ("envelope" if actual else "")
             error = usage.agy_envelope_error(raw or out or "")
             evidence = "\n".join((why or "", error, log))

@@ -111,7 +111,7 @@ def explicit_model_refusal(exe: str, model: str, *, timeout: int) -> str:
         return f"agy 모델 목록 확인 실패: {e}"
     if model not in catalog:
         return f"agy models 목록에 정본 ID가 없다: {model}"
-    if not U.is_neon_model_id(U.agy_model_id(catalog[model])):
+    if not U.neon_label_matches(model, U.agy_model_id(catalog[model])):  # #1320
         return f"agy models 목록의 표시명이 Neon 모델과 일치하지 않는다: {model}"
     return ""
 
@@ -454,6 +454,8 @@ def main(argv=None, *, queue=None) -> int:
                          if agy_log.is_file() else "")
     # 🔴 실제 모델 — 로그 label/별칭 해석이 우선, 없으면 봉투 키. 요청과 다르거나 모르면 출력을 버린다
     actual = lg["model"] or (U.agy_model_id(model) if model else "")
+    if actual and actual != want and U.neon_label_matches(want, actual):
+        actual = want                       # #1320 — 세대 없는 1.6.1 표시명은 같은 정본 모델
     actual_from = lg.get("model_source") or ("envelope" if model else "")
     model = actual
     model_why = ("" if actual == want else

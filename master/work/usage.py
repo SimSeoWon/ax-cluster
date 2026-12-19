@@ -276,6 +276,19 @@ def is_neon_model_id(model: object) -> bool:
     )
 
 
+def neon_label_matches(model: object, label_id: object) -> bool:
+    """Tell whether an agy display-label id names the requested canonical Neon model.
+
+    #1320 — agy 1.6.1 (auto-updated 2026-12-19) dropped the generation from display
+    labels: `Gemini Neon (Medium)` -> `gemini-neon-medium`. That form counts only when
+    family (neon) and tier match the request; other families and tiers stay refused.
+    """
+    if not is_neon_model_id(model) or not isinstance(label_id, str):
+        return False
+    bare = re.sub(r"^gemini-[0-9]+(?:\.[0-9]+)*-neon-", "gemini-neon-", model)
+    return label_id in (model, bare)
+
+
 def parse_agy_catalog(stdout: str) -> dict[str, str]:
     """Read canonical ID and display label pairs from agy models."""
     rows = {}

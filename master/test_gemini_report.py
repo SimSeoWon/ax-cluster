@@ -334,7 +334,20 @@ def main() -> int:
               == ("gemini-4-neon-high", "gemini-4-neon-high", "--model")
               and res["model_ok"] and "fallback_from" not in res, str(res))
 
+        # #1320 — agy 1.6.1 표시명(세대 번호 없음)도 같은 정본 Neon 으로 판정한다
+        o = research / "2026-12-19-neon-v161.md"
+        catalog_calls.unlink(missing_ok=True)
+        with patch.dict(os.environ, {"FAKE_AGY_MODE": "ok", "FAKE_AGY_LABEL": "Gemini Neon (High)",
+                                     "FAKE_AGY_CATALOG_HIGH": "Gemini Neon (High)"}):
+            rc = G.main(["--project", "AXCluster", "--task", "implementation",
+                         "--model", "gemini-4-neon-high", "--brief-dir", str(brief), "--out", str(o)])
+        res = json.loads((o.with_suffix(".run") / "run.json").read_text(encoding="utf-8")) \
+            if (o.with_suffix(".run") / "run.json").exists() else {}
+        check("[#1320] 1.6.1 표시명 'Gemini Neon (High)' → rc 0 · 모델 일치", rc == 0 and res.get("model_ok")
+              and res.get("actual_model") == "gemini-4-neon-high", f"{rc} {res}")
         for model, label in (("gemini-4-neon-low", "Gemini 4 Neon (High)"),
+                             ("gemini-4-neon-high", "Gemini Carbon (High)"),
+                             ("gemini-4-neon-high", "Gemini Neon (Low)"),
                              ("gemini-4-neon-high", "Gemini 4 Carbon (High)")):
             argv_file.unlink(missing_ok=True)
             catalog_calls.unlink(missing_ok=True)

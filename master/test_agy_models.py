@@ -234,6 +234,46 @@ assert "cooldown" in r.why, r
         until = json.loads(self.state.read_text())["cooldowns"][A.DEFAULT_MODEL]
         self.assertEqual(until, self.now + 150 * 3600 + 53 * 60 + 7)
 
+    # #1320 — agy 1.6.1(2026-12-19 11:52 자동 갱신) 카탈로그 원문. 표시명에서 세대 번호가 빠졌다.
+    V161_CATALOG = {
+        "gemini-4-neon-high": "Gemini Neon (High)",
+        "gemini-4-neon-xhigh": "Gemini Neon (XHigh)",
+        "gemini-4-neon-medium": "Gemini Neon (Medium)",
+        "gemini-4-neon-low": "Gemini Neon (Low)",
+        "gemini-4-carbon-medium": "Gemini Carbon (Medium)",
+        "gemini-helium-medium": "Gemini Helium (Medium)",
+        "gemini-4-hydrogen-medium": "Gemini Hydrogen (Medium)",
+        "gemini-pro-orchestrator-neon": "Orchestrator (Neon)",
+        "claude-opus-5-5-medium": "Claude Opus 5.5 (Medium)",
+    }
+
+    def test_v161_catalog_neon_without_generation_passes(self):
+        self.labels = dict(self.V161_CATALOG)
+        for tier in ("low", "medium", "high", "xhigh"):
+            model = f"gemini-4-neon-{tier}"
+            with self.subTest(model=model):
+                result = self.run_model(model=model)
+                self.assertEqual(result.why, "")
+                self.assertEqual(result.actual_model, model)
+        self.assertEqual(len(self.calls), 4)
+
+    def test_v161_catalog_other_family_or_tier_is_blocked(self):
+        for label in ("Gemini Carbon (Medium)", "Gemini Helium (Medium)", "Orchestrator (Neon)",
+                      "Gemini Neon (High)", "Gemini 4 Neon (Low)", "Claude Opus 5.5 (Medium)"):
+            with self.subTest(label=label):
+                self.labels = dict(self.V161_CATALOG, **{A.DEFAULT_MODEL: label})
+                self.state.unlink(missing_ok=True)
+                self.assertIn("agy model policy", self.run_model().why)
+        self.assertEqual(self.calls, [])
+
+    def test_v161_log_label_other_tier_is_mismatch(self):
+        self.labels = dict(self.V161_CATALOG)
+        self.answers = [{"label": "Gemini Neon (Low)"}]
+        result = self.run_model()
+        self.assertIn("agy model mismatch", result.why)
+        self.assertEqual(result.actual_model, "gemini-neon-low")
+        self.assertEqual(len(self.calls), 1)
+
     def test_reset_units_and_bounded_unknown(self):
         self.assertEqual(A.reset_deadline("Resets in ~150h", 10), 540010)
         self.assertEqual(A.reset_deadline("Resets in 1h 20m 3s", 10), 4813)
