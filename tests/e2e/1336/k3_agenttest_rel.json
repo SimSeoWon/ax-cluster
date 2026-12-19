@@ -1,0 +1,8 @@
+{
+ "tool_name": "Bash",
+ "tool_input": {
+  "command": "rm README.md"
+ },
+ "cwd": "/home/sim/AgentTest",
+ "session_id": "e2e-1336"
+}

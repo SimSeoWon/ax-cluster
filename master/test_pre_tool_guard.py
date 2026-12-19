@@ -102,6 +102,7 @@ check("sudo -n 뒤의 맨 systemctl 도 차단", b("sudo -n systemctl restart ax
 check("sudo -n systemctl(경로 없음) 통과", b("sudo -n systemctl restart ax-broker") is None)
 check("curl --request DELETE 차단", b("curl --request DELETE http://192.168.0.57:8080/issues/1.json") == "deny")
 check("curl -XPUT 붙여 쓰기 차단", b("curl -XPUT http://192.168.0.57:8080/issues/1.json") == "deny")
+check("curl 키 헤더 실은 요청 차단", b("curl -H 'X-Redmine-API-Key: k' http://192.168.0.57:8080/issues.json") == "deny")
 check("curl --json 차단", b("curl --json '{}' http://192.168.0.57:8080/issues.json") == "deny")
 check("curl 읽기 | python 통과", b("curl -s http://192.168.0.57:8080/issues/1.json | python3 -m json.tool") is None)
 check("작은따옴표 안 백틱 python -c 통과(D1)", b("python3 -c 'print(\"`x`\")'") is None)

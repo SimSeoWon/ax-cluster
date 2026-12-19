@@ -1,0 +1,8 @@
+{
+ "tool_name": "Bash",
+ "tool_input": {
+  "command": "git --no-pager commit -m x"
+ },
+ "cwd": "/tmp",
+ "session_id": "e2e-1336"
+}

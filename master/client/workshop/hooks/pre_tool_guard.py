@@ -236,6 +236,7 @@ SKIP_NEXT = {"<", "<<", "<<<", "<<-", ">&", "<&"}
 SYSTEMCTL_VERBS = {"restart", "stop", "start", "reload", "try-restart", "reload-or-restart",
                    "try-reload-or-restart", "kill"}
 HTTP_WRITE = {"POST", "PUT", "PATCH", "DELETE"}
+RM_HEADER = re.compile(r"X-Redmine-API-Key\s*:", re.I)   # 키 헤더를 실은 요청 — 판정용 패턴(헤더를 보내지 않는다)
 CURL_DATA = ("--data", "--json", "--form", "--upload-file")
 PY_NAME = re.compile(r"python[0-9.]*$")
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
@@ -505,7 +506,7 @@ def _curl_writes(args: list) -> bool:
             return True
         if a.startswith(CURL_DATA) or a in ("-F", "-T") or (a.startswith("-d") and not a.startswith("--")):
             return True
-        if a in ("-H", "--header") and "x-redmine-api-key" in nxt.lower():
+        if a in ("-H", "--header") and RM_HEADER.search(nxt):
             return True
         if a.startswith(("--post-data", "--post-file", "--body-data", "--body-file")) or (
                 a.startswith("--method") and a.split("=", 1)[-1].upper() in HTTP_WRITE):
