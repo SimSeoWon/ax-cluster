@@ -6,11 +6,58 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+import unittest.mock
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from master.webui import rag_logs
+
+
+class IssueTitleAndLoopTests(unittest.TestCase):
+    """R448-7·R552-1 (#1302) — 실패 번호도 캐시하고, 화면 렌더는 이벤트 루프 밖에서."""
+
+    def test_failed_title_is_cached(self):
+        import master.redmine as RM
+        calls = []
+
+        def boom(n, timeout=2):
+            calls.append(n)
+            raise TimeoutError("대역")
+        rag_logs._TITLE_CACHE.clear()
+        try:
+            with unittest.mock.patch.object(RM, "public_issue", boom):
+                self.assertEqual(rag_logs.issue_titles([9991, 9992]), {})
+                self.assertEqual(rag_logs.issue_titles([9991, 9992]), {})
+        finally:
+            rag_logs._TITLE_CACHE.clear()
+        self.assertEqual(calls, [9991, 9992])
+
+    def test_page_renders_off_event_loop_thread(self):
+        import asyncio
+        import threading
+        from master.webui import app as A
+        seen = []
+
+        def page(*a, **k):
+            seen.append(threading.get_ident())
+            return 200, "<html></html>"
+        paths = SimpleNamespace(name="AXCluster", root=Path("/nonexistent"))
+        web = A.WebUI(lambda: paths)
+        out = []
+
+        async def rcv():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def snd(ev):
+            out.append(ev)
+        with unittest.mock.patch.object(rag_logs, "page", page), \
+                unittest.mock.patch.object(A, "rag_paths", lambda p, name: (paths, ["AXCluster"])):
+            asyncio.run(web({"type": "http", "method": "GET", "path": "/rag-logs", "query_string": b"",
+                             "headers": []}, rcv, snd))
+        self.assertEqual(out[0]["status"], 200)
+        self.assertEqual(len(seen), 1)
+        self.assertNotEqual(seen[0], threading.get_ident())
 
 
 class RAGLogsPageTests(unittest.TestCase):

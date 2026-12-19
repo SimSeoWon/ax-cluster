@@ -20,6 +20,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from urllib.parse import parse_qs, unquote
@@ -263,8 +264,10 @@ class WebUI:
             if req.path != "/api/v1/rag-logs":
                 from . import rag_logs
                 from ..context_search import rag_labels
-                status, body = rag_logs.page(paths, filters, projects=names,
-                                             labels_loader=rag_labels.latest, title_loader=_issue_titles)
+                # R552-1 — 렌더(제목 조회 포함)는 동기라 이벤트 루프 밖 스레드에서 돈다
+                status, body = await asyncio.to_thread(
+                    rag_logs.page, paths, filters, projects=names,
+                    labels_loader=rag_labels.latest, title_loader=_issue_titles)
                 return await _send(send, status, body, HTML)
             from ..context_search import search_log
             offset, limit = window_filters(filters)        # 화면과 같은 검증 한 벌(#1318)

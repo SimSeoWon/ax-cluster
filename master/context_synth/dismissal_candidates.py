@@ -52,6 +52,12 @@ def _load(root) -> dict:
     return data
 
 
+def candidate_keys(root) -> set:
+    """판정이 기각 후보(`candidate`)인 항목 번호 — 웹 결정 이력의 출신 표시용(`#1302`)."""
+    return {k for k, e in _load(root)["entries"].items()
+            if isinstance(e, dict) and e.get("verdict") == "candidate"}
+
+
 @contextmanager
 def _locked(root):
     p = _path(root)

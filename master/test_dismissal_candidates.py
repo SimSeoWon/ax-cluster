@@ -530,5 +530,39 @@ class CandidatesTest(unittest.TestCase):
         self.assertIn("error", got["dismissal_candidates"])
 
 
+
+class CandidateKeysTest(unittest.TestCase):
+    """R934-1·R935-1 (#1302) — 결정 이력의 「기각 후보에서」 는 verdict candidate 만, 공개 조회로."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        D._path(self.root).parent.mkdir(parents=True, exist_ok=True)
+        D._save(self.root, {"schema": 1, "entries": {
+            "R1-1": {"verdict": "candidate"}, "R1-2": {"verdict": "resolved"}, "R1-3": {"verdict": "unjudged"}}})
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_candidate_keys_only_candidate(self):
+        self.assertEqual(D.candidate_keys(self.root), {"R1-1"})
+
+    def test_history_chip_only_for_candidate_and_logs_failure(self):
+        from master.webui import fixes_page as FP
+        status = {k: {"state": "dismissed", "at": "2026-12-19"} for k in ("R1-1", "R1-2", "R1-3")}
+        paths = SimpleNamespace(root=self.root, name="NS")
+        logs = []
+        with patch.object(FP, "_resolve", lambda p, r: (None, ["NS"], paths)), \
+                patch.object(D, "read_results", lambda root, details=False: {"candidates": []}), \
+                patch.object(F, "load", lambda root: {"status": status}):
+            code, body = FP.render_candidates("NS")
+            self.assertEqual((code, body.count("기각 후보에서</span>")), (200, 1))
+            with patch.object(D, "candidate_keys", side_effect=ValueError("깨짐")), \
+                    patch.object(FP, "_log", logs.append):
+                code, body = FP.render_candidates("NS")
+        self.assertEqual((code, body.count("기각 후보에서</span>")), (200, 0))
+        self.assertTrue(any("기각 후보 출신 표시" in m and "ValueError" in m for m in logs), logs)
+
+
 if __name__ == "__main__":
     unittest.main()

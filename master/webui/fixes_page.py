@@ -450,8 +450,9 @@ def render_candidates(project: str = "", *, registry=None) -> tuple:
         got = DC.read_results(paths.root, details=True)
         status = FX.load(paths.root).get("status") or {}
         try:
-            from_candidates = set((DC._load(paths.root).get("entries") or {}).keys())
-        except Exception:                                    # noqa: BLE001 — 출신 표시는 부가 정보
+            from_candidates = DC.candidate_keys(paths.root)
+        except Exception as e:                               # noqa: BLE001 — 출신 표시는 부가 정보(R934-1)
+            _log(f"[fix] 웹 기각 후보 출신 표시 생략 ({paths.name}): {type(e).__name__}: {e}")
             from_candidates = set()
     except Exception as e:                                   # noqa: BLE001
         _log(f"[fix] [중요] 웹 기각 후보 실패 ({paths.name}): {type(e).__name__}: {e}")

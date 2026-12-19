@@ -233,18 +233,23 @@ _TITLE_TTL = 600
 
 
 def issue_titles(ids) -> dict:
-    """`#855` — 일감 번호 → **현재** 제목(읽기 공개 API · 2초 제한 · 10분 캐시). 실패한 번호는 빠진다."""
+    """`#855` — 일감 번호 → **현재** 제목(읽기 공개 API · 2초 제한 · 10분 캐시). 실패한 번호는 빠진다.
+
+    실패도 같은 TTL 로 캐시한다(`#1302`) — 매 요청 최대 20건 × 2초 재시도를 막는다.
+    """
     import time
     from ..redmine import public_issue
     out, now = {}, time.monotonic()
     for n in list(ids)[:20]:
         hit = _TITLE_CACHE.get(n)
         if hit and now - hit[0] < _TITLE_TTL:
-            out[n] = hit[1]
+            if hit[1] is not None:
+                out[n] = hit[1]
             continue
         try:
             title = str(public_issue(n, timeout=2)["subject"])
         except Exception:                                    # noqa: BLE001 — 번호만 보인다
+            _TITLE_CACHE[n] = (now, None)                    # R448-7 — 실패도 TTL 동안 다시 묻지 않는다
             continue
         _TITLE_CACHE[n] = (now, title)
         out[n] = title
