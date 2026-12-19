@@ -225,7 +225,8 @@ def _logical_lines(node, lines):
 def _tier_two(tree, source):
     """Report long functions and large classes with fragmented shared state."""
     findings = []
-    lines = source.splitlines()
+    # R837-1 — AST 줄 번호와 같은 경계(\n·\r\n·\r)로만 자른다(splitlines 는 \f·\u2028 등에서도 자른다)
+    lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     for node in ast.walk(tree):
         if isinstance(node, health_static._FUNCTIONS):
             span = (node.end_lineno or node.lineno) - node.lineno + 1

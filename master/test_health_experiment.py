@@ -112,6 +112,17 @@ class IncrementalHealthTests(unittest.TestCase):
         self.assertEqual(dense_findings[0]["function"], "dense")
         self.assertEqual(dense_findings[0]["logical"], limit + 41)
 
+    def test_logical_lines_ignore_form_feed_split_1303(self):
+        """R837-1·R838-1 — \\x0c 같은 문자를 줄 경계로 보지 않아 AST 줄 번호와 맞는다."""
+        limit = health_experiment.LOGICAL_FUNCTION_LINES
+        body = "".join(f"    y{index} = {index}\n" for index in range(limit + 40))
+
+        def logical(mark):
+            source = "def odd():\n    s = 1  # a" + mark + "\n" + body
+            return [(f["function"], f["logical"]) for f in health_experiment._tier_two(ast.parse(source), source)]
+        self.assertEqual(logical("\x0c"), logical(""))
+        self.assertEqual(logical("\u2028"), [("odd", limit + 42)])
+
     def test_growth_warning_respects_new_file_grace(self):
         """Require a history span before using repeated net additions as a warning."""
         day = health_experiment.DAY

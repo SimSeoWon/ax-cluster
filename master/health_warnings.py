@@ -173,7 +173,9 @@ def preflight(paths: ProjectPaths, texts, *, git=_git) -> dict | None:
     head, targets, got = _suspected(paths, sorted({target_of(n) for n in named}), git)
     if not targets:
         return None
-    need = [n for n in named if (t := target_of(n)) in targets and (t not in got or got[t]["stale"])]
+    present = _tree(paths, head, git)                        # R644-8 — HEAD 에 있는 파일만 검사 대상으로
+    need = [n for n in named if (t := target_of(n)) in targets and n in present.get(t, {})
+            and (t not in got or got[t]["stale"])]
     files = [{**x, "findings": [{**f, "note": PLAN_NOTE.get(f["status"], "")} for f in x["findings"]
                                 if f["status"] != "applied"]} for x in got.values()]
     files = [x for x in files if x["findings"]]

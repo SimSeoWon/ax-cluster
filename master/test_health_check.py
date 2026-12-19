@@ -543,6 +543,20 @@ class CppTests(Base):
         got = quiet(hw.preflight, self.paths, target)
         self.assertEqual((got["need_check"], got["files"][0]["stale"]), (["Source/G/Private/AccountManager.cpp"], True))
 
+    def test_preflight_skips_files_missing_at_head_1303(self):
+        # R644-8 — 짝 대상이 있어도 HEAD 에 없는 파일(.hpp 미커밋)은 need_check·command 에 넣지 않는다
+        self.scan("Source/G/Public/AccountManager.h")
+        self.write("Source/G/Public/AccountManager.h", HEADER + "// 바뀜\n")
+        self.commit("헤더만")
+        got = quiet(hw.preflight, self.paths, ["Source/G/Private/AccountManager.cpp · Source/G/Public/AccountManager.hpp"])
+        self.assertEqual(got["need_check"], ["Source/G/Private/AccountManager.cpp"])
+        self.assertNotIn("AccountManager.hpp", got["command"])
+
+    def test_cpp_ratio_counts_macro_lines_1303(self):
+        # R643-6·R644-6 — 매크로 줄도 비어 있지 않은 줄로 센다(원문 기준 주석 비율 0.4 < 상한 0.5)
+        found = hmet.cpp_metrics("// c1\n// c2\nUPROPERTY()\nUPROPERTY()\nint a;\n")
+        self.assertEqual([f["metric"] for f in found], [])
+
     def test_metrics(self):
         branches = "".join(f"  if (x == {i} && y) {{ return; }}\n" for i in range(25))
         found = hmet.cpp_metrics("void F(int x, bool y)\n{\n" + branches + "}\n")
@@ -807,6 +821,9 @@ class LinkedStatusTests(Base):
         got = hc.linked_status(self.paths, 5)
         self.assertEqual([(x["id"], x["verdict"]) for x in got["items"]], [(label, "재검사 전")])
         self.assertIn("재검사 전", hc.report_linked(got))
+        # R954-2·R957-2 — 재검사 전에는 화살표(→ 지금) 없이 기존 점수만
+        self.assertIn("(전 0.8)", hc.report_linked(got))
+        self.assertNotIn("→", hc.report_linked(got))
         self.write("pkg/a.py", SMALL + "# 고침\n")
         self.commit("fix")
         self.scan("pkg/a.py", unit(0.3))

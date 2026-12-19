@@ -112,6 +112,7 @@ _CPP_BRANCHES = {"if_statement", "for_statement", "for_range_loop", "while_state
 def cpp_metrics(text: str) -> list:
     """`metrics` 의 C++ 판. UE 매크로는 줄 번호가 밀리지 않게 공백으로 지운다."""
     cpp.require()
+    total = sum(bool(line.strip()) for line in text.splitlines())   # R643-6 — 매크로 지우기 전 원문 줄
     for macro in (cpp._UE_API_RE, cpp._UE_ATTR_RE, cpp._GENERATED_RE):
         text = macro.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), text)
     src = text.encode()
@@ -152,7 +153,6 @@ def cpp_metrics(text: str) -> list:
             visit(child, function)
 
     visit(cpp.Parser(cpp._CPP_LANG).parse(src).root_node, None)
-    total = sum(bool(line.strip()) for line in text.splitlines())
     if total > LIMITS["file_lines"]:
         out.append(_metric("file_lines", total, 1, f"비어 있지 않은 줄 {total}"))
     if total and len(comments) / total > LIMITS["comment_ratio"]:

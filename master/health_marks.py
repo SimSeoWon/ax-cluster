@@ -242,9 +242,10 @@ def report_linked(res: dict) -> str:
         return f"[health] #{res['issue']} 에 연결된 확정 H 없음"
     lines = [f"[health] #{res['issue']} 연결 확정 H {len(res['items'])}건 — 상태 기록은 사람이 health_set_state 로 한다"]
     for x in res["items"]:
-        at = f" · 재검사 {x['run_id']} @{x['revision']}" if "run_id" in x else ""
-        lines.append(f"- {x['id']} {x['path']}{' · ' + x['unit'] if x['unit'] else ''} — {x['verdict']}"
-                     f" (전 {x['before']} → 지금 {x['score']}{at})")
+        # R954-2 — 재검사 전에는 지금 점수가 기존 점수 그대로라 화살표를 쓰지 않는다
+        score = (f"전 {x['before']} → 지금 {x['score']} · 재검사 {x['run_id']} @{x['revision']}" if "run_id" in x
+                 else f"전 {x['before']}")
+        lines.append(f"- {x['id']} {x['path']}{' · ' + x['unit'] if x['unit'] else ''} — {x['verdict']} ({score})")
     return "\n".join(lines)
 
 
