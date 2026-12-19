@@ -56,7 +56,8 @@ def _diag_findings(diag, own=frozenset()) -> tuple[dict, list]:
         return {}, []
     if not isinstance(diag, dict) or not isinstance(diag.get("files", []), list):
         bad("진단 응답", "files 가 목록이 아니다")
-    suspected, asks = {}, []
+    suspected, asks, seen = {}, [], set()
+    own = frozenset(x for x in own if isinstance(x, str) and x.strip())   # #1306 K — 빈 값·비문자열은 버린다
     for x in diag.get("files", []):
         if not isinstance(x, dict) or not isinstance(x.get("path"), str) or not isinstance(x.get("findings"), list):
             bad("진단 응답", "파일 항목에 path(문자열)·findings(목록)가 없다")
@@ -71,9 +72,13 @@ def _diag_findings(diag, own=frozenset()) -> tuple[dict, list]:
                 bad(where, "say 칸이 비었거나 문자열이 아니다")
             if f.get("note") is not None and not isinstance(f["note"], str):
                 bad(where, f"note 칸이 문자열이 아니다({type(f['note']).__name__})")
-            if where in suspected:
+            label = f.get("label")
+            if label is not None and not isinstance(label, str):
+                bad(where, f"label 칸이 문자열이 아니다({type(label).__name__})")   # #1306 K
+            if where in seen:                              # #1306 J — own 항목도 중복 판정에 넣는다
                 bad(where, "같은 파일·단위 진단이 중복됐다")
-            if f.get("label") in own:
+            seen.add(where)
+            if isinstance(label, str) and label.strip() and label in own:
                 f["own"] = True
                 f["note"] = "이 일감이 고치는 H — 전략 질문 대상이 아니다 (#1283)"
                 continue
@@ -164,9 +169,18 @@ def normalize_strategy(raw, tasks: list[dict]) -> dict:
     return {**out, "tasks": sorted(first)}
 
 
-def deferred(body: str) -> list[str]:
-    """본문 스펙 영역에서 플랜·구현으로 미룬 열린 결정 줄(`#1056`). 영역이 없으면 빈 목록."""
-    return SB.deferred_decisions(SB.parse(body or "") or "")
+def deferred(body: str, *, strict: bool = True) -> list[str]:
+    """본문 스펙 영역에서 플랜·구현으로 미룬 열린 결정 줄(`#1056`). 영역이 없으면 빈 목록.
+
+    `#1306` — 스펙 태그가 깨졌으면 새 플랜 경로(`strict`)는 `ProposalError` 로 거절하고, 이미 플랜이 있는
+    일감의 재제안·자율성 변경(소급 없음)은 빈 목록으로 진행한다.
+    """
+    try:
+        return SB.deferred_decisions(SB.parse(body or "") or "")
+    except SB.SpecError as e:
+        if strict:
+            raise ProposalError(f"스펙 영역이 깨졌다 — {e}") from e
+        return []
 
 
 def normalize_open_decisions(raw, lines: list[str], tasks: list[dict]) -> list[dict]:
@@ -227,7 +241,7 @@ def _proposal(tasks: list[dict], checklist: list[dict], autonomy: float, *, stra
     if lines:
         prop["deferred"] = lines
         prop["open_decisions"] = normalize_open_decisions(open_decisions, lines, tasks)
-    elif open_decisions:                               # 미룬 줄이 없는데 지정을 실었다 — 오입력은 알린다
+    elif open_decisions is not None:                   # 미룬 줄이 없는데 지정을 실었다 — 오입력은 알린다(#1306 C)
         normalize_open_decisions(open_decisions, [], tasks)
     if suspected:
         prop["suspected"] = list(suspected)
@@ -264,7 +278,7 @@ def _draft(body: str, tasks: list[dict], checklist: list[dict], autonomy: float)
     return out
 
 
-def render_note(prop: dict, why: str) -> str:
+def render_note(prop: dict, why: str, *, gated: bool = True) -> str:
     rows = ["| ID | 목표 | 대상 | 선행 | 검증 |", "|---|---|---|---|---|"]
     for t in prop["tasks"]:
         rows.append(f"| {t['id']} | {t['goal']} | {t['target']} | {'·'.join(t['deps']) or PB.NO_DEPS} | {t['check']} |")
@@ -272,12 +286,15 @@ def render_note(prop: dict, why: str) -> str:
     data = json.dumps(prop, ensure_ascii=False, indent=1)
     return (f"{MARK}\n플랜 제안 — 태스크 {len(prop['tasks'])} · 체크리스트 {len(prop['checklist'])} · "
             f"자율성 {prop['autonomy']:g}\n\n사유: {why.strip()}\n\n" + "\n".join(rows)
-            + "\n\n개발 완료 체크리스트\n\n" + "\n".join(checks) + _decisions_text(prop)
+            + "\n\n개발 완료 체크리스트\n\n" + "\n".join(checks) + _decisions_text(prop, gated)
             + f"\n\n```json\n{data}\n```")
 
 
-def _decisions_text(prop: dict) -> str:
-    """제안 노트의 「미룬 결정 처리」 절(`#1056`). 미룬 줄이 없으면 빈 글."""
+def _decisions_text(prop: dict, gated: bool = True) -> str:
+    """제안 노트의 「미룬 결정 처리」 절(`#1056`). 미룬 줄이 없으면 빈 글.
+
+    `#1306` — 「(등록 거절 대상)」 은 새 플랜(`gated`)에만 붙인다. 기존 플랜은 소급하지 않는다.
+    """
     lines = prop.get("deferred") or []
     if not lines:
         return ""
@@ -285,7 +302,7 @@ def _decisions_text(prop: dict) -> str:
     rows = []
     for i, text in enumerate(lines, 1):
         d = got.get(f"D{i}")
-        how = ("처리 미지정(등록 거절 대상)" if d is None else
+        how = (("처리 미지정(등록 거절 대상)" if gated else "처리 미지정") if d is None else
                f"이 플랜에서 정함 — {d['answer']}" if d["how"] == "plan" else f"{d['task']} 에서 묻고 정함")
         rows.append(f"- D{i} {text} → {how}")
     return "\n\n미룬 결정 처리 (#1056)\n\n" + "\n".join(rows)
@@ -401,15 +418,15 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
             suspected, asks = _diag_findings(diag, own)  # `#1167` — 오입력은 여기서 멈춘다(쓰기 0)
             if why_not:
                 diag["linked_error"] = why_not
-    lines = deferred(body)
+    lines = deferred(body, strict=current is None)
     prop = _proposal(norm, cl, value, strategy=strategy, suspected=suspected, prev=latest(got.get("journals")),
                      lines=lines, open_decisions=open_decisions)
     cl = prop["checklist"]
     _draft(body, norm, cl, value)                     # 형식·선행 규칙을 지금 판정한다
-    gap = missing_decisions(prop) if current is None else []
+    gap = missing_decisions(prop) if lines else []          # #1306 B — 재제안도 실제 수를 센다
     if suspected and "strategy" not in prop:
         diag["strategy_ask"] = " · ".join(asks) + " — 어떻게 진행할까요? " + " / ".join(STRATEGIES)
-    out = str(noter(issue_id, render_note(prop, why)))
+    out = str(noter(issue_id, render_note(prop, why, gated=current is None)))
     if out.startswith("[주의]"):
         raise PB.PlanError(out)
     res = {"ok": True, "issue_id": issue_id, "tasks": [t["id"] for t in norm],
@@ -424,7 +441,7 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
         res["log"].append(f"[plan_proposal] #{issue_id} 전략 — 의심 {len(suspected)}건 · "
                           + (prop["strategy"]["choice"] if "strategy" in prop else "미선택(등록 거절 대상)"))
     if lines:
-        if gap:
+        if gap and current is None:
             res["open_decisions_ask"] = {
                 "items": [{"id": d, "line": lines[int(d[1:]) - 1]} for d in gap],
                 "say": f"스펙 열린 결정에 플랜·구현으로 미룬 줄 {len(gap)}건 — 줄마다 이 플랜에서 정할지(답) "
@@ -432,7 +449,7 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
                 "how": DECIDE_HOW}
         res["log"].append(f"[plan_proposal] #{issue_id} 미룬 결정 — {len(lines)}건 · 지정 "
                           f"{len(prop['open_decisions'])} · 미지정 {len(gap)}"
-                          + (" (등록 거절 대상)" if gap else "")
+                          + (" (등록 거절 대상)" if gap and current is None else "")
                           + (" · 기존 플랜 재제안 — 기록만" if current is not None else ""))
     return res
 
@@ -516,7 +533,7 @@ def change_autonomy(issue_id, value, why: str, *, tasks=None, getter=None, noter
     cl = [{"id": c.id, "item": c.item} for c in plan.checklist]
     prev = latest(got.get("journals")) or {}
     prop = _proposal(full, cl, new_value, suspected=prev.get("suspected") or [], prev=prev,
-                     lines=deferred(body))
+                     lines=deferred(body, strict=False))
     cl = prop["checklist"]
     _draft(body, full, cl, new_value)                 # 선행·ID 규칙 판정(시작된 태스크 상태 보존 포함)
     old_value = plan.autonomy
@@ -526,7 +543,7 @@ def change_autonomy(issue_id, value, why: str, *, tasks=None, getter=None, noter
     out = str(noter(issue_id, hist))
     if out.startswith("[주의]"):
         raise PB.PlanError(out)
-    out = str(noter(issue_id, render_note(prop, f"자율성 {old_value:g} → {new_value:g} 재플랜 — {why.strip()}")))
+    out = str(noter(issue_id, render_note(prop, f"자율성 {old_value:g} → {new_value:g} 재플랜 — {why.strip()}", gated=False)))
     if out.startswith("[주의]"):
         raise PB.PlanError(out)
     return {"ok": True, "issue_id": issue_id, "autonomy": {"from": old_value, "to": new_value},

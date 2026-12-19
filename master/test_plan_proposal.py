@@ -485,8 +485,72 @@ def test_strategy_unknown_dep_refused_1302():
     check("#1302 없는 선행 → ProposalError 로 거절(T9 명시)", "T9" in got and not got.startswith("KeyError"), got)
 
 
+def test_review_fixes_1306():
+    """#1306 — B 재제안 미지정 실제 수·거절 표기 · C falsy 오입력 · D 깨진 스펙 · J own 순서 · K label 타입·빈 own."""
+    from master import spec_block as SB
+
+    def err_any(fn):
+        try:
+            fn()
+        except PB.PlanError as e:
+            return "PlanError:" + str(e)
+        except Exception as e:                                  # noqa: BLE001 — 고치기 전 모양
+            return f"{type(e).__name__}:{e}"
+        return ""
+
+    # B — 기존 플랜 재제안: 미지정은 실제 수, 「(등록 거절 대상)」 은 새 플랜에만
+    flowed = TK.FakeIssue(SB.put(PB.append(TK.BARE, [PB.IssuePlanTask("T1", "대기", "목표")]), DEFER_SPEC))
+    got = PP.propose(1, [{"id": "T1", "goal": "목표"}], [], "편집", getter=flowed.get, noter=flowed.note)
+    check("#1306 B 재제안 로그 미지정 실제 2", any("지정 0 · 미지정 2" in x and "(등록 거절 대상)" not in x
+                                                   for x in got["log"]), str(got["log"]))
+    check("#1306 B 재제안 노트에 거절 표기 없음", "처리 미지정" in flowed.notes[-1]
+          and "(등록 거절 대상)" not in flowed.notes[-1], flowed.notes[-1][-300:])
+    PP.change_autonomy(1, 0.8, "크게", getter=flowed.get, noter=flowed.note)
+    check("#1306 B 자율성 재제안 노트에 거절 표기 없음", "(등록 거절 대상)" not in flowed.notes[-1])
+    fresh = TK.FakeIssue(TK.spec_body(content=DEFER_SPEC))
+    PP.propose(1, TASKS, [], "근거", getter=fresh.get, noter=fresh.note)
+    check("#1306 B 새 플랜은 거절 표기 유지", "처리 미지정(등록 거절 대상)" in fresh.notes[-1])
+
+    # C — 미룬 줄이 없을 때 falsy 비목록 오입력도 거절, [] 는 통과
+    norm = PP.normalize_tasks(TASKS)
+    for bad in ({}, "", 0):
+        check(f"#1306 C open_decisions={bad!r} 거절", "목록" in err_any(lambda bad=bad: PP._proposal(
+            norm, [], 0.5, open_decisions=bad)))
+    check("#1306 C [] 통과", err_any(lambda: PP._proposal(norm, [], 0.5, open_decisions=[])) == "")
+
+    # D — 깨진 스펙 태그: 기존 플랜 재제안·자율성 변경은 진행, 새 플랜 등록은 ProposalError
+    broken = PB.append(TK.BARE, [PB.IssuePlanTask("T1", "대기", "목표")]) + "\n<!-- ax:spec:begin v=1 -->\n"
+    old = TK.FakeIssue(broken)
+    check("#1306 D 기존 플랜 재제안 진행", err_any(lambda: PP.propose(
+        1, [{"id": "T1", "goal": "목표"}], [], "편집", getter=old.get, noter=old.note)) == "")
+    check("#1306 D 자율성 변경 진행", err_any(lambda: PP.change_autonomy(
+        1, 0.7, "x", getter=old.get, noter=old.note)) == "")
+    new = TK.FakeIssue(TK.spec_body(content=DEFER_SPEC))
+    PP.propose(1, TASKS, [], "근거", getter=new.get, noter=new.note,
+               open_decisions=[{"id": "D1", "how": "plan", "answer": "a"}, {"id": "D2", "how": "task", "task": "T1"}])
+    new.body += "\n<!-- ax:spec:begin v=1 -->\n"
+    msg = err_any(lambda: _set(new))
+    check("#1306 D 새 플랜 등록은 ProposalError", msg.startswith("PlanError:") and "스펙" in msg, msg)
+
+    # J — own 항목 순서와 무관하게 같은 파일·단위 중복은 거절
+    a = {"unit": "U", "say": "s", "label": "H1"}
+    b = {"unit": "U", "say": "s2", "label": "H2"}
+    for order in ([a, b], [b, a], [a, dict(a)]):
+        got = err_any(lambda order=order: PP._diag_findings(
+            {"files": [{"path": "a.py", "findings": [dict(x) for x in order]}]}, frozenset({"H1"})))
+        check(f"#1306 J 순서 {[x['label'] for x in order]} → 중복 거절", got.startswith("PlanError:") and "중복" in got, got)
+
+    # K — label 타입 검증 · 빈 own 정규화
+    got = err_any(lambda: PP._diag_findings({"files": [{"path": "a.py", "findings": [
+        {"unit": "U", "say": "s", "label": ["x"]}]}]}, frozenset({"H1"})))
+    check("#1306 K label 목록 → ProposalError", got.startswith("PlanError:") and "label" in got, got)
+    sus, _ = PP._diag_findings({"files": [{"path": "a.py", "findings": [{"unit": "U", "say": "s"}]}]},
+                               frozenset({None, ""}))
+    check("#1306 K label 없는 의심은 빈 own 으로 빠지지 않는다", list(sus) == ["a.py U"], str(sus))
+
+
 def main() -> int:
-    for fn in (test_strategy_unknown_dep_refused_1302, test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
+    for fn in (test_review_fixes_1306, test_strategy_unknown_dep_refused_1302, test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
                test_strategy_required_for_suspects, test_static_notice_does_not_ask_strategy_1211, test_strategy_ask_carries_notes_1132, test_strategy_carries_over, test_linked_h_not_strategy_1283,
                test_set_requires_proposal_and_consent,
                test_latest_proposal_wins, test_edit_after_flow_needs_new_proposal_and_keeps_states,
