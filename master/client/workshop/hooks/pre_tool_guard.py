@@ -16,12 +16,15 @@
 [중요] fail-open — 판정 중 예외는 통과시킨다(stderr 한 줄). 정상 명령을 막는 쪽이 더 비싸다.
 """
 import json
+import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 HOME = "/home/sim"
+AT_ROOT = HOME + "/AgentTest"
 REPO = Path(__file__).resolve().parents[4]
 LOCK = REPO / "AXCluster" / "issue_lock.json"
 ISSUES = REPO / ".ax-issues"
@@ -116,8 +119,8 @@ def _staged_has_key(path: str) -> bool:
     return bool(KEY_IN_DIFF.search(out))
 
 
-def judge_bash(cmd: str, cwd: str, issue=None, staged_key=_staged_has_key, approved=lambda kind: False):
-    """(판정, 사유) — 판정은 "deny" · None(통과). approved(kind) 는 채팅 승인 여부."""
+def _judge_regex(cmd: str, cwd: str, issue=None, staged_key=_staged_has_key, approved=lambda kind: False):
+    """옛 정규식 판정 — 셸 해석이 실패한 명령에만 쓴다(`#1336`)."""
     if AGENTTEST.search(cmd) and AT_WRITE.search(cmd):
         return "deny", "~/AgentTest 는 참조 전용 — 수정·push 금지"
     if CLAUDE_MD.search(cmd):
@@ -149,7 +152,363 @@ def judge_bash(cmd: str, cwd: str, issue=None, staged_key=_staged_has_key, appro
     return None, ""
 
 
-def judge(tool: str, inp: dict, cwd: str, issue=None, staged_key=_staged_has_key, approved=lambda kind: False):
+# ── 셸 명령 해석 (`#1336`) — 정규식 덧대기 대신 명령 단위·토큰 단위로 판정한다 ──────────────
+# 명령을 ; && || | & 줄바꿈으로 나누고(따옴표·$( )·백틱·heredoc 본문은 나누지 않는다) 각 조각을
+# shlex 토큰으로 읽는다. cd 연쇄는 조각을 따라 cwd 를 옮기고, 상대 경로는 그 cwd 로 푼다.
+# 해석이 실패하면(짝 없는 따옴표 등) 옛 정규식 판정으로 물러난다 — 그것도 막지 못하면 통과(fail-open).
+WRITERS = {"rm", "mv", "cp", "tee", "touch", "ln", "mkdir", "rmdir", "chmod", "chown", "chgrp", "truncate",
+           "install", "rsync", "unlink", "shred"}
+LAST_ONLY = {"cp", "install", "rsync", "ln"}           # 마지막 피연산자만 쓰는 대상이다
+MODE_FIRST = {"chmod", "chown", "chgrp"}               # 첫 피연산자는 모드·소유자다
+GIT_WRITE = {"commit", "push", "reset", "checkout", "add", "rm", "mv", "merge", "rebase", "restore", "clean",
+             "stash", "tag", "branch", "am", "cherry-pick", "revert", "pull", "switch", "apply"}
+GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix",
+                  "--config-env"}
+REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<>"}
+SKIP_NEXT = {"<", "<<", "<<<", "<<-", ">&", "<&"}
+SYSTEMCTL_VERBS = {"restart", "stop", "start", "reload", "try-restart", "reload-or-restart",
+                   "try-reload-or-restart", "kill"}
+HTTP_WRITE = {"POST", "PUT", "PATCH", "DELETE"}
+CURL_DATA = ("--data", "--json", "--form", "--upload-file")
+PY_NAME = re.compile(r"python[0-9.]*$")
+ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def split_commands(cmd: str) -> list:
+    """명령 조각(원문) 목록 — 따옴표·$( )·백틱 안과 heredoc 본문에서는 나누지 않는다."""
+    segs, buf = [], []
+    q, depth, tick, docs = None, 0, False, []
+    i, n = 0, len(cmd)
+
+    def cut():
+        s = "".join(buf).strip()
+        if s:
+            segs.append(s)
+        buf.clear()
+
+    while i < n:
+        c = cmd[i]
+        if q == "'":
+            buf.append(c)
+            q = None if c == "'" else q
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            buf.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if q == '"':
+            buf.append(c)
+            q = None if c == '"' else q
+            i += 1
+            continue
+        if c in "'\"":
+            q = c
+        elif c == "`":
+            tick = not tick
+        elif c == "$" and cmd[i + 1:i + 2] == "(":
+            depth += 1
+            buf.append("$(")
+            i += 2
+            continue
+        elif c == ")" and depth:
+            depth -= 1
+        elif not tick and not depth:
+            if cmd.startswith("<<", i) and not cmd.startswith("<<<", i):
+                m = re.match(r"<<-?\s*(['\"]?)([^\s'\";&|<>()]+)\1", cmd[i:])
+                if m:
+                    docs.append(m.group(2))
+                    buf.append(m.group(0))
+                    i += m.end()
+                    continue
+            if c == "\n":
+                cut()
+                i += 1
+                while docs:                                     # heredoc 본문은 명령이 아니다
+                    end = cmd.find("\n", i)
+                    line = cmd[i:] if end < 0 else cmd[i:end]
+                    i = n if end < 0 else end + 1
+                    if line.strip() == docs[0]:
+                        docs.pop(0)
+                    if i >= n:
+                        docs.clear()
+                continue
+            if c == ";":
+                cut()
+                i += 1
+                continue
+            if c in "&|":
+                prev = buf[-1][-1:] if buf else ""
+                if c == "&" and (prev in (">", "<") or cmd[i + 1:i + 2] == ">"):
+                    buf.append(c)
+                    i += 1
+                    continue
+                cut()
+                i += 2 if cmd[i + 1:i + 2] in (c, "&") else 1
+                continue
+        buf.append(c)
+        i += 1
+    cut()
+    return segs
+
+
+def live_backtick(seg: str) -> bool:
+    """작은따옴표 밖의 백틱이 있나 — D1(사용자 2026-12-20): 작은따옴표 안만 허용, 큰따옴표·맨 셸은 막는다."""
+    q = None
+    for i, c in enumerate(seg):
+        if q == "'":
+            q = None if c == "'" else q
+        elif c == "`":
+            return True
+        elif c == "\\":
+            continue
+        elif c in "'\"" and (i == 0 or seg[i - 1] != "\\"):
+            q = None if q == c else (c if q is None else q)
+    return False
+
+
+def _abs(path: str, cwd: str) -> str:
+    if path == "~" or path.startswith("~/"):
+        path = HOME + path[1:]
+    elif path.startswith("$HOME"):
+        path = HOME + path[5:]
+    return os.path.normpath(os.path.join(cwd or HOME, path))
+
+
+def _tokens(seg: str):
+    """(낱말, 리다이렉트 쓰기 대상) — shlex 토큰에서 리다이렉트를 떼어 낸다."""
+    lex = shlex.shlex(seg, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    toks = list(lex)
+    words, targets, i = [], [], 0
+    while i < len(toks):
+        t = toks[i]
+        nxt = toks[i + 1] if i + 1 < len(toks) else ""
+        if t in REDIRECTS:
+            if words and words[-1].isdigit():
+                words.pop()
+            if nxt:
+                targets.append(nxt)
+            i += 2
+            continue
+        if t in SKIP_NEXT:
+            if words and words[-1].isdigit():
+                words.pop()
+            i += 2
+            continue
+        if t in ("(", ")", "{", "}") or (t and set(t) <= set("();&|<>")):
+            i += 1
+            continue
+        words.append(t)
+        i += 1
+    return words, targets
+
+
+def _unwrap(words: list):
+    """앞의 변수 대입·감싸는 명령(sudo·env·nohup·timeout…)을 벗긴다 → (낱말, sudo -n 여부)."""
+    sudo_n = False
+    while words:
+        w = words[0]
+        if ASSIGN.match(w):
+            words = words[1:]
+        elif w in ("sudo", "doas"):
+            words, i = words[1:], 0
+            while i < len(words) and words[i].startswith("-"):
+                sudo_n = sudo_n or words[i] in ("-n", "--non-interactive") or (
+                    not words[i].startswith("--") and "n" in words[i][1:])
+                i += 2 if words[i] in ("-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U") else 1
+            words = words[i:]
+        elif w in ("env", "nohup", "nice", "time", "command", "exec", "stdbuf", "ionice"):
+            words, i = words[1:], 0
+            while i < len(words) and (words[i].startswith("-") or ASSIGN.match(words[i])):
+                i += 2 if words[i] in ("-n", "-u", "-c", "-C") else 1
+            words = words[i:]
+        elif w == "timeout":
+            words, i = words[1:], 0
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in ("-s", "-k", "--signal", "--kill-after") else 1
+            words = words[i + 1:]
+        else:
+            break
+    return words, sudo_n
+
+
+def _operands(args: list) -> list:
+    out, raw = [], False
+    for a in args:
+        if raw or not a.startswith("-") or a == "-":
+            out.append(a)
+        elif a == "--":
+            raw = True
+    return out
+
+
+def _write_targets(name: str, args: list) -> list:
+    if name == "sed":
+        if not any(a.startswith("-i") or a.startswith("--in-place") for a in args):
+            return []
+        ops = _operands(args)
+        return ops if any(a in ("-e", "-f") or a.startswith("--expression") for a in args) else ops[1:]
+    if name == "dd":
+        return [a[3:] for a in args if a.startswith("of=")]
+    if name not in WRITERS:
+        return []
+    ops = _operands(args)
+    if name in LAST_ONLY:
+        return ops[-1:]
+    if name in MODE_FIRST:
+        return ops[1:]
+    return ops
+
+
+def _git_parse(words: list, cwd: str):
+    """git 전역 옵션을 읽는다 → (실행 위치, 하위 명령, 인수)."""
+    where, i, tree = cwd, 1, None
+    while i < len(words) and words[i].startswith("-"):
+        t = words[i]
+        val = words[i + 1] if i + 1 < len(words) else ""
+        if t == "-C":
+            where = _abs(val, where)
+        elif t == "--work-tree" or t.startswith("--work-tree="):
+            tree = _abs(val if t == "--work-tree" else t.split("=", 1)[1], where)
+        elif t == "--git-dir" or t.startswith("--git-dir="):
+            gd = _abs(val if t == "--git-dir" else t.split("=", 1)[1], where)
+            tree = tree or (os.path.dirname(gd) if os.path.basename(gd) == ".git" else gd)
+        i += 2 if t in GIT_VALUE_OPTS else 1
+    verb = words[i] if i < len(words) else ""
+    return tree or where, verb, words[i + 1:]
+
+
+def _short_has(args: list, letters: str) -> bool:
+    return any(a.startswith("-") and not a.startswith("--") and set(a[1:]) & set(letters) for a in args)
+
+
+def git_destructive(verb: str, args: list) -> str:
+    if verb == "push":
+        if (_short_has(args, "fd") or any(a in ("--force", "--delete", "--mirror", "--prune") or
+                                          a.startswith("--force-with-lease") for a in args)):
+            return "push --force/삭제/미러"
+        if any(o.startswith(("+", ":")) for o in _push_operands(args)[1:]):
+            return "push 강제 refspec(+)·원격 참조 삭제(:)"
+    if verb == "reset" and "--hard" in args:
+        return "reset --hard"
+    if verb == "branch" and (_short_has(args, "dD") or "--delete" in args):
+        return "브랜치 삭제"
+    if verb == "tag" and (_short_has(args, "d") or "--delete" in args):
+        return "태그 삭제"
+    if verb == "rebase":
+        return "rebase"
+    return ""
+
+
+def _push_operands(args: list) -> list:
+    """push 의 [원격, refspec…] — 값을 받는 옵션의 값은 뺀다. --repo= 는 원격이다."""
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--repo="):
+            out.insert(0, a.split("=", 1)[1])
+        elif a in ("-o", "--push-option", "--receive-pack", "--exec", "--repo"):
+            if a == "--repo" and i + 1 < len(args):
+                out.insert(0, args[i + 1])
+            i += 1
+        elif not a.startswith("-"):
+            out.append(a)
+        i += 1
+    return out
+
+
+def _remote_url(where: str, name: str) -> str:
+    try:
+        r = subprocess.run(["git", "-C", where, "config", "--get", f"remote.{name}.url"],
+                           capture_output=True, text=True, timeout=3)
+        return r.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _curl_writes(args: list) -> bool:
+    for i, a in enumerate(args):
+        nxt = args[i + 1] if i + 1 < len(args) else ""
+        if a in ("-X", "--request") and nxt.upper() in HTTP_WRITE:
+            return True
+        if (a.startswith("-X") and a[2:].upper() in HTTP_WRITE) or (
+                a.startswith("--request=") and a.split("=", 1)[1].upper() in HTTP_WRITE):
+            return True
+        if a.startswith(CURL_DATA) or a in ("-F", "-T") or (a.startswith("-d") and not a.startswith("--")):
+            return True
+        if a in ("-H", "--header") and "x-redmine-api-key" in nxt.lower():
+            return True
+        if a.startswith(("--post-data", "--post-file", "--body-data", "--body-file")) or (
+                a.startswith("--method") and a.split("=", 1)[-1].upper() in HTTP_WRITE):
+            return True
+    return False
+
+
+def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda kind: False, remote_url=None):
+    """(판정, 사유) — 판정은 "deny" · None(통과). approved(kind) 는 채팅 승인 여부."""
+    staged_key = staged_key or _staged_has_key
+    remote_url = remote_url or _remote_url
+    if RM_KEY.search(cmd):
+        return "deny", "Redmine 쓰기는 ax-client MCP 로만 — 직접 API 호출·키 조회 금지"
+    try:
+        parsed = [(seg, *_tokens(seg)) for seg in split_commands(cmd)]
+    except ValueError:                                          # 해석 실패 → 옛 정규식 판정
+        return _judge_regex(cmd, cwd, issue, staged_key, approved)
+    for seg, words, redirs in parsed:
+        words, sudo_n = _unwrap(words)
+        if not words and not redirs:
+            continue
+        name = os.path.basename(words[0]) if words else ""
+        args = words[1:]
+        if name in ("cd", "pushd"):
+            ops = _operands(args)
+            cwd = _abs(ops[0], cwd) if ops and ops[0] != "-" else (HOME if not ops else cwd)
+            continue
+        targets = [_abs(t, cwd) for t in redirs + _write_targets(name, args)]
+        git = _git_parse(words, cwd) if name == "git" else None
+        if git and git[1] in GIT_WRITE:
+            targets.append(git[0])
+        if any(t == AT_ROOT or t.startswith(AT_ROOT + "/") for t in targets) or (
+                cwd.startswith(AT_ROOT) and targets and git):
+            return "deny", "~/AgentTest 는 참조 전용 — 수정·push 금지"
+        if any(t == HOME + "/CLAUDE.md" for t in targets):
+            return "deny", "~/CLAUDE.md 는 machines/sim-desktop.md 를 가리키는 심볼릭 링크 — 대상 파일을 고친다"
+        if PY_NAME.match(name) and "-c" in args and live_backtick(seg):
+            return "deny", "백틱이 든 python -c 는 셸이 그 구절을 명령으로 실행해 지운다 — 파일에 써서 실행한다"
+        if name == "systemctl":
+            ops = _operands(args)
+            if ops and ops[0] in SYSTEMCTL_VERBS and any(u.startswith("ax-") for u in ops[1:]) and not sudo_n:
+                return "deny", "AX 서비스는 sudo -n /usr/bin/systemctl 로 다룬다(polkit 멈춤 회피)"
+        if name in ("curl", "wget") and any(":8080" in a or "redmine" in a.lower() for a in args) \
+                and _curl_writes(args):
+            return "deny", "Redmine 쓰기는 ax-client MCP 로만 — 직접 API 호출·키 조회 금지"
+        if not git:
+            continue
+        where, verb, gargs = git
+        if verb == "push":
+            ops = _push_operands(gargs)
+            remote = ops[0] if ops else ""
+            if remote and ("github" == remote or "github.com" in remote or
+                           (re.fullmatch(r"[\w.-]+", remote) and "github.com" in remote_url(where, remote))):
+                return "deny", "GitHub 는 Gitea 푸시 미러 — origin(Gitea)에만 push 한다"
+        what = git_destructive(verb, gargs)
+        if what:
+            if approved("destructive"):
+                continue
+            return "deny", (f"파괴적 git({what}) — 지울 목록을 보이고 채팅으로 승인을 받은 뒤 "
+                            "(질문 장부에 등록·답 기록) 다시 실행")
+        if verb not in ("commit", "push"):
+            continue
+        if verb == "commit" and staged_key(where):
+            return "deny", "스테이징에 API 키로 보이는 값이 있다 — 키는 문서·커밋에 쓰지 않는다"
+        if not _in_issue_tree(where, issue) and not approved("commit"):
+            return "deny", (f"git {verb} — 활성 일감 worktree 밖이다. 채팅으로 승인을 받은 뒤"
+                            "(질문 장부에 등록·답 기록) 다시 실행")
+    return None, ""
+
+
+def judge(tool: str, inp: dict, cwd: str, issue=None, staged_key=None, approved=lambda kind: False):
     if tool == "Bash":
         return judge_bash(str(inp.get("command") or ""), cwd, issue, staged_key, approved)
     if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):

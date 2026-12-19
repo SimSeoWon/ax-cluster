@@ -24,8 +24,9 @@ def check(name, ok, detail=""):
         print(f"FAIL {name} {detail}")
 
 
-def b(cmd, cwd="/home/sim/ax-cluster", issue=None, key=False, ok=()):
-    return G.judge_bash(cmd, cwd, issue, staged_key=lambda p: key, approved=lambda kind: kind in ok)[0]
+def b(cmd, cwd="/home/sim/ax-cluster", issue=None, key=False, ok=(), url=""):
+    return G.judge_bash(cmd, cwd, issue, staged_key=lambda p: key, approved=lambda kind: kind in ok,
+                        remote_url=lambda where, name: url)[0]
 
 
 # 차단
@@ -63,6 +64,47 @@ check("커밋 승인으로 파괴적 git 은 안 풀림", b("git reset --hard HE
 check("파괴적 승인 뒤 reset 통과", b("git reset --hard HEAD~1", ok=("destructive",)) is None)
 check("승인 뒤에도 키 든 커밋 차단", b("git commit -m x", key=True, ok=("commit",)) == "deny")
 
+
+
+# 셸 해석 (#1336) — 같은 일을 하는 변형도 막고, 정상 명령은 통과
+check("--no-pager 뒤 커밋도 승인 대상", b("git --no-pager commit -m x") == "deny")
+check("--git-dir 뒤 reset --hard 파괴적", b("git --git-dir=/x/.git reset --hard HEAD", cwd=ISSUE_TREE, issue=77) == "deny")
+check("push -u github 차단(worktree 안)", b("git push -u github main", cwd=ISSUE_TREE, issue=77) == "deny")
+check("--repo=github 차단", b("git push --repo=github main", cwd=ISSUE_TREE, issue=77) == "deny")
+check("원격 URL 이 github.com 이면 차단", b("git push mirror main", cwd=ISSUE_TREE, issue=77,
+                                       url="git@github.com:x/y.git") == "deny")
+check("origin push 는 worktree 안 통과", b("git push origin issue/77", cwd=ISSUE_TREE, issue=77) is None)
+check("+refspec push 파괴적", b("git push origin +main:main", cwd=ISSUE_TREE, issue=77) == "deny")
+check(":ref 삭제 push 파괴적", b("git push origin :old", cwd=ISSUE_TREE, issue=77) == "deny")
+check("--mirror push 파괴적", b("git push --mirror origin", cwd=ISSUE_TREE, issue=77) == "deny")
+check("-uf 묶음 플래그 파괴적", b("git push -uf origin x", cwd=ISSUE_TREE, issue=77) == "deny")
+check("cd 연쇄 — 마지막 위치로 판정", b(f"cd {ISSUE_TREE} && cd /home/sim/ax-cluster && git commit -m x",
+                                    cwd="/tmp", issue=77) == "deny")
+check("cd 연쇄 — worktree 로 들어가면 통과", b(f"cd /tmp && cd {ISSUE_TREE} && git commit -m x", cwd="/tmp", issue=77) is None)
+check("상대 -C 는 cwd 기준", b("git -C 77 commit -m x", cwd=str(G.ISSUES), issue=77) is None)
+check("AgentTest 안 상대 경로 rm 차단", b("rm README.md", cwd="/home/sim/AgentTest") == "deny")
+check("cd AgentTest 뒤 rm 차단", b("cd ~/AgentTest && rm -f a.txt", cwd="/tmp") == "deny")
+check("touch AgentTest 차단", b("touch /home/sim/AgentTest/x.py") == "deny")
+check("AgentTest 로 복사 차단", b("cp a.py ~/AgentTest/") == "deny")
+check("AgentTest 에서 복사해 오기 통과", b("cp /home/sim/AgentTest/a.py /tmp/") is None)
+check("AgentTest 안 ls 2>&1 통과", b("ls 2>&1 | head", cwd="/home/sim/AgentTest") is None)
+check("tee CLAUDE.md 차단", b("echo x | tee /home/sim/CLAUDE.md") == "deny")
+check("홈에서 상대 cp CLAUDE.md 차단", b("cp x.md CLAUDE.md", cwd="/home/sim") == "deny")
+check("sed -i CLAUDE.md 차단", b("sed -i s/a/b/ ~/CLAUDE.md") == "deny")
+check("CLAUDE.md 를 읽어 다른 곳에 쓰기 통과", b("cat ~/CLAUDE.md > /tmp/c.md") is None)
+check("systemctl --no-block 차단", b("systemctl --no-block restart ax-broker") == "deny")
+check("sudo -n 뒤의 맨 systemctl 도 차단", b("sudo -n systemctl restart ax-a; systemctl restart ax-b") == "deny")
+check("sudo -n systemctl(경로 없음) 통과", b("sudo -n systemctl restart ax-broker") is None)
+check("curl --request DELETE 차단", b("curl --request DELETE http://192.168.0.57:8080/issues/1.json") == "deny")
+check("curl -XPUT 붙여 쓰기 차단", b("curl -XPUT http://192.168.0.57:8080/issues/1.json") == "deny")
+check("curl --json 차단", b("curl --json '{}' http://192.168.0.57:8080/issues.json") == "deny")
+check("curl 읽기 | python 통과", b("curl -s http://192.168.0.57:8080/issues/1.json | python3 -m json.tool") is None)
+check("작은따옴표 안 백틱 python -c 통과(D1)", b("python3 -c 'print(\"`x`\")'") is None)
+check("큰따옴표 안 맨 백틱 python -c 차단(D1)", b('python3 -c "print(`x`)"') == "deny")
+check("heredoc 본문은 명령이 아니다", b("git commit -F - <<'EOF'\nrm ~/AgentTest/x\nsystemctl restart ax-x\nEOF",
+                                     cwd=ISSUE_TREE, issue=77) is None)
+check("$( ) 안 cd 는 바깥 위치를 안 바꾼다", b("x=$(cd /tmp && pwd); git status") is None)
+check("짝 없는 따옴표는 옛 판정으로", b("git push github main '") == "deny")
 
 # 장부 판정 — 같은 세션 · confirm · 10분 · 질문 문구
 def ledger(qs):
