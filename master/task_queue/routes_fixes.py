@@ -7,6 +7,8 @@ declared in `server.py`; only the registration point moved (`#1218` D2).
 
 from __future__ import annotations
 
+import re
+
 from fastapi import FastAPI
 
 from .gates import ServerContext
@@ -27,6 +29,35 @@ def _doc_files(doc: dict) -> list:
         if n and n not in out:
             out.append(n)
     return out
+
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"", "0", "false", "no", "off"}
+
+
+def _flag(name: str, raw: str) -> bool:
+    v = (raw or "").strip().lower()
+    if v in _TRUE:
+        return True
+    if v in _FALSE:
+        return False
+    raise ValueError(f"{name} 는 true/false 다 (받은 값 {raw!r})")
+
+
+def _list_filters(issue, serial, since, until, open_only, author, stale_only) -> dict:
+    """`GET /fixes` 쿼리 문자열 → `filter_docs` 인자 (R701-3·R701-4, `#1307`). 형식 오류는 `ValueError`.
+
+    공백만 든 값은 없는 것으로 본다. `serial` 은 구분자를 걷고 번호가 하나도 없으면 필터에서 뺀다 —
+    걸리지 않은 필터를 회신하지 않는다.
+    """
+    raw_issue = (issue or "").strip()
+    if raw_issue and not raw_issue.isdigit():
+        raise ValueError(f"issue 는 일감 번호(정수)다 (받은 값 {issue!r})")
+    tokens = [t for t in re.split(r"[,\s]+", serial or "") if t]
+    return {"issue": int(raw_issue) if raw_issue else 0, "serial": ", ".join(tokens),
+            "since": (since or "").strip(), "until": (until or "").strip(),
+            "open_only": _flag("open_only", open_only), "author": (author or "").strip(),
+            "stale_only": _flag("stale_only", stale_only)}
 
 
 def register(app: FastAPI, ctx: ServerContext) -> None:
@@ -83,9 +114,9 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
     #    [중요] 경로가 `/api/v1` 밖이다 — 본문·수정 행이 실린다(`auth.REQUESTER_SCOPE` 주석).
     #    [중요] 거부는 다른 대행과 같이 **200 + `ok:false` + 사유**다(§12.5-c).
     @app.get("/fixes")
-    def fixes_list_ep(project: str = "", issue: int = 0, serial: str = "", since: str = "",
-                      until: str = "", open_only: bool = False, author: str = "",
-                      stale_only: bool = False):
+    def fixes_list_ep(project: str = "", issue: str = "", serial: str = "", since: str = "",
+                      until: str = "", open_only: str = "", author: str = "",
+                      stale_only: str = ""):
         """번호 붙은 리뷰·플랜과 건강도 요약을 돌려준다.
 
         `#1180` — 쿼리 필터(일감·번호·기간·미결만 · `#1181` 작성자 · `#1270` 대조 대기만)는 `fix_index.filter_docs` 하나가 건다. 없으면 전체다.
@@ -98,6 +129,12 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         except ConfigError as e:
             _tq_log(f"[fix] 목록 거부 — {e}", root)
             return {"ok": False, "status": "not_mounted", "reason": str(e), "project": project}
+        try:
+            # R701-3 — 쿼리는 문자열로 받아 여기서 해석한다: 형식 오류도 422 가 아니라 200 + bad_filter
+            parsed = _list_filters(issue, serial, since, until, open_only, author, stale_only)
+        except ValueError as e:
+            _tq_log(f"[fix] 목록 필터 거부 — {e} ({paths.name})", root)
+            return {"ok": False, "status": "bad_filter", "reason": str(e), "project": paths.name}
         try:
             out = FX.list_docs(paths.root, candidate_details=True,
                                logf=lambda m: _tq_log(f"{m} ({paths.name})", root))
@@ -116,9 +153,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             except Exception as e:                           # noqa: BLE001 — 리뷰·플랜 목록은 내보낸다
                 _tq_log(f"[fix] 건강도 목록 실패 — {e} ({paths.name})", root)
                 out["health_error"] = "건강도 목록을 읽지 못했다. 마스터 로그를 확인한다."
-        flt = {k: v for k, v in (("issue", issue), ("serial", serial), ("since", since),
-                                 ("until", until), ("open_only", open_only), ("author", author),
-                                 ("stale_only", stale_only)) if v}
+        flt = {k: v for k, v in parsed.items() if v}
         if flt:
             total = len(out["docs"])
             try:
@@ -237,8 +272,10 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             paths = ctx._mounted_paths(req.project)
         except ConfigError as e:
             _tq_log(f"[fix] 구조 증감 거부 {serial} — {e}", root)
+            line = f"구조 증감 생략 — 마운트 거부: {health_delta.one_line(e)}"[:300]
+            # R875-2 — 다른 실패 응답과 같은 키(summary·text)를 싣는다
             return {"ok": False, "status": "not_mounted", "reason": str(e), "project": req.project,
-                    "text": f"구조 증감 생략 — 마운트 거부: {health_delta.one_line(e)}"[:300]}
+                    "summary": line, "text": line}
         try:
             doc = health_marks.get(paths, serial) if serial.strip().upper().startswith("H") \
                 else FX.get_doc(paths.root, serial)
@@ -252,10 +289,18 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             _tq_log(f"[fix] {serial} {line} ({paths.name})", root)
             return {"ok": False, "status": "structure_error", "reason": line, "summary": line, "text": line,
                     "project": paths.name}
-        text = health_delta.render(delta)
+        try:
+            # R875-1 — 렌더·요약 실패도 계산 실패와 같은 생략 한 줄로 수렴한다(500 이 아니다)
+            text = health_delta.render(delta)
+            summary = health_delta.summary(delta)
+        except Exception as e:                               # noqa: BLE001 — 보고는 흐름을 막지 않는다
+            line = f"구조 증감 생략 — {type(e).__name__}: {health_delta.one_line(e)}"[:300]
+            _tq_log(f"[fix] {serial} {line} ({paths.name})", root)
+            return {"ok": False, "status": "structure_error", "reason": line, "summary": line, "text": line,
+                    "project": paths.name}
         if not doc.get("ok"):
             text += f"\n(계획 대상을 읽지 못함 — {str(doc.get('reason'))[:120]})"
-        out = {"ok": True, "summary": health_delta.summary(delta), "text": text, "planned": planned,
+        out = {"ok": True, "summary": summary, "text": text, "planned": planned,
                "project": paths.name}
         _tq_log(f"[fix] {serial} {out['summary']} · 받은 파일 {len(req.files)} ({paths.name})", root)
         return out
@@ -272,6 +317,10 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             return bad
         paths = ctx._mounted_paths(req.project)
         is_health = item.strip().upper().startswith("H")
+        if req.note_issue is not None and (is_health or not RC.handles(item, req.state)):
+            # R924-1 — 건강도 분기도 포함해 닫기 밖 요청의 note_issue 는 무시하지 않고 거절한다
+            return {"ok": False, "reason": "note_issue 는 리뷰 항목을 applied·dismissed·stale 로 "
+                                           "닫을 때만 받는다", "project": paths.name}
         try:
             if is_health and req.state == "review":
                 if req.review is None:
@@ -286,9 +335,6 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
                                     branch=req.branch, commit=req.commit, note_issue=req.note_issue,
                                     logf=lambda m: _tq_log(f"{m} ({paths.name})", root))
             else:
-                if req.note_issue is not None:
-                    return {"ok": False, "reason": "note_issue 는 리뷰 항목을 applied·dismissed·stale 로 "
-                                                   "닫을 때만 받는다", "project": paths.name}
                 out = FX.set_status(paths.root, item, req.state, note=req.note, by=req.by,
                                     branch=req.branch, commit=req.commit,
                                     logf=lambda m: _tq_log(f"{m} ({paths.name})", root))

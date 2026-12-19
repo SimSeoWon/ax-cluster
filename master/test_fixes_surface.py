@@ -1051,6 +1051,22 @@ def test_structure_endpoint_live():
             check("⑨ #1260 계산 예외 → 생략 한 줄(줄바꿈 정규화)",
                   j.get("ok") is False and j.get("text") == "구조 증감 생략 — RuntimeError: git 실패: 둘째 줄 셋째 줄"
                   and j.get("summary") == j.get("text"), str(j)[:300])
+
+            def boom(*a, **k):
+                raise ValueError("렌더 실패")
+            for fn in ("render", "summary"):
+                with patch.object(HC, "judge", no_llm), patch.object(HC, "default_callers", no_llm), \
+                        patch.object(HDL, fn, boom):
+                    resp = c.post(r, json=body, headers=H)
+                j = resp.json() if resp.status_code == 200 else {}
+                check(f"⑨ #1307 R875-1 {fn} 예외 → 200 + ok:false 생략 한 줄",
+                      resp.status_code == 200 and j.get("ok") is False and j.get("status") == "structure_error"
+                      and j.get("summary") == j.get("text") and "렌더 실패" in j.get("text", ""),
+                      f"{resp.status_code} {resp.text[:200]}")
+            j = c.post(r, json={**body, "project": "Elsewhere"}, headers=H).json()
+            check("⑨ #1307 R875-2 not_mounted 에도 summary = text",
+                  j.get("status") == "not_mounted" and j.get("summary") == j.get("text")
+                  and j.get("summary", "").startswith("구조 증감 생략"), str(j)[:200])
     finally:
         if old is None:
             os.environ.pop("AX_PROJECTS_ROOT", None)
@@ -1161,6 +1177,18 @@ def test_fixes_filter_live():
         j = c.get("/fixes", params={"project": "AXCluster", "author": " , "}, headers=H).json()
         check("⑪ #1181 이름 없는 작성자 → bad_filter", j.get("ok") is False and j.get("status") == "bad_filter",
               str(j)[:200])
+        for bad in ({"issue": "abc"}, {"open_only": "maybe"}, {"stale_only": "maybe"}):
+            resp = c.get("/fixes", params={"project": "AXCluster", **bad}, headers=H)
+            j = resp.json() if resp.status_code == 200 else {}
+            check(f"⑪ #1307 R701-3 잘못된 {bad} → 200 + bad_filter",
+                  resp.status_code == 200 and j.get("ok") is False and j.get("status") == "bad_filter",
+                  f"{resp.status_code} {resp.text[:200]}")
+        j = c.get("/fixes", params={"project": "AXCluster", "issue": ""}, headers=H).json()
+        check("⑪ #1307 빈 issue 는 필터 없음", j.get("ok") and "filter" not in j, str(j)[:200])
+        for blank in (" ", ",", " , "):
+            j = c.get("/fixes", params={"project": "AXCluster", "serial": blank, "since": " "}, headers=H).json()
+            check(f"⑪ #1307 R701-4 공백·구분자만 든 serial {blank!r} → 필터·회신 없음",
+                  j.get("ok") and "filter" not in j and [d["serial"] for d in j["docs"]] == ["R1"], str(j)[:200])
         j = c.get("/fixes", params={"project": "AXCluster", "issue": 1}, headers=H).json()
         check("⑪ #1180 마감 추적 없는 일감 → 빈 목록", j.get("ok") and j["docs"] == [], str(j)[:200])
         j = c.get("/fixes", params={"project": "AXCluster", "stale_only": "true"}, headers=H).json()
@@ -1393,6 +1421,19 @@ def test_review_close_endpoint_live_1269():
             j = c.post("/fixes/R1-2/status", json={"project": "AXCluster", "state": "accepted"}, headers=H).json()
             check("⑫ #1269 accepted 는 관문 밖 — 코멘트 없이 기록",
                   j.get("ok") is True and len(notes) == 1, str(j)[:200])
+            from master import health_marks as HM
+            hm_calls = []
+            with patch.object(HM, "set_state", lambda *a, **k: hm_calls.append(a) or {"ok": True}), \
+                    patch.object(HM, "record_review", lambda *a, **k: hm_calls.append(a) or {"ok": True}):
+                for body_h in ({"project": "AXCluster", "state": "accepted", "note_issue": 5},
+                               {"project": "AXCluster", "state": "review", "note_issue": 5,
+                                "review": {"verdict": "uncertain", "impact": "x", "side_effects": "x",
+                                           "evidence": ["x"], "revision": "a" * 40}}):
+                    resp = c.post("/fixes/H1/status", json=body_h, headers=H)
+                    j = resp.json() if resp.status_code == 200 else {}
+                    check(f"⑫ #1307 R924-1 H 항목 {body_h['state']} 에 note_issue → 거절(무시하지 않는다)",
+                          j.get("ok") is False and "note_issue" in str(j.get("reason")), f"{resp.status_code} {resp.text[:200]}")
+            check("⑫ #1307 R924-1 거절이면 건강도 기록 0", hm_calls == [], str(hm_calls))
     finally:
         if old is None:
             os.environ.pop("AX_PROJECTS_ROOT", None)
