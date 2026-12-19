@@ -514,67 +514,92 @@ def _curl_writes(args: list) -> bool:
     return False
 
 
+REASON = {
+    "agenttest": "~/AgentTest 는 참조 전용 — 수정·push 금지",
+    "claude_md": "~/CLAUDE.md 는 machines/sim-desktop.md 를 가리키는 심볼릭 링크 — 대상 파일을 고친다",
+    "backtick": "백틱이 든 python -c 는 셸이 그 구절을 명령으로 실행해 지운다 — 파일에 써서 실행한다",
+    "systemctl": "AX 서비스는 sudo -n /usr/bin/systemctl 로 다룬다(polkit 멈춤 회피)",
+    "redmine": "Redmine 쓰기는 ax-client MCP 로만 — 직접 API 호출·키 조회 금지",
+    "github": "GitHub 는 Gitea 푸시 미러 — origin(Gitea)에만 push 한다",
+}
+
+
+def _rule_files(name: str, args: list, redirs: list, cwd: str, git) -> str:
+    """쓰기 대상(리다이렉트·쓰기 명령·git 쓰기 하위 명령의 위치)이 보호 경로인가."""
+    targets = [_abs(t, cwd) for t in redirs + _write_targets(name, args)]
+    if git and git[1] in GIT_WRITE:
+        targets.append(git[0])
+    if any(t == AT_ROOT or t.startswith(AT_ROOT + "/") for t in targets) or (
+            cwd.startswith(AT_ROOT) and targets and git):
+        return REASON["agenttest"]
+    if any(t == HOME + "/CLAUDE.md" for t in targets):
+        return REASON["claude_md"]
+    return ""
+
+
+def _rule_command(seg: str, name: str, args: list, sudo_n: bool) -> str:
+    """명령 하나에 붙은 규칙 — 백틱 python -c · sudo -n 없는 AX systemctl · Redmine 쓰기."""
+    if PY_NAME.match(name) and "-c" in args and live_backtick(seg):
+        return REASON["backtick"]
+    if name == "systemctl" and not sudo_n:
+        ops = _operands(args)
+        if ops and ops[0] in SYSTEMCTL_VERBS and any(u.startswith("ax-") for u in ops[1:]):
+            return REASON["systemctl"]
+    if name in ("curl", "wget") and any(":8080" in a or "redmine" in a.lower() for a in args) and _curl_writes(args):
+        return REASON["redmine"]
+    return ""
+
+
+def _is_github(where: str, gargs: list, remote_url) -> bool:
+    ops = _push_operands(gargs)
+    remote = ops[0] if ops else ""
+    if not remote:
+        return False
+    return remote == "github" or "github.com" in remote or (
+        bool(re.fullmatch(r"[\w.-]+", remote)) and "github.com" in remote_url(where, remote))
+
+
+def _rule_git(git, issue, staged_key, approved, remote_url) -> str:
+    """git 하위 명령 — GitHub push · 파괴적(종류별 승인) · commit/push(worktree 또는 승인) · 키."""
+    where, verb, gargs = git
+    if verb == "push" and _is_github(where, gargs, remote_url):
+        return REASON["github"]
+    kind, what = git_destructive(verb, gargs)
+    if what:
+        return "" if approved(kind) else (f"파괴적 git({what}) — 지울 목록을 보이고 채팅으로 승인을 받은 뒤 "
+                                          "(질문 장부에 등록·답 기록) 다시 실행")
+    if verb not in ("commit", "push"):
+        return ""
+    if not _in_issue_tree(where, issue) and not approved(verb):
+        return (f"git {verb} — 활성 일감 worktree 밖이다. 채팅으로 승인을 받은 뒤"
+                "(질문 장부에 등록·답 기록) 다시 실행")
+    key = _key_verdict(staged_key(where, gargs)) if verb == "commit" else ""
+    return KEY_REASON[key] if key else ""
+
+
 def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda kind: False, remote_url=None):
     """(판정, 사유) — 판정은 "deny" · None(통과). approved(kind) 는 채팅 승인 여부."""
     staged_key = staged_key or _staged_has_key
     remote_url = remote_url or _remote_url
     if RM_KEY.search(cmd):
-        return "deny", "Redmine 쓰기는 ax-client MCP 로만 — 직접 API 호출·키 조회 금지"
+        return "deny", REASON["redmine"]
     try:
         parsed = [(seg, *_tokens(seg)) for seg in split_commands(cmd)]
     except ValueError:                                          # 해석 실패 → 옛 정규식 판정
         return _judge_regex(cmd, cwd, issue, staged_key, approved)
     for seg, words, redirs in parsed:
         words, sudo_n = _unwrap(words)
-        if not words and not redirs:
-            continue
         name = os.path.basename(words[0]) if words else ""
         args = words[1:]
         if name in ("cd", "pushd"):
             ops = _operands(args)
             cwd = _abs(ops[0], cwd) if ops and ops[0] != "-" else (HOME if not ops else cwd)
             continue
-        targets = [_abs(t, cwd) for t in redirs + _write_targets(name, args)]
         git = _git_parse(words, cwd) if name == "git" else None
-        if git and git[1] in GIT_WRITE:
-            targets.append(git[0])
-        if any(t == AT_ROOT or t.startswith(AT_ROOT + "/") for t in targets) or (
-                cwd.startswith(AT_ROOT) and targets and git):
-            return "deny", "~/AgentTest 는 참조 전용 — 수정·push 금지"
-        if any(t == HOME + "/CLAUDE.md" for t in targets):
-            return "deny", "~/CLAUDE.md 는 machines/sim-desktop.md 를 가리키는 심볼릭 링크 — 대상 파일을 고친다"
-        if PY_NAME.match(name) and "-c" in args and live_backtick(seg):
-            return "deny", "백틱이 든 python -c 는 셸이 그 구절을 명령으로 실행해 지운다 — 파일에 써서 실행한다"
-        if name == "systemctl":
-            ops = _operands(args)
-            if ops and ops[0] in SYSTEMCTL_VERBS and any(u.startswith("ax-") for u in ops[1:]) and not sudo_n:
-                return "deny", "AX 서비스는 sudo -n /usr/bin/systemctl 로 다룬다(polkit 멈춤 회피)"
-        if name in ("curl", "wget") and any(":8080" in a or "redmine" in a.lower() for a in args) \
-                and _curl_writes(args):
-            return "deny", "Redmine 쓰기는 ax-client MCP 로만 — 직접 API 호출·키 조회 금지"
-        if not git:
-            continue
-        where, verb, gargs = git
-        if verb == "push":
-            ops = _push_operands(gargs)
-            remote = ops[0] if ops else ""
-            if remote and ("github" == remote or "github.com" in remote or
-                           (re.fullmatch(r"[\w.-]+", remote) and "github.com" in remote_url(where, remote))):
-                return "deny", "GitHub 는 Gitea 푸시 미러 — origin(Gitea)에만 push 한다"
-        kind, what = git_destructive(verb, gargs)
-        if what:
-            if approved(kind):
-                continue
-            return "deny", (f"파괴적 git({what}) — 지울 목록을 보이고 채팅으로 승인을 받은 뒤 "
-                            "(질문 장부에 등록·답 기록) 다시 실행")
-        if verb not in ("commit", "push"):
-            continue
-        if not _in_issue_tree(where, issue) and not approved(verb):
-            return "deny", (f"git {verb} — 활성 일감 worktree 밖이다. 채팅으로 승인을 받은 뒤"
-                            "(질문 장부에 등록·답 기록) 다시 실행")
-        key = _key_verdict(staged_key(where, gargs)) if verb == "commit" else ""
-        if key:
-            return "deny", KEY_REASON[key]
+        why = (_rule_files(name, args, redirs, cwd, git) or _rule_command(seg, name, args, sudo_n)
+               or (_rule_git(git, issue, staged_key, approved, remote_url) if git else ""))
+        if why:
+            return "deny", why
     return None, ""
 
 
