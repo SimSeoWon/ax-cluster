@@ -67,9 +67,13 @@ def _violations(source: str, filename: str = "<unknown>") -> list[tuple[int, str
         for node in nodes
     )
     standalone_strings = {node.value for node in nodes if isinstance(node, ast.Expr)}
+    # #1308 R696-2 — f-string·+ 연결의 안쪽 조각은 따로 평가하지 않는다(바깥 표현식 모양 하나로 판정)
+    nested = {child for node in nodes if isinstance(node, (ast.JoinedStr, ast.BinOp))
+              for child in ast.walk(node) if child is not node}
     violations = set()
     for node in nodes:
-        if node in standalone_strings or not isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp)):
+        if node in standalone_strings or node in nested \
+                or not isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp)):
             continue
         value = _string_shape(node)
         if value.casefold() == "x-redmine-api-key":
@@ -111,8 +115,13 @@ def read_issues(opener=urlopen):
     return public_json("/issues.json", opener=opener)
 '''
         self.assertEqual(_violations(source), [])
-        self.assertEqual(_violations('from urllib.request import Request\n'
-                                     'Request(f"{queue}/api/v1/redmine/issue/{number}")'), [])
+        # #1308 R696-2 — 프록시 예외 사례는 _REDMINE_ROUTE 에 실제로 걸리는 .json 경로여야 예외 분기를 검증한다
+        proxy = 'f"{queue}/api/v1/redmine/issues/{number}.json"'
+        self.assertTrue(_REDMINE_ROUTE.search("/api/v1/redmine/issues/{}.json"))
+        self.assertEqual(_violations(f'from urllib.request import Request\nRequest({proxy})'), [])
+        # f-string·+ 연결 안쪽 상수(/issues.json)를 따로 평가하면 정상 프록시가 오탐된다 — 바깥 표현식만 본다
+        self.assertEqual(_violations('import requests\nrequests.get(f"{queue}/api/v1/redmine/{x}/issues.json")'), [])
+        self.assertEqual(_violations('import requests\nrequests.get(".../api/v1/redmine/" + "issues.json")'), [])
         self.assertEqual(_violations('import requests\nrequests.get(f"{host}/projects/usage.jsonl")'), [])
 
 
