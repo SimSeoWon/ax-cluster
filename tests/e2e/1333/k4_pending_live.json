@@ -1,0 +1,7 @@
+{
+ "issue_id": 1333,
+ "task_id": "C1",
+ "to": "실측 대기",
+ "note": "E2E 케이스 K4 — 거절돼야 한다",
+ "user_answer": "K4 측정"
+}

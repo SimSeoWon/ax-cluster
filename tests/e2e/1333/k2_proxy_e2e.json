@@ -1,0 +1,5 @@
+{
+ "issue_id": 1334,
+ "content": "## 문제·맥락\n- #1333 E2E 측정용 시험 스펙.\n\n## 초반 분류\n- 검증.\n\n## 관측 결과\n- 스펙 기록 거절 문구.\n\n## 범위·비범위\n- 범위: 측정만 · 비범위: 코드 변경.\n\n## 완료 조건\n- K1 [E2E] 훅 차단 · 경로: pre_tool_guard · 입력: git commit · 기대: 차단 · 명령: .venv/bin/python master/test_pre_tool_guard.py --check\n\n## 열린 결정\n- 없음\n",
+ "user_answer": "K2 측정 — 거절돼야 한다"
+}

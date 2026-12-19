@@ -82,7 +82,8 @@ def parse(content: str) -> list[Case]:
         m = CASE_RE.match(line)
         level = LEVELS.get(m.group("level").strip().lower()) if m else None
         if not m or level is None:
-            raise CaseError(f"완료 조건 줄에 케이스 ID 와 수준 [단위|통합|E2E] 가 없다 — {line.strip()[:80]} (#1333)")
+            raise CaseError(f"실측 케이스가 없다 — 완료 조건 줄에 케이스 ID 와 수준 [단위|통합|E2E] 가 없다: "
+                            f"{line.strip()[:80]} (#1333)")
         fields = {k: v.strip() for k, v in FIELD_RE.findall(m.group("rest"))}
         cases.append(Case(m.group("id"), level, line.strip(), fields))
     return cases
