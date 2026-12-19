@@ -183,136 +183,177 @@ async def _read_body(receive) -> bytes:
     return buf
 
 
+# [중요] **프로젝트 해석 전에 처리하는 경로** (#1315, H1 분리 N2) — 경로 묶음 → `WebUI` 처리 메서드.
+#    셋 다 GET 만 받고(그 밖은 405 「read-only method」), 해석 실패와 무관하게 응답한다.
+_PRE_ROUTES = (
+    (frozenset({"/reports", "/reports/"}), "_h_reports"),
+    (frozenset({"/rag-logs", "/rag-logs/", "/api/v1/rag-logs"}), "_h_rag_logs"),
+    (frozenset({"/usage", "/usage/", "/api/v1/usage"}), "_h_usage"),
+)
+
+
+def _pre_route(path: str):
+    """해석 전 경로면 처리 메서드 이름, 아니면 None."""
+    for paths, handler in _PRE_ROUTES:
+        if path in paths:
+            return handler
+    return None
+
+
+def _method_refusal(method: str, path: str):
+    """메서드 관문(S1) — 거절이면 `(상태, 본문)`, 통과면 None.
+
+    [중요] **읽기 POST 와 쓰기 POST 를 가른다** (실측 2026-08-13).
+    원전은 검색을 `POST /api/v1/search/*` 로 부른다 — HTTP 메서드만 보고 막으면
+    **검색 탭이 통째로 죽는다**(내가 그렇게 만들어 놓고 확인해서 잡았다).
+    기준은 메서드가 아니라 **무엇을 하는 경로인가** 다: 검색은 읽기다.
+
+    🔴 게시판 쓰기 라우트를 걷었다 (`#812`, 사용자 결정 2026-10-11).
+    도메인 생성·chat·update·activate·delete_domain·chat 비우기(DELETE)가 여기서
+    `board.*` 로 갔다. 상수(`_W_*`)가 `43e6319`(2026-09-29)에서 빠져 그 뒤로는
+    전부 500 NameError 였고, 실사용은 08-20 의 400 한 건이 마지막이었다 —
+    기계는 모두 SSH 로 다루므로 쓸 곳이 없다. 이제 「no such write route」 405 다.
+    `board.py` 의 쓰기·채팅 함수와 그 도우미도 같은 일감에서 **코드째 지웠다**.
+    [주의] 다시 필요하면 **토큰 뒤에** 되살린다 — 공개 접두어 `/api/v1` 에 두지 않는다.
+    """
+    if method in ("GET", "HEAD") or path in READ_POST:
+        return None
+    if method in ("POST", "DELETE"):
+        return 405, _j({"error": "no such write route", "path": path})
+    return 405, _j({"error": "read-only method"})
+
+
+def _resolve_failure(error: Exception) -> bytes:
+    """프로젝트 해석 실패(S2) 응답 본문 — 503 과 함께 나간다."""
+    return _j({"error": f"프로젝트 해석 실패: {error}"})
+
+
+class _Req:
+    """처리 함수가 받는 요청 — 메서드 · 경로 · 원본 쿼리 문자열 · 본문 수신기."""
+
+    __slots__ = ("scope", "method", "path", "query", "receive")
+
+    def __init__(self, scope, method, path, receive):
+        self.scope = scope
+        self.method = method
+        self.path = path
+        self.query = (scope.get("query_string") or b"").decode("utf-8", "replace")
+        self.receive = receive
+
+
 class WebUI:
     """원전 웹 UI. `paths_fn()` 이 활성 프로젝트를 매 요청 해석한다 (§5.5.2 와 같은 이유)."""
 
     def __init__(self, paths_fn):
         self._paths_fn = paths_fn
 
+    async def _h_reports(self, req, send):
+        """`/reports` — 보고서 목록·본문 화면."""
+        from . import reports_page
+        query = parse_qs(req.query)
+        st, body = reports_page.page((query.get("file") or [""])[0],
+            query=(query.get("q") or [""])[0], kind=(query.get("kind") or [""])[0])
+        return await _send(send, st, body, HTML)
+
+    async def _h_rag_logs(self, req, send):
+        """`/rag-logs` 화면과 `/api/v1/rag-logs` 조회 — 필터 검증 · 경로 마스킹."""
+        try:
+            query = parse_qs(req.query,
+                             keep_blank_values=True)
+            keys = ("project", "start", "end", "query", "task_type", "status", "request_id", "search_id",
+                    "issue_id", "offset", "limit")
+            filters = {key: query[key][0] for key in keys if key in query}
+            paths, names = rag_paths(self._paths_fn(), filters.get("project", ""))
+            if req.path != "/api/v1/rag-logs":
+                from . import rag_logs
+                from ..context_search import rag_labels
+                status, body = rag_logs.page(paths, filters, projects=names,
+                                             labels_loader=rag_labels.latest, title_loader=_issue_titles)
+                return await _send(send, status, body, HTML)
+            from ..context_search import search_log
+            offset, limit = int(filters.get("offset", "0")), int(filters.get("limit", "50"))
+            if offset < 0 or not 1 <= limit <= 200:
+                raise ValueError("invalid pagination")
+            for key in ("start", "end"):
+                if filters.get(key):
+                    date.fromisoformat(filters[key])
+            if filters.get("start") and filters.get("end") and filters["start"] > filters["end"]:
+                raise ValueError("invalid range")
+            if filters.get("search_id"):
+                entry = search_log.get_entry(paths, filters["search_id"])
+                if entry is None:
+                    return await _send(send, 404, _j({"error": "search log not found"}))
+                report = {"item": _public_rag_entry(entry)}
+            else:
+                issue = int(filters.get("issue_id") or 0)
+                if issue < 0:
+                    raise ValueError("invalid issue")
+                report = search_log.list_entries(paths, task_type=filters.get("task_type", ""),
+                    query=filters.get("query", ""), request_id=filters.get("request_id", ""),
+                    status=filters.get("status", ""), date_from=filters.get("start", ""),
+                    date_to=filters.get("end", ""), offset=offset, limit=limit, issue_id=issue)
+                report["labels"] = _public_rag_labels(paths, report["items"])
+                report["items"] = [_public_rag_entry(entry) for entry in report["items"]]
+            return await _send(send, 200, _j(report))
+        except ValueError:
+            return await _send(send, 400, _j({"error": "invalid RAG log filters"}))
+        except Exception:
+            return await _send(send, 503, _j({"error": "RAG logs unavailable"}))
+
+    async def _h_usage(self, req, send):
+        """`/usage` 화면과 `/api/v1/usage` — 열 때 세션 기록 수집을 배경으로 깨운다."""
+        # [중요] **화면 열기 = 세션 기록 수집 트리거** (사용자 제안 2026-10-04). `/cluster` 의
+        #    「새로고침은 SSH 를 부르지 않는다」 규칙의 **명시적 예외**라 조여 둔다 — 배경 스레드 ·
+        #    한 번에 하나(잠금) · 최소 간격 5분. 응답은 SSH 를 기다리지 않고, 트리거의 어떤
+        #    실패도 화면을 막지 않는다(`session_usage.refresh_in_background` 는 예외를 올리지 않는다).
+        try:
+            from ..work import session_usage
+            session_usage.refresh_in_background()
+        except Exception:                               # noqa: BLE001 — 가져오기 실패도 화면은 연다
+            pass
+        try:
+            query = parse_qs(
+                req.query,
+                keep_blank_values=True)
+            filters = {key: query[key][0]
+                       for key in ("project", "period", "start", "end", "family", "source")
+                       if key in query}
+            if req.path == "/api/v1/usage":
+                from ..work import usage_dashboard
+                status, body, ctype = 200, _j(usage_dashboard.build_report(**filters)), JSON
+            else:
+                from . import usage_page
+                status, body = usage_page.page(filters)
+                ctype = HTML
+        except ValueError:
+            return await _send(send, 400, _j({"error": "invalid usage filters"}))
+        except Exception:                               # noqa: BLE001
+            return await _send(send, 503, _j({"error": "usage unavailable"}))
+        return await _send(send, status, body, ctype)
+
     async def __call__(self, scope, receive, send):
-        # [DOC] LLM 사용량 조각: 이 파일과 master/test_usage_routes.py만 변경한다.
-        # [DOC] /usage(/) -> usage_page.page(q:scalar dict), /api/v1/usage ->
-        # [DOC] usage_dashboard.build_report(project,period,start,end,family,source 키워드).
-        # [DOC] 기존 라우트·선언 유지. PREFIXES에 /usage 추가(상위 라우터/공개 목록 공유).
-        # [DOC] 조회 전용 GET. 여섯 쿼리만 전달하며 서버 파일 경로 쿼리는 받지 않는다.
-        # [DOC] ValueError400·예외 고정503, 예외 경로/비밀값 노출 금지. 불필요한 lambda 금지.
         if scope.get("type") != "http":
             return await _send(send, 400, b'{"error":"http only"}')
         method = scope.get("method", "GET").upper()
         path = scope.get("path", "")
 
-        if path in ("/reports", "/reports/"):
+        # 해석 전 경로 — 프로젝트 해석 없이 처리하고 GET 만 받는다(_PRE_ROUTES).
+        handler = _pre_route(path)
+        if handler is not None:
             if method != "GET":
                 return await _send(send, 405, _j({"error": "read-only method"}))
-            from . import reports_page
-            query = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"))
-            st, body = reports_page.page((query.get("file") or [""])[0],
-                query=(query.get("q") or [""])[0], kind=(query.get("kind") or [""])[0])
-            return await _send(send, st, body, HTML)
+            req = _Req(scope, method, path, receive)
+            return await getattr(self, handler)(req, send)
 
-        if path in ("/rag-logs", "/rag-logs/", "/api/v1/rag-logs"):
-            if method != "GET":
-                return await _send(send, 405, _j({"error": "read-only method"}))
-            try:
-                query = parse_qs((scope.get("query_string") or b"").decode("utf-8", "replace"),
-                                 keep_blank_values=True)
-                keys = ("project", "start", "end", "query", "task_type", "status", "request_id", "search_id",
-                        "issue_id", "offset", "limit")
-                filters = {key: query[key][0] for key in keys if key in query}
-                paths, names = rag_paths(self._paths_fn(), filters.get("project", ""))
-                if path != "/api/v1/rag-logs":
-                    from . import rag_logs
-                    from ..context_search import rag_labels
-                    status, body = rag_logs.page(paths, filters, projects=names,
-                                                 labels_loader=rag_labels.latest, title_loader=_issue_titles)
-                    return await _send(send, status, body, HTML)
-                from ..context_search import search_log
-                offset, limit = int(filters.get("offset", "0")), int(filters.get("limit", "50"))
-                if offset < 0 or not 1 <= limit <= 200:
-                    raise ValueError("invalid pagination")
-                for key in ("start", "end"):
-                    if filters.get(key):
-                        date.fromisoformat(filters[key])
-                if filters.get("start") and filters.get("end") and filters["start"] > filters["end"]:
-                    raise ValueError("invalid range")
-                if filters.get("search_id"):
-                    entry = search_log.get_entry(paths, filters["search_id"])
-                    if entry is None:
-                        return await _send(send, 404, _j({"error": "search log not found"}))
-                    report = {"item": _public_rag_entry(entry)}
-                else:
-                    issue = int(filters.get("issue_id") or 0)
-                    if issue < 0:
-                        raise ValueError("invalid issue")
-                    report = search_log.list_entries(paths, task_type=filters.get("task_type", ""),
-                        query=filters.get("query", ""), request_id=filters.get("request_id", ""),
-                        status=filters.get("status", ""), date_from=filters.get("start", ""),
-                        date_to=filters.get("end", ""), offset=offset, limit=limit, issue_id=issue)
-                    report["labels"] = _public_rag_labels(paths, report["items"])
-                    report["items"] = [_public_rag_entry(entry) for entry in report["items"]]
-                return await _send(send, 200, _j(report))
-            except ValueError:
-                return await _send(send, 400, _j({"error": "invalid RAG log filters"}))
-            except Exception:
-                return await _send(send, 503, _j({"error": "RAG logs unavailable"}))
-
-        if path in ("/usage", "/usage/", "/api/v1/usage"):
-            if method != "GET":
-                return await _send(send, 405, _j({"error": "read-only method"}))
-            # [중요] **화면 열기 = 세션 기록 수집 트리거** (사용자 제안 2026-10-04). `/cluster` 의
-            #    「새로고침은 SSH 를 부르지 않는다」 규칙의 **명시적 예외**라 조여 둔다 — 배경 스레드 ·
-            #    한 번에 하나(잠금) · 최소 간격 5분. 응답은 SSH 를 기다리지 않고, 트리거의 어떤
-            #    실패도 화면을 막지 않는다(`session_usage.refresh_in_background` 는 예외를 올리지 않는다).
-            try:
-                from ..work import session_usage
-                session_usage.refresh_in_background()
-            except Exception:                               # noqa: BLE001 — 가져오기 실패도 화면은 연다
-                pass
-            try:
-                query = parse_qs(
-                    (scope.get("query_string") or b"").decode("utf-8", "replace"),
-                    keep_blank_values=True)
-                filters = {key: query[key][0]
-                           for key in ("project", "period", "start", "end", "family", "source")
-                           if key in query}
-                if path == "/api/v1/usage":
-                    from ..work import usage_dashboard
-                    status, body, ctype = 200, _j(usage_dashboard.build_report(**filters)), JSON
-                else:
-                    from . import usage_page
-                    status, body = usage_page.page(filters)
-                    ctype = HTML
-            except ValueError:
-                return await _send(send, 400, _j({"error": "invalid usage filters"}))
-            except Exception:                               # noqa: BLE001
-                return await _send(send, 503, _j({"error": "usage unavailable"}))
-            return await _send(send, status, body, ctype)
-
-        # [중요] **읽기 POST 와 쓰기 POST 를 가른다** (실측 2026-08-13).
-        #    원전은 검색을 `POST /api/v1/search/*` 로 부른다 — HTTP 메서드만 보고 막으면
-        #    **검색 탭이 통째로 죽는다**(내가 그렇게 만들어 놓고 확인해서 잡았다).
-        #    기준은 메서드가 아니라 **무엇을 하는 경로인가** 다: 검색은 읽기다.
-        if method not in ("GET", "HEAD"):
-            if path in READ_POST:
-                pass                                  # 읽기 POST — 아래에서 처리
-            elif method in ("POST", "DELETE"):
-                # 🔴 게시판 쓰기 라우트를 걷었다 (`#812`, 사용자 결정 2026-10-11).
-                #    도메인 생성·chat·update·activate·delete_domain·chat 비우기(DELETE)가 여기서
-                #    `board.*` 로 갔다. 상수(`_W_*`)가 `43e6319`(2026-09-29)에서 빠져 그 뒤로는
-                #    전부 500 NameError 였고, 실사용은 08-20 의 400 한 건이 마지막이었다 —
-                #    기계는 모두 SSH 로 다루므로 쓸 곳이 없다. 이제 「no such write route」 405 다.
-                #    `board.py` 의 쓰기·채팅 함수와 그 도우미도 같은 일감에서 **코드째 지웠다**.
-                #    [주의] 다시 필요하면 **토큰 뒤에** 되살린다 — 공개 접두어 `/api/v1` 에 두지 않는다.
-                return await _send(send, 405, _j({"error": "no such write route",
-                                                  "path": path}))
-            else:
-                return await _send(send, 405, _j({"error": "read-only method"}))
+        refusal = _method_refusal(method, path)
+        if refusal is not None:
+            return await _send(send, *refusal)
 
         try:
             paths = self._paths_fn()
             root = paths.root
         except Exception as e:                               # noqa: BLE001
-            return await _send(send, 503, _j({"error": f"프로젝트 해석 실패: {e}"}))
+            return await _send(send, 503, _resolve_failure(e))
 
         # ── 정적 자산 ──
         if path.startswith("/ontology-static/"):
