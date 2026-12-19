@@ -348,6 +348,13 @@ class CollectTests(unittest.TestCase):
         self.assertEqual((e["project"], e["work_id"], e["task_id"]), ("NS", "20261009_w", "21a0637d"))
         self.assertEqual((e["attributed_by"], e["ledger_source"]), ("ledger", "dispatch,synth"))
 
+    def test_ledger_hit_clears_cwd_task_1302(self):
+        # R477-2·R483-2: 장부 귀속이면 cwd 의 .ax/work/<task> 가 남지 않는다 — work·task 는 dispatch 행에서만(#1019 A)
+        _, e = self._collect_ledger("/home/sim/trunk/NS/.ax/work/ff00ee11/x",
+                                    self._ledger(("NS", "synth", "", "P10")), host="192.168.0.43")
+        self.assertEqual((e["attributed_by"], e["project"], e["work_id"], e["task_id"]),
+                         ("ledger", "NS", None, None))
+
     def test_ledger_conflict_falls_back_to_cwd_1019(self):
         _, e = self._collect_ledger("/home/sim/trunk/NS/.ax/work/abcd1234", self._ledger(
             ("NS", "dispatch", "w1", "t1"), ("AXCluster", "synth", "", "P1")), host="192.168.0.43")

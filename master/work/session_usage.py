@@ -848,8 +848,7 @@ def _place(raw_root: Path, store: Path, host: str, tool: str, origin: str, tmp_p
     by, source = "cwd", None
     if hit:
         by, source, project = "ledger", hit["source"] or None, hit["project"]
-        if hit["task_id"]:
-            task, work = hit["task_id"], hit["work_id"]
+        task, work = hit["task_id"], hit["work_id"]          # R477-2 — cwd 태스크를 남기지 않는다
     cause = None if project else _unassigned_cause(cwd, host, shops)
     rel = _raw_rel(project, host, tool, origin)
     dest = raw_root / rel
