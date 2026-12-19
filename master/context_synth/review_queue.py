@@ -549,15 +549,49 @@ def auth_abandoned(data: dict) -> list:
     return out
 
 
+AGY_POLICY_MARKER = "agy model policy"     # #1320 — agy_models 가 호출 전에 거절한 실패
+# #1320 D2 — 되살리는 것은 2026-12-19 agy 1.6.1 표시명 거절뿐이다. 같은 접두의 다른 정책 실패
+#    (2026-12-01~03 「absent from agy models」 등)는 사용자가 고르지 않았다.
+AGY_LABEL_MARKER = "non-Neon catalog label"
+
+
+def agy_policy_abandoned(data: dict) -> list:
+    """`#1320` agy 1.6.1 표시명 거절로만 포기된 항목 — 실패 이력이 전부 그 정책 문구다."""
+    out = []
+    for it in data["items"]:
+        if it.get("state") != "abandoned":
+            continue
+        fails = [h for h in it.get("history") or () if h.get("result") == "failed"]
+        # 인증 만료 실문구도 같은 접두(agy models 단계 실패)를 단다 — 그건 revive-auth 몫이다
+        # 쿼터 소진(시도 소비 없음)이 앞에 섞인 항목도 같은 묶음이다 — 둘 다 #1320 D1 대체 사유다
+        whys = [h.get("why") or "" for h in fails]
+        label = [w for w in whys if AGY_LABEL_MARKER in w and not auth_reviewer(w)]
+        if label and all(w in label or classify(w) == QUOTA for w in whys):
+            out.append(it)
+    return out
+
+
 def revive_auth(root, *, confirm: bool = False, logf=None) -> dict:
     """`#1072` 인증 만료로만 포기된 항목을 `pending`·시도 0 으로 되돌린다. 기본은 미리보기(쓰기 0).
 
     다른 갈래가 하나라도 섞인 항목은 건드리지 않는다 — 그건 인증이 아니라 그 항목의 문제일 수 있다.
     """
+    return _revive(root, auth_abandoned, "#1072 인증 만료로만 포기된 항목을 되살렸다",
+                   "인증 만료 포기", confirm=confirm, logf=logf)
+
+
+def revive_agy_policy(root, *, confirm: bool = False, logf=None) -> dict:
+    """`#1320` agy 모델 정책 실패로만 포기된 항목을 되살린다. 기본은 미리보기(쓰기 0)."""
+    return _revive(root, agy_policy_abandoned, "#1320 agy 모델 정책 실패로만 포기된 항목을 되살렸다",
+                   "agy 모델 정책 실패 포기", confirm=confirm, logf=logf)
+
+
+def _revive(root, pick, note: str, what: str, *, confirm: bool, logf) -> dict:
+    """Move picked abandoned items back to pending with zero attempts; preview by default."""
     log = logf or (lambda m: None)
     with _locked(root):
         data = _read(root)
-        picked = auth_abandoned(data)
+        picked = pick(data)
         rows = [{"id": it["id"], "kind": it.get("kind"), "key": it.get("key"),
                  "fails": len([h for h in it.get("history") or () if h.get("result") == "failed"]),
                  "updated_at": it.get("updated_at")} for it in picked]
@@ -565,30 +599,30 @@ def revive_auth(root, *, confirm: bool = False, logf=None) -> dict:
             for it in picked:
                 it["state"], it["attempts"], it["last_kind"], it["last_why"] = "pending", 0, "", ""
                 it["updated_at"] = _now()
-                it["history"].append({"at": _now(), "result": "revived",
-                                      "note": "#1072 인증 만료로만 포기된 항목을 되살렸다"})
+                it["history"].append({"at": _now(), "result": "revived", "note": note})
             _write(root, data)
-    log(f"[리뷰큐] 인증 만료 포기 되살리기 {'적용' if confirm else '미리보기'} — {len(rows)}건"
+    log(f"[리뷰큐] {what} 되살리기 {'적용' if confirm else '미리보기'} — {len(rows)}건"
         + "".join(f"\n  {r['kind']}={_short(str(r['key']))} 실패 {r['fails']}회" for r in rows))
     return {"ok": True, "confirmed": confirm, "items": rows}
 
 
 def _main(argv=None) -> int:
-    """사람용 표면: `python -m master.context_synth.review_queue revive-auth [--project P] [--confirm]`."""
+    """사람용 표면: `python -m master.context_synth.review_queue revive-auth|revive-agy-policy [--project P] [--confirm]`."""
     import argparse
     import sys
 
     from ..context_search.paths import resolve
 
     ap = argparse.ArgumentParser(prog="python -m master.context_synth.review_queue")
-    ap.add_argument("op", choices=("revive-auth", "auth-hold"))
+    ap.add_argument("op", choices=("revive-auth", "revive-agy-policy", "auth-hold"))
     ap.add_argument("--project", default="AXCluster")
     ap.add_argument("--confirm", action="store_true")
     a = ap.parse_args(argv)
     if a.op == "auth-hold":
         print(json.dumps(read_auth_hold(), ensure_ascii=False, indent=1))
         return 0
-    out = revive_auth(resolve(a.project).root, confirm=a.confirm,
+    revive = revive_agy_policy if a.op == "revive-agy-policy" else revive_auth
+    out = revive(resolve(a.project).root, confirm=a.confirm,
                       logf=lambda m: print(m, file=sys.stderr, flush=True))
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0

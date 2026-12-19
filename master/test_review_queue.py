@@ -382,6 +382,38 @@ def test_auth_kind_1072():
         check("#1072 섞인 실패·다른 갈래·done 은 그대로",
               [i["state"] for i in Q.items(root) if i["id"] != "commit:x1"] == ["abandoned", "abandoned", "done"])
         shutil.rmtree(root)
+
+        # #1320 (D2) — agy 모델 정책 실패로만 포기된 항목만 되살린다
+        policy = ("리뷰 생성 실패: Antigravity 실패 — agy model policy: ValueError: model resolves to a "
+                  "non-Neon catalog label: gemini-4-neon-medium")
+        root = make_root()
+        data = {"schema": Q.SCHEMA, "items": [
+            {"id": "commit:p1", "kind": "commit", "key": "p1", "state": "abandoned", "attempts": 3,
+             "history": [{"result": "failed", "why": policy}] * 3},
+            {"id": "range:p2", "kind": "range", "key": "p2", "state": "abandoned", "attempts": 3,
+             "history": [{"result": "failed", "why": policy}, {"result": "failed", "why": "타임아웃 240초"}]},
+            {"id": "commit:p3", "kind": "commit", "key": "p3", "state": "abandoned", "attempts": 3,
+             "history": [{"result": "failed", "why": AGY_SIGNIN}] * 3},
+            {"id": "commit:p5", "kind": "commit", "key": "p5", "state": "abandoned", "attempts": 3,
+             "history": [{"result": "failed", "why": "gemini-4-neon-medium: model cooldown 130572s"},
+                         {"result": "failed", "why": policy}]},
+            {"id": "commit:p4", "kind": "commit", "key": "p4", "state": "abandoned", "attempts": 3,
+             "history": [{"result": "failed", "why": "리뷰 생성 실패: Antigravity 실패 — agy model policy: "
+                          "ValueError: model absent from agy models (aliases rejected): gemini-3.8-flash-medium"}] * 3}]}
+        Q.queue_dir(root).mkdir(parents=True)
+        Q.queue_path(root).write_text(json.dumps(data), encoding="utf-8")
+        before = Q.queue_path(root).read_text(encoding="utf-8")
+        dry = Q.revive_agy_policy(root)
+        check("#1320 정책 실패 되살리기 미리보기 — 정책 실패로만 포기된 것만",
+              [r["id"] for r in dry["items"]] == ["commit:p1", "commit:p5"], str(dry))
+        check("#1320 미리보기는 쓰기 0", Q.queue_path(root).read_text(encoding="utf-8") == before)
+        Q.revive_agy_policy(root, confirm=True)
+        p1 = next(i for i in Q.items(root) if i["id"] == "commit:p1")
+        check("#1320 적용 — pending · 시도 0 · 되살림 이력(#1320)", p1["state"] == "pending" and p1["attempts"] == 0
+              and "#1320" in p1["history"][-1].get("note", ""), str(p1))
+        check("#1320 섞인 실패·인증 만료·다른 정책 실패 포기는 그대로",
+              [i["state"] for i in Q.items(root) if i["id"] not in ("commit:p1", "commit:p5")] == ["abandoned"] * 3)
+        shutil.rmtree(root)
     finally:
         os.environ.pop(Q.AUTH_HOLD_ENV, None)
         shutil.rmtree(hold.parent, ignore_errors=True)

@@ -386,7 +386,6 @@ def reviewer_for(authors) -> str:
 #    1.6.1 표시명 변경으로 정책 실패가 transient 3회 → 포기 24건을 냈고, 쿼터 소진 동안은 리뷰가 멈췄다.
 #    그 밖의 실패(타임아웃 등)는 종전대로 폴백하지 않는다.
 FALLBACK_ORDER = ("agy", "codex")
-AGY_POLICY_MARKER = "agy model policy"
 
 
 def fallback_reason(reviewer: str, why: str) -> str:
@@ -398,7 +397,7 @@ def fallback_reason(reviewer: str, why: str) -> str:
         return ""
     if rq.classify(text) == rq.QUOTA:
         return "쿼터 소진"
-    if AGY_POLICY_MARKER in text:
+    if rq.AGY_POLICY_MARKER in text:
         return "모델 정책 실패"
     return ""
 
