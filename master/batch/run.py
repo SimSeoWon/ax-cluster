@@ -89,6 +89,7 @@ class Outcome:
             # #1214 — execute 는 base 가 아니라 baseline(기준선 시각)·revision 을 돌려준다
             return (f"  ▶ {self.key}: 기준선 {r['baseline']} · 리비전 {r['revision'][:12]} · 대상 {r['entries']}건 · "
                     f"검사 완료 {r['checked']} · 이번 실패 {len(r['failed'])} · "
+                    f"이월 {len(r.get('deferred') or {})} · "      # R634-2 — 예산·시간 제한 이월
                     f"남은 {len(r['remaining'])} · 상용 시도 {r['calls']} · "
                     f"{'범위 완료' if r['complete'] else '이어서 검사'}")
         extra = ""

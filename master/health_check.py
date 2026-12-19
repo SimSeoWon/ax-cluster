@@ -430,7 +430,10 @@ def run_scope(paths: ProjectPaths, scope: Scope, *, dry_run: bool = False, calle
             save({path: found}, {})
     res.seconds = round(time.monotonic() - t0, 1)
     if not res.checked and not res.failed:
-        log("검사 대상이 없다 — 기록하지 않는다")
+        if res.deferred:                                     # R634-5 — 예산 소진과 대상 0건을 가른다
+            log(f"예산·시간 제한으로 대상 {len(res.deferred)}개 모두 이월 — 기록하지 않는다")
+        else:
+            log("검사 대상이 없다 — 기록하지 않는다")
         return res
     res.status = status_of(res.checked, res.failed)
     log(f"기록 {paths.diagnostic_db} · {res.status} · 검사 {len(res.checked)} · 실패 {len(res.failed)}")

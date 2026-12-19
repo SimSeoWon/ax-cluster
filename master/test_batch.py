@@ -821,8 +821,112 @@ def test_health_batch_line_1214():
               and ("범위 완료" if result["complete"] else "이어서 검사") in line, line)
 
 
+def test_health_batch_review_fixes_1303():
+    """#1303 — 장부 형식(A)·이월 표시(B·C)·못 푼 범위 보류(F)·잠금 밖 git(G)·지운 파일 제외(J)."""
+    import fcntl
+    from unittest.mock import patch
+
+    from master import health_check, health_common
+    from master.batch import health
+    from master.context_search.paths import ProjectPaths, SourceScope
+
+    KST = timezone(timedelta(hours=9))
+
+    def git(paths, *args):
+        return subprocess.run(["git", "-C", str(paths.repo), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "active"
+        root.mkdir()
+        # A — 객체가 아닌 장부는 형식 오류(ValueError)
+        for broken in ("null", "[]", '"x"'):
+            (root / health.LEDGER).write_text(broken, encoding="utf-8")
+            try:
+                health.read_ledger(root)
+                got = "통과"
+            except Exception as e:                           # noqa: BLE001 — 고치기 전 모양
+                got = type(e).__name__
+            check(f"#1303 A 장부 {broken} → ValueError", got == "ValueError", got)
+        (root / health.LEDGER).unlink()
+
+        # B — 결과 줄에 이월 건수
+        o = R.Outcome(key=gates.WEEKLY_HEALTH.key, label="주말", ran=True, result={
+            "ok": True, "complete": False, "entries": 3, "baseline": "b", "revision": "r" * 12, "checked": 0,
+            "failed": {}, "deferred": {"a.py": "x", "b.py": "y"}, "remaining": ["a.py", "b.py", "c.py"], "calls": 0})
+        check("#1303 B 결과 줄에 이월 2", "이월 2" in o.line(), o.line())
+
+        paths = ProjectPaths("active", root, scope=SourceScope(roots=("pkg",)))
+        (paths.repo / "pkg").mkdir(parents=True)
+        git(paths, "init", "-q", "-b", "main")
+        for name in ("a.py", "b.py"):
+            (paths.repo / "pkg" / name).write_text("v = 1\n", encoding="utf-8")
+        git(paths, "add", "pkg")
+        git(paths, "-c", "user.name=AX Test", "-c", "user.email=ax@test", "commit", "-qm", "c")
+
+        # F — 못 푼 범위는 첫 실패만 경고, 상한을 넘으면 보류(held)로 옮기고 지우지 않는다
+        logs = []
+        bad = {"issue": 1, "base": "a" * 40, "end": "b" * 40, "at": "2026-12-01T00:00:00"}
+        data = {**health.empty(), "ranges": [dict(bad)]}
+
+        def no_rev(*a, **k):
+            raise health_common.HealthError("없는 리비전")
+        with patch.object(health, "log", logs.append):
+            for _ in range(health.HOLD_AFTER + 1):
+                health.expand(paths, data, git=no_rev)
+        check("#1303 F 첫 실패만 [주의] 경고", sum("[주의]" in m for m in logs) == 1, str(logs[:3]))
+        check("#1303 F 상한 넘으면 held 로(삭제 없음) · [중요] 1회",
+              data["ranges"] == [] and [(h["issue"], h["base"]) for h in data["held"]] == [(1, bad["base"])]
+              and sum("[중요]" in m for m in logs) == 1, str((data, logs[-2:])))
+
+        # G — git 조회 동안 장부 잠금을 쥐지 않는다 · 그 사이 마감이 넣은 범위는 보존된다
+        c0 = git(paths, "rev-parse", "HEAD")
+        (paths.repo / "pkg" / "a.py").write_text("v = 2\n", encoding="utf-8")
+        git(paths, "-c", "user.name=AX Test", "-c", "user.email=ax@test", "commit", "-qam", "c2")
+        c1 = git(paths, "rev-parse", "HEAD")
+        tue = datetime(2026, 12, 1, 15, tzinfo=KST)
+        health.add_range(root, issue=5, base=c0, end=c1, now=tue)
+        held, added = [], []
+
+        def probe(repo, *args):
+            with (root / ".health_week.lock").open("a") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(f, fcntl.LOCK_UN)
+                    held.append(False)
+                except BlockingIOError:
+                    held.append(True)
+            if args[0] == "diff" and not added:
+                added.append(1)
+                health.add_range(root, issue=6, base=c0, end=c1, now=tue + timedelta(minutes=1))
+            return health_common._git(repo, *args)
+        health.count_input(paths, now=tue + timedelta(hours=1), git=probe)
+        led = health.read_ledger(root)
+        check("#1303 G count_input 의 git 조회 동안 잠금 없음", held and not any(held), str(held))
+        check("#1303 G 그 사이 마감이 넣은 범위가 남는다", [r["issue"] for r in led["ranges"]] == [6]
+              and "pkg/a.py" in led["files"], str(led))
+
+        # J — HEAD 에서 지운 파일은 수동 정적 검사 대상이 아니다(장부는 그대로)
+        data = health.read_ledger(root)
+        data["files"]["pkg/gone.py"] = {"at": "2026-11-01T00:00:00", "issue": 1}
+        health.save_ledger(root, data)
+        _, targets = health.screening_input(paths, now=tue + timedelta(days=30))
+        check("#1303 J 지운 파일 제외 · 장부 유지", "pkg/gone.py" not in targets
+              and "pkg/gone.py" in health.read_ledger(root)["files"], str(targets))
+
+        # C — 대상이 모두 이월이면 「대상 없음」 과 구분된 로그
+        seen = []
+        with patch.object(health_check, "log", seen.append):
+            scope = health_common.Scope(revision=c1, base="", targets=["pkg/a.py"], excluded={}, deleted=[],
+                                        label="이월")
+            res = health_check.run_scope(paths, scope, callers={"codex": lambda p: (None, "x")}, run_id="r1303",
+                                         budget=health_check.CallBudget(1, time.monotonic() - 1))
+        check("#1303 C 모두 이월 → 이월 로그(대상 없음 아님)", res.deferred and any("이월" in m for m in seen)
+              and not any("검사 대상이 없다" in m for m in seen), str((res.deferred, seen[-2:])))
+
+
 def main() -> int:
-    for fn in (test_health_batch_failed_files_go_last_1298,
+    for fn in (test_health_batch_review_fixes_1303, test_health_batch_failed_files_go_last_1298,
                test_health_batch_static_skips_same_content_without_file_cap_1215, test_health_batch_line_1214, test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout,
                test_health_batch_weekly_ledger_1137, test_health_batch_schedule,
                test_health_batch_static_removes_only_stored_results,

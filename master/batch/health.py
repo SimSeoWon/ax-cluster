@@ -27,6 +27,7 @@ FILES_PER_RUN = 3
 CALLS_PER_RUN = 6
 SECONDS_PER_RUN = 600
 SECONDS_PER_CALL = 90
+HOLD_AFTER = 24          # #1303 — 못 푼 범위를 이만큼(평일 매시간 ≈ 하루) 실패하면 재시도에서 빼 held 로 보류
 
 
 def log(msg: str) -> None:
@@ -39,7 +40,7 @@ def _now(now: datetime | None = None) -> datetime:
 
 
 def empty() -> dict:
-    return {"version": 1, "week": "", "baseline": "", "last_checked": "", "ranges": [], "files": {}}
+    return {"version": 1, "week": "", "baseline": "", "last_checked": "", "ranges": [], "files": {}, "held": []}
 
 
 def read_ledger(root: Path) -> dict:
@@ -48,7 +49,7 @@ def read_ledger(root: Path) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return empty()
-    if data.get("version") != 1:
+    if not isinstance(data, dict) or data.get("version") != 1:   # R633-1 — 객체 아닌 장부도 형식 오류
         raise ValueError(f"지원하지 않는 주간 목록 형식: {path}")
     return {**empty(), **data}
 
@@ -97,15 +98,27 @@ def add_range(root: Path, *, issue: int, base: str, end: str, now: datetime | No
 
 
 def expand(paths: ProjectPaths, data: dict, *, git=health_common._git) -> bool:
-    """쌓인 범위를 검사 대상 파일로 푼다. 저장소에 아직 없는 범위는 남긴다. 바뀌었으면 참."""
+    """쌓인 범위를 검사 대상 파일로 푼다. 저장소에 아직 없는 범위는 남긴다. 바뀌었으면 참.
+
+    `#1303` R673-3 — 못 푼 범위는 실패 횟수(`fails`)를 세고 첫 실패만 경고한다. `HOLD_AFTER` 를 넘으면
+    재시도 목록에서 빼 `held` 로 옮긴다(지우지 않는다 · [중요] 한 번).
+    """
     left, changed = [], False
     for r in data["ranges"]:
         try:
             names = git(paths.repo, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d",
                         r["base"], r["end"]).split("\0")
         except health_common.HealthError as e:
-            log(f"[주의] #{r['issue']} 범위 {r['base'][:12]}..{r['end'][:12]} 를 아직 풀지 못했다 — {e}")
-            left.append(r)
+            r["fails"] = r.get("fails", 0) + 1
+            changed = True
+            where = f"#{r['issue']} 범위 {r['base'][:12]}..{r['end'][:12]}"
+            if r["fails"] > HOLD_AFTER:
+                data.setdefault("held", []).append(r)
+                log(f"[중요] {where} 를 {r['fails']}회 풀지 못해 보류(held)로 옮겼다 — 지우지 않는다 · {e}")
+            else:
+                if r["fails"] == 1:
+                    log(f"[주의] {where} 를 아직 풀지 못했다 — {e}")
+                left.append(r)
             continue
         changed = True
         for name in names:
@@ -141,7 +154,9 @@ def screening_input(paths: ProjectPaths, *, now: datetime | None = None,
     expand(paths, data, git=git)
     cutoff = data["baseline"] if data["week"] == now.date().isoformat() else now.isoformat(timespec="seconds")
     revision = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
-    return revision, _python_due(data, cutoff)
+    # R789-1 — HEAD 에서 지운 파일은 대상이 아니다(배치 execute 의 gone 과 같은 기준 · 장부는 그대로)
+    tree = set(git(paths.repo, "ls-tree", "-rz", "--name-only", revision).split("\0"))
+    return revision, [t for t in _python_due(data, cutoff) if t in tree]
 
 
 def week_done(root: Path, now: datetime | None = None) -> bool:
@@ -151,13 +166,41 @@ def week_done(root: Path, now: datetime | None = None) -> bool:
         return False
 
 
+def _key(r: dict) -> tuple:
+    return (r["issue"], r["base"], r["end"])
+
+
+def resolve_ranges(paths: ProjectPaths, *, git=health_common._git) -> dict:
+    """쌓인 범위를 풀어 장부에 반영하고 그 장부를 돌려준다 (`#1303` R673-4).
+
+    잠금 안에서는 장부를 읽고 합쳐 저장만 한다 — git 은 잠금 밖에서 돈다. 그 사이 마감 훅(`add_range`)이
+    넣은 범위·파일은 병합 때 그대로 남는다.
+    """
+    root = paths.root
+    with ledger_lock(root):
+        data = read_ledger(root)
+    if not data["ranges"]:
+        return data
+    work = {"ranges": [dict(r) for r in data["ranges"]], "files": {}, "held": []}
+    if not expand(paths, work, git=git):
+        return data
+    taken = {_key(r) for r in data["ranges"]}
+    with ledger_lock(root):
+        data = read_ledger(root)
+        data["ranges"] = [r for r in data["ranges"] if _key(r) not in taken] + work["ranges"]
+        data["held"] = data.get("held", []) + work["held"]
+        for t, f in work["files"].items():
+            cur = data["files"].get(t)
+            if cur is None or cur["at"] < f["at"]:
+                data["files"][t] = f
+        save_ledger(root, data)
+    return data
+
+
 def count_input(paths: ProjectPaths, *, now: datetime | None = None, git=health_common._git) -> int:
     """검사할 파일 수. 평일에도 매시간 불리므로 쌓인 범위를 여기서 푼다(LLM 0)."""
     now = _now(now)
-    with ledger_lock(paths.root):
-        data = read_ledger(paths.root)
-        if data["ranges"] and expand(paths, data, git=git):
-            save_ledger(paths.root, data)
+    data = resolve_ranges(paths, git=git)
     cutoff = data["baseline"] if data["week"] == now.date().isoformat() else now.isoformat(timespec="seconds")
     pending = _python_due if paths.name == health_check.STATIC_PROJECT else due
     return len(pending(data, cutoff))
@@ -197,29 +240,35 @@ def execute(paths: ProjectPaths, *, callers: dict | None = None, file_limit: int
     today = now.date().isoformat()
     root = paths.root
     with run_lock(root):
+        resolve_ranges(paths, git=git)                       # #1303 R673-4 — git 은 잠금 밖
         with ledger_lock(root):
             data = read_ledger(root)
-            expand(paths, data, git=git)
             if data["week"] != today:
                 data["week"], data["baseline"] = today, now.isoformat(timespec="seconds")
                 log(f"{today} 기준선 {data['baseline']} — 그 전에 들어온 {len(pending_files(data, data['baseline']))}개")
+                save_ledger(root, data)
             baseline = data["baseline"]
             pending = pending_files(data, baseline)
-            head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
-            if static:
-                tree = {
-                    name for name in git(paths.repo, "ls-tree", "-rz", "--name-only", head).split("\0")
-                    if name and health_common.in_scope(paths, name)
-                }
-                # #1215 — 정적도 같은 내용으로 이미 hc-static 검사된 것은 다시 보지 않는다
-                fresh = health_check.checked_unchanged(paths, [t for t in pending if t in tree], git=git,
-                                                       rule_version=health_check.STATIC_RULE_VERSION)
-            else:
-                tree = health_common._tree(paths, head, git)
-                fresh = health_check.checked_unchanged(paths, [t for t in pending if t in tree], git=git)
-            gone = [t for t in pending if t not in tree]
+            seen = {t: data["files"][t]["at"] for t in pending}
+        head = git(paths.repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
+        if static:
+            tree = {
+                name for name in git(paths.repo, "ls-tree", "-rz", "--name-only", head).split("\0")
+                if name and health_common.in_scope(paths, name)
+            }
+            # #1215 — 정적도 같은 내용으로 이미 hc-static 검사된 것은 다시 보지 않는다
+            fresh = health_check.checked_unchanged(paths, [t for t in pending if t in tree], git=git,
+                                                   rule_version=health_check.STATIC_RULE_VERSION)
+        else:
+            tree = health_common._tree(paths, head, git)
+            fresh = health_check.checked_unchanged(paths, [t for t in pending if t in tree], git=git)
+        gone = [t for t in pending if t not in tree]
+        with ledger_lock(root):
+            data = read_ledger(root)
             for t in [*gone, *fresh]:
-                data["files"].pop(t, None)
+                f = data["files"].get(t)
+                if f is not None and f["at"] == seen[t]:     # 그 사이 다시 들어온 것은 남긴다
+                    data["files"].pop(t)
             if gone or fresh:
                 log(f"지운 대상 {len(gone)} · 이미 같은 내용으로 검사됨 {len(fresh)}")
             pending = pending_files(data, baseline)
