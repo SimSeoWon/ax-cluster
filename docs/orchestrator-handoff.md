@@ -1,9 +1,11 @@
 # 현재 AX 작업 인수인계
 
-## 2026-12-19 — 현재 체크포인트 (리뷰 대응 #1299 · #1300 · #1301 · #1304 · #1302 · #1303 · #1305)
+## 2026-12-19 — 현재 체크포인트 (리뷰 대응 #1299 · #1300 · #1301 · #1304 · #1302 · #1303 · #1305 · #1306)
 
-- **#1305** 문서 최신화·합성·검색(버그) 「완료」 — T1 `71998bf` 흐름 문서 라벨 위반 Counter 비교(같은 문구 증가 거절, #1187 유지) · agy 사본 허용 파일이 심볼릭 링크면 실패·UTF-8 아니면 사유(meta 유지) · doc-sync 재시도 사용량 전부 합산 · T2 `f11c784` rag_labels CLI 서브명령별 인자(list: --issue·--request / summary·check: --issue·--task-type) · context_audit 한 번 읽기·읽기 실패는 unreadable 만 · create_review_tickets 중복 검사 제거·생성 경로 반환 키 유지 · 리포트 390. 9건 applied.
-- 🔴 **실측 점유 #1305 C4** — 배포 뒤 운영 `rag_labels summary/check`(안 쓰는 인자 오류) · doc_sync import 확인 후 `충족`. 이 커밋 직후 배달(`master.issue_wrapup`).
+- **#1306** 인터뷰·플랜·기록(버그) 「완료」 — T1 `6bda37c` 플랜 제안: 기존 플랜 재제안도 미지정 결정 실제 수·「(등록 거절 대상)」은 새 플랜만 · open_decisions falsy 오입력 거절 · 깨진 스펙 태그는 새 플랜 ProposalError/기존 플랜 빈 목록 · 진단 중복 판정에 own 포함·label 타입 검증 · T2 `26b51b8` 비경량 스펙 질문 SB.put 사전 검사 · 건너뛴 단계 질문 거절 · 완료 조건 절 제목 레벨·펜스 인식 · T3 `d3df5ff` parse_stream 타입 방어 · 대기 줄 MapError · 연결 H 재검사 파일 0개면 질문 생략 · 리포트 391. 19건 applied. [주의] 마감 구조 증감: plan_proposal.propose 분기 복잡도 42 신규 — 정리 여부는 사용자 몫(후속 후보).
+- 🔴 **실측 점유 #1306 C5** — 다음 일감의 인터뷰 질문 등록~plan_propose 정상 흐름 1회 후 `충족`. 이 커밋 직후 배달(`master.issue_wrapup`).
+
+- **#1305** 문서 최신화·합성·검색(버그) 「완료」 — T1 `71998bf` 흐름 문서 라벨 위반 Counter 비교(같은 문구 증가 거절, #1187 유지) · agy 사본 허용 파일이 심볼릭 링크면 실패·UTF-8 아니면 사유(meta 유지) · doc-sync 재시도 사용량 전부 합산 · T2 `f11c784` rag_labels CLI 서브명령별 인자(list: --issue·--request / summary·check: --issue·--task-type) · context_audit 한 번 읽기·읽기 실패는 unreadable 만 · create_review_tickets 중복 검사 제거·생성 경로 반환 키 유지 · 리포트 390. 9건 applied. C4 실측 충족(rag_labels summary rc0 · check 통과 · 안 쓰는 인자 rc2 · import 정상).
 - **#1303** 건강도·배치(버그) 「완료」 — 장부 형식 · 이월 표시 · 못 푼 범위 24회 넘으면 held 보류(삭제 없음) · 장부 잠금 밖 git · -z 파싱 · literal pathspec · C++ 분모 · 재검사 전 표시 · 리포트 389. 26건 applied. C5 실측 충족(운영 count_input 0 · linked rc0 — 연결 확정 H 가 없어 「(전 X)」 줄은 실물 미관측).
 - **#1302** 예외 처리(버그) 「완료」 — 리포트 388, 13건 applied, R516-4·R518-21 기각, C6 충족.
 - **#1304** 웨이파인더(버그) 「완료」 — 리포트 387, 13건 applied, C5 충족. 범위 밖(사용자 결정): _merge remote_tip(ls-remote) 예외.
