@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 HOME = "/home/sim"
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[4]
 LOCK = REPO / "AXCluster" / "issue_lock.json"
 ISSUES = REPO / ".ax-issues"
 LEDGER = REPO / "AXCluster" / "interview_ledger.json"

@@ -86,6 +86,12 @@ check("장부: 커밋 아닌 질문 → 거절", not G.chat_approved("s1", "comm
 check("장부: 커밋 승인은 파괴적 아님", not G.chat_approved("s1", "destructive", ledger([Q]), NOW))
 check("장부: 세션 없음 → 거절", not G.chat_approved("", "commit", ledger([Q]), NOW))
 check("장부: 파일 없음 → 거절", not G.chat_approved("s1", "commit", "/nonexistent/x.json", NOW))
+# 실경로 — 주입 없이 저장소 루트의 장부·잠금·worktree 루트를 가리키는가 (#1331 C2 실측 실패)
+ROOT = Path(__file__).resolve().parents[1]
+check("실경로: REPO = 저장소 루트", G.REPO == ROOT, str(G.REPO))
+check("실경로: 장부 = AXCluster/interview_ledger.json", G.LEDGER == ROOT / "AXCluster" / "interview_ledger.json", str(G.LEDGER))
+check("실경로: 잠금 = AXCluster/issue_lock.json", G.LOCK == ROOT / "AXCluster" / "issue_lock.json", str(G.LOCK))
+check("실경로: worktree 루트 = .ax-issues", G.ISSUES == ROOT / ".ax-issues", str(G.ISSUES))
 # Write/Edit
 check("Write AgentTest 차단", G.judge("Write", {"file_path": "/home/sim/AgentTest/x.py"}, "")[0] == "deny")
 check("Edit ~/CLAUDE.md 차단", G.judge("Edit", {"file_path": "/home/sim/CLAUDE.md"}, "")[0] == "deny")
