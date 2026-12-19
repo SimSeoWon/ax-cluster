@@ -471,8 +471,22 @@ def test_open_decisions_existing_plan_and_autonomy_1056():
           and PP.missing_decisions(left) == ["D2"], str(left.get("open_decisions")))
 
 
+def test_strategy_unknown_dep_refused_1302():
+    """R624-1·R631-1 — 선행 구조 개선 검증이 tasks 에 없는 선행 ID 에서 KeyError 로 죽지 않고 거절한다."""
+    tasks = [{"id": "T1", "deps": []}, {"id": "T2", "deps": ["T9"]}]
+    pick = {"choice": PP.FIRST, "why": "w", "how": "h", "tasks": ["T1"]}
+    try:
+        PP.normalize_strategy(pick, tasks)
+        got = "통과"
+    except PP.ProposalError as e:
+        got = str(e)
+    except Exception as e:                                   # noqa: BLE001 — 고치기 전 모양
+        got = f"{type(e).__name__}: {e}"
+    check("#1302 없는 선행 → ProposalError 로 거절(T9 명시)", "T9" in got and not got.startswith("KeyError"), got)
+
+
 def main() -> int:
-    for fn in (test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
+    for fn in (test_strategy_unknown_dep_refused_1302, test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
                test_strategy_required_for_suspects, test_static_notice_does_not_ask_strategy_1211, test_strategy_ask_carries_notes_1132, test_strategy_carries_over, test_linked_h_not_strategy_1283,
                test_set_requires_proposal_and_consent,
                test_latest_proposal_wins, test_edit_after_flow_needs_new_proposal_and_keeps_states,

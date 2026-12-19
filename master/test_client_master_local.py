@@ -730,6 +730,15 @@ def test_master_hooks() -> None:
             except ml.MasterLocalError as e:
                 got = str(e)
             check(f"#1040 {why} → 덮지 않는다", why in got, got)
+        # R517-2·R518-13 (#1302) — 형식이 어긋난 설정은 예외 없이 (False, 사유)
+        for broken in ("[1]", '"x"', '{"hooks": [1]}', '{"hooks": {"Stop": [1]}}', '{"hooks": {"Stop": {}}}',
+                       '{"hooks": {"Stop": [{"hooks": {}}]}}'):
+            try:
+                ok, bad = ml.hooks_ok(broken, p, "claude")
+                got = (ok, bool(bad))
+            except Exception as e:                           # noqa: BLE001 — 고치기 전 모양
+                got = f"{type(e).__name__}: {e}"
+            check(f"#1302 hooks_ok {broken} → (False, 사유)", got == (False, True), str(got))
 
 
 def test_foreign_table_inside_block_1061() -> None:

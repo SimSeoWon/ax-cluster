@@ -149,6 +149,9 @@ def normalize_strategy(raw, tasks: list[dict]) -> dict:
     first, deps = set(_deps_of(raw.get("tasks"))), {t["id"]: set(t["deps"]) for t in tasks}
     if not first or not first < deps.keys():
         raise ProposalError(f"{FIRST}: strategy.tasks 에 구조 개선 태스크 ID 를 적고, 원래 작업 태스크를 따로 둔다")
+    unknown = sorted(set().union(*deps.values()) - deps.keys())
+    if unknown:                                              # R624-1 — KeyError 대신 거절
+        raise ProposalError(f"{FIRST}: tasks 에 없는 선행 ID {', '.join(unknown)}")
     for tid in deps:
         seen, todo = set(), [tid]
         while todo:

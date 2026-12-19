@@ -509,13 +509,21 @@ def hooks_text(existing: str, p: "Paths", source: str, what: str) -> str:
 def hooks_ok(text: str, p: "Paths", source: str) -> tuple:
     """(관리 훅이 정확히 한 벌씩 있나, 빠진·어긋난 것)."""
     try:
-        hooks = (json.loads(text or "{}") or {}).get("hooks") or {}
+        data = json.loads(text or "{}") or {}
     except ValueError:
         return False, ["JSON 아님"]
+    hooks = data.get("hooks") or {} if isinstance(data, dict) else None
+    if not isinstance(hooks, dict):                          # R517-2 — 형식 오류도 중단 없이 사유로
+        return False, ["형식 오류: 최상위·hooks 가 객체가 아님"]
     bad = []
     for event, script, timeout in MASTER_HOOKS:
         want = hook_command(p, script, source)
-        got = [h for e in (hooks.get(event) or []) for h in (e.get("hooks") or []) if isinstance(h, dict)
+        entries = hooks.get(event) or []
+        if not isinstance(entries, list) or not all(
+                isinstance(e, dict) and isinstance(e.get("hooks") or [], list) for e in entries):
+            bad.append(f"{event}(형식 오류)")
+            continue
+        got = [h for e in entries for h in (e.get("hooks") or []) if isinstance(h, dict)
                and str(HOOKS_DIR / script) in str(h.get("command", ""))]
         if len(got) != 1 or got[0].get("command") != want or got[0].get("timeout") != timeout:
             bad.append(event)
