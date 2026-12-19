@@ -130,6 +130,7 @@ class RunnerResult:
         self.serial = ""
         self.state = ""
         self.why = ""
+        self.skipped = False       # `#1324` — 이번 회차 막힌 리뷰어라 호출 없이 되돌렸다
 
     def __repr__(self) -> str:                                   # pragma: no cover
         return (f"<RunnerResult {self.claimed[:8] or '-'} state={self.state} "
@@ -416,18 +417,55 @@ def same_family(reviewer: str, authors) -> bool:
     return reviewer in (authors or ())
 
 
-def auth_fallback(primary, reviewer: str, authors, make_ask, *, root, provenance: dict, log):
+BLOCKED_WHY = "이번 회차 한도로 막힌 리뷰어 — 호출하지 않았다(model cooldown 과 같은 한도, #1324)"
+
+
+def blocked_out(reviewer: str, authors, blocked, alt_ok) -> bool:
+    """`#1324` — 이번 회차 한도로 막힌 리뷰어만 남는 항목인가. 대체는 agy 한도일 때만 열린다(`#1320`).
+
+    `alt_ok(alt)` 는 그 대체 리뷰어를 실제로 부를 수 있는지(대역 주입 검사는 대체 대역이 있을 때만).
+    """
+    if not blocked or reviewer not in blocked:
+        return False
+    if reviewer != "agy":
+        return True
+    alt = fallback_for(reviewer, authors)
+    return not alt or alt in blocked or not alt_ok(alt)
+
+
+def _skip_blocked(paths, item, res, authors, blocked, review_call, fallback_calls, log) -> bool:
+    """`#1324` — 이번 회차 막힌 리뷰어로만 갈 항목은 호출 없이 시도 미소비로 되돌린다(`#847` 재호출 금지)."""
+    reviewer = reviewer_for(authors)
+
+    def alt_ok(alt):
+        return review_call is None or bool((fallback_calls or {}).get(alt))
+    if not blocked_out(reviewer, authors, blocked, alt_ok):
+        return False
+    why = f"{_REVIEWERS[reviewer][0]} 실패 — {BLOCKED_WHY}"
+    log(f"[리뷰큐] {str(item['key'])[:12]} 이번 회차 막힘 {sorted(blocked)} — 건너뜀(시도 미소비)")
+    rq.finish(paths.root, item["id"], ok=False, why=why, logf=log)
+    res.state, res.why, res.skipped = "failed", why, True
+    return True
+
+
+def auth_fallback(primary, reviewer: str, authors, make_ask, *, root, provenance: dict, log, blocked=None):
     """리뷰 호출을 감싼다 — 인증 만료면 대체 리뷰어로 한 번 바꾸고, 그 뒤 호출(형식 재시도)도 대체로 한다.
 
     `make_ask(reviewer)` 가 None 이면 대체하지 않는다(대역 주입 검사가 대체 대역을 안 준 경우).
     돌려주는 `state["used"]` 가 실제로 리뷰한 리뷰어다 — 성공 뒤 그 리뷰어의 인증 대기를 지운다.
     """
     state = {"used": reviewer, "ask": primary}
+    blocked = blocked if blocked is not None else set()
 
     def chat(prompt, **kw):
         try:
+            if state["used"] == reviewer and reviewer in blocked:
+                # `#1324` — 이번 회차 한도로 막힌 리뷰어는 다시 부르지 않는다(`#847`) — 곧바로 대체로 간다
+                raise rg.ReviewChatError(f"{_REVIEWERS[reviewer][0]} 실패 — {BLOCKED_WHY}")
             return state["ask"](prompt, **kw)
         except rg.ReviewChatError as error:
+            if rq.is_quota(rq.classify(str(error))):
+                blocked.add(state["used"])                 # `#1324` — drain 이 이번 회차 막힌 리뷰어를 기억한다
             if state["used"] != reviewer:
                 raise
             reason = fallback_reason(reviewer, str(error))
@@ -615,7 +653,7 @@ def range_context(paths, issue, base: str, end: str, collect, *, logf=None) -> t
 def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
              write=None, review_call=None, range_noter=None,
              exclude=(), scope_chat=None, context_collect=None,
-             fallback_calls=None) -> RunnerResult | None:
+             fallback_calls=None, blocked=None) -> RunnerResult | None:
     """큐에서 하나를 꺼내 로컬 초안 → Antigravity 최종 리뷰까지 만든다.
 
     `context_collect` (`#946`) — 일감·태스크 컨텍스트 수집기(`issue_context.collect`). **기본 None = 수집 안 함**
@@ -625,8 +663,11 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
     `exclude` — 꺼내지 않을 항목 id(`#880`, `drain` 이 이번 회차에 꺼낸 것을 넘긴다).
     `scope_chat` — 범위 플랜(`kind=scope`, `#639`)의 플랜 생성 호출 대역(테스트 자리).
     `fallback_calls` (`#1072`) — 인증 만료 대체 리뷰어 대역 {리뷰어: chat}. `review_call` 을 주입하고 이것을 안
-    주면 대체하지 않는다(종전 검사 그대로)."""
+    주면 대체하지 않는다(종전 검사 그대로).
+    `blocked` (`#1324`) — 이번 회차 한도로 막힌 리뷰어 집합(`drain` 이 넘기고, 한도 실패가 여기에 더한다).
+    """
     log = logf or (lambda m: None)
+    blocked = blocked if blocked is not None else set()
     res = RunnerResult()
     item = rq.claim(paths.root, exclude=exclude, logf=log)
     if item is None:
@@ -637,7 +678,7 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
     if item.get("kind") == "range":
         return run_range(paths, item, res, logf=log, review_call=review_call,
                          range_noter=range_noter, context_collect=context_collect,
-                         fallback_calls=fallback_calls)
+                         fallback_calls=fallback_calls, blocked=blocked)
     if item.get("kind") == "scope":
         # `#639` — 범위 플랜. 산출물은 리뷰가 아니라 플랜이다(`plans/_scope/`). 본체는 `scope_plan`.
         from . import scope_plan                                   # noqa: PLC0415
@@ -689,6 +730,9 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
         res.state, res.why = "failed", "diff 없음"
         return res
 
+    if blocked and _skip_blocked(paths, item, res, commit_authors(paths.root, commit, log), blocked,
+                                 review_call, fallback_calls, log):
+        return res
     decls = declarations(repo, src, commit)
     from .synth import homonym_class_files                          # noqa: PLC0415
     class_files = homonym_class_files(paths)
@@ -774,7 +818,8 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
         else:
             make_alt = lambda alt: (fallback_calls or {}).get(alt)                                  # noqa: E731
         provenance = {"draft_model": model, "review_model": label}
-        ask, used = auth_fallback(ask, reviewer, authors, make_alt, root=paths.root, provenance=provenance, log=log)
+        ask, used = auth_fallback(ask, reviewer, authors, make_alt, root=paths.root, provenance=provenance, log=log,
+                                  blocked=blocked)
         # `#728` — 퇴고(agy)도 초고와 **같은 task_id** 로 트윈의 `usage_log.jsonl` 에 남긴다.
         #    초고는 `local:<모델>`, 퇴고는 `agy` 레인으로 갈린다(기록은 `layer2_verify.call_agy_why`).
         with usage_mod.sink(paths.usage_log, source="review", task_id=str(commit)[:12]):
@@ -1077,7 +1122,7 @@ def retry_range_notes(paths, *, noter=None, logf=None) -> int:
 
 def run_range(paths, item: dict, res: RunnerResult, *, logf=None,
               review_call=None, range_noter=None, context_collect=None,
-              fallback_calls=None) -> RunnerResult:
+              fallback_calls=None, blocked=None) -> RunnerResult:
     """일감 범위 항목(`kind=range`, `#879`) — 합친 diff 를 Antigravity 로 한 번 리뷰한다.
 
     커밋 경로와 다른 점: 로컬 초고를 만들지 않는다(근거는 결정적 선언부만 — 초고는 사실 게이트를
@@ -1179,6 +1224,9 @@ def run_range(paths, item: dict, res: RunnerResult, *, logf=None,
     from ..work import usage as usage_mod                         # noqa: PLC0415
     # 🔴 `#920` — 범위 끝 커밋이 속한 라운드의 작성 계열로 고른다(커밋 리뷰와 같은 판정)
     authors = commit_authors(paths.root, end, log)
+    blocked = blocked if blocked is not None else set()
+    if blocked and _skip_blocked(paths, item, res, authors, blocked, review_call, fallback_calls, log):
+        return res
     reviewer = reviewer_for(authors)
     label = _REVIEWERS[reviewer][0]
     log(f"[리뷰큐] 범위 {tag} 리뷰어 {label} (작성 계열 {list(authors) or '미상'})")
@@ -1199,7 +1247,8 @@ def run_range(paths, item: dict, res: RunnerResult, *, logf=None,
         else:
             make_alt = lambda alt: (fallback_calls or {}).get(alt)                                # noqa: E731
         provenance = {"review_model": label}
-        ask, used = auth_fallback(ask, reviewer, authors, make_alt, root=paths.root, provenance=provenance, log=log)
+        ask, used = auth_fallback(ask, reviewer, authors, make_alt, root=paths.root, provenance=provenance, log=log,
+                                  blocked=blocked)
         with usage_mod.sink(paths.usage_log, source="review", task_id=f"issue{issue}"):
             # `#970` — 거르기 전 목록(뺀 파일 이름이 프롬프트에 실린다)
             reviewed = rg.review_range(
@@ -1240,24 +1289,34 @@ def drain(paths, *, limit: int = 5, logf=None, deadline: float | None = None,
     log = logf or (lambda m: None)
     out = []
     seen: set = set()          # `#880` — 이번 회차에 꺼낸 항목은 다시 꺼내지 않는다
-    for _ in range(max(1, limit)):
+    blocked: set = set()       # `#1324` — 이번 회차 한도로 막힌 리뷰어(막힌 것만 건너뛰고 회차는 계속)
+    done = 0
+    while done < max(1, limit):
         if deadline is not None:
             left = deadline - clock()
             if left < ITEM_WORST:
                 log(f"[리뷰큐] 시간 예산 — 남은 {int(left)}초 < 한 건 최악 {ITEM_WORST}초 · 다음 회차로 넘긴다")
                 break
-        r = run_once(paths, logf=logf, exclude=seen, **kw)
+        r = run_once(paths, logf=logf, exclude=seen, blocked=blocked, **kw)
         if r is None:
             if seen:
                 log(f"[리뷰큐] 이번 회차에 꺼낸 {len(seen)}건 외에 대기 없음 — 실패분은 다음 회차가 다시 집는다")
             break
         seen.add(r.item_id)
         out.append(r)
-        # `#847` — 한도(쿨다운 포함)는 모델 단위다. 같은 회차의 다음 항목도 똑같이 막히므로
-        #    더 꺼내지 않는다 — 방금 재큐된 항목을 곧바로 다시 집어 헛도는 것도 막는다.
+        if r.skipped:                                  # 호출 없이 되돌린 항목은 처리 수에 넣지 않는다
+            continue
+        done += 1
+        # `#847` — 한도(쿨다운 포함)는 모델 단위라 그 리뷰어는 다시 부르지 않는다. `#1324` — 그러나 회차는
+        #    멈추지 않는다: 막힌 리뷰어만 기억하고 대체 가능한 항목은 계속 리뷰한다. 재큐 항목은 seen 이 막는다.
         if r.state == "failed" and rq.is_quota(rq.classify(r.why)):
-            log(f"[리뷰큐] 한도 — 회차 중단 ({(r.why or '')[:80]})")
-            break
+            if not blocked:
+                log(f"[리뷰큐] 한도 — 막힌 리뷰어를 가리지 못했다 · 회차 중단 ({(r.why or '')[:80]})")
+                break
+            if set(FALLBACK_ORDER) <= blocked:
+                log(f"[리뷰큐] 한도 — 모든 리뷰어 이번 회차 막힘 {sorted(blocked)} · 회차 종료")
+                break
+            log(f"[리뷰큐] 한도 — 이번 회차 막힘 {sorted(blocked)} · 다른 리뷰어로 갈 항목은 계속")
     return out
 
 

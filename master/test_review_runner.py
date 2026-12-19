@@ -827,16 +827,70 @@ def test_쿨다운은_시도를_쓰지_않고_회차를_멈춘다():
     out = R.drain(Paths(root), limit=5, logf=logs.append,
                   draft_call=lambda p: "없음", review_call=cooled)
     its = {it["key"]: it for it in Q.items(root)}
-    check("⑯ 한 건만 처리하고 멈춘다", len(out) == 1 and len(calls) == 1, f"{len(out)} {len(calls)}")
+    check("⑯ 막힌 모델은 한 번만 부른다(#847 · #1324 다음 항목은 호출 없이 건너뜀)", len(calls) == 1, f"{len(out)} {len(calls)}")
     check("⑯ 시도를 소비하지 않는다", its[head]["attempts"] == 0 and its[head]["state"] == "pending",
           str(its[head]))
-    check("⑯ 다음 항목은 손대지 않았다", its[first]["attempts"] == 0 and its[first]["state"] == "pending")
-    check("⑯ 회차 중단을 로그에 남긴다", any("회차 중단" in x for x in logs), str(logs[-3:]))
+    check("⑯ 다음 항목도 시도 미소비 대기", its[first]["attempts"] == 0 and its[first]["state"] == "pending")
+    check("⑯ 막힌 리뷰어를 로그에 남긴다", any("이번 회차 막힘" in x for x in logs), str(logs[-3:]))
     # 쿨다운이 아닌 실패는 종전대로 다음 항목으로 넘어간다
     calls.clear()
     out = R.drain(Paths(root), limit=5, draft_call=lambda p: "없음",
                   review_call=lambda p: (_ for _ in ()).throw(RG.ReviewChatError("연결 끊김")))
     check("⑯ 일반 실패는 회차를 멈추지 않는다", len(out) >= 2, str(len(out)))
+    shutil.rmtree(root)
+
+
+def test_막힌_리뷰어만_건너뛰고_회차를_계속한다_1324():
+    """`#1324` — 한도 실패 1건에 회차를 멈추지 않는다: 막힌 리뷰어만 기억하고, 대체 가능한 항목은 계속 리뷰한다."""
+    root, head = make_repo()
+    repo = Path(root) / "repo"
+    first = git(repo, "rev-parse", "HEAD~1").stdout.strip()
+    IT.register(root, 31, project="P", base="a" * 40, end=first, hashes=[first], authors=["agy"])
+    IT.register(root, 32, project="P", base="a" * 40, end=head, hashes=[head], authors=["claude"])
+    Q.enqueue(root, key=first, files=["Source/M/A.cpp"])
+    Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
+    calls, logs = [], []
+    orig = _patched_reviewers(calls)
+
+    def codex_cool(_p, **kw):
+        calls.append("codex")
+        raise RG.ReviewChatError("Codex 실패 — rc=1: error: Individual quota reached. RESOURCE_EXHAUSTED (code 429)")
+    R.codex_only = codex_cool
+    try:
+        out = R.drain(Paths(root), limit=5, logf=logs.append)
+    finally:
+        _restore_reviewers(orig)
+    its = {it["key"]: it for it in Q.items(root)}
+    check("#1324 작성 agy 커밋 — codex 한도 → 시도 미소비 대기", its[first]["state"] == "pending"
+          and its[first]["attempts"] == 0, str(its[first]))
+    check("#1324 회차를 멈추지 않고 작성 claude 커밋은 agy 로 리뷰", its[head]["state"] == "done", str(its[head]))
+    check("#1324 codex 는 한 번만", [c if isinstance(c, str) else c[0] for c in calls].count("codex") == 1, str(calls))
+    check("#1324 「회차 중단」 없음", not any("회차 중단" in x for x in logs), str(logs[-4:]))
+
+    # agy 가 막히면 같은 회차의 다음 항목은 agy 를 부르지 않고 바로 대체 리뷰어로 간다
+    shutil.rmtree(root)
+    root, head = make_repo()
+    repo = Path(root) / "repo"
+    first = git(repo, "rev-parse", "HEAD~1").stdout.strip()
+    IT.register(root, 33, project="P", base="a" * 40, end=first, hashes=[first], authors=["claude"])
+    IT.register(root, 34, project="P", base="a" * 40, end=head, hashes=[head], authors=["claude"])
+    Q.enqueue(root, key=first, files=["Source/M/A.cpp"])
+    Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
+    calls, logs = [], []
+    orig = _patched_reviewers(calls)
+
+    def agy_cool(_p, **kw):
+        calls.append("agy")
+        raise RG.ReviewChatError("Antigravity 실패 — gemini-4-neon-medium: model cooldown 68000s")
+    R.agy_only = agy_cool
+    try:
+        R.drain(Paths(root), limit=5, logf=logs.append)
+    finally:
+        _restore_reviewers(orig)
+    names = [c if isinstance(c, str) else c[0] for c in calls]
+    check("#1324 agy 는 회차에 한 번만 · 두 항목 모두 codex", names.count("agy") == 1 and names.count("codex") == 2,
+          str(names))
+    check("#1324 두 항목 done", all(it["state"] == "done" for it in Q.items(root)), str(Q.items(root)))
     shutil.rmtree(root)
 
 
@@ -1373,7 +1427,7 @@ def test_인증_만료면_교차_계열_대체_1072():
 
 
 if __name__ == "__main__":
-    for fn in (test_인증_만료면_교차_계열_대체_1072, test_동명_클래스_고지_971, test_동명_단순행_강등_1166, test_로컬뒤_antigravity가_퇴고한다, test_커밋_리뷰도_범위밖_파일을_싣는다_970, test_range_context_annotation_970,
+    for fn in (test_막힌_리뷰어만_건너뛰고_회차를_계속한다_1324, test_인증_만료면_교차_계열_대체_1072, test_동명_클래스_고지_971, test_동명_단순행_강등_1166, test_로컬뒤_antigravity가_퇴고한다, test_커밋_리뷰도_범위밖_파일을_싣는다_970, test_range_context_annotation_970,
                test_로컬_없음이어도_antigravity가_본다,
                test_초안_실패여도_antigravity가_마무리한다,
                test_기존_초안_재사용과_실패_보존,
