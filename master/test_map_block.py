@@ -338,10 +338,20 @@ def test_fog_keys_goal_1091():
     check("#1091 id_key — 노드 먼저, 안개 키 나중", sorted(["F2", "P1", 3], key=MB.id_key) == [3, "P1", "F2"])
 
 
+def test_pending_empty_1301():
+    """`#1301` R854-2·R861-2 — 비어 있는 계기·까닭은 쓰기(render)에서 거절한다 — 읽기와 같은 규칙."""
+    nodes = [MB.MapNode("P1", "t", "작업", None, "완료")]
+    for p in (MB.Pending("P1", "", "선행"), MB.Pending("P1", "#9 마감", "")):
+        blk = MB.MapBlock("목적", "", nodes, [], [], pending=[p])
+        check(f"#1301 빈 계기·까닭 렌더 거절 — {p}", _raises(lambda: MB.render(blk), "비었다"))
+    ok = MB.MapBlock("목적", "", nodes, [], [], pending=[MB.Pending("P1", "#9 마감", "선행")])
+    check("#1301 정상 대기 줄은 왕복 그대로", MB.parse(MB.render(ok)) == ok)
+
+
 def main() -> int:
     for fn in (test_fog_keys_goal_1091, test_roundtrip, test_examples_parse, test_put, test_tag_rejections, test_section_rejections,
                test_table_rejections, test_render_rejections, test_node_marker, test_quoted_marker_1027,
-               test_planned_keys_1036):
+               test_planned_keys_1036, test_pending_empty_1301):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_map_block: {PASS}/{total} 통과")

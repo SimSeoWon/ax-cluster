@@ -495,6 +495,8 @@ def render(block: MapBlock) -> str:
     oos = ["- " + _item(x, "범위 밖") for x in block.out_of_scope]
     _check_pending(block.nodes, block.pending)
     for p in block.pending:
+        if not p.trigger or not p.why:            # `#1301` R854-2·R861-2 — parse 와 같은 규칙: 쓴 것이 읽혀야 한다
+            raise MapError(f"{PENDING} 줄의 계기·까닭이 비었다: {p}")
         if p.trigger != p.trigger.strip() or p.why != p.why.strip() or PENDING_SEP in p.why:
             raise MapError(f"{PENDING}: 계기·까닭은 앞뒤 공백·'{PENDING_SEP.strip()}' 없이 쓴다: {p}")
     pend = ["- " + _item(pending_text(p), PENDING) for p in block.pending]
