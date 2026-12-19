@@ -485,6 +485,51 @@ def test_strategy_unknown_dep_refused_1302():
     check("#1302 없는 선행 → ProposalError 로 거절(T9 명시)", "T9" in got and not got.startswith("KeyError"), got)
 
 
+def test_entrypoints_pass_project_1308():
+    """R622-6·R629-5 — 두 진입점이 `plan_proposal.propose` 에 프로젝트를 기대대로 넘긴다.
+
+    8101 `/api/v1/plan/propose` 는 마운트 관문을 지난 프로젝트 이름을, MCP `plan_propose_tool` 은 빈 값(=마운트
+    프로젝트 — `resolve_mounted_only("")`)을 넘긴다.
+    """
+    import os
+    import shutil
+    import tempfile
+    from unittest.mock import patch
+    from master.projects.mcp_tools import plan as MP
+    from master.test_tagging import _live_queue
+    seen = []
+
+    def fake(*a, **k):
+        seen.append(k.get("project", None))
+        return {"ok": True, "issue_id": a[0]}
+    with patch.object(PP, "propose", fake):
+        MP.plan_propose_tool(1, TASKS, [], "근거")
+    check("#1308 MCP plan_propose_tool → project 빈 값(마운트 프로젝트)", seen == [None] or seen == [""], str(seen))
+
+    tmp = Path(tempfile.mkdtemp(prefix="ax-1308-"))
+    old = os.environ.get("AX_PROJECTS_ROOT")
+    try:
+        proots = tmp / "projects"
+        (proots / "AXCluster").mkdir(parents=True)
+        (proots / "projects.yaml").write_text("version: 1\nactive: AXCluster\nprojects:\n- AXCluster\n",
+                                              encoding="utf-8")
+        os.environ["AX_PROJECTS_ROOT"] = str(proots)
+        c, _m, req_t, _w = _live_queue(tmp)
+        seen.clear()
+        with patch.object(PP, "propose", fake):
+            r = c.post("/api/v1/plan/propose", json={"project": "AXCluster", "issue_id": 1, "tasks": TASKS,
+                                                     "checklist": [], "why": "근거"},
+                       headers={"Authorization": f"Bearer {req_t}"})
+        check("#1308 8101 /api/v1/plan/propose → 관문을 지난 project 를 넘긴다",
+              r.status_code == 200 and seen == ["AXCluster"], f"{r.status_code} {r.text[:200]} {seen}")
+    finally:
+        if old is None:
+            os.environ.pop("AX_PROJECTS_ROOT", None)
+        else:
+            os.environ["AX_PROJECTS_ROOT"] = old
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_review_fixes_1306():
     """#1306 — B 재제안 미지정 실제 수·거절 표기 · C falsy 오입력 · D 깨진 스펙 · J own 순서 · K label 타입·빈 own."""
     from master import spec_block as SB
@@ -550,7 +595,7 @@ def test_review_fixes_1306():
 
 
 def main() -> int:
-    for fn in (test_review_fixes_1306, test_strategy_unknown_dep_refused_1302, test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
+    for fn in (test_entrypoints_pass_project_1308, test_review_fixes_1306, test_strategy_unknown_dep_refused_1302, test_propose_records_note, test_propose_refusals, test_propose_carries_diagnostics,
                test_strategy_required_for_suspects, test_static_notice_does_not_ask_strategy_1211, test_strategy_ask_carries_notes_1132, test_strategy_carries_over, test_linked_h_not_strategy_1283,
                test_set_requires_proposal_and_consent,
                test_latest_proposal_wins, test_edit_after_flow_needs_new_proposal_and_keeps_states,
