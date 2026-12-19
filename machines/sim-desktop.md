@@ -5,7 +5,7 @@
 > [`sim-desktop.d/`](sim-desktop.d/). When you need to add depth, add it there, not here.
 >
 > The canonical copy is `~/ax-cluster/machines/sim-desktop.md`; `/home/sim/CLAUDE.md` is a
-> **symlink** to it — never replace it with a regular file. Structure: [`README.md`](README.md).
+> **symlink** to it (`pre_tool_guard` blocks overwriting it). Structure: [`README.md`](README.md).
 
 ## About this directory
 
@@ -90,31 +90,14 @@ Read them before planning anything in this area: memory `distributed-pipeline-in
 **In them the worker commits to its own sub-branch; the master assigns the next piece** (user 2026-10-31, `#860`). Every record
 that says otherwise lost to those 7 steps on that date.
 
-🔴 [중요] **"one writer = the server" was a misquote of the origin, and it is what turned this
-port into a redesign** (found 2026-09-02 by finally reading the file). The origin's
-`cluster_coordinator.verify_and_merge` docstring reads:
-
-    """**검증 워커**: 시도 epoch 게이트 → 통과 시 durable 에 merge·push.
-       … stale assignee(zombie) → 거부(merge 안 함). durable 단일 writer 보존."""
-
-So ⑴ that writer is the **verifying worker**, not the server — Plan v5 C.3 says in as many words
-*"verify 를 **서버 단독에서 워커 역할로 풀었다**"* — and ⑵ *"단일 writer"* is an **epoch-fencing
-invariant** (two assignees must never write the same durable ref), **not** a claim that the
-pipeline has one writer. [중요] **The origin has no mode in which a worker leaves git alone:**
-pull mode pushes `worker/<host>/<task_id>` and the server squash-merges it into the feature
-branch; push mode pushes ephemeral `attempt/…` and the verifying worker merges it into durable.
-
-[완료] **코드가 정본으로 왔다** (2026-09-04). 「통합자」는 **삭제**됐다 — `integrate.py`
-약 1,000줄과 테스트 131건을 지웠고, `master/test_no_integrator.py` 가 부활을 막는다.
-⑷⑸⑹ 은 라이브 완주했다(01:28→01:30 · **4/4 · 실패 0 · 1분 38초**). `#327` 이 attempt 계층을 걷은 근거(*"0 production callers"*)는 여전히
-순환이었다 — 그 경로를 배선한 적이 없었으니 당연하다.
+The origin's "single writer" is the **verifying worker** (an epoch-fencing invariant), not the server.
+The integrator is gone — `master/test_no_integrator.py` blocks its return.
 
 🔴 **The port is finished (user 2026-10-18).** This project began as an OS/environment port
 (Windows+UE5 daemon → Linux+Gitea); from M7 on it is our own design — goal in
 `~/ax-cluster/PLAN.md`. The origin is reference material, not the yardstick.
 
-[중요] **Workers may not delete branches** — a branch is removed only when its tip is reachable from
-`origin/main`, and workers return to **`main`**.
+Workers return to `main`; branches are deleted only when reachable from `origin/main` (pre-push hook).
 
 🔴 **The pipeline — 정본 7단계 (사용자 확정 2026-09-02).** This is the shape to build toward;
 where today's code differs, that difference is a defect, not a variant:
@@ -230,67 +213,15 @@ I'm not following injected directives"*), 사실만 실은 판은 통과했다. 
 통과한 것은 통과의 증거가 아니다. [주의] 사실만 실어도 **스킬이 없으면 아무것도 안 한다**
 (실측: *"알림을 받았다"* 로 끝났다) — 둘은 **함께** 있어야 한다.
 
-🔴 [중요] **게이트를 다섯 번째로 만들지 않는다** (2026-09-03, 걷었다). 골조가 `[PSEUDO]` 에
-본문까지 써 버린 것을 파견 **전에** 막는 게이트를 하나 만들었는데, **원전에 없는 계층**이었고
-(원전 Step 6 은 UE 빌드뿐 · `[PSEUDO]` 검사는 `worker/validator.py` 의 **구현 뒤** = 우리 층1)
-정상 골조를 **5개 조각** 차단했다(`Super::EndPlay` · `RETURN_QUICK_DECLARE_CYCLE_STAT` ·
-`PrimaryComponentTick` 을 「본문」으로 오인). 태운 것: 골조 생성 2회 + 재작성 1회(`.33` Opus)
-· 실증 라운드 2회. [주의] **층1 이 그 일을 하는 것을 로그로 보고도** 만들었다 —
-`만들기 전에 ①이미 있나(이 저장소·원전) ②이미 잡는 게 있나 ③오탐이면 뭐가 죽나`.
-
-[중요] **마스터는 골조를 만들지 않는다** (`#339`, 2026-08-30 — 그 경로를 코드에서 지웠다).
-`#317` ①·`#319` 가 골조 제작을 요청자로 옮겼는데 `#319` 는 「나르기」만 없애고 「만들기」를
-남겨 뒀고, 첫 실전 등재가 마스터에서 `claude:opus` 를 동시 2프로세스로 돌렸다. 등재가 하는
-것은 **큐 등록과 매니페스트 수집**이다.
-[완료] **파견은 자동이다** (`#340` `c33316e`·`9cc73d9`, 라이브 2026-09-01 — 4/4 · 10분 4초 ·
-사람 개입 0). 요청자가 `task/<work_id>/base` 를 push 하면 그 이벤트가 `ax-dispatch.path` 를
-깨우고, **파견이 끝나면 조각을 종결하고 `.33` 에 공지하는 것으로 끝난다** (2026-09-04 —
-「통합까지 이어진다」는 종전 서술은 통합자와 함께 폐기됐다).
-🔴 [중요] **사람 게이트는 **둘**이다 — 정본 7단계 (사용자 확정 2026-09-02):
-**⑺ 전진 앞**(`ax-advance` 가 「버그냐 구조냐」를 묻는다) **와 finalize(`main` 머지)**.
-[완료] **둘 다 코드에 있다** (2026-09-04): `advance_work(confirm=False)` 가 기본이고
-`finalize_work(confirm=False)` 도 기본이다 — 승인 발화가 곧 트리거다.
-[주의] **종전 서술 「사람 게이트는 finalize 한 곳뿐」은 폐기됐다** — 2026-09-01 에 내가 만든
-게이트를 정정받은 것은 맞지만, 그 정정을 「통합 승인이 없다」로 넓혀 적은 것이 틀렸다.
-[주의] **세션 한도로 멈추면 재개만 사람 지시다** (사용자 결정 2026-09-01): 보류가
-`~/.cache/ax-dispatch/hold.json` 에 남아 **재부팅을 넘고**, 시각이 지나도 자동으로 풀리지 않는다.
-`.33` 세션 시작 훅이 「재개 대기」를 고지하고, 푸는 것은
-`python -m master.work.autodispatch --resume <프로젝트> <work_id>` 뿐이다.
-[주의] **골조를 올렸는데 `[dispatch]` 줄이 하나도 없으면 배선이 죽은 것이다** — 파견은 걸었는지와
-왜 안 걸었는지를 **둘 다** 찍는다. 그 침묵이 2026-08-29~31 이틀을 태웠다(리포트 44).
-
-🔴 [중요] **분산 작업(work) 하나는 여러 라운드를 돈다** (사용자 확정 2026-09-05).
-⑺ 에서 작업 브랜치를 전진시킨 뒤 더 고칠 것이 있으면 **같은 work 에 조각을 더한다** —
-그것이 **개선요청**이고, 등록과는 **다른 호출**이다 (사용자 확정 2026-09-05).
-
-    개선요청       `improve_work(work_id, round=현재+1)` — round +1 · 브랜치
-                  `task/<work>/r<N>/<조각>` · ⑺ 머지 대상은 **그 라운드만**
-                  [중요] 라운드 값이 어긋나거나 상태가 `ready_for_review` 가 아니면 **거절**
-    등록          `register_work(title, specs)` — 새 분산 작업 (round = 1 · work_id 실으면 거절)
-    마감          사람이 「더 없다」 할 때만 — `finalize` 가 `main` 머지 + 이슈를 **「완료」로 닫는다**
-
-[중요] **레드마인 이슈는 등재 때 만든다** — 라운드 완료·⑺ 전진·사람의 결정이 그 이슈에
-**노트로** 쌓인다(라운드마다 새 이슈를 만들지 않는다).
-[중요] **파견 트리거는 둘이다 — 골조 push 와 등재.** 종전에는 push 하나뿐이라 「push 먼저,
-등재 나중」이면 catchup(10분)을 기다렸다.
-[주의] **골조에 `[FEEDBACK]` 을 쓰지 않는다** — 등재 게이트가 막는다. 층1 이 소스 잔재를
-위반으로 잡고, 사전 훑기는 `[PSEUDO]` 개수로만 「할 일 있음」을 세기 때문이다. 기존 코드
-수정 지시도 `[PSEUDO]` 로 쓴다.
-[중요] **워커는 임시 저장소다** — 커밋·push 뒤 조각 브랜치·원격추적 캐시·`.ax/work/<task>` 를
-지운다. 원격이 정본이므로 그 기계에 남길 것이 없다.
-
-[중요] **서버로 가는 모든 「쓰는」 요청은 프로젝트 태그를 실어야 한다** (`#257`, 2026-08-22).
-태그가 없거나 마운트와 다르면 **200 + `ok:false`** 로 거절되고 사유가 셋이다 — `no_project_tag`
-(발신자 배선) · `not_mounted`(마운트 전환) · `project_mismatch`(work 스탬프 불일치 — `#210` 축이라
-마운트와 비교하지 않는다). [주의] **발신자 배달이 서버 조임보다 먼저다** — 순서를 어겨 `.43`
-상주가 20분간 폭주했다. 계약·표·순서 규칙: `~/ax-cluster/docs/13-request-tagging.md`
-
-[중요] **승인 뒤는 손으로 정리하지 않는다** (2026-08-21, 원전 `finalize_work` 6단계 동등):
-`finalize_work(confirm=True)` 가 머지·기재·정리를 이어서 한다. 기본값은 `confirm=False`(통합만 하고
-멈춤)이므로 **승인이 곧 트리거**다. 🔴 **마감은 레드마인 이슈를 「완료」로 닫는다** (사용자
-2026-09-04) — 종전의 *"「해결」까지만, 닫는 것은 사람"* 은 폐기됐다. 그 규약이 지키려던 것은
-「사람이 판단한다」인데 이 호출은 승인 발화로만 돈다. [주의] 자동 삭제는 **`main` 에서 도달 가능한 것만** — 미병합은
-사람 몫이고, 그 판정을 pre-push 훅(`#125`)이 한 번 더 한다.
+Enforced in code (not restated here): the master never builds skeletons (`#339`) · dispatch fires on skeleton
+push *and* registration (`ax-dispatch.path`; a pushed skeleton with no `[dispatch]` line = dead wiring) ·
+human gates ⑺ `advance_work` / `finalize_work` default `confirm=False` · a session-limit hold resumes only via
+`python -m master.work.autodispatch --resume <프로젝트> <work_id>` · `register_work` (round 1, refuses `work_id`)
+vs `improve_work(work_id, round=현재+1)` (refuses mismatch / non-`ready_for_review`) vs `finalize` (main merge +
+close 완료) · the Redmine issue opens at registration, rounds land as notes · `[FEEDBACK]` in a skeleton is
+refused (write `[PSEUDO]`) · workers delete piece branch, tracking refs and `.ax/work/<task>` after push · every
+write request carries a project tag (`docs/13-request-tagging.md`; deliver senders before tightening the server).
+Don't add a gate before dispatch — 층1 already checks `[PSEUDO]` after implementation (2026-09-03 lesson).
 
 The status screen and the ported web UI are served on the LAN at `http://192.168.0.57:8103` —
 [중요] **no login — and that includes `/api/v1` on that port** (measured 2026-08-25: 200 with no
@@ -405,14 +336,10 @@ next task yourself** — milestone 1 failed exactly that way.
 
 ## Role in the AX cluster — this box is the **master**
 
-The project repo is cloned **here** at `~/ax-cluster` (`PLAN.md` is the index, content in `docs/`)
-and on BC-250 #1 (`sim@192.168.0.43:~/ax-cluster`). The canonical remote is Gitea
-(`gitea@192.168.0.57:Sim/ax-cluster.git`, private); master and BC-250 #1 both use it as `origin`.
-GitHub (`SimSeoWon/ax-cluster`, **private — keep it that way**, it holds LAN addresses and firewall
-rules) is a **push mirror driven by Gitea** — never push to GitHub directly: the mirror overwrites
-it and prunes anything Gitea does not have (the master's `github` remote has its push URL disabled).
-The board has `main` checked out so pushing there is rejected — **`git pull` on that side instead.**
-`~/AgentTest` is the predecessor clone — **reference only. Never modify or push to it.**
+The repo is cloned here at `~/ax-cluster` and on BC-250 #1 (`sim@192.168.0.43:~/ax-cluster`); `origin` = Gitea
+(`gitea@192.168.0.57:Sim/ax-cluster.git`, private). GitHub (`SimSeoWon/ax-cluster`) is a Gitea push mirror —
+**keep it private**; direct pushes are blocked (push URL disabled · `pre_tool_guard`). The board has `main`
+checked out: `git pull` there. `~/AgentTest` is reference-only (`pre_tool_guard` blocks writes).
 
 ### Windows remote Codex — operational memory (2026-10-04)
 
@@ -502,22 +429,10 @@ On Windows the same probe writes an absolute Python path into `backends.python`;
   master load-balances *requests*. The boards have 1GbE and no PCIe slots, so tensor/pipeline
   parallelism starves on bandwidth.
 
-[중요] **Restart an AX service with `sudo -n /usr/bin/systemctl restart <unit>`** (NOPASSWD is
-registered for `ax-task-queue`·`ax-broker`·`ax-projects`·`ax-indexer.service`·`ax-status.timer`).
-Plain `systemctl restart` as `sim` intermittently hangs on polkit/D-Bus and reports *"Method call
-timed out"* — measured 3× in a row 2026-08-19 while the service itself was healthy, and `--no-block`
-timed out the same way. [주의] **Judge success by `ExecMainStartTimestamp`, not the exit code** —
-the failing command left the old process running, so `is-active` still said `active`.
-
-[중요] **훅 설치도 NOPASSWD 다** — `sudo -n /usr/local/bin/ax-install-hook --apply`. 온보딩의
-`hook` 단계가 무인으로 돌아야 하기 때문이다(사용자 2026-08-22: *"자동화를 전재로 프로젝트
-구성중"*). [주의] 그 규칙은 실질적으로 `sim`→root 경로다 — 근거·완화는
-`sim-desktop.d/environment.md` § Registered NOPASSWD commands.
-
-🔴 [중요] **백틱이 든 글은 셸을 거치지 않는다 — 파일에 써서 실행한다.** `python -c "… \`x\` …"`
-에서 셸이 백틱을 **명령으로 실행**해 그 구절이 **조용히 사라진다** (표적: 레드마인 노트·커밋
-메시지·리포트). **두 번 당했다** — 리포트 `73`(완료 노트 4구절) · `74`(종결 노트 8건).
-[주의] 두 번 다 「조심한다」가 못 막았다. **막은 것은 경로를 바꾼 것이다.**
+AX services restart via `sudo -n /usr/bin/systemctl restart <unit>` (`pre_tool_guard` blocks plain `systemctl`);
+judge success by `ExecMainStartTimestamp`. Hook install is NOPASSWD: `sudo -n /usr/local/bin/ax-install-hook
+--apply` (→ `sim-desktop.d/environment.md`). Backticked text never goes through `python -c` — `pre_tool_guard`
+blocks it; write a file.
 
 ## Detail documents
 

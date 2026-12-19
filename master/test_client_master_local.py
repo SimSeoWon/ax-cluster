@@ -709,7 +709,7 @@ def test_master_hooks() -> None:
         mine = {"hooks": [{"type": "command", "command": "/usr/bin/true"}]}
         old = {"theme": "dark", "hooks": {"Stop": [mine], "PreToolUse": [mine]}}
         new = json.loads(ml.hooks_text(json.dumps(old), p, "claude", "settings.json"))
-        check("#1040 다른 설정·사람 훅은 남는다", new["theme"] == "dark" and new["hooks"]["PreToolUse"] == [mine]
+        check("#1040 다른 설정·사람 훅은 남는다", new["theme"] == "dark" and mine in new["hooks"]["PreToolUse"]
               and mine in new["hooks"]["Stop"], str(new)[:300])
         cmds = [h["command"] for e in new["hooks"]["Stop"] for h in e["hooks"]]
         check("#1040 Stop 에 stop_gate · --root · --source claude", any("stop_gate.py" in c and f"--root {p.root}" in c
@@ -719,10 +719,13 @@ def test_master_hooks() -> None:
         ok, bad = ml.hooks_ok(again, p, "claude")
         check("#1040 hooks_ok 통과", ok, str(bad))
         ok, bad = ml.hooks_ok(again, p, "codex")
-        check("#1040 출처가 다르면 어긋남(codex 자리에 claude 훅)", not ok and set(bad) == {"UserPromptSubmit", "Stop"},
+        check("#1040 출처가 다르면 어긋남(codex 자리에 claude 훅)", not ok and set(bad) == {"UserPromptSubmit", "Stop", "PreToolUse"},
               str(bad))
         ok, bad = ml.hooks_ok(json.dumps(old), p, "claude")
         check("#1040 관리 훅 없음 → 어긋남", not ok, str(bad))
+        guard = [e for e in new["hooks"]["PreToolUse"] if "pre_tool_guard.py" in str(e)]
+        check("#1331 PreToolUse 가드는 matcher 와 한 벌", len(guard) == 1 and "Bash" in guard[0].get("matcher", ""),
+              str(guard))
         for broken, why in (("{", "깨진 JSON"), ('{"hooks": []}', "객체"), ('{"hooks": {"Stop": {}}}', "배열")):
             try:
                 ml.hooks_text(broken, p, "codex", "hooks.json")

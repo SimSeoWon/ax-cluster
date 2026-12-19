@@ -476,7 +476,9 @@ def claude_permissions_text(existing: str) -> str:
 # 저장소의 것을 쓰고 `--root` 로 ax-client 설정 디렉토리를 준다(마스터에는 배달된 `.ax/lib` 이 없다).
 # [중요] marker 는 스크립트 경로 — 그 문자열이 든 항목만 우리 것으로 보고 교체한다(사람 것은 남는다).
 # [주의] Codex 는 새·바뀐 훅을 사람이 `/hooks` 에서 한 번 승인해야 돈다(공식 문서 hooks — 해시로 신뢰 기록).
-MASTER_HOOKS = (("UserPromptSubmit", "prompt_ledger.py", 8), ("Stop", "stop_gate.py", 20))
+# `#1331` PreToolUse 가드 — 글로만 있던 금지 규칙(커밋 승인·파괴적 git·AgentTest 등)을 실행 전에 집행한다.
+MASTER_HOOKS = (("UserPromptSubmit", "prompt_ledger.py", 8, None), ("Stop", "stop_gate.py", 20, None),
+                ("PreToolUse", "pre_tool_guard.py", 10, "Bash|Write|Edit|MultiEdit|NotebookEdit"))
 HOOKS_DIR = REPO / "master" / "client" / "workshop" / "hooks"
 
 
@@ -493,15 +495,17 @@ def hooks_text(existing: str, p: "Paths", source: str, what: str) -> str:
     if not isinstance(data, dict) or not isinstance(data.get("hooks", {}), dict):
         raise MasterLocalError(f"{what} 및 hooks 는 객체여야 한다 — 덮지 않는다")
     hooks = data.setdefault("hooks", {})
-    for event, script, timeout in MASTER_HOOKS:
+    for event, script, timeout, matcher in MASTER_HOOKS:
         entries = hooks.get(event, [])
         if not isinstance(entries, list):
             raise MasterLocalError(f"{what} 의 hooks.{event} 가 배열이 아니다 — 덮지 않는다")
         marker = str(HOOKS_DIR / script)
         kept = [e for e in entries if not any(marker in str(h.get("command", ""))
                                               for h in (e.get("hooks") or []) if isinstance(h, dict))]
-        kept.append({"hooks": [{"type": "command", "command": hook_command(p, script, source),
-                                "timeout": timeout}]})
+        entry = {"hooks": [{"type": "command", "command": hook_command(p, script, source), "timeout": timeout}]}
+        if matcher:
+            entry = {"matcher": matcher, **entry}
+        kept.append(entry)
         hooks[event] = kept
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
@@ -516,16 +520,17 @@ def hooks_ok(text: str, p: "Paths", source: str) -> tuple:
     if not isinstance(hooks, dict):                          # R517-2 — 형식 오류도 중단 없이 사유로
         return False, ["형식 오류: 최상위·hooks 가 객체가 아님"]
     bad = []
-    for event, script, timeout in MASTER_HOOKS:
+    for event, script, timeout, matcher in MASTER_HOOKS:
         want = hook_command(p, script, source)
         entries = hooks.get(event) or []
         if not isinstance(entries, list) or not all(
                 isinstance(e, dict) and isinstance(e.get("hooks") or [], list) for e in entries):
             bad.append(f"{event}(형식 오류)")
             continue
-        got = [h for e in entries for h in (e.get("hooks") or []) if isinstance(h, dict)
+        got = [(e, h) for e in entries for h in (e.get("hooks") or []) if isinstance(h, dict)
                and str(HOOKS_DIR / script) in str(h.get("command", ""))]
-        if len(got) != 1 or got[0].get("command") != want or got[0].get("timeout") != timeout:
+        if len(got) != 1 or got[0][1].get("command") != want or got[0][1].get("timeout") != timeout \
+                or got[0][0].get("matcher") != matcher:
             bad.append(event)
     return not bad, bad
 

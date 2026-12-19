@@ -123,52 +123,12 @@ failure to edit source; compare paths and retain the evidence ([report 89](repor
   → 위 네 규칙의 근거·실측·범위와 **원전 5조 대조표**(무엇을 안 옮겼나 포함):
   [`docs/11-agent-conduct.md`](docs/11-agent-conduct.md)
 - [중요] **The GitHub remote is private. Keep it that way** — it contains LAN addresses and firewall rules.
-- **The master is infrastructure, not a workshop** — **narrowed 2026-08-14, don't read the
-  old absolute.** It assembles context and hands it over; the Windows PC builds and tests.
-  🔴 [중요] **Write authority under 정본 7단계**: the **requester** owns `task/<work>/base`
-  (골조), the **worker** commits its piece to its own sub-branch off that base (⑸), and the
-  master creates those sub-branches and integrates on approval (⑷·⑺). What still holds without
-  qualification: **the master never touches `main`**, and it never builds **locally** — builds run on
-  the worker, driven by the master over SSH (`run_build_on_workshop`; 사용자 확정 2026-10-31, `#860`).
-  [완료] **⑷⑸⑹ are live** (measured 2026-09-04 01:28→01:30: **4/4 · 0 failed · 1m38s**).
-  Sub-branch per piece, the worker commits its pair (`.h`+`.cpp`) to it, the piece closes at that
-  commit, and when all pieces are terminal the queue posts a Redmine `[리뷰 요청]` issue to the
-  requester. **The 「통합자」 is gone** — `integrate.py` (≈1,000 lines) and its 131 tests are
-  deleted; `master/test_no_integrator.py` fails if any of it comes back.
-  [완료] **⑺ ran live 2026-09-05** (`#355`): `.33` merged the round's sub-branches into the work
-  branch, the integration build caught **four real defects in worker output**, `.33` fixed them in
-  that tree, rebuilt, and advanced `8db9826 → 7c3e472`. The decision it was asked for
-  ("bug or structural change?") is recorded as a note on the work's Redmine issue.
-  🔴 [중요] **A work runs many rounds** (user-confirmed 2026-09-05). After ⑺ advances the branch,
-  more work goes into the **same** work — the requester calls **`improve_work(work_id,
-  round=current+1, specs)`**, a *separate* call from registration (user-confirmed 2026-09-05:
-  *"분산작업 등록과 라운드 값을 받는 분산작업 개선 요청으로"*): `round +1`, sub-branches become
-  `task/<work>/r<N>/<piece>`, and ⑺ merges **only that round's** pieces. [중요] **The round value
-  is a check, not a command** — the queue already knows it (current+1) and **refuses** a mismatch
-  rather than adjusting. [주의] `register_work` with a `work_id` is now **rejected**: one entrance
-  with two meanings is what made the round get *inferred from state*, and when the state was
-  unexpected it was silently wrong (pieces stamped with the previous round, or stuck pending on a
-  closed work). The Redmine issue is opened **at registration** and every event
-  (round done · advance · the human's decision) lands on it as a note; `finalize` closes it as
-  **완료** with the `main` merge. Dispatch now has **two** triggers — skeleton push *and*
-  registration (with only push, "push first, register second" waited for the 10-min catchup).
-  [주의] Workers keep nothing: after commit+push the cycle deletes the piece branch, prunes
-  remote-tracking refs and removes `.ax/work/<task>`.
-  [완료] ⑺ mechanics: `review.advance_work()` + the `ax-advance` skill
-  merge every sub-branch into the **work branch** (not `main`), build once on `.33`, ask *"bug or
-  structural change?"*, and push the advance only on `confirm=True`. Flow Y
-  (2026-08-14, *"master commits inferred diffs to the durable branch"*) and the `#327` teardown of
-  the `attempt/` tier are **the redesign, superseded by the 7 steps** — `#327` argued from *"0
-  production callers"*, which is circular for a path nobody wired. Mechanism as built today:
-  `master/work/subbranch.py` + `wcommit.py` (the worker's commit cycle), a
-  push-only second remote `gitea-write`, and a `pre-push` hook that rejects every ref outside
-  `attempt/*`·`task/*` (deletions only when the tip is reachable from `<remote>/main`).
-  [주의] **`carry.py` is gone** (torn down 2026-09-02 with the manifest) — if a doc still names it
-  as current mechanism, that doc is stale. The instructions travel as `[DOC]`/`[PSEUDO]` comments
-  in the skeleton and git carries them.
-  [주의] `attempt/*` stays in that allowlist only for **legacy debris cleanup**
-  (`attempt.plan_remote_cleanup`). The 정본 clone's `origin` push stays sealed as a loud guard.
-  → [`docs/2-architecture.md`](docs/2-architecture.md) §2.2-1 · `reports/16-master-write-surface.md`
+- **The master is infrastructure, not a workshop.** Write authority (정본 7단계): the requester owns
+  `task/<work>/base`, the worker commits its piece to its own sub-branch, the master creates sub-branches
+  and integrates on approval; it never touches `main` and never builds locally (`run_build_on_workshop`,
+  `#860`). Enforced in code: no integrator (`master/test_no_integrator.py`) · `improve_work` refuses a round
+  mismatch and `register_work` refuses a `work_id` · pre-push hook allows only `attempt/*`·`task/*`, deletes
+  only when reachable from `<remote>/main` (`master/client/spec.py`). → `docs/2-architecture.md` §2.2-1
 - [중요] **Services use a bearer token** (`task_queue` 8101, broker 8102, projects 8103).
   Token: `~/.config/ax-cluster/token`, 0600, **fail-closed — a service will not start without it**.
   Send `Authorization: Bearer <token>`. [주의] **8103's web UI and `/api/v1` are public** (the
@@ -176,27 +136,11 @@ failure to edit source; compare paths and retain the evidence ([report 89](repor
   sensitive body there; its write surface `/control/*` needs the requester token. All are *also* ufw LAN-only —
   **never widen those rules to `Anywhere`.** Two layers, not one instead of the other.
   → `master/auth.py`, PLAN §9.5.6
-- [중요] **`/home/sim/AgentTest` is reference-only — never modify or push to it.** Reference only — the port finished 2026-10-18.
-- [중요] **Never commit or push without asking first** (user, 2026-08-14: *"커밋은 나에게 허락을
-  요구해줄래?"*). Prepare the message, **ask**, run only after approval. **The origin's rule is
-  stricter (*"forbidden even when told"*) and ours is looser because the *user* chose it** — no
-  SourceTree on Linux. Keep that label straight. [중요] **빌드·배포·데몬 재기동도 같다** — 대화형
-  세션이 `.2` 의 UE5 빌드나 서비스 재기동을 **임의로 돌리지 않는다**(원전 5조; 목적은 위험 분리).
-  [주의] **파이프라인이 커밋하거나 빌드하는 것은 무관하다** — 설계된 동작이다.
-  → [`docs/11-agent-conduct.md`](docs/11-agent-conduct.md) §11.5
-- [중요] **파괴적 git 연산은 「물어보고 → 승인받고 → 실행」이다** (사용자 결정 2026-08-30 —
-  종전의 「승인이 있어도 금지, 명령을 대신 적어 준다」를 **한 단계 낮춰 대체한다**):
-  `push --force`, `reset --hard`, 브랜치/태그 삭제, `rebase`, 히스토리 재작성.
-  종전 규칙은 실증 중 엉킨 상태를 정리해야 하는 자리에서 **매번 사람에게 명령을 떠넘겨** 흐름을
-  끊었다. 문제였던 것은 *실행 자체*가 아니라 **내 멋대로 지우는 것**이므로, 막는 대신 **매번
-  묻는다.**
-  [중요] **묻는 자리에 지울 목록을 함께 보여 준다.** 되살릴 수 없는 것(그 기계에만 있는
-  커밋·에셋)은 그 자리에서 표시한다 — 사람이 모르고 지우게 두지 않는다.
-  [주의] **일인칭 서술("커밋하고 올게")을 지시로 읽지 않는다.** 그 오독이 AgentTest 에서 사고를
-  냈다(*"다 지워진 줄 알고 깜짝 놀랐다"*). 앞선 지시가 있어도 **삭제 직전에 한 번 더 확인한다.**
-  [주의] **Pipeline code committing is a different thing** — workers committing to their
-  `task/<work>/…` sub-branches and the ⑺ advance pushing the work branch are designed behavior; these rules bind the *interactive session*.
-  → [`docs/8-git-authority.md`](docs/8-git-authority.md)
+- **Enforced by `pre_tool_guard`** (PreToolUse, `#1331`): `~/AgentTest` writes/pushes blocked ·
+  commit/push asks for approval outside the active issue worktree (issue 「진행해」 = §1.9) · destructive
+  git (`push --force`, `reset --hard`, branch/tag delete, `rebase`) always asks — show what will be lost.
+  Builds, deploys and service restarts by an interactive session also need approval; pipeline commits
+  are designed behavior. Read a first-person "I'll commit" as narration, not an instruction.
 - [중요] **Never trust a delegated backend's "done".** Measured 2026-08-07: `agy` returned
   `status:"SUCCESS"` while writing no file. Verify the artifact, not the status.
 - [중요] **`worker` means three different things.** This repo's `worker/` = BC-250 inference node;
@@ -230,8 +174,8 @@ closed `[AX]` issues moved from `modularstage`; versions 마일스톤 6 · 버�
 `ax-cluster` as ids 17·19·18, the old `modularstage` copies un-shared so name lookups resolve once).
 2026-10-18: M6(17) and its bug version (19, renamed *마일스톤 6 - 버그/개선*) closed; 2026-11-08: M7(21·22)
 closed; 2026-11-29: M8(23·24) closed; 2026-12-19: M9(25·26) closed; open now 마일스톤 10 — 개선·확장(27) · 마일스톤 10 - 버그/개선(28) · 아이디어(18).
-Tracker `코드리뷰` only — **never create a project or tracker without the user.** Read is public; writing needs the admin API key, which is **not on disk** — pull it
-from the master's own container DB. [중요] **Never write the key value into a doc or commit.**
+Tracker `코드리뷰` only — **never create a project or tracker without the user.** Redmine writes go
+through `ax-client` MCP only; `pre_tool_guard` blocks direct API writes, key reads and key-bearing commits.
 → [`docs/10-references.md`](docs/10-references.md) §10.1
 
 ## Where things are
@@ -291,12 +235,7 @@ declarations and then read a pass as meaningful — the code reports `l2_grounde
 that reason. Local models are **not usable** for 층2: 35B blocked two correct files (false alarms).
 [중요] **Injection tests contracts, not reality.** Four separate real defects this session lived behind
 an injected seam while 63–96 unit checks passed. Put one live run behind every gate.
-🔴 [중요] **The "one writer" framing is dead — superseded by 정본 7단계 (2026-09-02).** Its label
-*"user-confirmed 2026-08-11"* was already known to be wrong (`settled-decisions.md:251` strikes it
-through as mislabeled — it was *"그래 해"* after I pushed it). Do not argue from it.
-What **does** still hold from that date: distribution buys **incremental progress, not
-throughput** (measured: 2 workers = 12% faster, 90% dearer) — user-reframed, and unrelated to who
-writes.
+Distribution buys **incremental progress, not throughput** (measured: 2 workers = 12% faster, 90% dearer).
 [중요] **Two skills go to a worker and the dispatch names which one applies**: `ax-work`
 (**the 정본 direction** — worker commits to its sub-branch) and `ax-infer` (infer only, never
 commit). Neither may be "cleaned up" — both are live paths.
@@ -308,12 +247,8 @@ Each SKILL.md now points at the other so that utterance never lands in the wrong
 [중요] **Content travels as files in both directions, never on the command line or stdout.** `.2`'s
 console is CP949: the master→worker rule ("instructions ASCII, content by file") applies to
 worker→master too — responses land in `.ax/work/<task>/response.txt` and come back by `scp`.
-[중요] **The integration worktree is pipeline-owned; a human's tree never is.** `ax-review-<work_id>` sits
-**beside** the checkout (never inside it) and `review.py` removes and re-adds it (detached) on
-reuse. That reset is safe *only* because nobody edits that tree by hand — never apply the same
-reasoning to `.33`'s or a worker's main checkout.
-[중요] **Never `push --force` from the integration step.** If a push is rejected, the commits stay in the
-isolated tree (nothing is lost) and a human decides — the pipeline does not rewrite history.
+The integration worktree `ax-review-<work_id>` is pipeline-owned (`review.py` resets it) — never apply
+that reset to a human's or a worker's checkout. The pipeline never force-pushes.
 → `docs/5-master-orchestration.md` §5.2-E ④-1, §5.3 진행 현황
 
 ## Tests — [중요] **수를 여기 적지 않는다**
@@ -374,29 +309,13 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update
 .venv/bin/python -m master.ontology log-candidates     # 태깅 권장 리포트 (#169, LLM 0)
 ```
 
-[중요] **승인 뒤는 한 호출이다** (원전 6단계 동등, 2026-08-21): `review.finalize_work(confirm=True)` 가 ①`main` `--no-ff` 머지+push ②Redmine 기재 + **이슈를 「완료」로 닫는다**(머지 커밋 해시 · 사용자 2026-09-04 *"레드마인 닫고 메인에 머지해야지"* — 이 호출 자체가 승인으로만 도는 자리라 자동으로 닫히는 것이 아니다) ③**도달 가능한 브랜치 삭제** ⑤`merge_status`→`merged` 를 이어서 한다. `confirm=False`(기본)는 **통합만 하고 멈추고** 사람이 실행할 명령을 돌려준다. [주의] 순서가 계약이다 — 정리는 **머지 뒤**여야 도달 가능 판정이 참이 된다.
+`review.finalize_work(confirm=True)` is one call: `main` `--no-ff` merge+push → Redmine note + close as 완료 → delete reachable branches → `merge_status=merged` (cleanup only after the merge). `confirm=False` (default) integrates and stops.
 
-🔴 [중요] **워커·요청자에 상주 데몬은 없다 — 서버(.57)가 SSH 로 총괄한다** (사용자 확정 2026-10-31,
-`#860`). 정본 ⑤ 는 「서버가 다음 조각을 배정한다」. `#320`(08-27)이 걷은 상주를 `#404`(09-12)가
-`.2` 빌드 전용으로 되살렸지만 **철회됐다** — 그 복원을 「기존 자산」으로 다시 쓰지 않는다(2026-10-31
-`#857` T4 가 그렇게 되돌아갔다). 로그인 세션이 필요한 일은 서버가 SSH 로 `schtasks /run`(/IT 런처)을
-그때만 건다. [완료] 철거 완료(`#861` `bbd0110`·`9a195e0`) — 배달은 어떤 kind 에도 상주를 등록하지
-않고 잔재를 해제하며, `check` 는 잔재·조회 실패를 FAIL 로 본다. 데몬 소스는 지웠고
-`master/test_no_worker_daemon.py` 가 부활을 막는다.
-[완료] **파견은 마스터 유닛이 잇는다** (`#340`, `c33316e`·`9cc73d9`): 골조 push 이벤트·등재 →
-`ax-dispatch.path` → 파견 → 조각 종결 → `.33` 공지.
-🔴 [중요] **사람 게이트는 둘이다 — ⑺ 통합 앞과 finalize(`main` 머지)** (정본 7단계, 사용자 확정
-2026-09-02). [주의] **종전 서술 「finalize 한 곳뿐 · 통합 앞에 만들지 않는다」는 폐기됐다** —
-2026-09-01 에 내가 만든 게이트를 정정받은 것은 맞지만, 그것을 「통합 승인은 없다」로 넓혀 적은
-것이 틀렸다. ⑺ 게이트는 `review.advance_work(confirm=False)` 기본값으로 코드에 있다.
-[주의] **세션 한도만 예외다** — 멈추고 보류하며, 시각이 지나도 자동 재개하지 않는다
-(사용자 결정). 재개는 `--resume`, 고지는 `.33` 세션 시작 훅.
+No resident daemon on workers/requesters — the master drives them over SSH (`#860`,
+`master/test_no_worker_daemon.py`). Human gates are ⑺ advance and finalize: `advance_work`/`finalize_work`
+default to `confirm=False`. A session-limit hold resumes only via `--resume`.
 
-## Clones and remotes — keep them in sync
+## Clones and remotes
 
-Master (`sim@192.168.0.57:~/ax-cluster`) and BC-250 #1 (`sim@192.168.0.43:~/ax-cluster`) both use
-Gitea (`gitea@192.168.0.57:Sim/ax-cluster.git`, private) as `origin` — that is the canonical remote.
-GitHub (`SimSeoWon/ax-cluster`, private) is a **push mirror driven by Gitea** — never push to GitHub
-directly: the mirror overwrites it and prunes anything Gitea does not have.
-The board has `main` checked out, so **pushing to it is rejected — `git pull` there instead.**
-Check sync before working.
+`origin` = Gitea (canonical). GitHub is a Gitea-driven push mirror — its push URL is disabled and
+`pre_tool_guard` blocks pushing to it. The `.43` board has `main` checked out: `git pull` there.
