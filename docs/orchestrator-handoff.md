@@ -1,5 +1,8 @@
 # 현재 AX 작업 인수인계
 
+> **2026-12-19 15:38 KST #1319 마감 기록**(`527ddbc`, 코드 무변경). 운영 `main` = `origin/main` = `527ddbc`+인계 커밋 · #1319(#1309 V H1 분할 검증) 「완료」로 닫힘(리포트 379) · **H1 applied**(사용자 동의, 커밋 6de43c1) · H2 는 기록 도구 거절 → 재검사로 소멸, 노트에만 · 이 커밋 직후 wrapup(배달). 지도는 #1318 영향 판정 대기 — 그 뒤 decide(Root 마감 검토 또는 후속 노드).
+> 🔴 **보고(고치지 않음)** — 건강도 재검사의 agy 레인이 2회 모두 `agy model policy: ValueError: model resolves to a non-Neon catalog label: gemini-4-neon-medium`(master/agy_models.py:164)로 실패, codex 폴백. 리뷰·층2 등 agy 를 쓰는 자동 경로도 영향 가능 — 별도 일감 후보.
+
 > **2026-12-19 15:20 KST #1318 마감 기록**(`6de43c1`). 운영 `main` = `origin/main` = `6de43c1`+인계 커밋 · #1318(#1309 N5 RAG 로그 도우미 이동·검증 한 벌, F1 졸업) 「완료」로 닫힘(리포트 378) · 이 커밋 직후 wrapup(재기동 판정·배달). 🔴 **실측 점유 #1318 C5** — 8103 재기동 뒤 /rag-logs 200 HTML · /rag-logs?limit=0 400 · /api/v1/rag-logs?limit=1 200(마스킹) · start=bad 400 · issue_id=0 200 확인 후 `C5 충족`(이 세션에서 이어서 한다). 지도는 #1317 영향 판정 대기. #1317 C5 는 15:10 실측 충족.
 
 > **2026-12-19 15:10 KST #1317 마감 기록**(`81220dc`). 운영 `main` = `origin/main` = `81220dc`+인계 커밋 · #1317(#1309 N4 해석 뒤 API 14행) 「완료」로 닫힘(리포트 377) · 이 커밋 직후 wrapup(재기동 판정·배달). 🔴 **실측 점유 #1317 C5** — 8103 재기동 뒤 GET /api/v1/ontology/domains · /api/v1/ontology/tasks · /api/v1/health · /api/v1/index/status · /api/v1/tags · /api/v1/domains 200 JSON · POST /api/v1/search/combined(빈 질의) 200 · /api/v1/nope 404 확인 후 `C5 충족`(이 세션에서 이어서 한다). 지도는 #1316 영향 판정 대기. #1316 C5 는 14:43 실측 충족.
@@ -33,14 +36,16 @@
 
 ## 바로 이어서 할 일
 
-0. 🔴 **웨이파인더 [#1309](http://192.168.0.57:8080/issues/1309) H1 webui 라우팅 분리 — 진행 중 Root** (H1 → H6 → H3 순서, 사용자 2026-12-19). 노드 #1310(골 쪽 구조 분석, 리포트 372) · #1311(바닥 판정표, 리포트 373) · #1312(N1 기준선 검사, `7450a3a`, 리포트 374) · #1315(N2 표 골격+해석 전 5경로, `d64e897`, 리포트 375) · #1316(N3 해석 뒤 페이지 16행, `ac69366`, 리포트 376) · #1317(N4 해석 뒤 API 14행, `81220dc`, 리포트 377) · #1318(N5 RAG 로그 도우미 → rag_logs.py · window_filters, `6de43c1`, 리포트 378) 완료 · 열린 노드 0 · 안개 0(F1 = rag_logs.py 로 걷힘, 사용자).
-   - 🔴 지도 next = judge — #1318 마감이 #1317 을 「영향 판정 대기」에 올렸다(판정 전 선점 거절).
+0. 🔴 **웨이파인더 [#1309](http://192.168.0.57:8080/issues/1309) H1 webui 라우팅 분리 — 진행 중 Root** (H1 → H6 → H3 순서, 사용자 2026-12-19). 노드 #1310(골 쪽 구조 분석, 리포트 372) · #1311(바닥 판정표, 리포트 373) · #1312(N1 기준선 검사, `7450a3a`, 리포트 374) · #1315(N2 표 골격+해석 전 5경로, `d64e897`, 리포트 375) · #1316(N3 해석 뒤 페이지 16행, `ac69366`, 리포트 376) · #1317(N4 해석 뒤 API 14행, `81220dc`, 리포트 377) · #1318(N5 RAG 로그 도우미 → rag_logs.py · window_filters, `6de43c1`, 리포트 378) · #1319(V 검증, `527ddbc`, 리포트 379 — H1 applied · H2 소멸) 완료 · 열린 노드 0 · 안개 0.
+   - 🔴 지도 next = judge — #1319 마감이 #1318 을 「영향 판정 대기」에 올렸다(판정 전 선점 거절).
+   - N6 는 만들지 않았다(사용자 2026-12-19) — 블로킹 R552-1·R448-7 은 #1302, R648-3 은 #1307(ax-fix) 소관.
+   - V 재검사 hc-20261219-153517(@35da226, codex): app.py 0.4 · rag_logs.py 0.4 — H1 이유 4가지 재지적 0 · WebUI 35개는 「책임 명확·위임」 평가.
    - N5 결과: issue_titles·public_rag_labels·public_rag_entry 를 rag_logs.py 로(app 은 밑줄 이름 재수출 — 패치 지점) · rag_logs.window_filters 로 offset·limit·날짜 검증 한 벌 · issue_id 검증 두 갈래는 동작이 달라 그대로.
    - N4 결과: `_ROUTES` 30행(페이지 16 + API 14) · `_h_api_*`·`_h_search`·`_h_board_*` · `_Req.root` · `__call__` 322→221→149→**32줄**(H1 분할 목표 충족, 인라인 라우팅 0).
    - [주의] 마감 구조 검사 **신규 1** — `WebUI` 메서드 35개(`app.py:304`). 플랜 때 「WebUI 의심 [0.7]」과 같은 클래스 · 처리 함수를 클래스 밖으로 뺄지는 V 노드 재검사 또는 별도 노드에서 정할 일(사용자 미결정).
    - N3 결과: `_ROUTES` 16행(exact·prefix·regex, if 순서 그대로 — /reviews/candidates 가 상세 정규식보다 앞) + `_route` · `_h_static`…`_h_cluster` · `_Req.paths/match` · 디스패처는 해석 뒤(O5 유지) · `__call__` 221→149줄.
    - N2 결과: `[DOC]` 삭제 · `_PRE_ROUTES` 3행 + `_h_reports`/`_h_rag_logs`/`_h_usage` · `_Req` · `_method_refusal`(S1)·`_resolve_failure`(S2, 문구 그대로) · `__call__` 322→221줄. 빈 `_ROUTES` 는 들이지 않았다 — N3 에서 첫 행과 함께(사용자 선택, 호출부 0 표 금지).
-   - 다음 노드 후보(등록은 제안·동의 뒤): N6 블로킹 처리(R552-1·R448-7·R648-3) · V H1·WebUI 재검사(메서드 35개 포함) · S2 해석 실패 503 예외 문자열(동작 변경 — 기준선 갱신 사람 승인)
+   - 후속 후보(임계 미만 · 등록은 사용자 결정): rag_logs.py 공개 가공·제목 캐시 동거(N5 F1 선택의 결과) · app.py 장문 이력 주석 · S2 해석 실패 503 예외 문자열(동작 변경 — 기준선 갱신 사람 승인) · 그다음 Root #1309 마감 미리보기
    - N1 산출물: `master/test_webui_route_baseline.py`(대역 41 · 요청 117 · 대역 표↔app.py AST 대조) · `master/testdata/webui_route_baseline.json`. 분리 노드마다 이 검사가 동등성 판정이다 — 기준선이 달라지면 동작 변경이므로 사람에게 묻고, 재생성(`--write-baseline`)은 승인 뒤에만. 처리 함수 예외 3건(`/reports`·`/reviews`·`/api/v1/health`)은 현재 바깥으로 전파되는 동작 그대로 기준선에 있다(N6 에서 정함).
    - [주의] sweep 은 `AX_PROJECTS_ROOT=/home/sim/ax-cluster` 를 줘야 `test_sandbox` 가 통과한다.
    - #1311 판정: 맞음 8(N1~N4 basis 가능) · 틀림 3 — S2 해석 실패 503 예외 문자열(절대 경로 노출 가능, 분할안에 없는 새 수정 후보 — 동작 변경이라 기준선 갱신은 사람 승인) · R552-1·R448-7·R648-3 성립(N6) · [DOC] 잔재·rag-logs 검증 중복(N2·N5) · 모름 1 — O5 정적·고정 페이지 해석 의존(안개 후보).
