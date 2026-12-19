@@ -1278,6 +1278,39 @@ def test_인증_만료면_교차_계열_대체_1072():
         check("#1072 인증 외 실패는 폴백하지 않는다(종전 결정)", calls == ["agy"], str(calls))
         shutil.rmtree(root)
 
+        # #1320 (D1) — agy 쿼터 소진·모델 정책 실패도 codex 로 한 번 · 인증 대기는 남기지 않는다
+        for n, (tag, err) in enumerate((
+                ("모델 정책 실패", "Antigravity 실패 — agy model policy: ValueError: model resolves to a "
+                                   "non-Neon catalog label: gemini-4-neon-medium"),
+                ("쿼터 소진", "Antigravity 실패 — rc=3: error: Individual quota reached. RESOURCE_EXHAUSTED "
+                              "(code 429). Resets in 36h18m25s."))):
+            Q.clear_auth("agy")
+            root, head = make_repo()
+            IT.register(root, 20 + n, project="P", base="a" * 40, end=head, hashes=[head], authors=["claude"])
+            Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
+            calls, lines = [], []
+
+            def agy_err(_p, _err=err, **kw):
+                calls.append("agy")
+                raise RG.ReviewChatError(_err)
+            orig = _patched_reviewers(calls)
+            R.agy_only = agy_err
+            try:
+                r = R.run_once(Paths(root), logf=lines.append)
+            finally:
+                _restore_reviewers(orig)
+            body = Path(r.written).read_text(encoding="utf-8") if r.written else ""
+            check(f"#1320 agy {tag} → codex 로 한 번", len(calls) == 2 and calls[0] == "agy"
+                  and calls[1][0] == "codex", str(calls))
+            check(f"#1320 리뷰 머리에 사유 「{tag}」", f"대체 리뷰어 — 사유: Antigravity {tag}" in body, body[:300])
+            check(f"#1320 {tag} 대체 성공이면 항목 done", r.state == "done", r.state)
+            check(f"#1320 {tag} 는 인증 대기를 남기지 않는다", "agy" not in (Q.read_auth_hold().get("reviewers") or {}),
+                  str(Q.read_auth_hold()))
+            shutil.rmtree(root)
+        check("#1320 codex 리뷰어의 쿼터 소진은 대체하지 않는다",
+              R.fallback_reason("codex", "RESOURCE_EXHAUSTED (code 429) quota exceeded") == "")
+        check("#1320 타임아웃은 대체 사유가 아니다", R.fallback_reason("agy", "Antigravity 실패 — 타임아웃 240초") == "")
+
         Q.clear_auth("agy")
         root, head = make_repo()
         IT.register(root, 8, project="P", base="a" * 40, end=head, hashes=[head], authors=["claude"])

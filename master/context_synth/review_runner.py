@@ -381,7 +381,26 @@ def reviewer_for(authors) -> str:
 #    후보는 agy → codex 뿐이다: claude 는 넣지 않는다(2026-09-19 비용 결정 — 호출당 자동 로드 ≈2만 토큰).
 #    작성 계열은 후보에서 빠진다(교차 계열 `#920`). 인증 만료가 아닌 실패는 지금처럼 폴백하지 않는다
 #    (2026-11-08 결정). 대체가 없으면 원래 실패가 그대로 큐로 가서 auth 대기가 된다.
+# 🔴 `#1320` (사용자 결정 2026-12-19 D1) — agy 리뷰어에 한해 **쿼터 소진**(QUOTA 갈래: 429·model
+#    cooldown)과 **호출 전 모델 정책 실패**(`agy model policy`)도 같은 대체 대상이다. 2026-12-19 agy
+#    1.6.1 표시명 변경으로 정책 실패가 transient 3회 → 포기 24건을 냈고, 쿼터 소진 동안은 리뷰가 멈췄다.
+#    그 밖의 실패(타임아웃 등)는 종전대로 폴백하지 않는다.
 FALLBACK_ORDER = ("agy", "codex")
+AGY_POLICY_MARKER = "agy model policy"
+
+
+def fallback_reason(reviewer: str, why: str) -> str:
+    """Return why a failed review may move to the alternate reviewer, or "" to keep it."""
+    text = why or ""
+    if rq.auth_reviewer(text):
+        return "인증 만료"
+    if reviewer != "agy":
+        return ""
+    if rq.classify(text) == rq.QUOTA:
+        return "쿼터 소진"
+    if AGY_POLICY_MARKER in text:
+        return "모델 정책 실패"
+    return ""
 
 
 def fallback_for(reviewer: str, authors) -> str:
@@ -405,19 +424,21 @@ def auth_fallback(primary, reviewer: str, authors, make_ask, *, root, provenance
         except rg.ReviewChatError as error:
             if state["used"] != reviewer:
                 raise
-            who = rq.auth_reviewer(str(error))
-            if not who:
+            reason = fallback_reason(reviewer, str(error))
+            if not reason:
                 raise
-            rq.note_auth(root, who, str(error), logf=log)
+            who = rq.auth_reviewer(str(error))
+            if who:
+                rq.note_auth(root, who, str(error), logf=log)
             alt = fallback_for(reviewer, authors)
             alt_ask = make_ask(alt) if alt else None
             if alt_ask is None:
-                log(f"[리뷰큐] {_REVIEWERS[reviewer][0]} 인증 만료 — 대체 리뷰어 없음"
+                log(f"[리뷰큐] {_REVIEWERS[reviewer][0]} {reason} — 대체 리뷰어 없음"
                     f"(작성 계열 {list(authors) or '미상'} · claude 는 후보 아님) · 대기로 둔다")
                 raise
             label, alt_label = _REVIEWERS[reviewer][0], _REVIEWERS[alt][0]
-            log(f"[리뷰큐] {label} 인증 만료 — 대체 리뷰어 {alt_label} 로 한 번 (작성 계열 {list(authors) or '미상'})")
-            provenance["review_model"] = f"{alt_label} (대체 리뷰어 — 사유: {label} 인증 만료)"
+            log(f"[리뷰큐] {label} {reason} — 대체 리뷰어 {alt_label} 로 한 번 (작성 계열 {list(authors) or '미상'})")
+            provenance["review_model"] = f"{alt_label} (대체 리뷰어 — 사유: {label} {reason})"
             state.update(used=alt, ask=alt_ask)
             return alt_ask(prompt, **kw)
 
