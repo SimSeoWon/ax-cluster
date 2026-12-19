@@ -1,5 +1,7 @@
 # 현재 AX 작업 인수인계
 
+> **2026-12-19 15:10 KST #1317 마감 기록**(`81220dc`). 운영 `main` = `origin/main` = `81220dc`+인계 커밋 · #1317(#1309 N4 해석 뒤 API 14행) 「완료」로 닫힘(리포트 377) · 이 커밋 직후 wrapup(재기동 판정·배달). 🔴 **실측 점유 #1317 C5** — 8103 재기동 뒤 GET /api/v1/ontology/domains · /api/v1/ontology/tasks · /api/v1/health · /api/v1/index/status · /api/v1/tags · /api/v1/domains 200 JSON · POST /api/v1/search/combined(빈 질의) 200 · /api/v1/nope 404 확인 후 `C5 충족`(이 세션에서 이어서 한다). 지도는 #1316 영향 판정 대기. #1316 C5 는 14:43 실측 충족.
+
 > **2026-12-19 14:39 KST #1316 마감 기록**(`ac69366`). 운영 `main` = `origin/main` = `ac69366`+인계 커밋 · #1316(#1309 N3 해석 뒤 페이지 16행) 「완료」로 닫힘(리포트 376) · 이 커밋 직후 wrapup(재기동 판정·배달). 🔴 **실측 점유 #1316 C5** — 8103 재기동 뒤 GET / · /ontology · /onboarding · /distributed-work · /commit-flow · /wayfinder-flow · /issue-flow · /gate-flow · /reviews · /reviews/candidates · /health-check · /cluster · /ontology-static/app.css 200·Content-Type 확인 후 `C5 충족`(이 세션에서 이어서 한다). 지도는 #1315 영향 판정 대기. #1315 C5 는 14:23 실측 충족.
 
 > **2026-12-19 13:57 KST #1315 마감 기록**(`d64e897`). 운영 `main` = `origin/main` = `d64e897`+인계 커밋 · #1315(#1309 N2 표 골격+해석 전 5경로) 「완료」로 닫힘(리포트 375) · 이 커밋 직후 wrapup(재기동 판정·배달 — 결과는 Redmine 마감 노트). 🔴 **실측 점유 #1315 C5** — 8103 재기동 뒤 GET /reports·/reports/·/rag-logs·/rag-logs/·/api/v1/rag-logs 200·Content-Type 확인 후 `C5 충족`(이 세션에서 이어서 한다). 지도는 #1312 영향 판정 대기. 마지막 마스터 담당 `claude` · 워커 전역 `claude`(재조회할 것).
@@ -29,11 +31,13 @@
 
 ## 바로 이어서 할 일
 
-0. 🔴 **웨이파인더 [#1309](http://192.168.0.57:8080/issues/1309) H1 webui 라우팅 분리 — 진행 중 Root** (H1 → H6 → H3 순서, 사용자 2026-12-19). 노드 #1310(골 쪽 구조 분석, 리포트 372) · #1311(바닥 판정표, 리포트 373) · #1312(N1 기준선 검사, `7450a3a`, 리포트 374) · #1315(N2 표 골격+해석 전 5경로, `d64e897`, 리포트 375) · #1316(N3 해석 뒤 페이지 16행, `ac69366`, 리포트 376) 완료 · 열린 노드 0 · 안개 F1(제목 캐시·RAG 마스킹 이동 위치).
-   - 🔴 지도 next = judge — #1316 마감이 #1315 를 「영향 판정 대기」에 올렸다(판정 전 선점 거절).
+0. 🔴 **웨이파인더 [#1309](http://192.168.0.57:8080/issues/1309) H1 webui 라우팅 분리 — 진행 중 Root** (H1 → H6 → H3 순서, 사용자 2026-12-19). 노드 #1310(골 쪽 구조 분석, 리포트 372) · #1311(바닥 판정표, 리포트 373) · #1312(N1 기준선 검사, `7450a3a`, 리포트 374) · #1315(N2 표 골격+해석 전 5경로, `d64e897`, 리포트 375) · #1316(N3 해석 뒤 페이지 16행, `ac69366`, 리포트 376) · #1317(N4 해석 뒤 API 14행, `81220dc`, 리포트 377) 완료 · 열린 노드 0 · 안개 F1(제목 캐시·RAG 마스킹 이동 위치).
+   - 🔴 지도 next = judge — #1317 마감이 #1316 을 「영향 판정 대기」에 올렸다(판정 전 선점 거절).
+   - N4 결과: `_ROUTES` 30행(페이지 16 + API 14) · `_h_api_*`·`_h_search`·`_h_board_*` · `_Req.root` · `__call__` 322→221→149→**32줄**(H1 분할 목표 충족, 인라인 라우팅 0).
+   - [주의] 마감 구조 검사 **신규 1** — `WebUI` 메서드 35개(`app.py:304`). 플랜 때 「WebUI 의심 [0.7]」과 같은 클래스 · 처리 함수를 클래스 밖으로 뺄지는 V 노드 재검사 또는 별도 노드에서 정할 일(사용자 미결정).
    - N3 결과: `_ROUTES` 16행(exact·prefix·regex, if 순서 그대로 — /reviews/candidates 가 상세 정규식보다 앞) + `_route` · `_h_static`…`_h_cluster` · `_Req.paths/match` · 디스패처는 해석 뒤(O5 유지) · `__call__` 221→149줄.
    - N2 결과: `[DOC]` 삭제 · `_PRE_ROUTES` 3행 + `_h_reports`/`_h_rag_logs`/`_h_usage` · `_Req` · `_method_refusal`(S1)·`_resolve_failure`(S2, 문구 그대로) · `__call__` 322→221줄. 빈 `_ROUTES` 는 들이지 않았다 — N3 에서 첫 행과 함께(사용자 선택, 호출부 0 표 금지).
-   - 다음 노드 후보(등록은 제안·동의 뒤): N4 API 14행 → `_ROUTES`, 인라인 폴백 제거, `__call__` 40줄 이하 → N4 API → N5 캐시·마스킹(F1) → N6 블로킹 → V 검증.
+   - 다음 노드 후보(등록은 제안·동의 뒤): N5 Redmine 제목 캐시·RAG 마스킹 이동 위치(안개 F1) + rag-logs 검증 중복(H2) · N6 블로킹 처리(R552-1·R448-7·R648-3) · V H1·WebUI 재검사 → N4 API → N5 캐시·마스킹(F1) → N6 블로킹 → V 검증.
    - N1 산출물: `master/test_webui_route_baseline.py`(대역 41 · 요청 117 · 대역 표↔app.py AST 대조) · `master/testdata/webui_route_baseline.json`. 분리 노드마다 이 검사가 동등성 판정이다 — 기준선이 달라지면 동작 변경이므로 사람에게 묻고, 재생성(`--write-baseline`)은 승인 뒤에만. 처리 함수 예외 3건(`/reports`·`/reviews`·`/api/v1/health`)은 현재 바깥으로 전파되는 동작 그대로 기준선에 있다(N6 에서 정함).
    - [주의] sweep 은 `AX_PROJECTS_ROOT=/home/sim/ax-cluster` 를 줘야 `test_sandbox` 가 통과한다.
    - #1311 판정: 맞음 8(N1~N4 basis 가능) · 틀림 3 — S2 해석 실패 503 예외 문자열(절대 경로 노출 가능, 분할안에 없는 새 수정 후보 — 동작 변경이라 기준선 갱신은 사람 승인) · R552-1·R448-7·R648-3 성립(N6) · [DOC] 잔재·rag-logs 검증 중복(N2·N5) · 모름 1 — O5 정적·고정 페이지 해석 의존(안개 후보).
