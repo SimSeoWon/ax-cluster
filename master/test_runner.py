@@ -1536,6 +1536,11 @@ def test_session1_agy_model_verdict() -> None:
           r["calls"] == 0 and r["rc"] == str(L.AGY_MODEL_REJECT_RC)
           and "파서(work/usage.py)를 못 불러왔다" in r["err"]
           and "agy 중계 거절 — 요청 1" in r["launcher"], str(r))
+    from types import SimpleNamespace
+    r = run(label="Gemini 4 Neon (Medium)", load=lambda: SimpleNamespace())
+    check("#1307 R618-1 — 로드 뒤 정책 검증 실패는 로드 실패와 다른 사유 · agy 미호출 유지",
+          r["calls"] == 0 and r["rc"] == str(L.AGY_MODEL_REJECT_RC)
+          and "Neon 모델 정책 검증 실패" in r["err"] and "못 불러왔다" not in r["err"], str(r))
     check("#830 저장소에서 실행하면 master/work/usage.py 를 로드한다",
           hasattr(L._load_usage(), "parse_agy_log"))
 

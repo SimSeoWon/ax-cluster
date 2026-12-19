@@ -449,12 +449,18 @@ class AgyRelay(threading.Thread):
         if model and (req / "BRIEF.md").is_file():
             try:
                 usage = _load_usage()
-                if not usage.is_neon_model_id(model):
-                    why = f"backends.agy_model 이 정본 Neon ID가 아니다: {model!r}"
-                    model = ""
             except Exception as e:                           # noqa: BLE001
                 usage = None
                 why = f"agy 로그 파서(work/usage.py)를 못 불러왔다 — {type(e).__name__}: {e}"
+            if usage is not None:
+                # R618-1 — 로드와 정책 검증의 실패 사유를 나눈다. 둘 다 agy 를 부르지 않는다(#830)
+                try:
+                    if not usage.is_neon_model_id(model):
+                        why = f"backends.agy_model 이 정본 Neon ID가 아니다: {model!r}"
+                        model = ""
+                except Exception as e:                       # noqa: BLE001
+                    usage = None
+                    why = f"agy Neon 모델 정책 검증 실패(work/usage.py) — {type(e).__name__}: {e}"
         if not (req / "BRIEF.md").is_file():
             se = f"{req / 'BRIEF.md'} 가 없다"
         elif not model:
