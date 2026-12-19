@@ -1417,8 +1417,8 @@ def register_node(root_id, proposal, *, user_answer, prompt_id="", prompts=None,
                     log(f"이음 {MB.label(x.id)} 선행 {gkey} → {MB.label(nid)}")
     try:
         new = compute_states(block)
-    except WayfinderError as e:
-        return _stopped(log, "상태 계산", str(e), [nid])
+    except WayfinderError as e:                    # `#1301` R498-1 — 예정 노드는 일감 0: 생긴 것이 없다
+        return _stopped(log, "상태 계산", str(e), [])
     grad_note = f"\n안개 졸업: {pr['graduates']} → {MB.label(nid)}" if pr["graduates"] is not None else ""
     basis_note = f"\n{_basis_note(nid, pr['basis'])}" if pr["basis"] is not None else ""
     if basis_note:
@@ -1427,8 +1427,8 @@ def register_node(root_id, proposal, *, user_answer, prompt_id="", prompts=None,
              f"사용자 답: {user_answer}")
     try:
         _write_root(rm, rid, body, new, notes, log)
-    except WayfinderTransportError as e:
-        return _stopped(log, "Root 본문", str(e), [nid])
+    except WayfinderTransportError as e:           # `#1301` R500-1 — create_map 과 같이 []
+        return _stopped(log, "Root 본문", str(e), [])
     return {"ok": True, "id": nid, "duplicates": p["duplicates"],
             "graduated": pr["graduates"], "frontier": _frontier_list(new), "log": log.lines}
 
@@ -1933,12 +1933,14 @@ def judge_impact(root_id, decision, why, targets=(), *, rm=None, logf=None) -> d
         _write_root(rm, rid, body, new, note, log)
     except WayfinderTransportError as e:
         return _stopped(log, "Root 본문", str(e), [])
+    written = [f"Root #{rid} 본문"]                  # `#1301` R854-4·R861-9 — 부분 쓰기를 빠짐없이 보고한다
     for t in picked:
         if MB.is_planned(t):
             continue
         out = rm.update_issue(t, notes=f"영향 판정으로 재검증 — 맵 Root #{rid}: {why}")
         if str(out).startswith("[주의]"):
-            return _stopped(log, f"재검증 노트 #{t}", str(out), [])
+            return _stopped(log, f"재검증 노트 #{t}", str(out), written)
+        written.append(f"#{t} 재검증 노트")
         log(f"쓰기 — #{t} 재검증 노트")
     return {"ok": True, "decision": decision, "reverify": picked, "cleared": lines,
             "frontier": _frontier_list(new), "next": next_action(new), "log": log.lines}

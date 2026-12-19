@@ -2571,6 +2571,25 @@ def test_judge_impact_1096():
           and blk.pending == [] and got["reverify"] == [], str(got))
 
 
+def test_stopped_created_1301():
+    """`#1301` R498-1·R500-1·R854-4·R861-9 — 도중 실패의 created 는 실제로 생긴 것만 · 빠짐없이."""
+    rm, c = _tree()
+    p = WF.propose_node(ROOT, "체력 회복", "작업", c["A1a"], deps=[c["A1a"]], rm=rm, logf=_quiet()[1])
+    rm.fail["update_issue"] = rm.counts.get("update_issue", 0) + 1
+    out = WF.register_node(ROOT, p["proposal"], **_consent(p["proposal"], "등록해"), rm=rm, logf=_quiet()[1])
+    check("#1301 예정 노드 등록 실패 → created [](일감 0)", not out["ok"] and out["step"] == "Root 본문"
+          and out["created"] == [], str(out)[:300])
+
+    rm, c = _tree()
+    _pend(rm, (c["A1"], "#9 마감", "부모 사슬"), (c["A"], "#9 마감", "부모 사슬"))
+    rm.fail["update_issue"] = rm.counts.get("update_issue", 0) + 3
+    got = WF.judge_impact(ROOT, "흔들림", "x", [c["A1"], c["A"]], rm=rm, logf=_quiet()[1])
+    wrote = [k for k in (c["A1"], c["A"]) if any("재검증" in j["notes"] for j in rm.issues[k]["journals"])]
+    check("#1301 재검증 노트 실패 → created 에 Root 본문과 이미 쓴 노드 노트", not got["ok"]
+          and len(wrote) == 1 and got["created"] == [f"Root #{ROOT} 본문", f"#{wrote[0]} 재검증 노트"],
+          f"{got.get('created')} {wrote}")
+
+
 def test_close_queues_impact_1096():
     """🔴 `#1096` T3 — 노드 마감은 그 노드의 선행·부모 사슬 완료 노드만 영향 판정 대기에 올리고 next 가 판정을 요구한다."""
     specs = [{"key": f"n{i}", "title": f"라우트 묶음 {i} 분리", "type": "작업", "parent": "Root",
@@ -2815,7 +2834,7 @@ def test_injected_ports_1293():
 
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
-               test_recommend_candidates_1091, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+               test_recommend_candidates_1091, test_stopped_created_1301, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,
