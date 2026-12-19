@@ -1,0 +1,3399 @@
+{
+ "app_sha256": "e45b6a716f7cff3d78e53a8e531ab94008f0fc61d62786be515750e28f598871",
+ "cases": {
+  "1 /reports raise": {
+   "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "calls": [
+    [
+     "reports_page.page",
+     [
+      ""
+     ],
+     {
+      "kind": "",
+      "query": ""
+     }
+    ]
+   ],
+   "headers": [],
+   "raised": "RuntimeError",
+   "status": null
+  },
+  "1 GET /reports": {
+   "body_sha256": "ede621dd3e12f9a114a4b2a9f117dc9a3dc9bcbb2a1d1a5f3f0b4bd2faf40b58",
+   "calls": [
+    [
+     "reports_page.page",
+     [
+      "a.md"
+     ],
+     {
+      "kind": "c",
+      "query": "b"
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "58"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "1 GET /reports/": {
+   "body_sha256": "013837aa85dbf1aa99322b6fd710bee749b9d74533d9ea442fcd74ea0ce4ec81",
+   "calls": [
+    [
+     "reports_page.page",
+     [
+      ""
+     ],
+     {
+      "kind": "",
+      "query": ""
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "52"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "1 HEAD /reports": {
+   "body_sha256": "e29201e573d79cbee9e6037df8a8a5a7bd94293d3bb75d24a276dce7d7c46ee2",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 405
+  },
+  "1 POST /reports": {
+   "body_sha256": "e29201e573d79cbee9e6037df8a8a5a7bd94293d3bb75d24a276dce7d7c46ee2",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 405
+  },
+  "10 GET /ontology/task/t1": {
+   "body_sha256": "8df7e241cfcbfdf0c660650c195a1edcac22608e58262dad8b719878fa4ab9aa",
+   "calls": [
+    [
+     "routes.page",
+     [
+      "task.html"
+     ],
+     {}
+    ],
+    [
+     "routes.inject_cluster_link",
+     [
+      "<bytes abd545143e40>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "40"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "11 GET /onboarding": {
+   "body_sha256": "44ff73b8a1e991857dee9620eac67b1812d72f87dd4371fe11e2eafd6cb9ce59",
+   "calls": [
+    [
+     "onboarding_hub.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "11 GET /onboarding/": {
+   "body_sha256": "44ff73b8a1e991857dee9620eac67b1812d72f87dd4371fe11e2eafd6cb9ce59",
+   "calls": [
+    [
+     "onboarding_hub.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "12 GET /distributed-work": {
+   "body_sha256": "6ad6417f0207f999de4ebb1107ad2bf6694151348d7b9bce9cb5f4e45262c8e1",
+   "calls": [
+    [
+     "onboarding.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "25"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "12 GET /distributed-work/": {
+   "body_sha256": "6ad6417f0207f999de4ebb1107ad2bf6694151348d7b9bce9cb5f4e45262c8e1",
+   "calls": [
+    [
+     "onboarding.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "25"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "12 GET /onboarding.html": {
+   "body_sha256": "6ad6417f0207f999de4ebb1107ad2bf6694151348d7b9bce9cb5f4e45262c8e1",
+   "calls": [
+    [
+     "onboarding.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "25"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "13 GET /commit-flow": {
+   "body_sha256": "e2deb3416bf796902774ae7cfcfcfafe43a109665b44cac74bd6a9691224f9eb",
+   "calls": [
+    [
+     "commit_flow.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "26"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "13 GET /commit-flow/": {
+   "body_sha256": "e2deb3416bf796902774ae7cfcfcfafe43a109665b44cac74bd6a9691224f9eb",
+   "calls": [
+    [
+     "commit_flow.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "26"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "14 GET /wayfinder-flow": {
+   "body_sha256": "63cdbef23538f69572cb8beabe51177be9b60130046ff57f8258fa41abf63a7b",
+   "calls": [
+    [
+     "wayfinder_flow.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "14 GET /wayfinder-flow/": {
+   "body_sha256": "63cdbef23538f69572cb8beabe51177be9b60130046ff57f8258fa41abf63a7b",
+   "calls": [
+    [
+     "wayfinder_flow.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "15 GET /issue-flow": {
+   "body_sha256": "76c070073a01bad24e7bad84903b86d66c04a77dbbcaec5dbca059a752ab68b1",
+   "calls": [
+    [
+     "issue_flow_page.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "30"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "15 GET /issue-flow/": {
+   "body_sha256": "76c070073a01bad24e7bad84903b86d66c04a77dbbcaec5dbca059a752ab68b1",
+   "calls": [
+    [
+     "issue_flow_page.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "30"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "16 GET /gate-flow": {
+   "body_sha256": "66e1139b2eb3a3c9ce7394868b6de921417d8f4a421dc3f4d58bdb2304024409",
+   "calls": [
+    [
+     "gate_flow_page.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "16 GET /gate-flow/": {
+   "body_sha256": "66e1139b2eb3a3c9ce7394868b6de921417d8f4a421dc3f4d58bdb2304024409",
+   "calls": [
+    [
+     "gate_flow_page.page",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "17 /reviews raise": {
+   "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "calls": [
+    [
+     "fixes_page.page",
+     [
+      "",
+      "",
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [],
+   "raised": "RuntimeError",
+   "status": null
+  },
+  "17 GET /reviews": {
+   "body_sha256": "488c62d51022b70d74d5439f92c57d125cf922e7eba67147f5d155ba72c93b2c",
+   "calls": [
+    [
+     "fixes_page.page",
+     [
+      "P",
+      "all",
+      "2"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "40"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "17 GET /reviews/": {
+   "body_sha256": "8f0d58f9832b2f488723ee0c579f7365277460a02d44e5ea20e22017bf058349",
+   "calls": [
+    [
+     "fixes_page.page",
+     [
+      "",
+      "",
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "35"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "18 GET /reviews/candidates": {
+   "body_sha256": "d472945dda21096e29c8853ed931dfcbbebf3ff933375dc199c63312f0d2e542",
+   "calls": [
+    [
+     "fixes_page.page_candidates",
+     [
+      "P"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "39"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "18 GET /reviews/candidates/ (O1)": {
+   "body_sha256": "b1720933e87c68fbcdc3de7b2769d3f68bbaecf8cb40aed02faf7f94bd46e868",
+   "calls": [
+    [
+     "fixes_page.page_candidates",
+     [
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "38"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "19 GET /reviews/R12": {
+   "body_sha256": "7df14829906177b0f9346081da72552710ba5c9eca15c5fa7af5c990935398e8",
+   "calls": [
+    [
+     "fixes_page.page_detail",
+     [
+      "R12",
+      "P"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "42"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "19 GET /reviews/R12/": {
+   "body_sha256": "17b0953c163fc99da8afb2aa24994289e418bb837e514640b1832d4145262c18",
+   "calls": [
+    [
+     "fixes_page.page_detail",
+     [
+      "R12",
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "41"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "19 GET /reviews/a%2Fb": {
+   "body_sha256": "b0033303ea2d308310539de757ab64bcb172c93cd39c891ea56d6f7d02944346",
+   "calls": [
+    [
+     "fixes_page.page_detail",
+     [
+      "a/b",
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "41"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "2 /rag-logs Exception": {
+   "body_sha256": "06d9147c8f24ee824cdebfe675cc634877377dbc2eeb3357ecb30efc9540c72d",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ],
+    [
+     "rag_logs.page",
+     [
+      "<paths AXCluster>",
+      {}
+     ],
+     {
+      "labels_loader": "<stub rag_labels.latest>",
+      "projects": [
+       "AXCluster",
+       "Other"
+      ],
+      "title_loader": "<stub app._issue_titles>"
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "33"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 503
+  },
+  "2 /rag-logs ValueError": {
+   "body_sha256": "7fe387a50a2c7fd68bf2c0f41e73b24a4fc05b5df632f711de5e11d00d1fdeae",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ],
+    [
+     "rag_logs.page",
+     [
+      "<paths AXCluster>",
+      {}
+     ],
+     {
+      "labels_loader": "<stub rag_labels.latest>",
+      "projects": [
+       "AXCluster",
+       "Other"
+      ],
+      "title_loader": "<stub app._issue_titles>"
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "2 /rag-logs resolve fail": {
+   "body_sha256": "06d9147c8f24ee824cdebfe675cc634877377dbc2eeb3357ecb30efc9540c72d",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "33"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 503
+  },
+  "2 GET /rag-logs": {
+   "body_sha256": "5914dc1631130ac8a00c1ae8de2b3c01d609bcee756075ebf6d898a87e206329",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      "AXCluster"
+     ],
+     {}
+    ],
+    [
+     "rag_logs.page",
+     [
+      "<paths AXCluster>",
+      {
+       "issue_id": "5",
+       "project": "AXCluster",
+       "start": "2026-12-01"
+      }
+     ],
+     {
+      "labels_loader": "<stub rag_labels.latest>",
+      "projects": [
+       "AXCluster",
+       "Other"
+      ],
+      "title_loader": "<stub app._issue_titles>"
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "231"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "2 GET /rag-logs/": {
+   "body_sha256": "7cc0515aa08044a5c9ce8f2b02f28403a4cc2222f5b8667bb9c2dbfaa16e1995",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ],
+    [
+     "rag_logs.page",
+     [
+      "<paths AXCluster>",
+      {}
+     ],
+     {
+      "labels_loader": "<stub rag_labels.latest>",
+      "projects": [
+       "AXCluster",
+       "Other"
+      ],
+      "title_loader": "<stub app._issue_titles>"
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "169"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "2 POST /rag-logs": {
+   "body_sha256": "e29201e573d79cbee9e6037df8a8a5a7bd94293d3bb75d24a276dce7d7c46ee2",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 405
+  },
+  "20 GET /health-check": {
+   "body_sha256": "c65fbf33f78a157a439bc81784cf9fbcfa4486e3214ead9203322796c2862786",
+   "calls": [
+    [
+     "health_page.page",
+     [
+      "P"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "20 GET /health-check/": {
+   "body_sha256": "9b84021f5fb4d21bffe1faf7c3495f2465a449a5737985992080a533fc2e5176",
+   "calls": [
+    [
+     "health_page.page",
+     [
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "28"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "21 GET /cluster": {
+   "body_sha256": "a5a5d239415b7df5568ea9ba30bd169da6ee12770ee09a6406db51bcfa87976f",
+   "calls": [
+    [
+     "routes.cluster_page",
+     [
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "48"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "21 GET /cluster.html": {
+   "body_sha256": "a5a5d239415b7df5568ea9ba30bd169da6ee12770ee09a6406db51bcfa87976f",
+   "calls": [
+    [
+     "routes.cluster_page",
+     [
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "48"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "21 GET /cluster/": {
+   "body_sha256": "a5a5d239415b7df5568ea9ba30bd169da6ee12770ee09a6406db51bcfa87976f",
+   "calls": [
+    [
+     "routes.cluster_page",
+     [
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "48"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "22 GET /api/v1/ontology/domains": {
+   "body_sha256": "779ba78454ee8506a5fb95d9a685ca2854bdd5d368d9667c4076b3c0fcbc3710",
+   "calls": [
+    [
+     "routes.api_domains",
+     [
+      "<path /fake/root>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "75"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "23 GET /api/v1/ontology/domain/d1": {
+   "body_sha256": "9243164a3ccd74d6ef2b08f3c23dc2d4198477d37894bdde468b3428f4361825",
+   "calls": [
+    [
+     "routes.api_domain",
+     [
+      "<path /fake/root>",
+      "d 1"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "81"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "23 domain none": {
+   "body_sha256": "56b3743112d24b66f5eefab5a7101ccb5a03b041afd60f8c2a4cc45bdf84cf62",
+   "calls": [
+    [
+     "routes.api_domain",
+     [
+      "<path /fake/root>",
+      "d1"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "30"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 404
+  },
+  "24 GET /api/v1/ontology/object/d1/o1": {
+   "body_sha256": "ee7c2d48064aacf1a524a9488a7342a62dff650c57c930034f336640499e895e",
+   "calls": [
+    [
+     "routes.api_object",
+     [
+      "<path /fake/root>",
+      "d1",
+      "o1"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "86"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "24 object none": {
+   "body_sha256": "2d334e8101a60ed6ab5f74c27f70134e59935c3d9537b3acee853c93a978dbeb",
+   "calls": [
+    [
+     "routes.api_object",
+     [
+      "<path /fake/root>",
+      "d1",
+      "o1"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "33"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 404
+  },
+  "25 GET /api/v1/ontology/action/d1/a1": {
+   "body_sha256": "8b28d2d7631ed0fa2e61e6420b6c6445c361924671151a5c79719abe15b10a34",
+   "calls": [
+    [
+     "routes.api_action",
+     [
+      "<path /fake/root>",
+      "d1",
+      "a1"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "86"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "25 action none": {
+   "body_sha256": "d3336f5eeb70bd122cde3924e77a909432192a86b92658db9be8e51d3c07f517",
+   "calls": [
+    [
+     "routes.api_action",
+     [
+      "<path /fake/root>",
+      "d1",
+      "a1"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "27"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 404
+  },
+  "26 GET /api/v1/ontology/history/h1": {
+   "body_sha256": "75cb92b9d3cec5c9718f25b8c48a12ec99e6c921c4efd50253ff77f8cf7dbe50",
+   "calls": [
+    [
+     "routes.api_history",
+     [
+      "<paths AXCluster>",
+      "h1"
+     ],
+     {
+      "limit": 3
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "91"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "26 history limit 7": {
+   "body_sha256": "4e1bd84d66315dcfb28f017529c4fe518e03df2615e8c1d6a833b2541580f53e",
+   "calls": [
+    [
+     "routes.api_history",
+     [
+      "<paths AXCluster>",
+      "h1"
+     ],
+     {
+      "limit": 7
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "91"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "26 history limit x": {
+   "body_sha256": "75cb92b9d3cec5c9718f25b8c48a12ec99e6c921c4efd50253ff77f8cf7dbe50",
+   "calls": [
+    [
+     "routes.api_history",
+     [
+      "<paths AXCluster>",
+      "h1"
+     ],
+     {
+      "limit": 3
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "91"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "27 GET /api/v1/ontology/tasks": {
+   "body_sha256": "d342e3397ae32627c5f799b4ba1b2384a715cf19e50b2998d1e1eaff027f74ba",
+   "calls": [
+    [
+     "routes.api_tasks",
+     [
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "73"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "28 GET /api/v1/ontology/task/t1": {
+   "body_sha256": "8f72587a37e7b68de0ee0ea23a499f5d0441ea8556825a8bedaa92aa08ee80a2",
+   "calls": [
+    [
+     "routes.api_task",
+     [
+      "<paths AXCluster>",
+      "t1"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "78"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "28 task none": {
+   "body_sha256": "dfbd76003803b7d548a434e8d16f1c9d07c182ff4c6bd73605dd001c9549efac",
+   "calls": [
+    [
+     "routes.api_task",
+     [
+      "<paths AXCluster>",
+      "t 1"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "77"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 404
+  },
+  "29 /api/v1/health raise": {
+   "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "calls": [
+    [
+     "routes.api_health",
+     [
+      "<path /fake/root>",
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [],
+   "raised": "RuntimeError",
+   "status": null
+  },
+  "29 GET /api/v1/health": {
+   "body_sha256": "53f5cc404b228dab641d35e01ab95217aa2cb296bed3646490e5886130ca64f5",
+   "calls": [
+    [
+     "routes.api_health",
+     [
+      "<path /fake/root>",
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "95"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "3 /api/v1/rag-logs Exception": {
+   "body_sha256": "06d9147c8f24ee824cdebfe675cc634877377dbc2eeb3357ecb30efc9540c72d",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ],
+    [
+     "search_log.list_entries",
+     [
+      "<paths AXCluster>"
+     ],
+     {
+      "date_from": "",
+      "date_to": "",
+      "issue_id": 0,
+      "limit": 50,
+      "offset": 0,
+      "query": "",
+      "request_id": "",
+      "status": "",
+      "task_type": ""
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "33"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 503
+  },
+  "3 /api/v1/rag-logs bad start": {
+   "body_sha256": "7fe387a50a2c7fd68bf2c0f41e73b24a4fc05b5df632f711de5e11d00d1fdeae",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "3 /api/v1/rag-logs filters": {
+   "body_sha256": "8bbc07e54215352fd9252e76ec41a54f5363607ea9cbe22c41290fd28fffc08e",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ],
+    [
+     "search_log.list_entries",
+     [
+      "<paths AXCluster>"
+     ],
+     {
+      "date_from": "2026-12-01",
+      "date_to": "2026-12-02",
+      "issue_id": 7,
+      "limit": 20,
+      "offset": 10,
+      "query": "x",
+      "request_id": "r",
+      "status": "ok",
+      "task_type": "t"
+     }
+    ],
+    [
+     "rag_labels.latest",
+     [
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "424"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "3 /api/v1/rag-logs issue 0": {
+   "body_sha256": "3fde09a32c97cf1eaaa9d4b5c0104252e8c34f757a44fb6ea386e0fcbcddaffd",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ],
+    [
+     "search_log.list_entries",
+     [
+      "<paths AXCluster>"
+     ],
+     {
+      "date_from": "",
+      "date_to": "",
+      "issue_id": 0,
+      "limit": 50,
+      "offset": 0,
+      "query": "",
+      "request_id": "",
+      "status": "",
+      "task_type": ""
+     }
+    ],
+    [
+     "rag_labels.latest",
+     [
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "423"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "3 /api/v1/rag-logs issue<0": {
+   "body_sha256": "7fe387a50a2c7fd68bf2c0f41e73b24a4fc05b5df632f711de5e11d00d1fdeae",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "3 /api/v1/rag-logs limit 0": {
+   "body_sha256": "7fe387a50a2c7fd68bf2c0f41e73b24a4fc05b5df632f711de5e11d00d1fdeae",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "3 /api/v1/rag-logs limit 201": {
+   "body_sha256": "7fe387a50a2c7fd68bf2c0f41e73b24a4fc05b5df632f711de5e11d00d1fdeae",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "3 /api/v1/rag-logs limit x": {
+   "body_sha256": "7fe387a50a2c7fd68bf2c0f41e73b24a4fc05b5df632f711de5e11d00d1fdeae",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "3 /api/v1/rag-logs offset<0": {
+   "body_sha256": "7fe387a50a2c7fd68bf2c0f41e73b24a4fc05b5df632f711de5e11d00d1fdeae",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "3 /api/v1/rag-logs search_id": {
+   "body_sha256": "d7e46813b6d97c12332e93e9b973b75d433d558c29468441ebb5722015636e79",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ],
+    [
+     "search_log.get_entry",
+     [
+      "<paths AXCluster>",
+      "s7"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "146"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "3 /api/v1/rag-logs search_id none": {
+   "body_sha256": "e8966b8e9dfb0742c6205d436b939cfd14a56fb474c4a08b0caac200e52bf988",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ],
+    [
+     "search_log.get_entry",
+     [
+      "<paths AXCluster>",
+      "s8"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "33"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 404
+  },
+  "3 /api/v1/rag-logs start>end": {
+   "body_sha256": "7fe387a50a2c7fd68bf2c0f41e73b24a4fc05b5df632f711de5e11d00d1fdeae",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "3 /api/v1/rag-logs unknown project": {
+   "body_sha256": "7fe387a50a2c7fd68bf2c0f41e73b24a4fc05b5df632f711de5e11d00d1fdeae",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      "Nope"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "3 GET /api/v1/rag-logs": {
+   "body_sha256": "3fde09a32c97cf1eaaa9d4b5c0104252e8c34f757a44fb6ea386e0fcbcddaffd",
+   "calls": [
+    [
+     "app.rag_paths",
+     [
+      "<paths AXCluster>",
+      ""
+     ],
+     {}
+    ],
+    [
+     "search_log.list_entries",
+     [
+      "<paths AXCluster>"
+     ],
+     {
+      "date_from": "",
+      "date_to": "",
+      "issue_id": 0,
+      "limit": 50,
+      "offset": 0,
+      "query": "",
+      "request_id": "",
+      "status": "",
+      "task_type": ""
+     }
+    ],
+    [
+     "rag_labels.latest",
+     [
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "423"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "3 POST /api/v1/rag-logs": {
+   "body_sha256": "e29201e573d79cbee9e6037df8a8a5a7bd94293d3bb75d24a276dce7d7c46ee2",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 405
+  },
+  "30 GET /api/v1/index/status": {
+   "body_sha256": "3b12667632d6373dbf9b7f4f511231882b3879795680efdf0e18a456e98ece78",
+   "calls": [
+    [
+     "routes.api_index_status",
+     [
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "80"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "31 GET /api/v1/tags": {
+   "body_sha256": "744f7b12d0049f179a904141ef0ccd40e7f83499b69e696d7cbe49abe175b3e2",
+   "calls": [
+    [
+     "routes.api_tags",
+     [
+      "<path /fake/root>",
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "93"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "32 GET /api/v1/context/doc": {
+   "body_sha256": "cda5f46244de22b4f972209d13a5880841e16841eec25415e5d4c124958c4032",
+   "calls": [
+    [
+     "routes.api_context_doc",
+     [
+      "<paths AXCluster>",
+      "master/a.md"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "94"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "33 GET search/vector": {
+   "body_sha256": "98ca37dd9a1f429494715d8dc05f03bcc2f3f54568d8110cce567363be0cf30f",
+   "calls": [
+    [
+     "routes.api_search",
+     [
+      "<paths AXCluster>",
+      "g",
+      5
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "82"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "33 POST combined bad n": {
+   "body_sha256": "8ac10052ea09c69f3ef4592ebbe299871bd072c1931165094224147b099d1dc2",
+   "calls": [
+    [
+     "routes.api_search",
+     [
+      "<paths AXCluster>",
+      "q",
+      5
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "82"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "33 POST combined blank query": {
+   "body_sha256": "f5666384fc33dd738a4c6d6c0f7e88ef391ff0a65b2e72627e1d513f1512b4e9",
+   "calls": [
+    [
+     "routes.api_documents",
+     [
+      "<paths AXCluster>",
+      48
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "81"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "33 POST combined broken json": {
+   "body_sha256": "b3b22630d3e668bbe4c352cbd5c15ff55c06b18f7e1b2b4f2aac80cf7713ca6e",
+   "calls": [
+    [
+     "routes.api_documents",
+     [
+      "<paths AXCluster>",
+      5
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "80"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "33 POST combined n": {
+   "body_sha256": "0c308066c7b1635048fd0e4e1022c586e12b4571b5f5b4c8c0e6b042a222f2ef",
+   "calls": [
+    [
+     "routes.api_search",
+     [
+      "<paths AXCluster>",
+      "q",
+      3
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "82"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "33 POST combined n_results": {
+   "body_sha256": "ac88dbdd0d89c4809c824f5f1fa6ef055bb239ef06bd975693e66a8cfec3dee7",
+   "calls": [
+    [
+     "routes.api_search",
+     [
+      "<paths AXCluster>",
+      "q",
+      7
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "82"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "33 POST combined q alias": {
+   "body_sha256": "e90965dce3b916e2835bf9e7af522fa40ccc55994d7c6554876aba7cc82eddf1",
+   "calls": [
+    [
+     "routes.api_search",
+     [
+      "<paths AXCluster>",
+      "alias",
+      9
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "86"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "33 POST combined query string": {
+   "body_sha256": "4c4d1298e2dd2e22024708d82c97a54661c5796e6d64606f9fd9290d767ed8bf",
+   "calls": [
+    [
+     "routes.api_search",
+     [
+      "<paths AXCluster>",
+      "qs",
+      4
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "83"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "33 POST combined tag match": {
+   "body_sha256": "8ac10052ea09c69f3ef4592ebbe299871bd072c1931165094224147b099d1dc2",
+   "calls": [
+    [
+     "routes.api_search",
+     [
+      "<paths AXCluster>",
+      "q",
+      5
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "82"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "33 POST combined tag mismatch": {
+   "body_sha256": "e2695bfff28bdd649850d1eb1dfd242b36cd0a24ff3de8896403a9b5f6197b62",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "167"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "33 POST combined trace": {
+   "body_sha256": "99d3ce1d9b734334e0a2b7bcd89f00c647b1b46b2cf6c62ec4e28f8427c72d13",
+   "calls": [
+    [
+     "routes.api_search",
+     [
+      "<paths AXCluster>",
+      "q",
+      5
+     ],
+     {
+      "trace": {
+       "llm_query": "q",
+       "request_id": "r",
+       "session_id": "s",
+       "task_type": "t"
+      }
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "165"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "34 GET /api/v1/domains": {
+   "body_sha256": "808602b818d2516f94e174dd9557fc2d0af7bee6167c9fc97176c8b9d95d9ca3",
+   "calls": [
+    [
+     "board.list_board",
+     [
+      "<paths AXCluster>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "73"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "35 GET /api/v1/domains/d1": {
+   "body_sha256": "3e4aea1dc53d4e01ad6d86ae75114363398da7a01e378ce7213ae1efee0ee709",
+   "calls": [
+    [
+     "board.get_board_domain",
+     [
+      "<paths AXCluster>",
+      "d1"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "85"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "35 GET /api/v1/domains/d1/extra": {
+   "body_sha256": "3e4aea1dc53d4e01ad6d86ae75114363398da7a01e378ce7213ae1efee0ee709",
+   "calls": [
+    [
+     "board.get_board_domain",
+     [
+      "<paths AXCluster>",
+      "d1"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "85"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "35 domains BoardError": {
+   "body_sha256": "eece91054b466e25db25760908259abb31483c84e6ac6389d394074a6049326f",
+   "calls": [
+    [
+     "board.get_board_domain",
+     [
+      "<paths AXCluster>",
+      ".."
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "35 domains none": {
+   "body_sha256": "25e421c4f4d78ce3a8da0a9023a5710f623cb126efe7f2ad767ef11a0dfe1525",
+   "calls": [
+    [
+     "board.get_board_domain",
+     [
+      "<paths AXCluster>",
+      "d1"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 404
+  },
+  "4 /usage Exception": {
+   "body_sha256": "95d44d0333a2e2c116431e48a92bdac4ad384c55488acead8cffe5b53e9df8da",
+   "calls": [
+    [
+     "session_usage.refresh_in_background",
+     [],
+     {}
+    ],
+    [
+     "usage_page.page",
+     [
+      {}
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "30"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 503
+  },
+  "4 /usage ValueError": {
+   "body_sha256": "448489fc0406868aee3ecc6cde56211a5ca09c603ecc89d1e022a97ab4d9cf6e",
+   "calls": [
+    [
+     "session_usage.refresh_in_background",
+     [],
+     {}
+    ],
+    [
+     "usage_page.page",
+     [
+      {}
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "34"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "4 /usage refresh raises": {
+   "body_sha256": "3b47e912a283a6bbcefe6510ec489e470cb58140217c57c88b81521da92ea2b7",
+   "calls": [
+    [
+     "session_usage.refresh_in_background",
+     [],
+     {}
+    ],
+    [
+     "usage_page.page",
+     [
+      {}
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "27"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "4 /usage resolve fail": {
+   "body_sha256": "3b47e912a283a6bbcefe6510ec489e470cb58140217c57c88b81521da92ea2b7",
+   "calls": [
+    [
+     "session_usage.refresh_in_background",
+     [],
+     {}
+    ],
+    [
+     "usage_page.page",
+     [
+      {}
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "27"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "4 GET /usage": {
+   "body_sha256": "fab6fd7eb0c741a7a2c498152c5dfa1b5973b215247bff2c45f0745c0d183c09",
+   "calls": [
+    [
+     "session_usage.refresh_in_background",
+     [],
+     {}
+    ],
+    [
+     "usage_page.page",
+     [
+      {
+       "end": "2026-12-07",
+       "family": "claude",
+       "period": "weekly",
+       "project": "AXCluster",
+       "source": "s",
+       "start": "2026-12-01"
+      }
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "148"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "4 GET /usage/": {
+   "body_sha256": "3b47e912a283a6bbcefe6510ec489e470cb58140217c57c88b81521da92ea2b7",
+   "calls": [
+    [
+     "session_usage.refresh_in_background",
+     [],
+     {}
+    ],
+    [
+     "usage_page.page",
+     [
+      {}
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "27"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "4 POST /usage": {
+   "body_sha256": "e29201e573d79cbee9e6037df8a8a5a7bd94293d3bb75d24a276dce7d7c46ee2",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 405
+  },
+  "5 /api/v1/usage Exception": {
+   "body_sha256": "95d44d0333a2e2c116431e48a92bdac4ad384c55488acead8cffe5b53e9df8da",
+   "calls": [
+    [
+     "session_usage.refresh_in_background",
+     [],
+     {}
+    ],
+    [
+     "usage_dashboard.build_report",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "30"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 503
+  },
+  "5 /api/v1/usage ValueError": {
+   "body_sha256": "448489fc0406868aee3ecc6cde56211a5ca09c603ecc89d1e022a97ab4d9cf6e",
+   "calls": [
+    [
+     "session_usage.refresh_in_background",
+     [],
+     {}
+    ],
+    [
+     "usage_dashboard.build_report",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "34"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "5 GET /api/v1/usage": {
+   "body_sha256": "bde049211f8ce065b72813f55d502da18d50d6a53ec264a07930ef0c30beacf3",
+   "calls": [
+    [
+     "session_usage.refresh_in_background",
+     [],
+     {}
+    ],
+    [
+     "usage_dashboard.build_report",
+     [],
+     {
+      "end": "2026-12-07",
+      "family": "claude",
+      "period": "weekly",
+      "project": "AXCluster",
+      "source": "s",
+      "start": "2026-12-01"
+     }
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "187"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "5 POST /api/v1/usage (O2)": {
+   "body_sha256": "e29201e573d79cbee9e6037df8a8a5a7bd94293d3bb75d24a276dce7d7c46ee2",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 405
+  },
+  "6 GET /ontology-static missing": {
+   "body_sha256": "51d0a9e3bd9ffc25483790aaffe7a3597e642edd040dddb16aafc324e6e922ed",
+   "calls": [
+    [
+     "routes.read_static",
+     [
+      "nope.css"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "21"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 404
+  },
+  "6 GET /ontology-static/app.css": {
+   "body_sha256": "43a08b0809e1a3da9bed2af81fd7ec59a0c0d742ce37dce412af924e34b3c357",
+   "calls": [
+    [
+     "routes.read_static",
+     [
+      "app.css"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/css; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "37"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "7 GET /": {
+   "body_sha256": "7aac5ae7ceee291205973358440e72ca58bf355f256350a6c047313074a07334",
+   "calls": [
+    [
+     "routes.context_server_html",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "7 GET empty path": {
+   "body_sha256": "7aac5ae7ceee291205973358440e72ca58bf355f256350a6c047313074a07334",
+   "calls": [
+    [
+     "routes.context_server_html",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "8 GET /ontology": {
+   "body_sha256": "86179fbe1e68adad1bfda9d115bdf5540b1399466967edca1a3315abf5c9499f",
+   "calls": [
+    [
+     "routes.page",
+     [
+      "index.html"
+     ],
+     {}
+    ],
+    [
+     "routes.inject_cluster_link",
+     [
+      "<bytes 7314349b8055>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "41"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "8 GET /ontology/": {
+   "body_sha256": "86179fbe1e68adad1bfda9d115bdf5540b1399466967edca1a3315abf5c9499f",
+   "calls": [
+    [
+     "routes.page",
+     [
+      "index.html"
+     ],
+     {}
+    ],
+    [
+     "routes.inject_cluster_link",
+     [
+      "<bytes 7314349b8055>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "41"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "9 GET /ontology/domain/d1": {
+   "body_sha256": "dfe453fd72700270cae6c72266374c47e00519f5959db7d917d3d2d97a21fbc2",
+   "calls": [
+    [
+     "routes.page",
+     [
+      "domain.html"
+     ],
+     {}
+    ],
+    [
+     "routes.inject_cluster_link",
+     [
+      "<bytes 45045bde8702>"
+     ],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "42"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "S0 websocket": {
+   "body_sha256": "8d609bbae6ee16a9c496bb40916779d215ba6ab85470142b0e290ba209ddd2e8",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "21"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 400
+  },
+  "S1 DELETE /api/v1/x": {
+   "body_sha256": "807f2c0d98aca8b7a6229edbefbcc8708487cbbe089a92eeb7d8bbfd47ed41c3",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "53"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 405
+  },
+  "S1 HEAD /": {
+   "body_sha256": "7aac5ae7ceee291205973358440e72ca58bf355f256350a6c047313074a07334",
+   "calls": [
+    [
+     "routes.context_server_html",
+     [],
+     {}
+    ]
+   ],
+   "headers": [
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "36"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 200
+  },
+  "S1 PATCH /ontology": {
+   "body_sha256": "e29201e573d79cbee9e6037df8a8a5a7bd94293d3bb75d24a276dce7d7c46ee2",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 405
+  },
+  "S1 POST /api/v1/x": {
+   "body_sha256": "807f2c0d98aca8b7a6229edbefbcc8708487cbbe089a92eeb7d8bbfd47ed41c3",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "53"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 405
+  },
+  "S1 POST /api/v1/x resolve fail (O4)": {
+   "body_sha256": "807f2c0d98aca8b7a6229edbefbcc8708487cbbe089a92eeb7d8bbfd47ed41c3",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "53"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 405
+  },
+  "S1 PUT /api/v1/x": {
+   "body_sha256": "e29201e573d79cbee9e6037df8a8a5a7bd94293d3bb75d24a276dce7d7c46ee2",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "29"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 405
+  },
+  "S2 GET / resolve fail (O5)": {
+   "body_sha256": "66fdc6b15473c650ab38579eacac8e0a1b34ecca017d05a9c2a40467a8cdfd9a",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "61"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 503
+  },
+  "S2 GET /ontology resolve fail": {
+   "body_sha256": "66fdc6b15473c650ab38579eacac8e0a1b34ecca017d05a9c2a40467a8cdfd9a",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "61"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 503
+  },
+  "S2 GET /ontology-static resolve fail (O5)": {
+   "body_sha256": "66fdc6b15473c650ab38579eacac8e0a1b34ecca017d05a9c2a40467a8cdfd9a",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "61"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 503
+  },
+  "S3 GET /api/v1/nope": {
+   "body_sha256": "2ea6c64f25085b38655fda381036ffb5087724ebf89c57328b8f33a5a164e168",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "50"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 404
+  },
+  "S3 GET /nope": {
+   "body_sha256": "c127773602f4d5adbec20b91eff94d9187f72d2bb1acd990b9bf2dc75daa2b03",
+   "calls": [],
+   "headers": [
+    [
+     "content-type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "content-length",
+     "43"
+    ],
+    [
+     "cache-control",
+     "no-store, must-revalidate"
+    ]
+   ],
+   "raised": null,
+   "status": 404
+  }
+ },
+ "note": "#1312 — WebUI.__call__ 라우팅 기준선. 재생성은 사람 승인 뒤에만."
+}
