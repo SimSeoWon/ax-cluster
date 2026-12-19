@@ -2613,6 +2613,35 @@ def test_close_confirm_checks_once_1301():
               and prev.get("dry_run"), str(prev)[:300])
 
 
+def test_verdict_rows_parent_mentions_1304():
+    """`#1304` R688-2·R690-1·R839-1·R840-1·R839-2·R840-2 — 판정 행 형식 · project 장부 · 번호 경계."""
+    rm = _fresh()
+    lg = _quiet()[1]
+    first = [{"key": "floor", "title": "현재 상태 체크", "type": "프리필", "parent": "Root", "deps": [], "summary": ""}]
+    WF.create_map(ROOT, "목적", first, confirm=True, user_answer="응", rm=rm, logf=lg)
+    floor = WF.claim(ROOT, "P1", "claude", rm=rm, logf=lg)["id"]
+    body = rm.issues[floor]["description"]
+    for rows in ([{"target": None, "verdict": "맞음", "evidence": "rag:r1"}],
+                 [{"target": "a.py", "verdict": "맞음", "evidence": 3}],
+                 ["a.py 맞음 rag:r1"]):
+        out = WF.write_verdict(floor, rows, rm=rm, logf=lg)
+        check(f"#1304 판정 행 형식 거절(쓰기 0) — {rows}", out.get("refused")
+              and rm.issues[floor]["description"] == body, str(out)[:200])
+    from master import interview_ledger as IL
+    seen, orig = [], IL.default_root
+    IL.default_root = lambda project="": seen.append(project) or orig(project)
+    try:
+        rm2, c = _tree()
+        p = WF.propose_node(ROOT, "체력 회복", "작업", c["A1a"], deps=[c["A1a"]], rm=rm2, logf=lg)
+        WF.register_node(ROOT, p["proposal"], user_answer="x", prompt_id="pid", project="NS", rm=rm2, logf=lg)
+    finally:
+        IL.default_root = orig
+    check("#1304 register_node project 가 입력 장부 조회에 실린다", seen == ["NS"], str(seen))
+    check("#1304 P1235·F1235·T1235 안의 숫자는 1235 부모 언급이 아니다",
+          not any(WF._mentions(f"{k}1235 아래로", 1235) for k in ("P", "F", "T", "p")))
+    check("#1304 #N·N·N번은 그대로 부모 언급", all(WF._mentions(s, 1235) for s in ("#1235 아래", "1235 아래", "1235번 아래")))
+
+
 def test_close_queues_impact_1096():
     """🔴 `#1096` T3 — 노드 마감은 그 노드의 선행·부모 사슬 완료 노드만 영향 판정 대기에 올리고 next 가 판정을 요구한다."""
     specs = [{"key": f"n{i}", "title": f"라우트 묶음 {i} 분리", "type": "작업", "parent": "Root",
@@ -2857,7 +2886,7 @@ def test_injected_ports_1293():
 
 def main() -> int:
     for fn in (test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
-               test_recommend_candidates_1091, test_stopped_created_1301, test_close_confirm_checks_once_1301, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
+               test_recommend_candidates_1091, test_stopped_created_1301, test_close_confirm_checks_once_1301, test_verdict_rows_parent_mentions_1304, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
                test_title_validation, test_compute_states, test_check, test_sync,

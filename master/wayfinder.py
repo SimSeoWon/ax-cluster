@@ -586,11 +586,11 @@ def write_verdict(node_id, rows, *, rm=None, logf=None) -> dict:
     nid = _issue_id(node_id, "노드")
     if not isinstance(rows, list) or not rows:
         return _refuse(log, f"#{nid} 판정 행(rows)이 없다 — 골 기준으로 판정한 대상을 하나 이상 싣는다")
-    try:
-        items = [VB.Verdict(str(r["target"]).strip(), str(r["verdict"]).strip(), str(r["evidence"]).strip())
-                 for r in rows]
-    except (TypeError, KeyError) as e:
-        return _refuse(log, f"#{nid} 판정 행은 target·verdict·evidence 를 가진 객체다 — {e!r}")
+    fields = ("target", "verdict", "evidence")      # `#1304` R688-2·R690-1 — str() 로 None 을 「None」 으로 받지 않는다
+    bad = [r for r in rows if not isinstance(r, dict) or not all(isinstance(r.get(k), str) for k in fields)]
+    if bad:
+        return _refuse(log, f"#{nid} 판정 행은 target·verdict·evidence 가 모두 문자열인 객체다 — {bad[0]!r}")
+    items = [VB.Verdict(r["target"].strip(), r["verdict"].strip(), r["evidence"].strip()) for r in rows]
     iss = rm.get_issue(nid)
     if not isinstance(iss, dict) or iss.get("error"):
         return _refuse(log, f"#{nid} 를 읽지 못해 판정표를 쓰지 않는다 — "
@@ -1331,10 +1331,11 @@ def _mentions(text: str, parent) -> bool:
     if isinstance(parent, str) and MB.is_planned(parent):
         pattern = rf"(?<![A-Za-z0-9]){re.escape(parent)}(?!\d)"
         return re.search(pattern, text, re.IGNORECASE) is not None
-    return re.search(rf"(?<!\d){int(parent)}(?!\d)", text) is not None
+    # `#1304` R839-2·R840-2 — P1235·F1235 안의 숫자는 번호 언급이 아니다(#N·N·N번은 그대로)
+    return re.search(rf"(?<![A-Za-z0-9]){int(parent)}(?!\d)", text) is not None
 
 
-def _parent_consent(parent, user_answer, prompt_id, prompts) -> str | None:
+def _parent_consent(parent, user_answer, prompt_id, prompts, project="") -> str | None:
     """`#1236` — 노드 부모를 사용자가 골랐다는 근거를 입력 장부와 대조한다. 통과면 None, 아니면 거절 사유."""
     if parent is None or parent == MB.GOAL:
         return None
@@ -1346,7 +1347,7 @@ def _parent_consent(parent, user_answer, prompt_id, prompts) -> str | None:
         from master import interview_ledger as IL
 
         def prompts(pid):
-            return IL.current_prompt(IL.default_root(), pid)
+            return IL.current_prompt(IL.default_root(project), pid)     # `#1304` R839-1·R840-1
     try:
         text = str(prompts(prompt_id).get("text") or "")
     except Exception as e:                               # noqa: BLE001 — 조회 실패는 근거 없음으로 막는다
@@ -1399,7 +1400,7 @@ def register_node(root_id, proposal, *, user_answer, prompt_id="", prompts=None,
     except WayfinderError as e:
         _fail(log, str(e))
     pr = p["proposal"]
-    why = _parent_consent(pr["parent"], user_answer, prompt_id, prompts)
+    why = _parent_consent(pr["parent"], user_answer, prompt_id, prompts, project)
     if why:
         return _refuse(log, why, parent=MB.label(pr["parent"]))
     nid = _next_key(block)
