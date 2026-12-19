@@ -7,20 +7,27 @@
     실패        케이스별 rc · 기대 · 출력 끝 줄을 그대로 돌려준다 — 고칠 자리를 사람이 바로 본다.
     옛 스펙     케이스 형식이 아니면 거절한다(`#1333` D4) — 완료 조건을 케이스로 다시 쓴 뒤 마감한다.
     실행 위치   마스터 AXCluster 일감 worktree. `.33` 이 주관하는 언리얼 프로젝트 마감에는 넣지 않는다(사용자 2026-12-19).
+    #1337      시간 초과는 기대 rc 와 무관하게 실패(rc 는 None) · 명령은 새 세션(프로세스 그룹)에서 돌고 시간 초과면
+               그룹째 종료·회수 · 출력은 임시 파일로 받아 앞뒤 OUTPUT_CAP 바이트만 읽는다(메모리 상한).
 """
 from __future__ import annotations
 
+import os
 import re
+import signal
 import subprocess
+import tempfile
 
 from master import spec_block as SB
 from master import spec_cases as SC
 
 TIMEOUT = 600
 TAIL = 12
+OUTPUT_CAP = 1 << 20                                 # 출력은 앞뒤 합쳐 이 바이트만 읽는다(#1337)
 RC_RE = re.compile(r"\brc\s*=\s*(-?\d+)")
-REWRITE_HINT = ("완료 조건을 케이스 형식으로 다시 쓴다 — 사용자 승인을 받아 "
-                "spec_cases_tool(issue_id, done, user_answer) 로 완료 조건 절만 바꾼다 (#1333 D4)")
+REWRITE_HINT = ("완료 조건을 케이스 형식으로 다시 쓴다 — 새 완료 조건 글 전체를 담은 승인 질문(approves "
+                "spec-rewrite)에 사용자 Y 를 기록한 뒤 spec_cases_tool(issue_id, done, prompt_id) 로 "
+                "완료 조건 절만 바꾼다 (#1333 D4)")
 
 
 def expect_parts(expect: str) -> tuple[int, str]:
@@ -31,18 +38,54 @@ def expect_parts(expect: str) -> tuple[int, str]:
     return rc, text
 
 
-def matches(expect: str, rc: int, output: str) -> bool:
+def matches(expect: str, rc, output: str) -> bool:
+    """rc 가 None(시간 초과·실행 불가)이면 기대와 무관하게 실패다 (`#1337`)."""
+    if rc is None:
+        return False
     want_rc, text = expect_parts(expect)
     return rc == want_rc and (not text or text.lower() in (output or "").lower())
 
 
-def default_runner(command: str, cwd: str | None, timeout: int = TIMEOUT) -> tuple[int, str]:
+def _read_capped(fh) -> str:
+    fh.seek(0, os.SEEK_END)
+    size = fh.tell()
+    fh.seek(0)
+    if size <= OUTPUT_CAP:
+        data = fh.read()
+    else:
+        half = OUTPUT_CAP // 2
+        head = fh.read(half)
+        fh.seek(size - half)
+        data = head + f"\n…(출력 {size} 바이트 중 가운데 생략)…\n".encode() + fh.read()
+    return data.decode("utf-8", "replace")
+
+
+def _kill_group(proc) -> None:
     try:
-        p = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return 124, f"시간 초과({timeout}초)"
-    return p.returncode, (p.stdout or "") + (p.stderr or "")
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    proc.wait()
+
+
+def default_runner(command: str, cwd: str | None, timeout: int = TIMEOUT) -> tuple:
+    """(rc, 출력). 시간 초과는 (None, 사유) — 프로세스 그룹째 끝내고 회수한다 (`#1337`)."""
+    with tempfile.TemporaryFile() as out:
+        proc = subprocess.Popen(command, shell=True, cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_group(proc)
+            return None, f"시간 초과({timeout}초) — 프로세스 그룹을 끝냈다\n" + _read_capped(out)
+        except BaseException:
+            _kill_group(proc)
+            raise
+        try:                                         # 셸이 끝나도 남은 자식(백그라운드) 정리
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        return rc, _read_capped(out)
 
 
 def run(cases, *, cwd: str | None, runner=None, levels=None) -> list[dict]:
@@ -75,5 +118,6 @@ def summary(results: list[dict]) -> str:
     head = f"실측 케이스 {len(results) - len(bad)}/{len(results)} 통과"
     if not bad:
         return head
-    return head + " — 실패: " + " · ".join(f"{r['id']}[{r['level']}] rc={r['rc']} 기대 「{r['expect']}」"
-                                           for r in bad)
+    return head + " — 실패: " + " · ".join(
+        f"{r['id']}[{r['level']}] {'시간 초과' if r['rc'] is None else 'rc=' + str(r['rc'])} 기대 「{r['expect']}」"
+        for r in bad)

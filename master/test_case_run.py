@@ -70,7 +70,44 @@ def t_run_real():
         check("요약 줄", line.startswith("실측 케이스 2/3 통과 — 실패: K2[E2E] rc=0"), line)
         only = CR.run(cases, cwd=d, levels=("통합",))
         check("수준 골라 돌리기", [r["id"] for r in only] == ["K3"])
-        check("시간 초과 → 124", CR.default_runner("sleep 5", d, timeout=1)[0] == 124)
+        rc, out = CR.default_runner("sleep 5", d, timeout=1)
+        check("#1337 시간 초과 → rc None · 사유", rc is None and "시간 초과" in out, f"{rc} {out[:80]}")
+        check("#1337 시간 초과는 기대 rc=124 여도 실패", not CR.matches("rc=124", rc, out))
+
+
+def _alive(pid: int) -> bool:
+    """좀비(Z)는 끝난 것으로 본다 — 부모가 죽은 자식은 상위 회수자가 늦게 거둘 수 있다."""
+    import time
+    for _ in range(20):
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except (OSError, IndexError):
+            return False
+        if state == "Z":
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def t_isolation_1337():
+    with tempfile.TemporaryDirectory() as d:
+        pidf = Path(d) / "pid"
+        rc, _ = CR.default_runner(f"sh -c 'sleep 30 & echo $! > {pidf}; sleep 30'", d, timeout=1)
+        pid = int(pidf.read_text().strip())
+        alive = _alive(pid)
+        check("#1337 시간 초과면 자식 프로세스까지 끝낸다", rc is None and not alive, f"rc={rc} alive={alive}")
+        rc, _ = CR.default_runner(f"sleep 30 & echo $! > {pidf}; echo done", d, timeout=10)
+        pid = int(pidf.read_text().strip())
+        alive = _alive(pid)
+        check("#1337 정상 종료 뒤 남은 백그라운드 자식도 끝낸다", rc == 0 and not alive, f"rc={rc} alive={alive}")
+        big = CR.OUTPUT_CAP * 3
+        rc, out = CR.default_runner(f"head -c {big} /dev/zero | tr '\\0' x; echo END-1337", d, timeout=30)
+        check("#1337 출력 상한 — 앞뒤만 읽고 끝 줄은 남는다",
+              rc == 0 and len(out) < CR.OUTPUT_CAP + 200 and out.rstrip().endswith("END-1337") and "생략" in out,
+              f"rc={rc} len={len(out)}")
+    check("#1337 옛 스펙 안내는 prompt_id 인자", "prompt_id" in CR.REWRITE_HINT and "user_answer" not in CR.REWRITE_HINT)
+    check("#1337 요약 줄 — 시간 초과 표기",
+          "K9[E2E] 시간 초과" in CR.summary([{"id": "K9", "level": "E2E", "rc": None, "expect": "x", "ok": False}]))
 
 
 def t_gate():
@@ -96,7 +133,7 @@ def t_gate():
 
 
 def main() -> int:
-    for fn in (t_matching, t_from_body, t_run_real, t_gate):
+    for fn in (t_matching, t_from_body, t_run_real, t_isolation_1337, t_gate):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if FAIL == 0 else 'FAIL'} test_case_run: {PASS}/{total} 통과")
