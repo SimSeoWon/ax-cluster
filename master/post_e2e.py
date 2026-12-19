@@ -6,7 +6,8 @@
     Y   지금 점유 일감 #M 이 있으면 보류(issue_flow.pause) → #N 을 Redmine 「진행」으로 다시 연다(노트에 실패 목록)
     N   둘 다 그대로 두고 사유만 #N 노트에 남긴다
 
-승인 근거: 같은 일감(#N)의 decision 질문(「E2E」를 담은)에 주어진 입력 ID 로 답이 기록돼 있어야 한다.
+승인 근거(`#1337`): 그 실패 기록 뒤에 등록된 `approves: ["post-e2e"]` Y/N 질문의 최신 답이 주어진 입력 ID 의 것이고,
+그 답(Y/N)이 요청한 yes|no 와 같아야 한다. 기록마다 `rid` 로 처리 권한·단계를 남긴다.
 
     python -m master.post_e2e <N> yes|no --prompt-id <입력 ID> [--answer-file <답 원문 파일>]
 """
@@ -24,12 +25,25 @@ class PostE2EError(Exception):
     pass
 
 
-def _approved(ledger: dict, n: int, prompt_id: str) -> dict | None:
-    for q in reversed(ledger.get("questions") or []):
-        if (q.get("issue_id") == n and q.get("stage") == "decision" and q.get("status") == "answered"
-                and q.get("prompt_id") == prompt_id and "E2E" in str(q.get("question") or "")):
-            return q
-    return None
+def _approval(ledger: dict, row: dict, prompt_id: str) -> dict | None:
+    """`#1337` — 이 기록 뒤에 등록된 post-e2e 승인 질문(Y/N)의 **최신 답**이 이 입력 ID 의 것인가. 그 질문(없으면 None)."""
+    n = row["issue_id"]
+    qs = [q for q in ledger.get("questions") or []
+          if q.get("issue_id") == n and q.get("stage") == "decision" and "post-e2e" in (q.get("approves") or [])
+          and q.get("status") in ("answered", "stopped") and str(q.get("at") or "") > str(row.get("at") or "")]
+    if not qs:
+        return None
+    last = max(qs, key=lambda q: str(q.get("answered_at") or q.get("at") or ""))
+    return last if last.get("prompt_id") == prompt_id else None
+
+
+def _answer_decision(q: dict) -> str:
+    """승인 질문의 기록된 답 → yes|no (Y = 1번+confirm, N = 2번+stop)."""
+    if q.get("action") == "confirm" and q.get("pick") == 1:
+        return "yes"
+    if q.get("action") == "stop" and q.get("pick") == 2:
+        return "no"
+    return ""
 
 
 def _fails(row: dict) -> str:
@@ -39,51 +53,74 @@ def _fails(row: dict) -> str:
 
 def resolve(issue_id, decision: str, *, prompt_id: str, answer: str = "", ledger_root=None, lock_root=None,
             noter=None, pause=None, current=None) -> dict:
+    """사람이 Y/N 으로 답한 재기동 뒤 E2E 실패 기록 하나를 정리한다.
+
+    `#1337` — 승인은 `approves: ["post-e2e"]` Y/N 질문의 최신 답이고 기록(`rid`) 뒤에 등록돼야 한다. 요청한 결정이
+    기록된 답과 다르면 거절. 기록은 그 질문이 잡고(`claim`) 단계를 남긴다 — 재시도는 끝난 단계(보류)를 건너뛴다.
+    Y 의 보류 대상은 기록 당시 점유 일감과 같아야 한다(바뀌었으면 다시 결정받는다).
+    """
     from master import interview_ledger as L
     n = int(issue_id)
     if decision not in ("yes", "no"):
         raise PostE2EError("decision 은 yes|no")
     root = ledger_root if ledger_root is not None else L.default_root("AXCluster")
-    row = next((r for r in L.open_post_e2e(root) if r["issue_id"] == n), None)
-    if row is None:
+    rows = [r for r in L.open_post_e2e(root) if r["issue_id"] == n]
+    if not rows:
         raise PostE2EError(f"#{n} 의 열린 재기동 뒤 E2E 실패 기록이 없다")
+    row = rows[-1]
     ledger = json.loads(L._path(root).read_text(encoding="utf-8"))
-    q = _approved(ledger, n, prompt_id)
+    q = _approval(ledger, row, prompt_id)
     if q is None:
-        raise PostE2EError("승인 기록이 없다 — 「E2E」 실패를 담은 decision 질문을 등록해 보이고 답을 "
-                           "interview_answer_tool 로 기록한 뒤 같은 입력 ID 로 부른다")
+        raise PostE2EError("승인 기록이 없다 — 이 실패 기록 뒤에 approves [\"post-e2e\"] Y/N 질문을 등록해 보이고 답을 "
+                           "interview_answer_tool 로 기록한 뒤 같은 입력 ID 로 부른다 (#1337)")
+    got_dec = _answer_decision(q)
+    if got_dec != decision:
+        raise PostE2EError(f"기록된 답({got_dec or '확정 아님'})과 요청한 결정({decision})이 다르다 — 쓰기 0 (#1337)")
+    rid = row.get("rid") or ""
+    try:
+        row = L.claim_post_e2e(root, rid, q["id"]) if rid else row
+    except L.LedgerError as e:
+        raise PostE2EError(str(e)) from e
+    steps = list(row.get("steps") or [])
     if noter is None:
         from master import issue_infra as INF
         noter = INF.default_noter
-    done = []
+    done = [s for s in steps if s.startswith("#")]
     if decision == "yes":
-        if current is None:
-            from master import issue_lock as IL
-            root_l = lock_root if lock_root is not None else IL.default_root()
-            current = lambda: IL.current(root_l)      # noqa: E731
-        act = current()
-        m = (act or {}).get("issue_id")
-        if m and m != n:
-            if pause is None:
-                from master import issue_flow as IF
-                pause = lambda k: IF.pause(k)          # noqa: E731
-            got = pause(m)
-            if not (isinstance(got, dict) and got.get("ok")):
-                raise PostE2EError(f"#{m} 보류 실패 — {(got or {}).get('why') if isinstance(got, dict) else got} · "
-                                   f"#{n} 는 다시 열지 않았다")
-            done.append(f"#{m} 보류")
+        if not any(s.endswith(" 보류") for s in steps):
+            if current is None:
+                from master import issue_lock as IL
+                root_l = lock_root if lock_root is not None else IL.default_root()
+                current = lambda: IL.current(root_l)      # noqa: E731
+            act = current()
+            m = (act or {}).get("issue_id")
+            if m and m != n:
+                if m != row.get("occupant"):
+                    raise PostE2EError(f"점유 일감이 바뀌었다 — 기록 당시 #{row.get('occupant')} · 지금 #{m}. "
+                                       f"보류 대상을 다시 결정받는다 (#1337)")
+                if pause is None:
+                    from master import issue_flow as IF
+                    pause = lambda k: IF.pause(k)          # noqa: E731
+                got = pause(m)
+                if not (isinstance(got, dict) and got.get("ok")):
+                    raise PostE2EError(f"#{m} 보류 실패 — {(got or {}).get('why') if isinstance(got, dict) else got} · "
+                                       f"#{n} 는 다시 열지 않았다")
+                done.append(f"#{m} 보류")
+                if rid:
+                    L.step_post_e2e(root, rid, f"#{m} 보류")
         notes = (f"[ax:post-e2e v=1] 재기동 뒤 E2E 실패 — 다시 연다 (#1333)\n\n{_fails(row)}\n\n"
-                 f"사용자 답: {answer or q.get('pick') or 'Y'}" + (f"\n{done[0]}" if done else ""))
+                 f"사용자 답: {answer or 'Y'}" + (f"\n{done[0]}" if done else ""))
         res = str(noter(n, notes=notes, status_name=REOPEN_STATUS))
     else:
         notes = (f"[ax:post-e2e v=1] 재기동 뒤 E2E 실패 — 그대로 둔다 (#1333)\n\n{_fails(row)}\n\n"
-                 f"사용자 답: {answer or q.get('pick') or 'N'}")
+                 f"사용자 답: {answer or 'N'}")
         res = str(noter(n, notes=notes))
     if res.startswith("[주의]"):
-        raise PostE2EError(f"Redmine 기록 실패 — {res}" + (f" ({done[0]} 는 이미 했다)" if done else ""))
+        raise PostE2EError(f"Redmine 기록 실패 — {res}" + (f" ({done[0]} 는 이미 했다 · 다시 부르면 건너뛴다)"
+                                                          if done else ""))
     done.append(f"#{n} 「{REOPEN_STATUS}」" if decision == "yes" else f"#{n} 노트")
-    L.close_post_e2e(root, n, decision, question_id=q["id"])
-    return {"ok": True, "issue_id": n, "decision": decision, "done": done,
+    L.close_post_e2e(root, n, decision, question_id=q["id"], rid=rid)
+    return {"ok": True, "issue_id": n, "decision": decision, "done": done, "rid": rid,
             "next": ("plan_propose → 동의 → plan_set 으로 고칠 태스크를 더하고 issue_start 로 다시 잡는다"
                      if decision == "yes" else "")}
 

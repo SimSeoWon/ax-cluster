@@ -46,7 +46,10 @@ DIVERGENCE = {NONE: "어긋남 없음", ADD: "보강", REVISE: "수정", FLIP: "
 CONFIRM, FOLLOWUP, STOP = "confirm", "followup", "stop"
 # 승인 질문(`#1336`, 사용자 2026-12-20) — 승인 대상 작업을 칸으로 싣고 객관식 Y/N 으로만 묻는다.
 # 가드(`pre_tool_guard`)는 질문 문장 낱말이 아니라 이 칸과 최신 답(Y=1번 확정)만 본다.
-APPROVE_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase")
+# #1337 D1 — post-e2e(재기동 뒤 E2E 정리) · spec-rewrite(완료 조건 다시 쓰기)도 같은 Y/N 승인 칸으로 받는다.
+# 가드(pre_tool_guard)의 목록은 git 작업 종류만 따로 들고 있다 — 이 둘은 각 명령(post_e2e·spec_rewrite)이 읽는다.
+APPROVE_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase",
+                 "post-e2e", "spec-rewrite")
 YES, NO = "Y", "N"
 RAISE = 20                                  # 추천 선택·어긋남 없음
 
@@ -166,6 +169,9 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
         if stage != "decision" or rec != YES or alts != [NO]:
             raise LedgerError("승인 질문은 decision 단계의 객관식 Y/N 이다 — 추천 「Y」, 대안 「N」 하나만 (#1336)")
         item["approves"] = sorted(set(kinds))
+        if "spec-rewrite" in kinds:                    # #1337 — 승인 대상 완료 조건 원문을 칸으로 둔다(정확 대조)
+            item["content"] = _text(content, "새 완료 조건 원문(content)").strip()
+            item["question"] = f"{q}\n\n{item['content']}"
     if stage == "spec" and lightweight is None:
         from master import spec_block as SB
         from master import spec_cases as SC
@@ -606,15 +612,18 @@ def stop_check(root, *, active_issue, verdict: dict | None, session: str = "") -
 def record_post_e2e(root, issue_id, failed: list, *, occupant=None) -> dict:
     """`#1333` — 재기동 뒤 E2E 가 실패한 마감 일감을 적는다. 잠금·Redmine 은 바꾸지 않는다(사용자 결정 2026-12-19).
 
-    같은 일감의 열린 기록이 있으면 실패 목록만 새로 쓴다. 정리는 사람이 Y/N 으로 답한 뒤 `close_post_e2e`.
+    같은 일감의 열린 기록이 있으면 새 기록으로 바꾼다(처리 중인 기록은 남긴다). 기록마다 `rid` 가 붙는다(`#1337`).
+    정리는 사람이 Y/N 으로 답한 뒤 `claim_post_e2e` → `close_post_e2e`.
     """
     n = int(issue_id)
-    item = {"issue_id": n, "at": _now(), "status": "open", "occupant": int(occupant) if occupant else None,
+    item = {"rid": uuid4().hex[:12], "issue_id": n, "at": _now(), "status": "open",
+            "occupant": int(occupant) if occupant else None, "steps": [],
             "failed": [{k: f.get(k) for k in ("id", "level", "command", "expect", "rc", "tail")} for f in failed]}
     with _locked(root):
         data = _load(root)
         rows = data.setdefault("post_e2e", [])
-        rows[:] = [r for r in rows if not (r.get("issue_id") == n and r.get("status") == "open")]
+        rows[:] = [r for r in rows
+                   if not (r.get("issue_id") == n and r.get("status") == "open" and not r.get("claim"))]
         rows.append(item)
         del rows[:max(0, len(rows) - CAP)]
         _save(root, data)
@@ -627,13 +636,63 @@ def open_post_e2e(root) -> list[dict]:
         return [dict(r) for r in _load(root).get("post_e2e", []) if r.get("status") == "open"]
 
 
-def close_post_e2e(root, issue_id, decision: str, *, question_id: str = "") -> dict | None:
-    """열린 기록을 닫는다(`decision` = yes|no). 없으면 None."""
+def claim_post_e2e(root, rid: str, question_id: str) -> dict:
+    """`#1337` — 열린 기록 하나를 승인 질문 하나에 묶는다(처리 권한). 다른 질문이 이미 잡았으면 거절."""
+    with _locked(root):
+        data = _load(root)
+        row = next((r for r in data.get("post_e2e", []) if r.get("rid") == rid), None)
+        if row is None or row.get("status") != "open":
+            raise LedgerError(f"열린 재기동 뒤 E2E 실패 기록 {rid} 가 없다")
+        if row.get("claim") and row["claim"] != question_id:
+            raise LedgerError(f"기록 {rid} 는 다른 승인 질문({row['claim']})이 처리 중이다")
+        row["claim"] = question_id
+        row.setdefault("steps", [])
+        _save(root, data)
+        return dict(row)
+
+
+def step_post_e2e(root, rid: str, step: str) -> None:
+    """`#1337` — 처리 단계를 기록에 남긴다(재시도 때 끝난 단계를 건너뛴다)."""
+    with _locked(root):
+        data = _load(root)
+        for r in data.get("post_e2e", []):
+            if r.get("rid") == rid:
+                r.setdefault("steps", []).append(step)
+                _save(root, data)
+                return
+
+
+def consume_question(root, question_id: str, by: str) -> None:
+    """`#1337` — 승인 질문을 한 번 쓰고 닫는다. 이미 쓴 질문이면 LedgerError."""
+    with _locked(root):
+        data = _load(root)
+        q = next((x for x in data["questions"] if x.get("id") == question_id), None)
+        if q is None:
+            raise LedgerError(f"질문 {question_id} 가 장부에 없다")
+        if q.get("consumed"):
+            raise LedgerError(f"승인 질문 {question_id} 는 이미 쓰였다({q['consumed']}) — 다시 승인받는다")
+        q["consumed"] = f"{by} {_now()}"
+        _save(root, data)
+
+
+def release_question(root, question_id: str) -> None:
+    """쓰기가 실패했을 때 `consume_question` 을 되돌린다."""
+    with _locked(root):
+        data = _load(root)
+        for q in data["questions"]:
+            if q.get("id") == question_id:
+                q.pop("consumed", None)
+                _save(root, data)
+                return
+
+
+def close_post_e2e(root, issue_id, decision: str, *, question_id: str = "", rid: str = "") -> dict | None:
+    """열린 기록을 닫는다(`decision` = yes|no). `rid` 를 주면 그 기록만. 없으면 None."""
     n = int(issue_id)
     with _locked(root):
         data = _load(root)
         for r in data.get("post_e2e", []):
-            if r.get("issue_id") == n and r.get("status") == "open":
+            if r.get("issue_id") == n and r.get("status") == "open" and (not rid or r.get("rid") == rid):
                 r.update(status="closed", decision=decision, question=question_id, closed_at=_now())
                 _save(root, data)
                 return dict(r)

@@ -514,8 +514,28 @@ def t_spec_put_check_1306(root):
     check("#1306 F 정상 스펙 질문은 등록", q.get("content") == six, str(q)[:200])
 
 
+def t_approves_1337(root):
+    """#1337 D1 — post-e2e·spec-rewrite 승인 칸 · spec-rewrite 는 원문(content)을 칸에 두고 질문 끝에 보인다."""
+    start = L.record_prompt(root, "정리해", session="h")
+    q = L.ask(root, 1337, "decision", "#1337 E2E 실패 — 다시 열까요? Y/N", "Y", ["N"], 90, prompt_id=start["id"],
+              approves=["post-e2e"])
+    check("#1337 post-e2e 승인 칸 등록", q["ok"] and q["approves"] == ["post-e2e"], str(q))
+    check("#1337 spec-rewrite 원문 없으면 거절", "원문" in refused(
+        L.ask, root, 1337, "decision", "바꿀까요?", "Y", ["N"], 90, prompt_id=start["id"], approves=["spec-rewrite"]))
+    done = "- K1 [통합] x · 경로: master/x.py · 입력: - · 기대: rc=0 · 명령: python -m master.x"
+    q = L.ask(root, 1337, "decision", "바꿀까요?", "Y", ["N"], 90, prompt_id=start["id"], approves=["spec-rewrite"],
+              content="  " + done + "\n")
+    check("#1337 spec-rewrite 원문 칸(앞뒤 공백만 뺌) · 질문 끝에 보임", q["ok"] and q["content"] == done
+          and q["question"].endswith(done), str(q)[:300])
+    L.consume_question(root, q["id"], "test")
+    check("#1337 쓴 승인 질문은 다시 못 쓴다", "이미 쓰였다" in refused(L.consume_question, root, q["id"], "test"))
+    L.release_question(root, q["id"])
+    L.consume_question(root, q["id"], "test")
+    check("#1337 되돌린 뒤 다시 쓸 수 있다", True)
+
+
 def main() -> int:
-    for fn in (t_spec_put_check_1306, t_ask_rules, t_no_question, t_session_answers, t_fabricated_answer, t_unrelated_answer,
+    for fn in (t_approves_1337, t_spec_put_check_1306, t_ask_rules, t_no_question, t_session_answers, t_fabricated_answer, t_unrelated_answer,
                t_choices_and_confidence, t_open_questions, t_record_gate, t_set_plan_gate, t_failures,
                t_stop_check, t_prestart_stop, t_decision_gate_1057, t_hidden_answer_1273, t_spec_content_1273,
                t_lightweight_ask_1198,

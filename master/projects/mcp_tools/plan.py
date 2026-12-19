@@ -180,6 +180,8 @@ def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: st
     `content`(`#1273`): spec 단계(경량 아님)에서 필수 — 보일 스펙 본문. 여섯 항목 제목이 빠지면 등록이 거절된다.
     `approves`(`#1336`): 커밋·push·파괴적 git 승인 질문이면 대상 작업 목록(commit · push · force · reset ·
     branch-delete · tag-delete · rebase). stage="decision", recommended="Y", alternatives=["N"] 인 객관식 Y/N 만 받는다.
+    `#1337` — 재기동 뒤 E2E 정리는 `post-e2e`, 완료 조건 다시 쓰기는 `spec-rewrite`(새 완료 조건 원문을 `content`
+    에 싣는다 — 질문 끝에 붙어 보이고, `spec_cases_tool` 이 그 원문과 정확히 대조한다).
     답은 Y = option 1 + confirm, N = option 2 + stop, Y/N 이 아닌 답은 option 없이 followup(다시 묻는다).
     PreToolUse 가드는 이 칸과 최신 답(Y, 10분)으로만 승인을 판정한다.
     """
@@ -235,9 +237,10 @@ def spec_cases_tool(issue_id: int, done: str, prompt_id: str) -> dict:
     """스펙 영역의 「완료 조건」 절만 실측 케이스로 다시 쓴다 (`#1333` D4) — 옛 일감이 마감 관문을 지나기 위한 경로.
 
     `done` 은 새 완료 조건 본문(케이스 줄 `- K<n> [단위|통합|E2E] 설명 · 경로: … · 입력: … · 기대: … · 명령: …`)이다.
-    먼저 그 글 전체를 담은 decision 질문을 `interview_ask_tool` 로 등록해 보이고, 사용자 confirm 을
-    `interview_answer_tool` 로 기록한 뒤 같은 `prompt_id` 로 부른다 — 승인 기록이 없거나 글이 다르면 거절(쓰기 0).
-    케이스 판정(`spec_cases`)을 통과해야 쓴다. 다른 스펙 항목·영역 밖 본문은 그대로 둔다.
+    먼저 `interview_ask_tool(stage="decision", approves=["spec-rewrite"], content=done, recommended="Y",
+    alternatives=["N"])` 로 등록해 보이고, 사용자 Y 를 `interview_answer_tool` 로 기록한 뒤 같은 `prompt_id` 로 부른다 —
+    승인이 없거나 원문이 정확히 같지 않거나 이미 쓴 승인이면 거절(쓰기 0, `#1337`). 케이스 판정(`spec_cases`)은 승인 조회보다
+    먼저다. 완료 조건 절과 같은 수준 이상의 제목은 거절된다. 다른 스펙 항목·영역 밖 본문은 그대로 둔다.
     """
     from ... import spec_rewrite
     try:

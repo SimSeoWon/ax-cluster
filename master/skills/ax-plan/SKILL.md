@@ -299,12 +299,13 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 - 마감(`ax-projects:issue_finish_tool`)은 ① 「미확인」 항목이 남으면 목록을 보이고 멈춘다(`step: checklist`) —
   사용자에게 항목별로 묻고(근거 보강 · 이번 범위 제외 · 작업 계속) 답을 기록한 뒤 다시 부른다 ② 🔴 스펙 케이스 명령을
   일감 worktree 에서 **직접 돌리고** 하나라도 기대와 다르면 `step: cases` 로 거절한다(케이스별 rc·끝 줄). 근거 문장으로는
-  통과하지 않는다. 케이스 형식이 아닌 옛 완료 조건은 새 완료 조건 글 전체를 담은 decision 질문으로 승인받은 뒤
-  `ax-projects:spec_cases_tool(issue_id, done, prompt_id)` 로 완료 조건 절만 다시 쓴다
+  통과하지 않는다. 케이스 형식이 아닌 옛 완료 조건은 `ax-projects:interview_ask_tool`(stage=decision,
+  `approves: ["spec-rewrite"]`, `content` = 새 완료 조건 원문, Y/N)로 승인받은 뒤
+  `ax-projects:spec_cases_tool(issue_id, done, prompt_id)` 로 완료 조건 절만 다시 쓴다(원문 정확 대조 · 승인 1회용, `#1337`)
 - 🔴 마무리(`master.issue_wrapup`)는 재기동 뒤 E2E 케이스를 운영 코드로 한 번 더 돌린다. 실패하면 잠금·일감 상태를 바꾸지
   않고 장부에 적은 뒤 rc 1 로 멈추고, Stop 훅이 그 사실을 보인다. 그 자리에서 「지금 점유 중인 #M 을 보류하고 #N 으로
-  돌아갈까요? Y/N」(점유 없으면 「#N 을 다시 열까요?」)을 `ax-projects:interview_ask_tool`(stage=decision, 질문에 「E2E」)로
-  묻고 답을 기록한 뒤 운영 저장소에서 `.venv/bin/python -m master.post_e2e <N> yes|no --prompt-id <입력 ID>` —
+  돌아갈까요? Y/N」(점유 없으면 「#N 을 다시 열까요?」)을 `ax-projects:interview_ask_tool`(stage=decision,
+  `approves: ["post-e2e"]`, Y/N — 실패 기록 뒤에 등록, `#1337`)로 묻고 답을 기록한 뒤 운영 저장소에서 `.venv/bin/python -m master.post_e2e <N> yes|no --prompt-id <입력 ID>` —
   Y 면 #M 보류 → #N 「진행」, N 이면 사유 노트만. 그 뒤 Y 는 `ax-projects:plan_propose_tool` → 동의 → `ax-projects:plan_set_tool` → `ax-projects:issue_start_tool`
 
 [주의] 완료는 되돌리지 못한다. 잘못 마킹했으면 사용자에게 알리고 본문을 함께 고친다.
