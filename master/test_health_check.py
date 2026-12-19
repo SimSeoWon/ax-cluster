@@ -1131,6 +1131,25 @@ class RunTests(Base):
         self.assertIn("마운트되지 않은", err)
         self.assertFalse(self.paths.diagnostic_db.exists())
 
+    def test_all_refuses_scope_arguments_1298(self):
+        # R645-2·R647-2 — --all 과 --rev·--base·--paths 를 함께 주면 조용히 무시하지 않고 거절한다
+        calls = Calls(agy=("ok", OK), codex=("ok", OK), claude=("ok", OK))
+        for extra in (["--rev", self.c0], ["--base", self.c0], ["--paths", "pkg"]):
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                hc.main(["run", "AX", "--all", *extra], registry=self.registry, callers=calls.callers())
+            self.assertEqual(cm.exception.code, 2, extra)
+            self.assertIn("--all", err.getvalue())
+            self.assertIn(extra[0], err.getvalue())
+        self.assertEqual(calls.seen, [])
+        self.assertFalse(self.paths.diagnostic_db.exists())
+        rc, out, _ = self.run_main("AX", "--all", "--dry-run", calls=calls)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("수치가 기준을 넘은 것 전체", out)
+        rc, out, _ = self.run_main("AX", "--base", self.c0, "--paths", "pkg", "--dry-run", calls=calls)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(calls.seen, [])
+
 
 class Review610Tests(Base):
     """`#1292` — R610-4·5·7·8 회귀."""

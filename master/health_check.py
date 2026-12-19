@@ -608,6 +608,11 @@ def main(argv=None, *, registry=None, callers: dict | None = None) -> int:
     linked.add_argument("project", help="마운트된 프로젝트 이름")
     linked.add_argument("issue", type=int, help="Redmine 일감 번호")
     a = ap.parse_args(argv)
+    # `#1298` R645-2·R647-2 — --all 은 범위를 스스로 정한다. 함께 준 범위 인자를 조용히 버리지 않고 거절한다
+    if a.cmd == "run" and a.all:
+        given = [flag for flag, value in (("--rev", a.rev), ("--base", a.base), ("--paths", a.paths)) if value]
+        if given:
+            r.error(f"--all 은 {', '.join(given)} 와 함께 쓸 수 없다 — 범위는 --all 하나로 정하거나 --all 을 뺀다")
     try:
         paths = resolve_mounted_only(a.project, registry=registry)
         if a.cmd == "find":
