@@ -1,5 +1,7 @@
 # 현재 AX 작업 인수인계
 
+> **2026-12-19 16:16 KST #1322 마감 기록**(`c35b244`). 운영 `main` = `origin/main` = `c35b244`+인계 커밋 · #1322(리뷰 큐 로그 리뷰어 표기 — 버그) 「완료」로 닫힘(리포트 381) · 이 커밋 직후 wrapup(재기동 판정·배달). 원인: review_runner 커밋·범위 리뷰의 logf 와 형식 위반 실패 사유 기본값이 대체 전 리뷰어 이름(label)을 고정(#920부터) → Codex 대체 리뷰도 저장·[fix] 줄이 Antigravity. 수정 `353f61b`: 네 곳을 auth_fallback 의 used 기준으로. 🔴 **실측 점유 #1322 C5** — 다음 Codex 대체 회차 journalctl 에서 저장·[fix] 줄 접두 Codex 확인 후 `C5 충족`(agy 쿼터 소진 중이라 다음 리뷰 큐 회차가 곧 대체다). [주의] 마감 구조 증감: review_runner.py 777↔1199 duplicate_block 8줄 신규 — 커밋·범위 리뷰 호출 블록이 같아졌다, 정리 여부는 사용자 몫(후속 후보). #1320 C5·C6 은 16:04 이후 충족·점유 해제됨.
+
 > **2026-12-19 16:02 KST #1320 마감 기록**(`454b269`). 운영 `main` = `origin/main` = `454b269`+인계 커밋 · #1320(agy 1.6.1 Neon 표시명 거절 — 버그) 「완료」로 닫힘(리포트 380) · 이 커밋 직후 wrapup(재기동 판정·배달). 원인: 11:52 agy 자동 갱신(1.6.1)이 표시명에서 세대 번호를 뺌('Gemini Neon (Medium)') → #1105 Neon 검사 거절 → agy 자동 경로 전부 호출 전 실패. 수정: usage.neon_label_matches(`6592e93`) · 리뷰 큐 대체 확장 D1 — agy 쿼터 소진·모델 정책 실패도 Codex 로 한 번(`a4641a2`, 사용자 결정) · revive-agy-policy D2(`454b269`). 🔴 **실측 점유 #1320 C5·C6** — 재기동·배달 뒤 운영 코드로 재현 1회 · `python -m master.context_synth.review_queue revive-agy-policy --confirm`(미리보기 24건). 12월 1~3일 다른 정책 실패 포기 12건(absent: gemini-3.8-flash-medium)은 D2 밖 — 되살릴지 사용자 몫. agy 쿼터 소진 기록 02:08(Resets 36h) — 그동안 리뷰는 Codex 대체.
 
 > **2026-12-19 15:39 KST #1309 Root 마감**(사용자 「추천안대로 #1309 마감해」) — 노드 #1310·#1311·#1312·#1315~#1319 완료 · 열린 노드 0 · 안개 0 · blockers 0. 결과: app.py __call__ 322→32줄 · 라우팅 표 · RAG 로그 도우미 rag_logs.py · H1 applied · H2 소멸. 지도 밖 후보는 아래 「바로 이어서 할 일」 0번.
