@@ -361,10 +361,11 @@ def test_session_mcp_notice_1275() -> None:
     line = "세션 MCP 재연결 필요 — ax-client (client/runtime/client_mcp.py)"
     check("#1275 ax-client 소스 변경 → 안내 줄 · rc0", r.rc == W.RC_DONE and line in log, log)
     check("#1275 노트에도 같은 줄", line in w.did("note")[0][1], str(w.did("note")))
-    order = [c[0] for c in w.calls if c[0] in ("master_local", "note")]
     diffs = [i for i, c in enumerate(w.calls) if c[:3] == ("git", "diff", "--name-only")]
     ml = max(i for i, c in enumerate(w.calls) if c[0] == "master_local")
-    check("#1275 순서: master-local 뒤·노트 앞에 판정", diffs and diffs[0] > ml and order[-1] == "note",
+    note_i = min(i for i, c in enumerate(w.calls) if c[0] == "note")
+    # #1308 R930-1 — 판정(git diff)이 노트보다 앞인지 인덱스로 본다(종전 단언은 note 위치를 보지 않았다)
+    check("#1275 순서: master-local 뒤·노트 앞에 판정", bool(diffs) and ml < diffs[0] < note_i,
           str(w.calls))
     check("#1275 범위는 마감 추적 base..end", diffs and w.calls[diffs[0]][3] == f"{'b' * 40}..{END}", str(w.calls))
     w2 = World(diff=["master/projects/mcp_server.py", "client/runtime/ontology_cache.py"])

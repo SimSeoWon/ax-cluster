@@ -293,7 +293,9 @@ def test_detail_page_and_copy():
                          "query_string": b"project=NS&view=all&page=1", "headers": []}, rcv, snd))
         text = b"".join(e.get("body", b"") for e in out[1:]).decode("utf-8")
         check("③ #1276 실제 라우트 /reviews?view=all → 전체 보기",
-              out[0]["status"] == 200 and "<b>전체 " in text and 'view=all"' not in text.split("<b>전체 ")[1][:5],
+              # #1308 R932-1 — 전체 보기면 「미결만」이 링크이고 「전체」로 가는 링크는 없다(종전 단언은 항상 참)
+              out[0]["status"] == 200 and "<b>전체 " in text
+              and '<a href="/reviews?project=NS">미결만 ' in text and 'view=all">전체 ' not in text,
               text[-1500:])
         out.clear()
         asyncio.run(app({"type": "http", "method": "GET", "path": "/reviews",
