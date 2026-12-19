@@ -567,6 +567,72 @@ def test_health_batch_weekly_ledger_1137():
                   again["complete"] and len(seen) == 1 and health.read_ledger(root)["files"] == {}, str((again, len(seen), health.read_ledger(root))))
 
 
+def test_health_batch_failed_files_go_last_1298():
+    """#1298 R673-1·R674-1 — 실패한 파일은 횟수를 세어 뒤로 민다. 다음 회차는 정상 대상부터 · 미룬 것은 세지 않는다."""
+    from unittest.mock import patch
+
+    from master.batch import health
+    from master.context_search.paths import ProjectPaths, SourceScope
+
+    KST = timezone(timedelta(hours=9))
+
+    def git(paths, *args):
+        return subprocess.run(["git", "-C", str(paths.repo), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(paths, entries):
+        for name, body in entries.items():
+            (paths.repo / "pkg" / name).write_text(body, encoding="utf-8")
+        git(paths, "add", "pkg")
+        git(paths, "-c", "user.name=AX Test", "-c", "user.email=ax@test", "commit", "-qm", "c")
+        return git(paths, "rev-parse", "HEAD")
+
+    clean = '{"units": [{"name": "", "score": 0.1, "line": 1, "reason": "단순하다"}]}'
+    bad = {"pkg/a0.py", "pkg/a1.py", "pkg/a2.py"}
+    seen = []
+
+    def lane(prompt):
+        target = prompt.rsplit("TARGET: ", 1)[1].split("\n", 1)[0]
+        seen.append(target)
+        return (None, "boom") if target in bad else (clean, "")
+
+    callers = {"agy": lane, "codex": lane, "claude": lane}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "active"
+        paths = ProjectPaths("active", root, scope=SourceScope(roots=("pkg",)))
+        (paths.repo / "pkg").mkdir(parents=True)
+        git(paths, "init", "-q", "-b", "main")
+        c0 = commit(paths, {"keep.py": "k = 0\n"})
+        c1 = commit(paths, {f"a{i}.py": f"v = {i}\n" for i in range(3)})
+        c2 = commit(paths, {"z_ok.py": "z = 1\n"})
+        tue = datetime(2026, 12, 1, 15, tzinfo=KST)
+        sat = datetime(2026, 12, 5, 2, 30, tzinfo=KST)
+        health.add_range(root, issue=7, base=c0, end=c1, now=tue)
+        health.add_range(root, issue=8, base=c1, end=c2, now=tue + timedelta(hours=1))
+        health.count_input(paths, now=tue + timedelta(hours=2))
+        data = health.read_ledger(root)
+        check("#1298 옛 장부 항목(실패 횟수 없음)도 그대로 읽힌다",
+              all("fails" not in f for f in data["files"].values()) and len(health.due(data, "9999")) == 4, str(data))
+        with patch.object(health, "_now", lambda now=None: gates.health_time(now or sat)):
+            first = health.execute(paths, callers=callers, file_limit=3, call_limit=9)
+            data = health.read_ledger(root)
+            check("#1298 첫 회차: 먼저 들어온 실패 3개를 검사하고 실패 횟수 1",
+                  sorted(first["failed"]) == sorted(bad)
+                  and all(data["files"][t].get("fails") == 1 for t in bad), str((first, data["files"])))
+            seen.clear()
+            second = health.execute(paths, callers=callers, file_limit=1, call_limit=9)
+            data = health.read_ledger(root)
+            check("#1298 다음 회차는 실패 이력 없는 정상 대상부터(고착 없음)",
+                  seen == ["pkg/z_ok.py"] and second["checked"] == 1 and "pkg/z_ok.py" not in data["files"],
+                  str((seen, second, data["files"])))
+            seen.clear()
+            third = health.execute(paths, callers=callers, file_limit=3, call_limit=1)
+            data = health.read_ledger(root)
+            counts = {t: data["files"][t].get("fails") for t in bad}
+            check("#1298 호출 상한으로 미룬 것은 실패 횟수를 올리지 않는다",
+                  third["deferred"] and not third["failed"] and sorted(counts.values()) == [1, 1, 1], str((third, counts)))
+
+
 def test_health_batch_schedule():
     on = {"batch": {"weekly_health": True}}
     schedule = gates.WEEKLY_HEALTH
@@ -756,7 +822,8 @@ def test_health_batch_line_1214():
 
 
 def main() -> int:
-    for fn in (test_health_batch_static_skips_same_content_without_file_cap_1215, test_health_batch_line_1214, test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout,
+    for fn in (test_health_batch_failed_files_go_last_1298,
+               test_health_batch_static_skips_same_content_without_file_cap_1215, test_health_batch_line_1214, test_health_batch_claude_fallback_is_read_only_1135, test_candidates_run_last_within_unit_timeout,
                test_health_batch_weekly_ledger_1137, test_health_batch_schedule,
                test_health_batch_static_removes_only_stored_results,
                test_recipe_synthesis_batch_is_wired,

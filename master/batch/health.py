@@ -119,8 +119,14 @@ def expand(paths: ProjectPaths, data: dict, *, git=health_common._git) -> bool:
 
 
 def due(data: dict, cutoff: str) -> list[str]:
-    """기준선 전에 들어온 파일 — 들어온 순서대로."""
-    return sorted((t for t, f in data["files"].items() if f["at"] < cutoff), key=lambda t: (data["files"][t]["at"], t))
+    """기준선 전에 들어온 파일 — 실패 횟수가 적은 것부터, 같으면 들어온 순서대로.
+
+    `#1298` R673-1·R674-1 — 실패한 파일이 회차 상한의 앞자리를 계속 차지하지 않게 뒤로 민다(버리지 않는다).
+    실패 횟수(`fails`)가 없는 옛 항목은 0 이다.
+    """
+    files = data["files"]
+    return sorted((t for t, f in files.items() if f["at"] < cutoff),
+                  key=lambda t: (files[t].get("fails", 0), files[t]["at"], t))
 
 
 def _python_due(data: dict, cutoff: str) -> list[str]:
@@ -242,6 +248,14 @@ def execute(paths: ProjectPaths, *, callers: dict | None = None, file_limit: int
                 f = data["files"].get(t)
                 if f is not None and f["at"] < baseline:       # 기준선 뒤 다시 들어온 것은 다음 주 몫
                     data["files"].pop(t)
+            # #1298 — 시도해 실패한 것만 센다. 상한·시간으로 미룬 것(deferred)은 시도하지 않았으니 그대로다
+            for t in result.failed:
+                f = data["files"].get(t)
+                if f is not None:
+                    f["fails"] = f.get("fails", 0) + 1
+            if result.failed:
+                log(f"실패 {len(result.failed)}개는 실패 횟수를 올려 뒤로 민다 — "
+                    + ", ".join(f"{t}({data['files'][t]['fails']})" for t in sorted(result.failed) if t in data["files"]))
             pending = pending_files(data, baseline)
             if not pending:
                 data["last_checked"] = today
