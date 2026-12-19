@@ -223,7 +223,10 @@ def collect_master(root: Path, runner) -> dict:
     if rc != 0 or not re.fullmatch(r"[0-9a-f]{40}", (head or "").strip()):
         return {"head": "", "dirty": None, "error": f"git rev-parse rc={rc} {_reason(head)}".strip()}
     rc2, st = runner(["git", "-C", str(root), "status", "--porcelain"])
-    return {"head": head.strip(), "dirty": (bool(st.strip()) if rc2 == 0 else None), "error": ""}
+    if rc2 != 0:                                     # `#1299` R555-1 — 미도달은 rc 로도 알린다
+        return {"head": head.strip(), "dirty": None, "error": "",
+                "status_error": f"git status rc={rc2} {_reason(st)}".strip()}
+    return {"head": head.strip(), "dirty": bool(st.strip()), "error": ""}
 
 
 # ── 그리기 ──────────────────────────────────────────────────────────────────
@@ -364,6 +367,9 @@ def run(root, *, project: str = "", only: str = "", now=None, fetch_page=None, r
         log(f"[ops_snapshot] 썼다: {REDMINE_FILE.as_posix()}")
 
     if only in ("", "ops"):
+        if m.get("status_error"):
+            missed = True
+            log(f"[ops_snapshot] master: {UNREACHED}: {m['status_error']}")
         services = collect_services(runner)
         for s in services:
             if s["error"]:

@@ -231,6 +231,17 @@ class TestUnreached(Base):
         self.assertIn("유닛이 없다", t)
 
 
+    def test_status_unreadable_rc1_1299(self):
+        """#1299 R555-1 — git status 실패도 미도달이다: 렌더만이 아니라 rc 와 로그에 남는다."""
+        def run(argv):
+            if argv[0] == "git":
+                return (0, HEAD) if "rev-parse" in argv else (128, "fatal: unable to read index")
+            return runner()(argv)
+        self.assertEqual(self.go(run=run, only="ops"), 1)
+        self.assertIn(f"| 작업트리 | {O.UNREACHED}: git status |", self.read(O.OPS_FILE))
+        self.assertIn(f"[ops_snapshot] master: {O.UNREACHED}: git status rc=128", "\n".join(self.log))
+
+
 class TestDefaultWorkers(unittest.TestCase):
     """기본 `_workers` — 전체 probe 없이 HostFacts 를 만들어 `delivered_stamp`·`compare_version` 을 쓴다."""
 
