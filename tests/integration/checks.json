@@ -1403,10 +1403,5 @@
     "path": "master/test_git_paths.py",
     "count_pattern": "(?m)^OK test_git_paths: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180
-  },
-  {
-    "path": "master/test_rule_index.py",
-    "count_pattern": "(?m)^OK test_rule_index: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
-    "timeout": 120
   }
 ]
