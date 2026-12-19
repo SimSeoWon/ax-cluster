@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
 from urllib.parse import parse_qs, unquote
 
 from . import routes
+from .rag_logs import issue_titles as _issue_titles            # #1318 — 패치 지점, 정의는 rag_logs
+from .rag_logs import public_rag_entry as _public_rag_entry
+from .rag_logs import public_rag_labels as _public_rag_labels
+from .rag_logs import window_filters
 
 # [중요] **이 앱이 처리하는 경로를 여기 한 번만 적는다** (실측 2026-08-13: 같은 실수를 두 번 했다).
 #    라우트를 추가할 때 손대야 하는 곳이 셋(핸들러 · 라우터 분기 · 인증 공개 목록)이었고,
@@ -101,73 +104,6 @@ def rag_paths(paths, project: str):
     if project not in reg.names:
         raise ValueError("unknown project")
     return resolve(project, registry=reg), reg.names
-
-
-_TITLE_CACHE: dict = {}
-_TITLE_TTL = 600
-
-
-def _issue_titles(ids) -> dict:
-    """`#855` — 일감 번호 → **현재** 제목(읽기 공개 API · 2초 제한 · 10분 캐시). 실패한 번호는 빠진다."""
-    import time
-    from ..redmine import public_issue
-    out, now = {}, time.monotonic()
-    for n in list(ids)[:20]:
-        hit = _TITLE_CACHE.get(n)
-        if hit and now - hit[0] < _TITLE_TTL:
-            out[n] = hit[1]
-            continue
-        try:
-            title = str(public_issue(n, timeout=2)["subject"])
-        except Exception:                                    # noqa: BLE001 — 번호만 보인다
-            continue
-        _TITLE_CACHE[n] = (now, title)
-        out[n] = title
-    return out
-
-
-def _public_rag_labels(paths, entries) -> dict:
-    """`#855` — 보이는 검색·요청의 최신 판정 요지만(근거 인용·검증자 메모는 싣지 않는다)."""
-    try:
-        from ..context_search import rag_labels
-        latest = rag_labels.latest(paths)
-    except Exception:                                        # noqa: BLE001
-        return {}
-    out = {}
-    for e in entries:
-        for target, tid in (("search", e.get("search_id")), ("request", e.get("request_id"))):
-            rec = latest.get((target, tid)) if tid else None
-            if rec:
-                out[f"{target}:{tid}"] = {k: rec.get(k) for k in ("evidence", "adoption", "status", "ts")}
-    return out
-
-
-def _public_rag_entry(entry):
-    """원본 로그는 유지하고 공개 응답에서 서버 메타·오류 경로를 제외한다."""
-    keys = ("schema_version", "ts", "project", "search_id", "request_id", "parent_search_id",
-            "session_id", "work_id", "task_type", "user_request", "user_request_missing",
-            "user_request_source", "llm_query", "query", "query_expanded", "query_used", "caller", "status",
-            "duration_ms", "issue_id", "issue_id_source", "purpose")
-    result = {key: entry[key] for key in keys if key in entry}
-    for collection in ("result_snapshot", "result_details"):
-        if not isinstance(entry.get(collection), list):
-            continue
-        rows = []
-        for row in entry[collection]:
-            if not isinstance(row, dict):
-                continue
-            fields = ("rank", "file_id", "file", "source", "channel", "rrf_score", "score", "similarity",
-                      "bm25_score", "vector_rank", "bm25_rank", "excerpt", "content_preview", "body")
-            public = {key: row[key] for key in fields if key in row}
-            for key in ("file", "file_id"):
-                value = str(public.get(key, ""))
-                if value.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", value) or ".." in value.replace("\\", "/").split("/"):
-                    public[key] = "[비공개 경로]"
-            rows.append(public)
-        result[collection] = rows
-    if entry.get("status") == "error":
-        result["error"] = "search failed"
-    return result
 
 
 async def _read_body(receive) -> bytes:
@@ -331,14 +267,7 @@ class WebUI:
                                              labels_loader=rag_labels.latest, title_loader=_issue_titles)
                 return await _send(send, status, body, HTML)
             from ..context_search import search_log
-            offset, limit = int(filters.get("offset", "0")), int(filters.get("limit", "50"))
-            if offset < 0 or not 1 <= limit <= 200:
-                raise ValueError("invalid pagination")
-            for key in ("start", "end"):
-                if filters.get(key):
-                    date.fromisoformat(filters[key])
-            if filters.get("start") and filters.get("end") and filters["start"] > filters["end"]:
-                raise ValueError("invalid range")
+            offset, limit = window_filters(filters)        # 화면과 같은 검증 한 벌(#1318)
             if filters.get("search_id"):
                 entry = search_log.get_entry(paths, filters["search_id"])
                 if entry is None:

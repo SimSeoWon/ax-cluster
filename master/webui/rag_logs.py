@@ -225,6 +225,93 @@ def render(report) -> bytes:
     return _shell("".join(out))
 
 
+# ── 공개 응답 도우미 (#1318 — app.py 에서 옮겼다, 안개 F1) ──
+# app 은 같은 이름(_issue_titles·_public_rag_labels·_public_rag_entry)으로 재수출한다 — 패치·호출 지점.
+
+_TITLE_CACHE: dict = {}
+_TITLE_TTL = 600
+
+
+def issue_titles(ids) -> dict:
+    """`#855` — 일감 번호 → **현재** 제목(읽기 공개 API · 2초 제한 · 10분 캐시). 실패한 번호는 빠진다."""
+    import time
+    from ..redmine import public_issue
+    out, now = {}, time.monotonic()
+    for n in list(ids)[:20]:
+        hit = _TITLE_CACHE.get(n)
+        if hit and now - hit[0] < _TITLE_TTL:
+            out[n] = hit[1]
+            continue
+        try:
+            title = str(public_issue(n, timeout=2)["subject"])
+        except Exception:                                    # noqa: BLE001 — 번호만 보인다
+            continue
+        _TITLE_CACHE[n] = (now, title)
+        out[n] = title
+    return out
+
+
+def public_rag_labels(paths, entries) -> dict:
+    """`#855` — 보이는 검색·요청의 최신 판정 요지만(근거 인용·검증자 메모는 싣지 않는다)."""
+    try:
+        from ..context_search import rag_labels
+        latest = rag_labels.latest(paths)
+    except Exception:                                        # noqa: BLE001
+        return {}
+    out = {}
+    for e in entries:
+        for target, tid in (("search", e.get("search_id")), ("request", e.get("request_id"))):
+            rec = latest.get((target, tid)) if tid else None
+            if rec:
+                out[f"{target}:{tid}"] = {k: rec.get(k) for k in ("evidence", "adoption", "status", "ts")}
+    return out
+
+
+def public_rag_entry(entry):
+    """원본 로그는 유지하고 공개 응답에서 서버 메타·오류 경로를 제외한다."""
+    keys = ("schema_version", "ts", "project", "search_id", "request_id", "parent_search_id",
+            "session_id", "work_id", "task_type", "user_request", "user_request_missing",
+            "user_request_source", "llm_query", "query", "query_expanded", "query_used", "caller", "status",
+            "duration_ms", "issue_id", "issue_id_source", "purpose")
+    result = {key: entry[key] for key in keys if key in entry}
+    for collection in ("result_snapshot", "result_details"):
+        if not isinstance(entry.get(collection), list):
+            continue
+        rows = []
+        for row in entry[collection]:
+            if not isinstance(row, dict):
+                continue
+            fields = ("rank", "file_id", "file", "source", "channel", "rrf_score", "score", "similarity",
+                      "bm25_score", "vector_rank", "bm25_rank", "excerpt", "content_preview", "body")
+            public = {key: row[key] for key in fields if key in row}
+            for key in ("file", "file_id"):
+                value = str(public.get(key, ""))
+                if value.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", value) or ".." in value.replace("\\", "/").split("/"):
+                    public[key] = "[비공개 경로]"
+            rows.append(public)
+        result[collection] = rows
+    if entry.get("status") == "error":
+        result["error"] = "search failed"
+    return result
+
+
+def window_filters(filters) -> tuple:
+    """페이지 창·날짜 조건을 검증하고 `(offset, limit)` 를 돌려준다 — 화면·API 공통 (#1318).
+
+    잘못되면 ValueError. `issue_id` 검증은 호출자마다 다르므로(API: 0 = 필터 없음 ·
+    화면: 0 이하 거절) 여기서 하지 않는다.
+    """
+    offset, limit = int(filters.get("offset", "0")), int(filters.get("limit", "50"))
+    if offset < 0 or not 1 <= limit <= 200:
+        raise ValueError("invalid pagination")
+    for key in ("start", "end"):
+        if filters.get(key):
+            date.fromisoformat(filters[key])
+    if filters.get("start") and filters.get("end") and filters["start"] > filters["end"]:
+        raise ValueError("invalid range")
+    return offset, limit
+
+
 def page(paths, filters, *, projects=None, loader=None, detail_loader=None, labels_loader=None,
          title_loader=None):
     """외부에서 등록·마운트 경계를 확인한 paths만 전달한다.
@@ -235,14 +322,7 @@ def page(paths, filters, *, projects=None, loader=None, detail_loader=None, labe
     filters = {key: str(filters[key]) for key in _FIELDS if key in filters}
     filters["project"] = str(getattr(paths, "name", filters.get("project", "")))
     try:
-        offset, limit = int(filters.get("offset", "0")), int(filters.get("limit", "50"))
-        if offset < 0 or not 1 <= limit <= 200:
-            raise ValueError("invalid pagination")
-        for key in ("start", "end"):
-            if filters.get(key):
-                date.fromisoformat(filters[key])
-        if filters.get("start") and filters.get("end") and filters["start"] > filters["end"]:
-            raise ValueError("invalid range")
+        offset, limit = window_filters(filters)
         if loader is None or detail_loader is None:
             from ..context_search import search_log
             loader = loader or search_log.list_entries
