@@ -39,7 +39,7 @@ def _rejects(root: Path, needle: str) -> bool:
 def test_real_docs():
     cats = IC.load()
     check("실제 분류 5종", sorted(cats) == ["bug", "feature", "modify", "refactor", "verify"], str(sorted(cats)))
-    # `#1283` — 건강도 리팩터: 조사만 · 웨이파인더 질문 없음
+    # `#1283` — 건강도 리팩터: 조사·명세(재현·파급 건너뜀) · 웨이파인더 질문 없음
     r = cats["refactor"]
     check("#1283 리팩터 단계 = 조사·명세(#960 필수)", r.steps == ("investigate", "specify"), str(r.steps))
     check("#1283 리팩터는 재현·파급 건너뜀", r.as_dict()["skipped"] == ["reproduce", "impact"], str(r.as_dict()))

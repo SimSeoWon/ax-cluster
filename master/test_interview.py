@@ -572,7 +572,7 @@ def test_ask_order_route_1273():
 
 
 def test_refactor_short_path_1283():
-    """`#1283` — 건강도 리팩터: 조사 뒤 바로 스펙 · 완료 조건에 「동작 보존」 없으면 거절 · 다른 분류는 관문 없음."""
+    """`#1283` — 건강도 리팩터: 조사·명세 뒤 스펙 · 완료 조건에 「동작 보존」 없으면 거절 · 다른 분류는 관문 없음."""
     fi = FakeIssue()
     _rec(fi, "classify", "refactor")
     out = _rec(fi, "investigate")
