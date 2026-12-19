@@ -210,8 +210,29 @@ def test_unreadable_is_counted():
             r = fx.run()
             check("⑧ 읽기 실패를 세어서 돌려준다", len(r["unreadable"]) == 1, str(r["unreadable"]))
             check("⑧ 분류에는 안 들어간다", r["total"] == 0, str(r["categories"]))
+            # #1305 R765-2·R766-4 — 읽기 실패는 unreadable 에만(대응 불명 unmapped 에 겹쳐 적지 않는다)
+            check("#1305 읽기 실패 파일은 unmapped 에 없다", r["unmapped"] == [], str(r["unmapped"]))
         finally:
             p.chmod(0o644)
+
+
+def test_reads_each_file_once_1305():
+    """#1305 R765-2·R766-4 — 문서 하나를 디스크에서 한 번만 읽는다."""
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as tmp:
+        fx = Fx(Path(tmp))
+        fx.md("Source/Once.md", VALID)
+        fx.src("Source/Once.h")
+        real = Path.read_text
+        seen = []
+
+        def counted(self, *a, **k):
+            if self.suffix == ".md":
+                seen.append(self.name)
+            return real(self, *a, **k)
+        with patch.object(Path, "read_text", counted):
+            fx.run()
+        check("#1305 문서를 한 번만 읽는다", seen.count("Once.md") == 1, str(seen))
 
 
 def test_missing_context_dir_is_a_fact():
@@ -323,7 +344,7 @@ def main() -> int:
                test_domains_dir_is_out_of_scope, test_prefix_form_is_not_a_match,
                test_repair_only_when_it_improves,
                test_human_call_categories_are_never_repair_candidates,
-               test_unreadable_is_counted, test_missing_context_dir_is_a_fact,
+               test_unreadable_is_counted, test_reads_each_file_once_1305, test_missing_context_dir_is_a_fact,
                test_signal_is_git_time_not_mtime, test_recent_source_empty_doc_is_a_defect,
                test_link_present_but_file_missing_is_orphan_md,
                test_frontmatter_link_beats_stem_fallback):

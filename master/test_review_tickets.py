@@ -42,6 +42,16 @@ class ReviewTicketsTest(unittest.TestCase):
                                         commit_title=self.title, create=self.create,
                                         versions=self.versions)
 
+    def test_empty_items_keep_schema_without_dead_check_1305(self):
+        """#1305 R923-1 — 빈·비정상 items 도 비-issue 경로의 반환 키(groups·redmine_project)를 지키고, 같은 검사는 한 번만."""
+        import inspect
+        for bad in ([], (), None, "R1-2"):
+            got = RT.create_review_tickets(self.paths, bad, confirm=False, by="tester")
+            self.assertFalse(got["ok"], bad)
+            self.assertEqual((got["groups"], got["redmine_project"]), ([], ""), bad)
+        src = inspect.getsource(RT.create_review_tickets)
+        self.assertEqual(src.count("if not isinstance(items, (list, tuple)) or not items"), 1)
+
     def test_milestone_required_and_passed(self):
         """#1183 — 미리보기는 열린 버전·추천, 생성은 마일스톤 없음/열린 버전 아님 → 쓰기 0, 통과면 fixed_version."""
         before = FX.index_path(self.root).read_bytes()

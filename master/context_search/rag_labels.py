@@ -239,10 +239,13 @@ def _main(argv=None) -> int:
     a.add_argument("--basis", action="append", default=[])
     a.add_argument("--reviewer", default="")
     a.add_argument("--note", default="")
-    for name in ("list", "summary", "check"):
+    # #1305 R448-2·R550-5 — 서브명령이 실제로 쓰는 인자만 받는다(list: 요청 필터 · summary·check: 작업 종류)
+    s = sub.add_parser("list")
+    s.add_argument("--issue", type=int, default=0)
+    s.add_argument("--request", default="")
+    for name in ("summary", "check"):
         s = sub.add_parser(name)
         s.add_argument("--issue", type=int, default=0)
-        s.add_argument("--request", default="")
         s.add_argument("--task-type", default="user_command")
     for s in (a,):
         s.add_argument("--project", default="")

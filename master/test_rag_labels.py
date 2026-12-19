@@ -110,6 +110,19 @@ class RagLabelTests(unittest.TestCase):
                 self.assertEqual(L._main(["check"]), 0)
                 self.assertEqual(L._main(["list", "--request", self.r2]), 0)
 
+    def test_cli_rejects_unused_args_1305(self):
+        """#1305 R448-2·R550-5 — 서브명령이 쓰지 않는 인자는 조용히 받지 않는다."""
+        with patch("master.context_search.paths.resolve", lambda name="": self.paths):
+            for argv in (["summary", "--request", self.r1], ["check", "--request", self.r1],
+                         ["list", "--task-type", "user_command"]):
+                with self.subTest(argv=argv), contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                    L._main(argv)
+                self.assertEqual(caught.exception.code, 2)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(L._main(["summary", "--issue", "855", "--task-type", "user_command"]), 0)
+                self.assertEqual(L._main(["list", "--issue", "855", "--request", self.r1]), 0)
+
     def test_mcp_tools(self):
         import json
         from master.projects import mcp_server as M

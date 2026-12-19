@@ -121,16 +121,18 @@ def is_dir_named(md_path: Path) -> bool:
     return (md_path.parent / md_path.stem).is_dir()
 
 
-def source_state(md_path: Path, repo_dir: Path) -> str:
+def source_state(md_path: Path, repo_dir: Path, text: str | None = None) -> str:
     """문서 머리말 `sources` 로 본 대응 상태 — `present` · `missing` · `unknown`.
 
     `#272` — 문서→소스는 `sources` 만 말한다. 칸이 없으면 `unknown`(대응 불명)이고
     경로·이름으로 짐작하지 않는다. 적힌 파일이 하나도 없으면 `missing`(좀비)이다.
+    `text` 를 주면 디스크를 다시 읽지 않는다(`#1305`).
     """
-    try:
-        text = md_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return "unknown"
+    if text is None:
+        try:
+            text = md_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return "unknown"
     sources = md_mod.read_sources(text)
     if sources is None:
         return "unknown"
@@ -168,19 +170,20 @@ def audit(context_dir, repo_dir) -> dict:
             categories["dir_named"].append(rel_str)
             by_path[rel_str] = "dir_named"
             continue
-        state = source_state(md_path, repo_dir)
-        if state == "missing":
-            categories["orphan_stem"].append(rel_str)
-            by_path[rel_str] = "orphan_stem"
-            continue
-        if state == "unknown":
-            unmapped.append(rel_str)              # `#272` 대응 불명 — 내용 분류는 그대로 한다
+        # #1305 R765-2 — 한 번만 읽는다. 읽기 실패는 unreadable 에만 적는다(unmapped 와 겹치지 않는다)
         try:
             content = md_path.read_text(encoding="utf-8", errors="replace")
         except OSError as e:
             # [중요] 조용히 건너뛰지 않는다 — 원전은 로그 한 줄만 남겼다. 우리는 세어서 돌려준다.
             unreadable.append(f"{rel_str}: {e}")
             continue
+        state = source_state(md_path, repo_dir, content)
+        if state == "missing":
+            categories["orphan_stem"].append(rel_str)
+            by_path[rel_str] = "orphan_stem"
+            continue
+        if state == "unknown":
+            unmapped.append(rel_str)              # `#272` 대응 불명 — 내용 분류는 그대로 한다
 
         cat = classify(content)
         categories[cat].append(rel_str)

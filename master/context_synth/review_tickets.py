@@ -412,7 +412,9 @@ def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "", 
     """
     subject = " ".join(str(subject or "").split())
     if not isinstance(items, (list, tuple)) or not items:       # #1274 R906-5 — issue 연결보다 먼저
-        return {"ok": False, "preview": confirm is not True, "rejected": [], "reason": "선택한 리뷰 항목이 없다"}
+        out = {"ok": False, "preview": confirm is not True, "rejected": [], "reason": "선택한 리뷰 항목이 없다"}
+        # #1305 R923-1 — 생성 경로의 반환 키를 유지한다(연결 경로는 그 응답 모양 그대로)
+        return out if issue else {**out, "redmine_project": "", "groups": []}
     if issue:
         if type(issue) is not int or issue <= 0:
             return {"ok": False, "preview": confirm is not True, "reason": f"issue 는 양의 일감 번호다 (받은 값 {issue!r})"}
@@ -422,8 +424,6 @@ def create_review_tickets(paths, items, *, confirm: bool = False, by: str = "", 
                                  health=health)
     preview = confirm is not True
     out = {"ok": False, "preview": preview, "redmine_project": "", "groups": [], "rejected": []}
-    if not isinstance(items, (list, tuple)) or not items:
-        return {**out, "reason": "선택한 리뷰 항목이 없다"}
     project = (project_lookup or redmine.project_of)(paths.name)
     if not project:
         return {**out, "reason": "대상 프로젝트의 Redmine 매핑이 없다"}
