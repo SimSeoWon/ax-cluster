@@ -956,22 +956,30 @@ class SearchWarningTests(Base):
         original_import = builtins.__import__
 
         def fail_health_import(name, globals=None, locals=None, fromlist=(), level=0):
-            if level == 2 and "health_warnings" in (fromlist or ()) and (globals or {}).get("__name__") in {
-                "master.projects.mcp_server", "master.webui.routes",
+            if level in (1, 2) and "health_warnings" in (fromlist or ()) and (globals or {}).get("__name__") in {
+                "master.projects.mcp_server", "master.webui.routes", "master.search_warning_fields",
             }:
                 raise ImportError(f"{self.repo}에서 건강도 모듈을 불러올 수 없다")
             return original_import(name, globals, locals, fromlist, level)
 
         warning_patch = patch.object(builtins, "__import__", side_effect=fail_health_import)
-        with self.assertLogs("master.webui.routes", level="WARNING") as logs:
+        with self.assertLogs("master.search_warning_fields", level="WARNING") as logs:
             self.assert_search_survives_warning_failure(warning_patch, "ImportError")
         self.assertEqual(len(logs.output), 2)
 
     def test_both_entrances_keep_hits_when_warning_lookup_raises(self):
         warning_patch = patch.object(hw, "search_warnings", side_effect=RuntimeError(f"{self.repo} 읽기 실패"))
-        with self.assertLogs("master.webui.routes", level="WARNING") as logs:
+        with self.assertLogs("master.search_warning_fields", level="WARNING") as logs:
             self.assert_search_survives_warning_failure(warning_patch, "RuntimeError")
         self.assertEqual(len(logs.output), 2)
+
+    def test_mcp_search_survives_webui_import_failure_1302(self):
+        # R675-4·R676-4 — MCP 검색은 웹 UI(routes) 모듈 import 실패와 무관하게 결과·경고를 낸다.
+        mcp, _, (mcp0, _) = self.entrances(patch.dict(sys.modules, {"master.webui.routes": None}))
+        self.assertTrue(mcp["ok"], mcp)
+        self.assertEqual(mcp["hits"], mcp0["hits"])
+        self.assertEqual([(w["file"], w["label"]) for w in mcp["health_warnings"]],
+                         [("pkg/a.md", self.labels["pkg/a.py"])])
 
     def test_dispatch_note_and_marks_1133(self):
         got = quiet(hw.dispatch_warnings, self.paths, ["pkg/a.py", "pkg/b.py", "pkg/c.py"])["health_warnings"]

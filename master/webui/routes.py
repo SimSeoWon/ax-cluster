@@ -43,11 +43,11 @@
 # [DOC] import 는 이 모듈이 실제로 쓰는 이름만 둔다 (#815 pyflakes 정리).
 from __future__ import annotations
 
-import logging
 import re
 from pathlib import Path
 
 from ..context_search import documents
+from ..search_warning_fields import search_warning_fields  # noqa: F401 — #1302 옮김, 같은 이름 재수출
 from . import loaders
 
 STATIC = Path(__file__).parent / "static" / "ontology"
@@ -658,15 +658,6 @@ def _api_search(paths, query: str, limit: int) -> dict:
             **({"log_error": "검색 로그 기록 실패"} if not logged.get("ok") else {})}
 
 
-def search_warning_fields(paths, hits) -> dict:
-    """MCP·웹 검색의 확정 H 경고 필드. 경고 조회가 실패해도 검색 결과는 유지한다."""
-    try:
-        from .. import health_warnings
-        return health_warnings.search_warnings(paths, [h.file_id for h in hits])
-    except Exception as e:                                   # noqa: BLE001 — 검색 응답은 계속
-        kind = type(e).__name__
-        logging.getLogger(__name__).warning("검색 경고 조회 실패 — %s: %s", kind, e)
-        return {"health_warnings": [], "health_warnings_error": f"{kind}: 저장된 진단을 읽지 못했다"}
 
 
 def api_context_doc(paths, file: str) -> tuple:

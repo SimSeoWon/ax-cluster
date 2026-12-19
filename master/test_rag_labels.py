@@ -129,6 +129,22 @@ class RagLabelTests(unittest.TestCase):
             one = json.loads(M.rag_labels_tool(request_id="없는요청"))
             self.assertEqual(one["rows"], [])
 
+    def test_mcp_label_tool_wraps_any_failure_1302(self):
+        # R448-4: 마운트 해석·기록 I/O 처럼 LabelError 가 아닌 예외도 ok:false JSON 계약으로 답한다.
+        import json
+        from master.projects import mcp_server as M
+
+        def no_mount(name=""):
+            raise RuntimeError("마운트 없음")
+        with patch("master.context_search.paths.resolve", no_mount):
+            got = json.loads(M.rag_label_tool("있음", "직접", search_id=self.s1))
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["error"], "RuntimeError: 마운트 없음")
+        with patch("master.context_search.paths.resolve", lambda name="": self.paths), \
+                patch.object(L, "add", side_effect=OSError("디스크 가득")):
+            got = json.loads(M.rag_label_tool("있음", "간접", search_id=self.s1))
+        self.assertEqual((got["ok"], got["error"]), (False, "OSError: 디스크 가득"))
+
 
 if __name__ == "__main__":
     unittest.main()

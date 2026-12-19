@@ -234,6 +234,8 @@ def rag_label_tool(evidence: str, adoption: str, search_id: str = "", request_id
                      status=status, basis=basis or [], reviewer=reviewer, note=note)
     except RL.LabelError as e:
         return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+    except Exception as e:                                   # noqa: BLE001 — R448-4 마운트·I/O 도 ok:false 계약
+        return json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"}, ensure_ascii=False)
     return json.dumps({"ok": True, "label": rec}, ensure_ascii=False)
 
 
@@ -260,7 +262,7 @@ def _search_context(query: str, limit: int) -> str:
         from ...context_search import thesaurus as th
         from ...context_search.paths import resolve as resolve_paths
         from ...context_search.search import focus, open_search
-        from ...webui.routes import search_warning_fields
+        from ...search_warning_fields import search_warning_fields   # #1302 — 웹 UI 와 분리
 
         paths = resolve_paths("")
         searcher = open_search("")
