@@ -142,5 +142,54 @@ class ReviewCloseTest(unittest.TestCase):
             self.assertTrue(RC.handles("r1-1", state))
 
 
+
+class ClosePairsTest(unittest.TestCase):
+    """`#1297` — 닫기 성공 응답에 짝 후보(같은 일감 종합 리뷰의 같은 지적) · 짝 쓰기 0 · 거절엔 없음."""
+
+    def setUp(self):
+        from master.test_review_pairs import commit_review, range_review
+        temp = tempfile.TemporaryDirectory(prefix="review-close-pairs-")
+        self.addCleanup(temp.cleanup)
+        self.root = root = Path(temp.name)
+        au, rg = root / "reviews" / "sim", root / "reviews" / "_range"
+        au.mkdir(parents=True)
+        rg.mkdir(parents=True)
+        (au / "2026-12-18_2251_aaaaaaaa.md").write_text(
+            commit_review(A, [("m/t.py", "423-454"), ("m/u.py", "7")]), encoding="utf-8")
+        FX.sweep(root)
+        (rg / "2026-12-18_2314_issue1281_cccccccc-aaaaaaaa.md").write_text(
+            range_review("c" * 40, A, 1281, [("m/t.py", "420-450")]), encoding="utf-8")
+        FX.sweep(root)
+        docs = FX.load(root)["docs"]
+        self.ra = next(s for s, d in docs.items() if d.get("commit") == A)
+        self.rs = next(s for s, d in docs.items() if d.get("range"))
+        self.assertTrue(IT.register(root, 1281, project="AX", base="c" * 40, end=A, hashes=[A])["ok"])
+        IT.set_hash(root, 1281, A, state="done", serial=self.ra)
+        self.notes = []
+
+    def close(self, item, state, **kw):
+        return RC.close_item(self.root, item, state, by="t",
+                             noter=lambda i, t: (self.notes.append((i, t)), "ok")[1], **kw)
+
+    def test_close_shows_pairs_without_writing_them(self):
+        got = self.close(f"{self.ra}-1", "dismissed", note="의도")
+        self.assertTrue(got["ok"], got)
+        self.assertEqual([c["id"] for p in got["pairs"] for c in p["candidates"]], [f"{self.rs}-1"])
+        self.assertIn(f"{self.rs}-1 ← {self.ra}-1", got["pairs_line"])
+        self.assertNotIn(f"{self.rs}-1", FX.load(self.root)["status"])
+        self.assertEqual(len(self.notes), 1)
+
+    def test_no_pair_keeps_response(self):
+        got = self.close(f"{self.ra}-2", "stale", note="이미")
+        self.assertTrue(got["ok"], got)
+        self.assertNotIn("pairs", got)
+        self.assertNotIn("pairs_line", got)
+
+    def test_refused_has_no_pairs(self):
+        got = self.close(f"{self.ra}-1", "dismissed")
+        self.assertFalse(got["ok"])
+        self.assertNotIn("pairs", got)
+
+
 if __name__ == "__main__":
     unittest.main()

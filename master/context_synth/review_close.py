@@ -8,6 +8,9 @@
 거절은 예외가 아니라 `ok:false` + 사유이고, 거절이면 상태도 노트도 쓰지 않는다.
 `fix_index.set_status` 자체는 바꾸지 않는다 — 마감 트레일러(`#1169`)와 일괄 기각(`#967`)이
 직접 부른다.
+
+`#1297` — 닫기에 성공하면 같은 일감 다른 리뷰의 같은 지적(짝 후보, `review_pairs`)을 응답 `pairs`·
+`pairs_line` 으로 보인다. **보이기만 한다** — 짝을 닫는 것은 사람이 그 번호로 다시 부르는 일이다.
 """
 from __future__ import annotations
 
@@ -119,4 +122,10 @@ def close_item(root, item_id: str, state: str, *, note: str = "", by: str = "", 
     out["noted_issue"] = target
     if not out.get("ok"):
         out["reason"] = f"{out.get('reason', '')} (원 일감 #{target} 코멘트는 남았다)"
+        return out
+    from . import review_pairs as RP
+    got = RP.pairs_for(root, [key], logf=log)
+    line = RP.summary_line(got)
+    if line:
+        out["pairs"], out["pairs_line"] = got.get("pairs") or [], line
     return out
