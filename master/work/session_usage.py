@@ -542,7 +542,8 @@ def load_ledger(projects_root: Path | None = None) -> dict[str, list[dict]]:
         if not path.is_file():
             continue
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            # R477-4 — 비 UTF-8 바이트는 대체 문자로 읽는다: 그 줄은 JSON 해석에서 깨진 줄로 빠지고 나머지는 산다
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError as e:
             _log(f"[주의] 장부 읽기 실패 {name}: {type(e).__name__} — 그 프로젝트는 cwd 귀속만")
             continue

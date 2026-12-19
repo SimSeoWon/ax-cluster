@@ -284,7 +284,8 @@ def usage_log_section(projects_root: Path, names: list, sessions: dict, labels: 
         if not path.is_file():
             continue
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            # R557-1 — 비 UTF-8 바이트는 대체 문자로 읽어 깨진 줄로만 센다(측정 전체를 멈추지 않는다)
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             _log(f"[주의] {name} usage_log 읽기 실패")
             continue

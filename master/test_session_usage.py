@@ -387,6 +387,17 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(led, {"s1": [{"project": "NS", "source": "dispatch", "work_id": "w",
                                        "task_id": "t"}]})
 
+    def test_load_ledger_non_utf8_1307(self):
+        """R477-4·R483-4 — 비 UTF-8 바이트가 섞인 장부는 그 줄만 버리고 나머지를 읽는다."""
+        root = self.root / "projects"
+        (root / "NS").mkdir(parents=True)
+        (root / "NS" / "usage_log.jsonl").write_bytes(
+            json.dumps({"session_id": "s1", "source": "dispatch"}).encode() + b"\n\xff\xfe bad\n")
+        reg = Mock(names=["NS"], root=root)
+        with patch("master.projects.config.Registry.load", return_value=reg):
+            led = su.load_ledger()
+        self.assertEqual(list(led), ["s1"])
+
     def test_unassigned_cause_recorded_1022(self):
         # #1022: 미분류면 원인(session_provenance.classify 한 벌), 귀속이면 null — 색인·스냅샷 둘 다
         o, e = self._collect_ledger("/tmp/ax-lane-x", {})

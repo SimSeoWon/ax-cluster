@@ -202,6 +202,14 @@ class ProvenanceTests(unittest.TestCase):
                                                   "unassigned:master_home": 1})
         self.assertEqual(u["invalid_lines"], 1)
 
+    def test_non_utf8_usage_log_is_tolerated_1307(self):
+        """R557-1 — 비 UTF-8 바이트가 든 장부도 나머지 줄을 읽는다(예외로 측정 전체가 멈추지 않는다)."""
+        p = self.projects / "NS" / "usage_log.jsonl"
+        p.write_bytes(p.read_bytes() + b"\xff\xfe broken\n")
+        u = sp.usage_log_section(self.projects, ["NS"], {}, {})
+        self.assertEqual(u["by_project"]["NS"]["codex"]["rows"], 1)
+        self.assertEqual(u["invalid_lines"], 1)
+
     def test_origin_session_id(self):
         self.assertEqual(sp.origin_session_id("codex", ENTRIES[2][2]), CODEX_A)
         self.assertEqual(sp.origin_session_id("claude", ENTRIES[1][2]), CLAUDE_C)
