@@ -110,17 +110,23 @@ def t_isolation_1337():
           "K9[E2E] 시간 초과" in CR.summary([{"id": "K9", "level": "E2E", "rc": None, "expect": "x", "ok": False}]))
 
 
+def approved(desc: str) -> dict:
+    """스펙 기록 노트(승인 당시 해시)가 달린 일감 — #1337 D2."""
+    note = f"[ax:interview-spec v=1]\n스펙 기록\n\n{SB.digest_note(SB.parse(desc))}"
+    return {"description": desc, "journals": [{"notes": note}]}
+
+
 def t_gate():
     log = INF.Log("finish", 1333, tag="test")
-    good = {"description": body(OK_CASE)}
-    bad = {"description": body(BAD_CASE)}
+    good = approved(body(OK_CASE))
+    bad = approved(body(BAD_CASE))
     with tempfile.TemporaryDirectory() as d:
         r = INF.cases_gate(1333, getter=lambda n: good, injected=False, log=log, cwd=d)
         check("[중요] 관문 — 실제 실행 통과 → None", r is None, str(r))
         r = INF.cases_gate(1333, getter=lambda n: bad, injected=False, log=log, cwd=d)
         check("[중요] 관문 — 기대 불일치 → 거절 · 케이스 결과", r and r["step"] == "cases" and not r["ok"]
               and r["cases"][0]["id"] == "K2" and "1/1" not in r["why"], str(r)[:300])
-        r = INF.cases_gate(1333, getter=lambda n: {"description": body("검사")}, injected=False, log=log, cwd=d)
+        r = INF.cases_gate(1333, getter=lambda n: approved(body("검사")), injected=False, log=log, cwd=d)
         check("관문 — 옛 스펙 거절", r and "케이스" in r["why"], str(r)[:300])
         r = INF.cases_gate(1333, getter=lambda n: 1 / 0, injected=False, log=log, cwd=d)
         check("관문 — 읽기 실패 거절(fail-closed)", r and "읽지 못해" in r["why"], str(r)[:300])
@@ -132,8 +138,38 @@ def t_gate():
         check("관문 — 주입 runner 는 명령·cwd 를 받는다", r is None and seen == [("/bin/echo hello-1333", d)], str(seen))
 
 
+def t_gate_1337():
+    import json
+    log = INF.Log("finish", 1337, tag="test")
+    with tempfile.TemporaryDirectory() as d:
+        led = Path(d) / "led"
+        led.mkdir()
+        good = approved(body(OK_CASE))
+        r = INF.cases_gate(1337, getter=lambda n: good, injected=False, log=log, cwd=d, ledger_root=led)
+        check("#1337 통과 케이스도 rc·끝줄 로그", r is None and any("K1[E2E] rc=0 · 통과 · 끝줄 hello-1333" in x
+                                                              for x in log.lines), str(log.lines[-3:]))
+        changed = {**good, "description": body(OK_CASE.replace("hello-1333", "hello-x"))}
+        r = INF.cases_gate(1337, getter=lambda n: changed, injected=False, log=log, cwd=d, ledger_root=led,
+                           runner=lambda c, cwd: (_ for _ in ()).throw(AssertionError("돌면 안 된다")))
+        check("#1337 승인 뒤 바뀐 스펙 → 명령 안 돌리고 거절", r and r["step"] == "cases" and "승인 뒤 바뀌었다" in r["why"],
+              str(r)[:300])
+        bare = {"description": body(OK_CASE)}
+        r = INF.cases_gate(1337, getter=lambda n: bare, injected=False, log=log, cwd=d, ledger_root=led)
+        check("#1337 해시 노트·장부 근거 없음 → 거절", r and "해시를 찾지 못했다" in r["why"], str(r)[:300])
+        from master import interview_ledger as L
+        L._path(led).write_text(json.dumps({"questions": [
+            {"issue_id": 1337, "stage": "spec", "status": "answered", "content": spec(OK_CASE)}]}), encoding="utf-8")
+        old = {"description": body(OK_CASE), "journals": [{"notes": "[ax:interview-spec v=1]\n옛 노트(해시 없음)"}]}
+        r = INF.cases_gate(1337, getter=lambda n: old, injected=False, log=log, cwd=d, ledger_root=led)
+        check("#1337 해시 없는 옛 노트 → 장부의 승인된 스펙 본문으로 대조 통과", r is None, str(r)[:300])
+        r = INF.cases_gate(1337, getter=lambda n: good, injected=False, log=log, cwd=str(Path(d) / "없는-폴더"),
+                           ledger_root=led)
+        check("#1337 실행 예외(없는 작업 폴더) → step=cases 거절", r and r["step"] == "cases"
+              and "돌리지 못했다" in r["why"], str(r)[:300])
+
+
 def main() -> int:
-    for fn in (t_matching, t_from_body, t_run_real, t_isolation_1337, t_gate):
+    for fn in (t_matching, t_from_body, t_run_real, t_isolation_1337, t_gate, t_gate_1337):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if FAIL == 0 else 'FAIL'} test_case_run: {PASS}/{total} 통과")

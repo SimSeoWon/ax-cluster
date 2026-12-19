@@ -87,6 +87,8 @@ def main() -> int:
               and "## 열린 결정\n\n없음" in spec and "## 관측 결과\n\n화면" in spec, spec)
         check("영역 밖 본문 그대로", iss.body.startswith("머리말") and iss.body.rstrip().endswith("꼬리말"), iss.body[-60:])
         check("노트 표지 · 승인 질문", iss.writes[-1].startswith("[ax:spec-cases v=1]") and "q1" in iss.writes[-1])
+        m = SB.DIGEST_RE.search(iss.writes[-1])
+        check("#1337 노트 해시 줄 = 새 스펙 해시", m and m.group(1) == SB.digest(spec), iss.writes[-1][-120:])
     check("완료 조건 절 없음 거절", "완료 조건 절" in err(lambda: SR.replace_done("## 목적\n\n x", DONE)))
     total = PASS + FAIL
     print(f"{'OK' if FAIL == 0 else 'FAIL'} test_spec_rewrite: {PASS}/{total} 통과")

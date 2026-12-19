@@ -88,7 +88,8 @@ def rewrite(issue_id, done: str, *, prompt_id: str, getter=None, updater=None, l
         raise RewriteError(str(e)) from e
     new_body = SB.put(body, new_spec)
     note = (f"[ax:spec-cases v=1]\n완료 조건을 실측 케이스로 다시 씀 (#1333) — 승인 질문 {q['id']}\n\n"
-            f"## 완료 조건\n\n{done.strip()}\n\n## 사용자 답\n\n{q.get('user_answer') or q.get('pick') or 'confirm'}")
+            f"## 완료 조건\n\n{done.strip()}\n\n## 사용자 답\n\n{q.get('user_answer') or q.get('pick') or 'confirm'}"
+            f"\n\n{SB.digest_note(new_spec)}")                 # #1337 D2 — 승인 당시 스펙 해시
     out = str(updater(n, description=new_body, notes=note))
     if out.startswith("[주의]"):
         raise RewriteError(out)

@@ -841,7 +841,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
         summary["structure"] = structure
 
     if not confirm:
-        log("preview", "confirm=False — 아무것도 바꾸지 않았다")
+        log("preview", "confirm=False — 저장소·잠금·Redmine 은 바꾸지 않았다(실측 케이스 명령은 실행함, #1337)")
         return {"ok": True, "confirmed": False, **summary,
                 "next": f"승인하면 finish({issue_id}, confirm=True) — push {REMOTE} {branch}:{MAIN} · "
                         + (f"운영 {MAIN} fast-forward(서비스 코드 반영) · worktree {wt} 제거 · " if wt is not None

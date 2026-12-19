@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import re
 
 from master import plan_block as PB
@@ -26,6 +27,18 @@ FORMAT_VERSION = 1
 BEGIN_RE = re.compile(r"<!-- ax:spec:begin v=(\d+) -->")
 END_TAG = "<!-- ax:spec:end -->"
 HEADING = "## 확정 스펙 (착수 전 인터뷰)"
+# #1337 D2 — 스펙을 쓰는 노트(ax:interview-spec · ax:spec-cases)에 남기는 승인 당시 스펙 해시
+DIGEST_HEAD = "## 스펙 해시"
+DIGEST_RE = re.compile(r"^## 스펙 해시\s*\n+\s*sha256:([0-9a-f]{64})", re.M)
+
+
+def digest(spec: str) -> str:
+    """스펙 영역 글의 해시 — 줄바꿈(CRLF)·앞뒤 공백은 정규화한다."""
+    return hashlib.sha256((spec or "").replace("\r\n", "\n").strip().encode("utf-8")).hexdigest()
+
+
+def digest_note(spec: str) -> str:
+    return f"{DIGEST_HEAD}\n\nsha256:{digest(spec)}"
 
 
 class SpecError(ValueError):

@@ -616,8 +616,19 @@ def test_review_fixes_1306():
     check("#1306 I 상위 레벨 제목에서 끝난다", "동작 보존" not in IV._done_section(other))
 
 
+def test_spec_digest_note_1337():
+    """#1337 D2 — 스펙 기록 노트에 승인 당시 스펙 해시 줄이 남고, 영역 글과 같은 해시다."""
+    from master import spec_block as SB
+    fi = _spec_ready()
+    got = IV.write_spec(1, SIX, "승인", getter=fi.get, updater=fi.update, cats=CATS, gate=False)
+    note = fi.journals[-1]["notes"]
+    m = SB.DIGEST_RE.search(note)
+    check("#1337 스펙 노트 해시 줄 = 영역 글 해시", got["ok"] and m and m.group(1) == SB.digest(SB.parse(fi.body)),
+          note[-200:])
+
+
 def main() -> int:
-    for fn in (test_review_fixes_1306, test_feature_full_flow_with_skip, test_wayfinder_ask_on_feature_classify_982, test_bug_has_reproduce, test_rejections,
+    for fn in (test_spec_digest_note_1337, test_review_fixes_1306, test_feature_full_flow_with_skip, test_wayfinder_ask_on_feature_classify_982, test_bug_has_reproduce, test_rejections,
                test_redo_latest_wins_and_invalidates_later, test_resume_after_interrupt,
                test_write_failure_is_transport_error, test_foreign_marks_ignored,
                test_missing_skip_note_does_not_deadlock, test_record_decision_1057,

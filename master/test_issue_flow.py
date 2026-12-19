@@ -347,17 +347,21 @@ def t_finish_cases_gate_1333(tmp):
     done = "- K1 [E2E] 화면 · 경로: 8103 /cluster · 입력: 열기 · 기대: 지휘 상태 · 명령: curl -s localhost:8103/cluster"
     iss.body = SB.put(iss.body, ("## 문제·맥락\n\n왜\n\n## 초반 분류\n\n수정\n\n## 관측 결과\n\n화면\n\n"
                                  f"## 범위·비범위\n\n안 함\n\n## 완료 조건\n\n{done}\n\n## 열린 결정\n\n없음"))
+    approved = [{"notes": f"[ax:interview-spec v=1]\n기록\n\n{SB.digest_note(SB.parse(iss.body))}"}]   # #1337 D2
+    get = lambda n: {**iss.get(n), "journals": approved}         # noqa: E731
     seen = []
-    r = IF.finish(7, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp),
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=get, review_root=twin(tmp),
                   case_runner=lambda c, cwd: (seen.append((c, cwd)) or (0, "지휘 상태 카드")))
     check("[중요] #1333 케이스 통과 → 미리보기 진행 · 일감 저장소에서 실행", r["ok"] and r["confirmed"] is False
           and seen == [("curl -s localhost:8103/cluster", str(repo))], str((r.get("why"), seen))[:300])
-    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp),
+    r0_log = list(r.get("log") or [])
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=get, review_root=twin(tmp),
                   case_runner=lambda c, cwd: (7, "connection refused"))
     check("[중요] #1333 케이스 실패 → step cases 거절 · push 0", not r["ok"] and r["step"] == "cases"
           and r["cases"][0]["rc"] == 7 and sh(repo, "rev-parse", "origin/main") == base, str(r)[:300])
+    check("#1337 미리보기 문구 — 케이스 명령 실행함", any("실측 케이스 명령은 실행함" in x for x in r0_log), str(r0_log[-2:]))
     iss.body = iss.body.replace(done, "검사 통과")
-    r = IF.finish(7, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp),
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=get, review_root=twin(tmp),
                   case_runner=lambda c, cwd: (0, ""))
     check("#1333 케이스 형식 아닌 완료 조건 → 거절", not r["ok"] and r["step"] == "cases", str(r)[:300])
 

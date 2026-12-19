@@ -125,10 +125,14 @@ def checklist_gate(issue_id, *, getter, injected: bool, log: Log, **extra) -> di
     return None
 
 
-def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, **extra) -> dict | None:
+def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, ledger_root=None,
+               **extra) -> dict | None:
     """🔴 `#1333` — 스펙의 실측 케이스를 직접 돌려 기대 관측과 맞아야 마감한다. 근거 문장으로는 통과하지 않는다.
 
     대역 주입 실행이 `runner` 를 안 주면 명령을 돌리지 않고 건너뛴다(로그로 남긴다). 운영 호출은 주입이 없어 늘 돈다.
+    `#1337` — 스펙이 승인 당시와 다르면 명령을 돌리지 않고 거절한다(D2). 해석·실행 예외도 step=cases 거절이다.
+    통과한 케이스도 케이스별 rc·끝줄을 로그(응답 `log`)에 남긴다. 옛 스펙의 장부 대조는 운영 호출(주입 없음)에서
+    운영 장부를, 주입 호출에서는 `ledger_root` 를 준 때만 한다.
     """
     from master import case_run as CR
     if injected and runner is None:
@@ -137,12 +141,20 @@ def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, 
     try:
         got = (getter or default_getter)(issue_id)
         body = got.get("description") or "" if isinstance(got, dict) else ""
+        journals = got.get("journals") or [] if isinstance(got, dict) else []
     except Exception as e:                              # noqa: BLE001
         return refuse(log, "cases", f"일감을 읽지 못해 실측 케이스를 확인하지 못했다 — {type(e).__name__}: {e}", **extra)
-    cases, why = CR.from_body(body)
-    if why:
-        return refuse(log, "cases", why, **extra)
-    results = CR.run(cases, cwd=str(cwd) if cwd else None, runner=runner)
+    try:
+        cases, why = CR.from_body(body)
+        why = why or CR.spec_approval(issue_id, body, journals, ledger_root=ledger_root, ledger_auto=not injected)
+        if why:
+            return refuse(log, "cases", why, **extra)
+        results = CR.run(cases, cwd=str(cwd) if cwd else None, runner=runner)
+    except Exception as e:                              # noqa: BLE001 — 관문은 구조화된 거절로 끝난다
+        return refuse(log, "cases", f"실측 케이스를 돌리지 못했다 — {type(e).__name__}: {e}", **extra)
+    for r in results:
+        log("cases", f"{r['id']}[{r['level']}] {'시간 초과' if r['rc'] is None else 'rc=' + str(r['rc'])}"
+                     f" · {'통과' if r['ok'] else '실패'} · 끝줄 {(r['tail'] or [''])[-1][:160]}")
     line = CR.summary(results)
     log("cases", line)
     if any(not r["ok"] for r in results):

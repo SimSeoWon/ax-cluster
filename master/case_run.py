@@ -113,6 +113,61 @@ def from_body(body: str):
         return [], f"{e} — {REWRITE_HINT}"
 
 
+SPEC_NOTE_MARKS = ("[ax:interview-spec", "[ax:spec-cases")
+
+
+def _latest_spec_note(journals) -> str | None:
+    for j in reversed(journals or []):
+        notes = str((j or {}).get("notes") or "")
+        if notes.lstrip().startswith(SPEC_NOTE_MARKS):
+            return notes
+    return None
+
+
+def _ledger_digest(issue_id: int, ledger_root, auto: bool) -> str:
+    """해시 노트가 없는 옛 스펙 — 질문 장부의 승인된 spec 질문 본문 해시(없으면 "").
+
+    `ledger_root` 가 없고 `auto`(운영 호출)면 운영 장부를 쓴다. 못 찾으면 "" — 거절 쪽으로 간다.
+    """
+    import json
+    from master import interview_ledger as L
+    if ledger_root is None:
+        if not auto:
+            return ""
+        try:
+            ledger_root = L.default_root()
+        except Exception:                                # noqa: BLE001 — 근거 없음으로 본다
+            return ""
+    try:
+        data = json.loads(L._path(ledger_root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    for q in reversed(data.get("questions") or []):
+        if (q.get("issue_id") == issue_id and q.get("stage") == "spec" and q.get("status") == "answered"
+                and q.get("content")):
+            return SB.digest(SB.parse(SB.put("", q["content"])) or "")
+    return ""
+
+
+def spec_approval(issue_id, body: str, journals, *, ledger_root=None, ledger_auto: bool = False) -> str:
+    """`#1337` D2 — 지금 스펙 영역이 승인 당시 스펙과 같은가. 다르거나 근거가 없으면 거절 사유, 같으면 "".
+
+    근거는 마지막 스펙 기록 노트(ax:interview-spec · ax:spec-cases)의 해시 줄이다. 해시 줄이 없는 옛 노트는
+    질문 장부의 승인된 spec 질문 본문으로 대조한다.
+    """
+    cur = SB.digest(SB.parse(body or "") or "")
+    note = _latest_spec_note(journals)
+    m = SB.DIGEST_RE.search(note or "")
+    want = m.group(1) if m else _ledger_digest(int(issue_id), ledger_root, ledger_auto)
+    if not want:
+        return ("승인 당시 스펙 해시를 찾지 못했다 — 스펙 기록 노트에 해시 줄이 없고 질문 장부에도 승인된 스펙 본문이 "
+                "없다. 완료 조건을 승인 질문으로 다시 승인받아 spec_cases_tool 로 기록한다 (#1337)")
+    if want != cur:
+        return ("스펙 영역이 승인 뒤 바뀌었다 — 승인 당시 해시와 다르다. 바뀐 스펙의 명령은 돌리지 않는다. "
+                "완료 조건을 다시 승인받아 spec_cases_tool 로 기록한다 (#1337)")
+    return ""
+
+
 def summary(results: list[dict]) -> str:
     bad = [r for r in results if not r["ok"]]
     head = f"실측 케이스 {len(results) - len(bad)}/{len(results)} 통과"

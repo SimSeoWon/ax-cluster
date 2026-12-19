@@ -573,7 +573,7 @@ def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater
         note = (f"[ax:interview-spec v={SB.FORMAT_VERSION}]\n착수 전 인터뷰 — 스펙 영역 "
                 f"{'갱신' if replaced else '기록'} + 경량 플랜 등록 (분류 {st.category})\n\n"
                 f"## 경량 승인\n\n질문 {question_id}\n실행 범위 {scope}\n\n"
-                f"## 사용자 답\n\n{user_answer}\n\n## 확신도\n\n{note_line}")
+                f"## 사용자 답\n\n{user_answer}\n\n## 확신도\n\n{note_line}\n\n{SB.digest_note(content)}")
         out = str(updater(issue_id, description=full, notes=note))
         if out.startswith("[주의]"):
             raise InterviewTransportError(out)
@@ -596,7 +596,8 @@ def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater
                         f"[interview] #{issue_id} 경량 플랜 등록 — 승인 질문 {qid} (T1 구현 · T2 검증 · T3 마감)"]}
     note = (f"[ax:interview-spec v={SB.FORMAT_VERSION}]\n착수 전 인터뷰 — 스펙 영역 "
             f"{'갱신' if replaced else '기록'} (분류 {st.category})\n\n## 사용자 답\n\n{user_answer}"
-            + (f"\n\n## 확신도\n\n{judged['note_line']}" if judged else ""))
+            + (f"\n\n## 확신도\n\n{judged['note_line']}" if judged else "")
+            + f"\n\n{SB.digest_note(content)}")                 # #1337 D2 — 승인 당시 스펙 해시
     out = str(updater(issue_id, description=new_body, notes=note))
     if out.startswith("[주의]"):
         raise InterviewTransportError(out)
