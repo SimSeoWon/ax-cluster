@@ -35,8 +35,9 @@ def body(done: str) -> str:
     return SB.put("본문\n", spec(done))
 
 
-OK_CASE = "- K1 [E2E] 인사 · 경로: 셸 · 입력: echo · 기대: hello-1333 · 명령: echo hello-1333"
-BAD_CASE = "- K2 [E2E] 틀린 기대 · 경로: 셸 · 입력: echo · 기대: 다른글 · 명령: echo hello-1333"
+# #1337 — E2E 명령은 경로 칸의 운영 경로를 부른다(여기서는 /bin/echo 를 운영 경로로 적은 시험 데이터)
+OK_CASE = "- K1 [E2E] 인사 · 경로: /bin/echo · 입력: echo · 기대: hello-1333 · 명령: /bin/echo hello-1333"
+BAD_CASE = "- K2 [E2E] 틀린 기대 · 경로: /bin/echo · 입력: echo · 기대: 다른글 · 명령: /bin/echo hello-1333"
 RC_CASE = "- K3 [통합] 실패 종료코드 기대 · 기대: rc=3 · 명령: sh -c 'echo nope; exit 3'"
 
 
@@ -91,7 +92,7 @@ def t_gate():
         seen = []
         r = INF.cases_gate(1333, getter=lambda n: good, injected=True, log=log, cwd=d,
                            runner=lambda c, cwd: (seen.append((c, cwd)) or (0, "hello-1333")))
-        check("관문 — 주입 runner 는 명령·cwd 를 받는다", r is None and seen == [("echo hello-1333", d)], str(seen))
+        check("관문 — 주입 runner 는 명령·cwd 를 받는다", r is None and seen == [("/bin/echo hello-1333", d)], str(seen))
 
 
 def main() -> int:

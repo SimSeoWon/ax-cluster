@@ -10,6 +10,9 @@
             E2E = 배선된 실제 운영 경로로 사용자 동작 그대로, 대역 0
     거절    완료 조건에 케이스가 없다 · 수준 표지 없는 줄 · 기대·명령 없음 · E2E 인데 경로·입력 없음 ·
             E2E 명령에 대역 표지 · E2E 케이스가 하나도 없다(관측 결과는 사용자가 보는 동작이다)
+    #1337   번호 목록 줄 · 케이스 앞의 들여쓴 줄 · 빈 명령(백틱만) · 케이스 ID 중복 ·
+            E2E 명령이 「경로」 칸의 운영 경로 식별자(파일·모듈·도구 이름·URL)를 하나도 담지 않음(`echo 성공` 류).
+            대역 표지는 단어 경계로 찾는다 — 주소 속 `mockup` 은 대역이 아니다.
 """
 from __future__ import annotations
 
@@ -19,8 +22,10 @@ from dataclasses import dataclass
 LEVELS = {"단위": "단위", "unit": "단위", "통합": "통합", "integration": "통합", "e2e": "E2E"}
 CASE_RE = re.compile(r"^\s*[-*+]\s+(?P<id>[A-Za-z]+\d+)\s*[\[(](?P<level>[^\])]+)[\])]\s*(?P<rest>.*)$")
 BULLET_RE = re.compile(r"^\s*[-*+]\s+\S")
+NUMBERED_RE = re.compile(r"^\s*\d+[.)]\s+\S")
 FIELD_RE = re.compile(r"(경로|입력|기대|명령)\s*:\s*(.+?)(?=\s+[·|]\s+(?:경로|입력|기대|명령)\s*:|$)")
 # E2E 명령에 있으면 대역으로 본다 — 실경로를 돌지 않는 표지들
+# 영문 표지는 단어 경계로 찾는다(#1337 — 주소 속 mockup 오탐), 한글 표지는 그대로 포함 검사
 PROXY_MARKS = (
     ("--check", "설정 대조(--check)"),
     ("unittest", "unittest"),
@@ -32,6 +37,9 @@ PROXY_MARKS = (
     ("주입", "주입"),
     ("대역", "대역"),
 )
+# 「경로」 칸의 운영 경로 식별자 — 파일 경로 · 모듈 · MCP 도구 이름 · URL·포트
+PATH_ID_RE = re.compile(r"https?://[^\s,;)]+|(?:localhost|\d{1,3}(?:\.\d{1,3}){3}):\d+[^\s,;)]*"
+                        r"|[\w.-]*/[\w./-]*\w|\b\w+_tool\b|\b[a-z_]\w*(?:\.[a-z_]\w*)+\b")
 TEST_FILE_RE = re.compile(r"(?:^|[\s/])test_[\w]+\.py\b")
 DONE_WORDS = ("완료 조건", "완료 기준", "증명")
 
@@ -74,10 +82,22 @@ def done_section(content: str) -> str:
 
 
 def parse(content: str) -> list[Case]:
-    """완료 조건 절의 케이스. 형식이 틀린 줄은 CaseError."""
+    """완료 조건 절의 케이스. 형식이 틀린 줄은 CaseError.
+
+    `#1337` — 번호 목록 줄은 거절한다(검사에서 빠지던 완료 조건). 들여쓴 줄은 바로 앞 케이스의 하위 메모로만
+    받는다 — 케이스 앞에 들여쓴 줄이 오면 거절한다.
+    """
     cases: list[Case] = []
     for line in done_section(content).splitlines():
-        if not BULLET_RE.match(line) or line.startswith((" ", "\t")):
+        if NUMBERED_RE.match(line):
+            raise CaseError(f"번호 목록 줄은 실측 케이스로 읽지 않는다 — 「- K<n> [단위|통합|E2E] …」로 쓴다: "
+                            f"{line.strip()[:80]} (#1337)")
+        if not BULLET_RE.match(line):
+            continue
+        if line.startswith((" ", "\t")):
+            if not cases:
+                raise CaseError(f"케이스 앞의 들여쓴 줄은 검사하지 않는다 — 최상위 「- K<n> [수준] …」로 쓴다: "
+                                f"{line.strip()[:80]} (#1337)")
             continue
         m = CASE_RE.match(line)
         level = LEVELS.get(m.group("level").strip().lower()) if m else None
@@ -89,13 +109,35 @@ def parse(content: str) -> list[Case]:
     return cases
 
 
+def _has_mark(low: str, mark: str) -> bool:
+    if not mark.isascii():
+        return mark in low
+    return re.search(r"(?<!\w)" + re.escape(mark.lower()) + r"(?!\w)", low) is not None
+
+
 def proxy_marks(command: str) -> list[str]:
-    """E2E 명령에 든 대역 표지 이름들."""
+    """E2E 명령에 든 대역 표지 이름들 — 영문은 단어 경계(#1337)."""
     low = command.lower()
-    found = [name for mark, name in PROXY_MARKS if mark.lower() in low]
+    found = [name for mark, name in PROXY_MARKS if _has_mark(low, mark)]
     if TEST_FILE_RE.search(command):
         found.append("단위 검사 파일(test_*.py)")
     return found
+
+
+def path_ids(path: str) -> list[str]:
+    """「경로」 칸의 운영 경로 식별자들(파일 · 모듈 · 도구 이름 · URL)."""
+    return [m.rstrip(".") for m in PATH_ID_RE.findall(path or "") if m.rstrip(".")]
+
+
+def calls_path(command: str, path: str) -> bool:
+    """E2E 명령이 경로 칸의 식별자 하나 이상을 그대로(파일은 모듈 표기도) 담는가 (`#1337`)."""
+    for ident in path_ids(path):
+        forms = {ident}
+        if ident.endswith(".py") and "/" in ident and "://" not in ident:
+            forms.add(ident[:-3].lstrip("./").replace("/", "."))
+        if any(f in command for f in forms):
+            return True
+    return False
 
 
 def check(content: str) -> list[Case]:
@@ -104,17 +146,26 @@ def check(content: str) -> list[Case]:
     if not cases:
         raise CaseError("완료 조건에 실측 케이스가 없다 — 줄마다 "
                         "「- K1 [E2E] 설명 · 경로: … · 입력: … · 기대: … · 명령: …」로 쓴다 (#1333)")
+    seen: set[str] = set()
     for c in cases:
+        if c.id in seen:
+            raise CaseError(f"케이스 ID 중복 — {c.id} 가 두 번 나온다 (#1337)")
+        seen.add(c.id)
         lack = [k for k in ("기대", "명령") if not c.fields.get(k)]
         if c.level == "E2E":
             lack += [k for k in ("경로", "입력") if not c.fields.get(k)]
         if lack:
             raise CaseError(f"{c.id} [{c.level}] 에 {'·'.join(lack)} 가 없다 (#1333)")
+        if not c.command:
+            raise CaseError(f"{c.id} [{c.level}] 는 빈 명령이다(백틱만 있다) — 실행할 명령을 쓴다 (#1337)")
         if c.level == "E2E":
             marks = proxy_marks(c.command)
             if marks:
                 raise CaseError(f"{c.id} 는 E2E 인데 명령이 대역이다 — {', '.join(marks)}. "
                                 "배선된 운영 경로를 사용자 동작 그대로 부르는 명령으로 쓴다 (#1333)")
+            if not calls_path(c.command, c.fields.get("경로", "")):
+                raise CaseError(f"{c.id} 는 E2E 인데 명령이 「경로」 칸의 운영 경로를 부르지 않는다 — 경로 칸에 "
+                                "파일·모듈·도구 이름·URL 을 적고 명령이 그것을 실제로 부르게 쓴다 (#1337)")
     if not any(c.level == "E2E" for c in cases):
         raise CaseError("E2E 케이스가 없다 — 관측 결과(사용자가 보는 동작)를 실제 운영 경로로 확인하는 "
                         "케이스가 하나 이상 있어야 한다 (#1333)")

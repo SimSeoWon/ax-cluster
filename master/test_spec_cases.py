@@ -36,7 +36,8 @@ def refused(done: str) -> str:
     return ""
 
 
-E2E = "- K1 [E2E] 커밋 차단 · 경로: 배선된 PreToolUse 훅 · 입력: 승인 없는 git commit · 기대: deny · 명령: git -C /tmp/r commit --allow-empty -m x"
+E2E = ("- K1 [E2E] 커밋 차단 · 경로: PreToolUse → master/client/workshop/hooks/pre_tool_guard.py · 입력: 승인 없는 git commit · "
+       "기대: deny · 명령: python master/client/workshop/hooks/pre_tool_guard.py --source claude < k1.json")
 
 # #1331 의 실제 완료 조건 — 수준·명령이 없다
 w = refused("- C1 금지 명령 실행 시 훅이 차단하거나 승인 창을 띄운다(test_pre_tool_guard + 실물 1회)\n"
@@ -65,11 +66,36 @@ ok = spec(E2E + "\n- K2 [단위] 판정 · 기대: 49/49 · 명령: python maste
 try:
     got = SC.check(ok)
     check("올바른 케이스 통과", [c.level for c in got] == ["E2E", "단위", "통합"], str(got))
-    check("명령·기대 파싱", got[0].command.startswith("git -C") and got[0].expect == "deny", str(got[0]))
+    check("명령·기대 파싱", got[0].command.startswith("python master/client") and got[0].expect == "deny", str(got[0]))
 except SC.CaseError as e:
     check("올바른 케이스 통과", False, str(e))
 check("수준 영문 표기 허용", refused(E2E.replace("[E2E]", "[e2e]")) == "", refused(E2E.replace("[E2E]", "[e2e]")))
 check("들여쓴 하위 줄은 케이스가 아니다", refused(E2E + "\n  - 참고: 메모") == "", refused(E2E + "\n  - 참고: 메모"))
+
+# #1337 — 재현 P1·P2·P3·P4·P6
+w = refused("- K1 [E2E] x · 경로: master/issue_flow.py · 입력: 없음 · 기대: 성공 · 명령: echo 성공")
+check("#1337 echo 성공 E2E 거절(운영 경로 안 부름)", "운영 경로" in w, w)
+w = refused("- K1 [E2E] x · 경로: 배선된 훅 · 입력: 없음 · 기대: 성공 · 명령: git commit")
+check("#1337 경로 칸에 식별자 없음 거절", "운영 경로" in w, w)
+w = refused(E2E + "\n1. 검증 안 된 완료 조건")
+check("#1337 번호 목록 거절", "번호 목록" in w, w)
+w = refused("  - K0 [단위] 들여쓴 조건 · 기대: ok · 명령: true\n" + E2E)
+check("#1337 케이스 앞 들여쓴 줄 거절", "들여쓴" in w, w)
+w = refused(E2E.replace("명령: python master/client/workshop/hooks/pre_tool_guard.py --source claude < k1.json", "명령: ``"))
+check("#1337 백틱만 쓴 명령 거절", "빈 명령" in w, w)
+w = refused(E2E + "\n- K1 [단위] 판정 · 기대: ok · 명령: true")
+check("#1337 케이스 ID 중복 거절", "중복" in w, w)
+check("#1337 주소 속 mockup 은 대역 아님",
+      SC.proxy_marks("curl http://192.168.0.57:8103/api/v1/mockup-list") == [],
+      str(SC.proxy_marks("curl http://192.168.0.57:8103/api/v1/mockup-list")))
+check("#1337 단어 mock 은 대역", "mock" in SC.proxy_marks("python run.py --mock x"),
+      str(SC.proxy_marks("python run.py --mock x")))
+# 통과 — 모듈 표기 · 도구 이름 · URL
+for path, cmd in (("master/spec_rewrite.py", "python -m master.spec_rewrite x"),
+                  ("MCP spec_cases_tool → master/spec_cases.py", "python -m master.mcp_call spec_cases_tool --args-file a.json"),
+                  ("http://192.168.0.57:8103/control/x", "curl -s http://192.168.0.57:8103/control/x")):
+    w = refused(f"- K1 [E2E] x · 경로: {path} · 입력: a · 기대: ok · 명령: {cmd}")
+    check(f"#1337 운영 경로 부르는 E2E 통과 — {path}", w == "", w)
 
 print(f"{'OK' if FAIL == 0 else 'FAIL'} test_spec_cases: {PASS}/{PASS + FAIL} 통과")
 sys.exit(1 if FAIL else 0)
