@@ -340,6 +340,28 @@ def t_finish_preview_writes_nothing(tmp):
           and "범위 리뷰 등재" not in r["next"], r["next"])
 
 
+def t_finish_cases_gate_1333(tmp):
+    """`#1333` — 마감은 스펙 실측 케이스 명령을 일감 저장소에서 돌려 기대와 맞아야 진행한다."""
+    from master import spec_block as SB
+    repo, iss, base, end = started(tmp)
+    done = "- K1 [E2E] 화면 · 경로: 8103 /cluster · 입력: 열기 · 기대: 지휘 상태 · 명령: curl -s localhost:8103/cluster"
+    iss.body = SB.put(iss.body, ("## 문제·맥락\n\n왜\n\n## 초반 분류\n\n수정\n\n## 관측 결과\n\n화면\n\n"
+                                 f"## 범위·비범위\n\n안 함\n\n## 완료 조건\n\n{done}\n\n## 열린 결정\n\n없음"))
+    seen = []
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp),
+                  case_runner=lambda c, cwd: (seen.append((c, cwd)) or (0, "지휘 상태 카드")))
+    check("[중요] #1333 케이스 통과 → 미리보기 진행 · 일감 저장소에서 실행", r["ok"] and r["confirmed"] is False
+          and seen == [("curl -s localhost:8103/cluster", str(repo))], str((r.get("why"), seen))[:300])
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp),
+                  case_runner=lambda c, cwd: (7, "connection refused"))
+    check("[중요] #1333 케이스 실패 → step cases 거절 · push 0", not r["ok"] and r["step"] == "cases"
+          and r["cases"][0]["rc"] == 7 and sh(repo, "rev-parse", "origin/main") == base, str(r)[:300])
+    iss.body = iss.body.replace(done, "검사 통과")
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp),
+                  case_runner=lambda c, cwd: (0, ""))
+    check("#1333 케이스 형식 아닌 완료 조건 → 거절", not r["ok"] and r["step"] == "cases", str(r)[:300])
+
+
 def t_finish_structure_1138(tmp):
     """`#1138` — 구조 증감 훅: 미리보기·승인 반환과 마감 노트에 싣는다 · 범위·worktree·본문 읽기가 넘어간다."""
     repo, iss, base, end = started(tmp)
@@ -514,86 +536,6 @@ def t_structure_default_hook_note_on_summary_1260(tmp):
     check("#1260 안내는 첫 줄(요약)", "플랜 대상 칸을 읽지 못함" in lines[0] and lines[0].startswith("구조 증감(LLM 0)"),
           out["text"])
     check("#1260 항목 줄은 그대로", lines[-1] == "- 신규 a.py:3 function_lines 99 — 함수 f 99줄", out["text"])
-
-
-def _live_issue(category: str = ""):
-    """`#1200` — 체크리스트 C1 충족 · C2 「실측: #1300」 인 일감(분류를 주면 인터뷰 분류 노트도 단다)."""
-    ck = checklist_issue(("구현", "실물 확인"))
-    PT.transition(1, "C1", "충족", "커밋 abc1234 · 검사 rc0", getter=ck.get, updater=ck.update)
-    PT.transition(1, "C2", "실측 대기", "대역 통과 · 실측: #1300", user_answer="1", getter=ck.get, updater=ck.update)
-    if not category:
-        return ck.get
-    note = {"notes": f"[ax:interview step=classify category={category} v=1]\n분류", "created_on": "t"}
-
-    def get(iid):
-        got = ck.get(iid)
-        return {**got, "journals": list(got.get("journals") or []) + [note]}
-    return get
-
-
-def t_finish_preview_handover_1200(tmp):
-    """`#1200` — 미리보기가 넘겨받는·넘겨주는 실측을 장부 무변경으로 보이고, 없으면 필드·로그가 없다."""
-    repo = make_repo(tmp)
-    lk = tmp / "lk"
-    iss = Issue(SPEC + PLAN)
-    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
-    (repo / "b.txt").write_text("b")
-    sh(repo, "add", "b.txt")
-    sh(repo, "commit", "-q", "-m", "add b")
-    r = IF.finish(7, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp), lock_root=lk)
-    check("#1200 넘김 없음 → handover 필드·로그 없음", r["ok"] and "handover" not in r
-          and not any("실측 차례" in x for x in r["log"]), str(r)[:300])
-    IL.note_handover(lk, 7, 1193, [{"id": "C5", "item": "실측", "when": "#7"}])
-    r = IF.finish(7, repo=repo, noter=iss.note, getter=_live_issue(), review_root=twin(tmp), lock_root=lk)
-    ho = r.get("handover") or {}
-    check("[중요] #1200 미리보기 → 넘겨받는 항목", r["ok"] and r["confirmed"] is False
-          and [(i["issue_id"], i["id"]) for i in ho.get("incoming", [])] == [(1193, "C5")], str(r)[:400])
-    check("#1200 미리보기 → 넘겨주는 항목", [(i["to"], i["id"]) for i in ho.get("outgoing", [])] == [(1300, "C2")],
-          str(ho))
-    check("#1200 로그 두 줄", any("마감하면 #1193 C5 실측 차례 — #1193 가 실측 점유를 쥔다" in x for x in r["log"])
-          and any("마감하면 C2 → #1300 마감 때 실측 차례" in x for x in r["log"]), str(r["log"])[-400:])
-    check("[중요] #1200 미리보기는 장부를 소비하지 않는다",
-          [(i["issue_id"], i["id"]) for i in IL.peek_handover(lk, 7)] == [(1193, "C5")] and IL.verifying(lk) == {})
-
-
-def t_finish_no_code_handover_1200(tmp):
-    """`#1200` — 코드 무변경 마감 미리보기도 양방향을 보인다."""
-    repo = make_repo(tmp)
-    lk = tmp / "lk"
-    iss = Classified(SPEC + PLAN, "verify")
-    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
-    r = IF.finish(7, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(tmp), lock_root=lk,
-                  map_hook=lambda n, logf=None: {"ok": True})
-    check("#1200 no_code 넘김 없음 → 필드 없음", r["ok"] and r.get("no_code") and "handover" not in r, str(r)[:300])
-    IL.note_handover(lk, 7, 1193, [{"id": "C5", "item": "실측", "when": "#7"}])
-    r = IF.finish(7, repo=repo, noter=iss.note, getter=_live_issue("verify"), review_root=twin(tmp), lock_root=lk,
-                  map_hook=lambda n, logf=None: {"ok": True})
-    ho = r.get("handover") or {}
-    check("[중요] #1200 no_code 미리보기 → 양방향", r["ok"] and r.get("no_code")
-          and [(i["issue_id"], i["id"]) for i in ho.get("incoming", [])] == [(1193, "C5")]
-          and [(i["to"], i["id"]) for i in ho.get("outgoing", [])] == [(1300, "C2")], str(r)[:400])
-    check("#1200 no_code 미리보기 → 장부 그대로", len(IL.peek_handover(lk, 7)) == 1 and IL.current(lk))
-
-
-def t_finish_preview_no_lock_record_1265(tmp):
-    """`#1265` R784-2 — 잠금 기록이 없는 일감(실제 마감이 넘기지 않는다)의 미리보기는 넘김을 보이지 않는다."""
-    repo = make_repo(tmp)
-    iss = Issue(SPEC + PLAN)
-    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=tmp / "held")
-    (repo / "b.txt").write_text("b")
-    sh(repo, "add", "b.txt")
-    sh(repo, "commit", "-q", "-m", "add b")
-    empty = tmp / "empty"
-    r = IF.finish(7, repo=repo, noter=iss.note, getter=_live_issue(), review_root=twin(tmp), lock_root=empty)
-    check("[중요] #1265 잠금 기록 없음 → 일반 마감 미리보기에 넘김 없음", r["ok"] and r["confirmed"] is False
-          and "handover" not in r and not any("실측 차례" in x for x in r["log"]), str(r)[:400])
-    repo2 = make_repo(tmp / "nc")
-    iss2 = Classified(SPEC + PLAN, "verify")
-    IF.start(7, repo=repo2, getter=iss2.get, noter=iss2.note, lock_root=tmp / "held2")
-    r = IF.finish(7, repo=repo2, noter=iss2.note, getter=_live_issue("verify"), review_root=twin(tmp / "nc"),
-                  lock_root=tmp / "empty2", map_hook=lambda n, logf=None: {"ok": True})
-    check("[중요] #1265 잠금 기록 없음 → 무변경 마감 미리보기에 넘김 없음", r["ok"] and r.get("no_code")
-          and "handover" not in r, str(r)[:400])
 
 
 def checklist_issue(items=("제안 없는 등록 거절", "두 마감 경로 멈춤")):
@@ -1850,63 +1792,14 @@ def _no_real_twin(*a, **k):
     raise AssertionError("테스트가 운영 잠금 위치(default_root)를 불렀다")
 
 
-def _no_code_live(when: str):
-    """`#1241` — verify 분류 · 체크리스트 C1 충족 · C2 「실측 대기 — 실측: <when>」 인 일감의 getter."""
-    ck = checklist_issue(("구현", "실물 확인"))
-    PT.transition(1, "C1", "충족", "커밋 abc1234 · 검사 rc0", getter=ck.get, updater=ck.update)
-    PT.transition(1, "C2", "실측 대기", f"대역 통과 · 실측: {when}", user_answer="1", getter=ck.get, updater=ck.update)
-    note = {"notes": "[ax:interview step=classify category=verify v=1]\n분류", "created_on": "t"}
-
-    def get(iid):
-        got = ck.get(iid)
-        return {**got, "journals": list(got.get("journals") or []) + [note]}
-    return get
-
-
-def t_finish_no_code_live_1241(tmp):
-    """`#1241` — 코드 무변경 마감 본 실행(confirm=True)의 실측 점유 · 인계 · 해제 실패 시 인계 미소비."""
+def t_finish_no_code_release_fail_1241(tmp):
+    """`#1241` — 코드 무변경 마감 본 실행에서 잠금 해제가 실패하면 열어 두고 잠금을 그대로 둔다."""
     hook = lambda n, logf=None: {"ok": True}      # noqa: E731
-
-    sub = tmp / "hold"
-    sub.mkdir()
-    repo, lk = make_repo(sub), sub / "lk"
-    iss = Classified(SPEC + PLAN, "verify")
-    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
-    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=_no_code_live("마감 뒤"), review_root=twin(sub),
-                  lock_root=lk, map_hook=hook)
-    held = IL.verifying(lk)
-    check("[중요] #1241 무변경 본 실행 · 마감 뒤 실측 → 실측 점유 · 닫힘", r["ok"] and r.get("no_code") and r["closed"]
-          and r["verify_held"] and not r["lock_released"] and IL.current(lk) is None
-          and [i["id"] for i in held.get(7, {}).get("items", [])] == ["C2"], str((r.get("done"), held))[:400])
-    check("#1241 노트 잠금 문구 = 실측 점유(C2)", "잠금 실측 점유(C2)" in iss.notes[-1][0], iss.notes[-1][0][-300:])
-    b = IL.acquire(lk, 8, branch="issue/8", start_rev="r")
-    check("#1241 실측 점유 중 다른 일감 시작 거절", not b["ok"] and b.get("reason") == "verify_pending"
-          and b.get("holder") == 7, str(b))
-
-    sub = tmp / "handover"
-    sub.mkdir()
-    repo, lk = make_repo(sub), sub / "lk"
-    iss = Classified(SPEC + PLAN, "verify")
-    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
-    IL.note_handover(lk, 7, 1193, [{"id": "C5", "item": "실측", "when": "#7"}])
-    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=_no_code_live("#1300"), review_root=twin(sub),
-                  lock_root=lk, map_hook=hook)
-    held = IL.verifying(lk)
-    note = iss.notes[-1][0]
-    check("[중요] #1241 무변경 본 실행 · 「실측: #1300」 → 해제 · 넘김 장부", r["ok"] and r["closed"]
-          and r["lock_released"] and not r["verify_held"]
-          and [i["id"] for i in IL.peek_handover(lk, 1300)] == ["C2"], str((r.get("done"), r.get("why")))[:400])
-    check("#1241 넘겨받은 #1193 C5 → #1193 실측 점유 · 넘겨받기 소비", [i["id"] for i in held.get(1193, {}).get("items", [])]
-          == ["C5"] and IL.peek_handover(lk, 7) == [], str(held))
-    check("#1241 노트에 넘김·차례 두 줄", "\n- 실측 넘김: C2 → #1300 마감 때 실측 차례" in note
-          and "\n- #1193 C5 실측 차례" in note, note[-400:])
-
     sub = tmp / "fail"
     sub.mkdir()
     repo, lk = make_repo(sub), sub / "lk"
     iss = Classified(SPEC + PLAN, "verify")
     IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
-    IL.note_handover(lk, 7, 1193, [{"id": "C5", "item": "실측", "when": "#7"}])
     with patch.object(IL, "release", lambda *a, **k: {"ok": False, "why": "대역 해제 실패"}):
         r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=iss.get, review_root=twin(sub),
                       lock_root=lk, map_hook=hook)
@@ -1915,8 +1808,7 @@ def t_finish_no_code_live_1241(tmp):
           and not r["lock_released"] and "대역 해제 실패" in r["why"] and r["map"] is None, str(r)[:400])
     check("#1241 노트 「해제 실패」·「열어 둔다」 · 「완료」 아님", "잠금 해제 실패 — 대역 해제 실패" in note
           and "열어 둔다" in note and iss.notes[-1][1] != "완료", str(iss.notes[-1])[-300:])
-    check("[중요] #1241 해제 실패 → 넘겨받을 실측 미소비 · 잠금 그대로", len(IL.peek_handover(lk, 7)) == 1
-          and IL.verifying(lk) == {} and (IL.current(lk) or {}).get("issue_id") == 7, str(IL.current(lk)))
+    check("#1241 해제 실패 → 잠금 그대로", (IL.current(lk) or {}).get("issue_id") == 7, str(IL.current(lk)))
 
 
 def main() -> int:
@@ -1925,14 +1817,14 @@ def main() -> int:
                t_status_kept_when_not_new, t_dirty_refuses, t_not_on_main_refuses,
                t_ahead_of_origin_refuses, t_existing_branch_elsewhere_refuses,
                t_redmine_failure_rolls_back, t_read_failure,
-               t_finish_preview_writes_nothing, t_finish_preview_handover_1200, t_finish_no_code_handover_1200, t_finish_preview_no_lock_record_1265,
+               t_finish_preview_writes_nothing, t_finish_cases_gate_1333,
                t_finish_checklist, t_finish_confirm, t_finish_map_hook, t_finish_refusals,
                t_finish_fixes_1169, t_finish_no_trailer_1169, t_finish_review_items_1176,
                t_finish_review_items_absent_1176,
                t_finish_tree_never_reverts, t_old_finish_sequence_rewrites_tree,
                t_finish_main_in_other_worktree, t_finish_worktree_query_failure,
                t_finish_switch_failure_preserves_branch,
-               t_finish_no_commits, t_finish_no_code_verify, t_finish_no_code_live_1241, t_finish_origin_moved, t_finish_behind_1058, t_finish_merge_main_1058, t_finish_merge_abort_fail_1265, t_finish_push_rejected,
+               t_finish_no_commits, t_finish_no_code_verify, t_finish_no_code_release_fail_1241, t_finish_origin_moved, t_finish_behind_1058, t_finish_merge_main_1058, t_finish_merge_abort_fail_1265, t_finish_push_rejected,
                t_finish_register_failure_reported, t_finish_injected_without_root,
                t_git_stderr_not_in_value,
                t_start_noter_exception_rolls_back, t_start_getter_exception, t_review_link_gate_start_1268,

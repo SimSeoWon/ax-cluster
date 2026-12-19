@@ -229,6 +229,22 @@ def check_result_tool(issue_id: int, check: str, rc: int, paths: list[str] | Non
 
 
 @mcp.tool()
+def spec_cases_tool(issue_id: int, done: str, prompt_id: str) -> dict:
+    """스펙 영역의 「완료 조건」 절만 실측 케이스로 다시 쓴다 (`#1333` D4) — 옛 일감이 마감 관문을 지나기 위한 경로.
+
+    `done` 은 새 완료 조건 본문(케이스 줄 `- K<n> [단위|통합|E2E] 설명 · 경로: … · 입력: … · 기대: … · 명령: …`)이다.
+    먼저 그 글 전체를 담은 decision 질문을 `interview_ask_tool` 로 등록해 보이고, 사용자 confirm 을
+    `interview_answer_tool` 로 기록한 뒤 같은 `prompt_id` 로 부른다 — 승인 기록이 없거나 글이 다르면 거절(쓰기 0).
+    케이스 판정(`spec_cases`)을 통과해야 쓴다. 다른 스펙 항목·영역 밖 본문은 그대로 둔다.
+    """
+    from ... import spec_rewrite
+    try:
+        return spec_rewrite.rewrite(issue_id, done, prompt_id=prompt_id)
+    except Exception as e:                               # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+
+
+@mcp.tool()
 def interview_spec_tool(issue_id: int, content: str, user_answer: str, divergence: str = "",
                         divergence_reason: str = "", answer_context: dict | None = None) -> dict:
     """착수 전 인터뷰의 마지막 — 확정 스펙(여섯 항목 제목)을 일감 본문의 스펙 영역(ax:spec)에 쓴다 (`#960`).

@@ -259,7 +259,7 @@ def test_record_decision_1057():
 
 
 SIX = ("### 문제·맥락\n\n왜\n\n### 초반 분류\n\n신규\n\n### 관측 결과\n\n명령\n\n"
-       "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n검사\n\n### 열린 결정\n\n없음")
+       "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n- K1 [E2E] 화면 · 경로: 8103 /cluster · 입력: 페이지 열기 · 기대: 지휘 상태 카드 · 명령: curl -s localhost:8103/cluster\n\n### 열린 결정\n\n없음")
 LIGHT = {"content": SIX, "paths": ["master/a.py", "docs/b c.md"],
          "checks": [[".venv/bin/python", "master/test_a.py"], ["rg", "-n", "x|y", "master"]]}
 
@@ -587,7 +587,7 @@ def test_refactor_short_path_1283():
           and "ax:spec:begin" not in fi.body, fi.body[-200:])
     elsewhere = SIX.replace("### 열린 결정\n\n없음", "### 열린 결정\n\n동작 보존은 나중")
     check("#1283 다른 절의 「동작 보존」은 세지 않는다", _raises(lambda: spec(fi, elsewhere), "동작 보존"))
-    kept = SIX.replace("### 완료 조건\n\n검사", "### 완료 조건\n\n- 동작 보존: 도구 76개 스키마 스냅샷 비교")
+    kept = SIX.replace("### 완료 조건\n\n", "### 완료 조건\n\n- K0 [통합] 동작 보존: 도구 76개 스키마 스냅샷 비교 · 기대: 동일 · 명령: python -m x\n")
     got = spec(fi, kept)
     check("#1283 동작 보존 줄 있음 → 기록", got["ok"] and got["category"] == "refactor"
           and "동작 보존: 도구 76개" in fi.body, str(got)[:300])

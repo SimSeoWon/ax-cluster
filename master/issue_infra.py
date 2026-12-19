@@ -51,10 +51,10 @@ from master.issue_span import (  # noqa: F401
 # `#1238` — 공용 헬퍼는 issue_common, 마감 기록 계층은 issue_record 로 옮겼다. 기존 이름은 그대로 쓴다.
 from master.issue_common import NO_LOCK, Log, call_redmine, lock_logf  # noqa: F401
 from master.issue_record import (  # noqa: F401
-    CLOSE_RATIO, CLOSE_STATUS, FINISH_NOTE, STATE_CLOSE, STATE_CLOSE_FAIL, STATE_OPEN, TRACK_FAIL, TRACK_OK, VERIFY_LOCK_TEXT,
+    CLOSE_RATIO, CLOSE_STATUS, FINISH_NOTE, STATE_CLOSE, STATE_CLOSE_FAIL, STATE_OPEN, TRACK_FAIL, TRACK_OK,
     _after_register, _close_or_note, _finish_lock_text, _finish_note, _release_lock, _review_items_warning,
     _run_fixes, _run_map, _track_register, default_health_hook, default_link, default_register,
-    finish_no_code_record, finish_record, handover_preview, pass_handover, verify_items,
+    finish_no_code_record, finish_record,
 )
 
 BRANCH_PREFIX = "issue/"
@@ -107,8 +107,7 @@ def body_reader(getter, injected: bool):
     return read
 
 
-def checklist_gate(issue_id, *, getter, injected: bool, log: Log, found: dict | None = None,
-                   **extra) -> dict | None:
+def checklist_gate(issue_id, *, getter, injected: bool, log: Log, **extra) -> dict | None:
     """`#963` T4 — 개발 완료 체크리스트에 「미확인」이 남았으면 거절(사람에게 묻는다). 두 마감 경로 공용.
 
     대역 주입 실행이 `getter` 를 안 주면 운영 Redmine 을 읽지 않으려고 판정을 건너뛴다(로그로 남긴다).
@@ -123,10 +122,31 @@ def checklist_gate(issue_id, *, getter, injected: bool, log: Log, found: dict | 
         return refuse(log, "checklist", v.why, checklist=v.as_dict(), **extra)
     log("checklist", "통과 — " + (" · ".join(f"{k} {n}" for k, n in v.counts.items()) if v.counts
                                   else "체크리스트 없음(옛 플랜)"))
-    if v.live:
-        log("checklist", PC.live_line(v.live))
-    if found is not None:
-        found["live"] = list(v.live)
+    return None
+
+
+def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, **extra) -> dict | None:
+    """🔴 `#1333` — 스펙의 실측 케이스를 직접 돌려 기대 관측과 맞아야 마감한다. 근거 문장으로는 통과하지 않는다.
+
+    대역 주입 실행이 `runner` 를 안 주면 명령을 돌리지 않고 건너뛴다(로그로 남긴다). 운영 호출은 주입이 없어 늘 돈다.
+    """
+    from master import case_run as CR
+    if injected and runner is None:
+        log("cases", "대역 실행 — runner 없음, 실측 케이스 관문 생략")
+        return None
+    try:
+        got = (getter or default_getter)(issue_id)
+        body = got.get("description") or "" if isinstance(got, dict) else ""
+    except Exception as e:                              # noqa: BLE001
+        return refuse(log, "cases", f"일감을 읽지 못해 실측 케이스를 확인하지 못했다 — {type(e).__name__}: {e}", **extra)
+    cases, why = CR.from_body(body)
+    if why:
+        return refuse(log, "cases", why, **extra)
+    results = CR.run(cases, cwd=str(cwd) if cwd else None, runner=runner)
+    line = CR.summary(results)
+    log("cases", line)
+    if any(not r["ok"] for r in results):
+        return refuse(log, "cases", line, cases=results, **extra)
     return None
 
 
@@ -306,12 +326,6 @@ def lock_gate(lroot, n: int, *, log: Log) -> tuple[dict | None, dict | None, dic
             if n in IL.node_assignments(lroot):
                 return refuse(log, "lock", f"#{n} 는 분산 노드 배정으로 관리 중이다"), None, {}
             active, prec = lock_state(lroot, n)
-            verifying = IL.verifying(lroot)
-            held = {k: v for k, v in verifying.items() if k != n}
-            mine = n in verifying or bool(active and active["issue_id"] == n)
-            if held and not mine:                       # #1195 — 실측 점유가 자리를 쥔다 · #1263 당사자 재개는 통과
-                h = min(held)
-                return refuse(log, "lock", IL.verify_why(held[h]), holder=h, state="verify"), active, prec
     except Exception as e:                              # noqa: BLE001 — IssueLockError·경로 해석
         return refuse(log, "lock", f"잠금 상태를 못 읽었다 — {type(e).__name__}: {e}"), None, {}
     if active and active["issue_id"] != n:

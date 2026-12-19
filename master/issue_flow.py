@@ -658,7 +658,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
            review_root=None, events_path=None, logf=None, fetch: bool = True,
            lock_root=None, project: str = REVIEW_PROJECT, worktree_root=None, map_hook=None,
            fixes_hook=None, ledger_root=None, merge_main: bool = False, structure_hook=None,
-           health_link_hook=None) -> dict:
+           health_link_hook=None, case_runner=None) -> dict:
     """일감 작업을 마친다. `confirm=False` 면 보고만 한다(쓰기 0).
 
     `#982` T5 — 닫기가 성공하면 `map_hook`(기본 `wayfinder.on_node_closed`)이 노드 표지 있는 일감의 Root 맵을
@@ -720,8 +720,11 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     if bad:
         return bad
     # ⓪-1 개발 완료 체크리스트(#963 T4) — 미확인이 남았으면 쓰기 전에 멈춰 사람에게 묻는다
-    found: dict = {}                                    # #1060 — 실측 대기 목록 → 마감 노트
-    bad = INF.checklist_gate(n, getter=getter, injected=injected, log=log, found=found)
+    bad = INF.checklist_gate(n, getter=getter, injected=injected, log=log)
+    if bad:
+        return bad
+    # ⓪-1b 🔴 실측 케이스(#1333) — 스펙 케이스 명령을 일감 worktree 에서 직접 돌려 기대 관측과 맞아야 마감한다
+    bad = INF.cases_gate(n, getter=getter, injected=injected, log=log, cwd=wt or repo, runner=case_runner)
     if bad:
         return bad
     # ⓪-2 웨이파인더 바닥 쪽 프리필 노드의 판정표(#1091 ⓐ)
@@ -793,7 +796,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
         out = _finish_no_code(issue_id, confirm=confirm, repo=repo, wt=wt, branch=branch, base=base, end=end,
                               category=cat, lroot=lroot, lock_held=lock_held, noter=noter,
                               map_hook=map_hook if (map_hook is not None or injected) else _default_map_hook,
-                              log=log, live=found.get("live"))
+                              log=log)
         if light is not None:
             out["lightweight"] = light
             if confirm and out.get("ok"):              # #1263 — 커밋 0 경량 마감도 근거 노트를 남긴다(#1198 T3)
@@ -838,10 +841,8 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
         summary["structure"] = structure
 
     if not confirm:
-        # #1200 — 넘김을 승인 전에 보인다 · #1265 R784-2 실제 넘김(잠금 해제 성공 뒤)과 같은 조건에서만
-        ho = INF.handover_preview(lroot, n, live=found.get("live"), log=log) if lock_held else None
         log("preview", "confirm=False — 아무것도 바꾸지 않았다")
-        return {"ok": True, "confirmed": False, **summary, **({"handover": ho} if ho else {}),
+        return {"ok": True, "confirmed": False, **summary,
                 "next": f"승인하면 finish({issue_id}, confirm=True) — push {REMOTE} {branch}:{MAIN} · "
                         + (f"운영 {MAIN} fast-forward(서비스 코드 반영) · worktree {wt} 제거 · " if wt is not None
                            else f"끝 커밋으로 로컬 {MAIN} 전환(성공 시 참조 전진) · ")
@@ -926,7 +927,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                             map_hook=map_hook if (map_hook is not None or injected) else _default_map_hook,
                             health_hook=None if injected else INF.default_health_hook,
                             fixes_hook=fixes_hook if (fixes_hook is not None or injected) else _default_fixes_hook(repo),
-                            body_get=body_get, live=found.get("live"), structure=structure, health_line=hline)
+                            body_get=body_get, structure=structure, health_line=hline)
     if light is not None:                               # #1198 T3 — 별도 리포트 대신 이 노트가 근거다
         posted = INF.call_redmine(noter, n, notes=lightweight_note(light))
         if posted.startswith("[주의]"):
@@ -943,7 +944,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                    "no": f"{next_cmd} --no-handoff"}
     return {"ok": not problems, "confirmed": True, **summary, "done": done,
             "registered": got["registered"], "round": got["round"],
-            "lock_released": got["lock_released"], "verify_held": got.get("verify_held", False),
+            "lock_released": got["lock_released"],
             "closed": got.get("closed", False), "map": got.get("map"), "fixes": got.get("fixes"),
             "next": next_cmd, "handoff_ask": handoff_ask, **({"health_ask": hask} if hask else {}),
             "why": " · ".join(problems), "log": log.lines}
@@ -1094,7 +1095,7 @@ def _category_of(issue_id, getter, injected: bool, log: _Log) -> str:
 
 
 def _finish_no_code(issue_id, *, confirm: bool, repo: Path, wt, branch: str, base: str, end: str, category: str,
-                    lroot, lock_held: bool, noter, map_hook, log: _Log, live=None) -> dict:
+                    lroot, lock_held: bool, noter, map_hook, log: _Log) -> dict:
     """`#1123` — 커밋 0 인 verify 일감의 마감. 관문(잠금·체크리스트·판정표)은 호출 전에 통과했다.
 
     push·ff·마감 추적 등록·리뷰 연결은 대상이 없어 건너뛴다(로그). 승인 시 worktree 제거(또는 main 전환) →
@@ -1108,9 +1109,8 @@ def _finish_no_code(issue_id, *, confirm: bool, repo: Path, wt, branch: str, bas
         return _refuse(log, "span", f"{branch} 끝 {end[:12]} 이 {MAIN} 에서 도달 가능하지 않다 — 지우면 잃는다")
     log("span", f"커밋 0 · 분류 {category} — 코드 무변경 마감")
     if not confirm:
-        ho = INF.handover_preview(lroot, int(issue_id), live=live, log=log) if lock_held else None  # #1200·#1265
         log("preview", "confirm=False — 아무것도 바꾸지 않았다")
-        return {"ok": True, "confirmed": False, **summary, **({"handover": ho} if ho else {}), "log": log.lines,
+        return {"ok": True, "confirmed": False, **summary, "log": log.lines,
                 "next": f"승인하면 finish({issue_id}, confirm=True) — 코드 무변경 마감: push·main 전진·마감 추적 등록·"
                         f"리뷰 연결 건너뜀 · " + (f"worktree {wt} 제거 · " if wt is not None else f"{MAIN} 전환 · ")
                         + f"{branch} 삭제 · " + ("잠금 해제 · " if lock_held else "")
@@ -1139,9 +1139,9 @@ def _finish_no_code(issue_id, *, confirm: bool, repo: Path, wt, branch: str, bas
 
     got = INF.finish_no_code_record(issue_id, category=category, branch=branch, deleted=deleted, lroot=lroot,
                                     lock_held=lock_held, noter=noter, log=log, done=done, problems=problems,
-                                    by="issue_flow.finish", map_hook=map_hook, live=live)
+                                    by="issue_flow.finish", map_hook=map_hook)
     return {"ok": not problems, "confirmed": True, **summary, "done": done, "registered": False, "round": None,
-            "lock_released": got["lock_released"], "verify_held": got.get("verify_held", False),
+            "lock_released": got["lock_released"],
             "closed": got["closed"], "map": got["map"],
             "next": "코드 무변경 — 재기동·배달 대상 없음", "why": " · ".join(problems), "log": log.lines}
 

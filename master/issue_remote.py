@@ -17,7 +17,7 @@ from functools import partial
 from master.issue_infra import (
     EVENTS_NAME, Log, NO_LOCK, SpanError, _SHA, _sha, acquire, body_reader, branch_name, cancel_record,
     cancel_state, checklist_gate, default_getter, default_health_hook, default_link, default_noter,
-    default_register, finish_lock_check, finish_record, handover_preview, lock_gate, lock_kind, lock_state,
+    default_register, finish_lock_check, finish_record, lock_gate, lock_kind, lock_state,
     pause_lock, pause_note, plan_gate, project_root, refuse, resolve_lock, read_once, resume_record, review_link_gate,
     span_source,
     start_note, verdict_gate, verify_span,
@@ -165,8 +165,8 @@ def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=Non
     bad, held = finish_lock_check(lroot, n, log=log)
     if bad:
         return {**bad, "project": project}
-    found: dict = {}
-    bad = checklist_gate(n, getter=getter, injected=injected, log=log, found=found, project=project)   # #963 T4
+    bad = checklist_gate(n, getter=getter, injected=injected, log=log, project=project)
+   # #963 T4
     if bad:
         return bad
     bad = verdict_gate(n, getter=getter, injected=injected, log=log, project=project)     # #1091 ⓐ
@@ -203,12 +203,10 @@ def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=Non
                if subs else h for i, h in enumerate(hs)]
     branch = branch_name(n)
     if check_only:
-        # #1200 — 넘김을 승인 전에 보인다 · #1265 R784-3 실제 마감(잠금 기록 있을 때만 넘김)과 같은 조건
-        ho = handover_preview(lroot, n, live=found.get("live"), log=log) if held else None
         log("check", f"점검만 — 범위 {b[:12]}..{e[:12]} · 커밋 {len(hs)}건 · 쓰기 0")
         return {"ok": True, "check_only": True, "issue_id": n, "project": project, "branch": branch,
                 "base": b, "end": e, "commits": commits, "verified": git is not None, "lock_held": held,
-                **({"handover": ho} if ho else {}), "log": log.lines}
+                "log": log.lines}
     log("span", f"범위 {b[:12]}..{e[:12]} · 커밋 {len(hs)}건"
                 + (" (git 확인)" if git is not None else " (요청자 보고 — git 미확인)"))
     done: list[str] = []
@@ -227,7 +225,7 @@ def infra_finish(project: str, issue_id, *, end: str, base: str = "", hashes=Non
                         register=register or default_register, link=link or default_link,
                         noter=noter or default_noter, log=log, done=done, problems=problems,
                         by="issue_infra.finish", health_hook=default_health_hook if register is None else None,
-                        fixes_hook=fixes_hook, body_get=body_reader(getter, injected), live=found.get("live"))
+                        fixes_hook=fixes_hook, body_get=body_reader(getter, injected))
     return {"ok": not problems, "issue_id": n, "project": project, "branch": branch, "base": b, "end": e,
             "commits": commits, "done": done, **got, "why": " · ".join(problems), "log": log.lines}
 

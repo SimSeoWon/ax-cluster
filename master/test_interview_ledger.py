@@ -382,7 +382,7 @@ def t_hidden_answer_1273(root):
 def t_spec_content_1273(root):
     """#1273 — 스펙 질문은 등록 때 본문을 받고 여섯 항목 제목이 빠지면 거절한다(승인 뒤 거절 방지)."""
     full = ("### 문제·맥락\n\n왜\n\n### 초반 분류\n\n버그\n\n### 관측 결과\n\n명령\n\n"
-            "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n검사\n\n### 열린 결정\n\n없음")
+            "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n- K1 [E2E] 화면 · 경로: 8103 /cluster · 입력: 페이지 열기 · 기대: 지휘 상태 카드 · 명령: curl -s localhost:8103/cluster\n\n### 열린 결정\n\n없음")
     check("#1273 스펙 본문 없이 spec 질문 → 거절", "스펙 본문" in refused(L.ask, root, 5, "spec", "q", "확정", [], 80))
     part = full.split("### 관측 결과")[0]
     got = refused(L.ask, root, 5, "spec", "q", "확정", [], 80, content=part)
@@ -396,7 +396,7 @@ def t_spec_content_1273(root):
 def t_lightweight_ask_1198(root):
     """#1198 T1 — 경량 선택은 스펙 단계·현재 입력·일반 절차 보기가 있을 때만 등록된다."""
     six = ("### 문제·맥락\n\n왜\n\n### 초반 분류\n\n신규\n\n### 관측 결과\n\n명령\n\n"
-           "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n검사\n\n### 열린 결정\n\n없음")
+           "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n- K1 [E2E] 화면 · 경로: 8103 /cluster · 입력: 페이지 열기 · 기대: 지휘 상태 카드 · 명령: curl -s localhost:8103/cluster\n\n### 열린 결정\n\n없음")
     light = {"content": six, "paths": ["master/a.py"], "checks": [["python3", "master/test_a.py"]]}
     pid = prompt(root, "스펙 보자")
     ask = dict(prompt_id=pid, lightweight=light)
@@ -459,7 +459,7 @@ def t_runs_1198(root):
 def t_spec_put_check_1306(root):
     """#1306 F — 비경량 스펙 질문도 기록 단계(SB.put)가 거절할 본문이면 등록 때 거절한다."""
     six = ("### 문제·맥락\n\n왜\n\n### 초반 분류\n\n신규\n\n### 관측 결과\n\n명령\n\n"
-           "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n검사\n\n### 열린 결정\n\n없음")
+           "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n- K1 [E2E] 화면 · 경로: 8103 /cluster · 입력: 페이지 열기 · 기대: 지휘 상태 카드 · 명령: curl -s localhost:8103/cluster\n\n### 열린 결정\n\n없음")
     pid = prompt(root, "스펙 보자")
     bad = six + "\n<!-- ax:plan:begin v=1 -->\n"
     check("#1306 F 표지 섞인 스펙 질문 거절", "표지" in refused(L.ask, root, 3, "spec", "q", "기록", [], 80,

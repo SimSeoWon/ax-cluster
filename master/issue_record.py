@@ -19,9 +19,6 @@ FINISH_NOTE = ("리뷰 요청: `{base}..{end}` (커밋 {n}건) · main 적용 `{
                "일감 상태: {state}")
 # `#889` (사용자 결정 2026-11-06·11-07) — main 적용 = 「완료」. 마감 추적 등록이 성공해야 닫는다(잠금 해제와 같은 조건).
 CLOSE_STATUS, CLOSE_RATIO = "완료", 100
-# `#1195` — 마감 뒤 실측이 남아 잠금을 실측 점유로 옮겼을 때의 노트 문구
-VERIFY_LOCK_TEXT = ("실측 점유({ids}) — 실측이 끝날 때까지 다른 일감 시작이 거절된다. 실측 뒤 plan_transition "
-                    "충족이면 풀리고, 실패면 「실측 실패」로 같은 일감에 태스크를 더한다")
 STATE_CLOSE = "「완료」·100 — main 적용으로 마감(#889). 리뷰는 끝나는 대로 이 일감에 노트로만 붙는다"
 STATE_OPEN = "열어 둔다 — 마감 추적 등록이 실패해 닫지 않았다(리뷰가 이어지지 않은 채 닫히지 않게)"
 STATE_CLOSE_FAIL = "닫기 실패 — {why}. 사람이 확인한다(main 적용은 끝났다)"
@@ -137,7 +134,7 @@ def default_link(root, issue_id, **kw) -> dict:
 def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bool, base: str, end: str,
                   commits: list, branch: str, deleted: str, register, link, noter, log: Log,
                   done: list, problems: list, by: str, map_hook=None, health_hook=None, fixes_hook=None,
-                  body_get=None, live=None, structure=None, health_line: str = "") -> dict:
+                  body_get=None, structure=None, health_line: str = "") -> dict:
     """종료의 기록 쪽 — 마감 추적 등록 → 리뷰 연결 → 잠금 해제(등록 성공 시만) → 「리뷰 요청」 노트 + 닫기.
 
     `#982` T5 — `map_hook(issue_id, logf=)` 를 주면 **닫기가 성공한 뒤에만** 부른다(웨이파인더 노드면 그
@@ -167,15 +164,14 @@ def finish_record(issue_id, *, project: str, track_root_fn, lroot, lock_held: bo
             fixes = _run_fixes(fixes_hook, root, n, base=base, end=end, branch=branch, round=track_round,
                                log=log, problems=problems, body_get=body_get)
     lock_text = _finish_lock_text(lroot, n, lock_held=lock_held, registered=registered, round=track_round,
-                                  log=log, done=done, problems=problems, by=by, live=live)
+                                  log=log, done=done, problems=problems, by=by)
     note = partial(_finish_note, base=base, end=end, commits=commits, branch=branch, deleted=deleted,
-                   track=track_text, lock=lock_text, fixes=fixes, live=live, structure=structure,
+                   track=track_text, lock=lock_text, fixes=fixes, structure=structure,
                    health_line=health_line)
     closed, res = _close_or_note(noter, issue_id, close=registered, note=note, log=log, done=done,
                                  problems=problems)
     map_result = _run_map(map_hook, n, log=log, done=done, unchanged=True) if closed else None
     return {"registered": registered, "round": track_round, "lock_released": "release" in done,
-            "verify_held": "verify" in done,
             "closed": closed, "redmine": res, "map": map_result, "fixes": fixes}
 
 
@@ -239,33 +235,12 @@ def _after_register(root, n: int, *, base: str, end: str, health_hook, link, log
         log("link", f"[주의] 예외 — {type(e).__name__}: {e} · 다음 동기화 회차가 다시 잇는다")
 
 
-def verify_items(live) -> list[dict]:
-    """`#1195` — 실측 대기 중 자리를 쥘 항목(「실측: 마감 뒤」·표지 없음). 「실측: #N」 은 넘겨받기로 간다."""
-    return [dict(i) for i in (live or []) if not str(i.get("when") or "").startswith("#")]
-
-
-def _release_lock(lroot, n: int, *, why: str, log: Log, done: list, problems: list, by: str,
-                  live=None) -> tuple:
+def _release_lock(lroot, n: int, *, why: str, log: Log, done: list, problems: list, by: str) -> tuple:
     """일감 잠금 해제(op=finish) — `(ok, 실패 사유)`. `finish_record`·`finish_no_code_record` 공용.
 
-    🔴 `#1195` — 마감 뒤 실측이 남았으면(`live`) 풀지 않고 실측 점유로 옮긴다(`done` 에 `verify`).
-    실측이 끝날 때까지 다른 일감 시작이 거절된다 — 세션이 바뀌어도 그 일감이 자리를 쥔다.
+    `#1333` — 실측 점유(`#1195`)는 없앴다. 실측은 마감 관문이 스펙 케이스를 직접 돌려 끝낸 뒤라 남는 것이 없다.
     """
     from master import issue_lock as IL
-    hold = verify_items(live)
-    if hold:
-        try:
-            got = IL.hold_verify(lroot, n, hold, by=by, why=why, logf=lock_logf(log))
-        except Exception as e:                          # noqa: BLE001
-            got = {"ok": False, "why": f"{type(e).__name__}: {e}"}
-        if got.get("ok"):
-            done.append("verify")
-            log("release", f"실측 점유로 전환 — {', '.join(i['id'] for i in hold)} · "
-                           "실측 뒤 충족이면 풀리고, 실패면 같은 일감에 태스크를 더한다")
-            return True, ""
-        problems.append(f"실측 점유: {got.get('why')}")
-        log("release", f"[주의] 실측 점유 실패 — {got.get('why')}")
-        return False, got.get("why")
     try:
         rel = IL.release(lroot, n, op="finish", by=by, why=why, logf=lock_logf(log))
     except Exception as e:                              # noqa: BLE001
@@ -279,121 +254,19 @@ def _release_lock(lroot, n: int, *, why: str, log: Log, done: list, problems: li
     return False, rel.get("why")
 
 
-def pass_handover(lroot, n: int, *, live, log: Log, problems: list, by: str) -> list[str]:
-    """`#1195` — 마감 잠금 단계 뒤 「실측: #N」 넘기기. 노트에 붙일 줄 목록을 돌려준다.
+def _release_lock_text(lroot, n: int, *, why: str, plain: str, log: Log, done: list, problems: list,
+                       by: str) -> tuple:
+    """`#1240` — 잠금 해제 뒤 처리 공용. `(해제 성공, 잠금 문구)` — 실패면 「해제 실패 — 사유」, 아니면 `plain`.
 
-    ① N 의 「실측: #K」 항목을 K 마감 때 넘겨받도록 적는다(점유 0) ② N 이 넘겨받은 다른 일감 M 의 항목을
-    꺼내 M 의 실측 점유로 옮긴다 — N 마감이 그 실측의 차례다. 실패는 `problems` 에 적고 마감은 그대로다.
+    해제할지(대역 실행·잠금 기록 없음·등록 실패)는 호출자가 정한다. `_finish_lock_text`·`finish_no_code_record` 공용.
     """
-    from master import issue_lock as IL
-    if lroot is NO_LOCK:
-        return []
-    lines: list[str] = []
-    later: dict[int, list] = {}
-    for i in live or []:
-        when = str(i.get("when") or "")
-        if when.startswith("#") and when[1:].isdigit():
-            later.setdefault(int(when[1:]), []).append(i)
-    # `#1299` R886-2·R887-3 — 예외는 일감(k·m)마다 가둔다: 한 건의 예외가 나머지 넘김·넘겨받기를 건너뛰지 않는다
-    for k, items in sorted(later.items()):
-        ids = ", ".join(i["id"] for i in items)
-        try:
-            noted = IL.note_handover(lroot, k, n, items, by=by, logf=lock_logf(log))
-        except Exception as e:                          # noqa: BLE001 — 거절과 같이 적고 다음 k 로
-            noted = {"ok": False, "why": f"{type(e).__name__}: {e}"}
-        if noted.get("ok"):
-            lines.append(f"실측 넘김: {ids} → #{k} 마감 때 실측 차례")
-        else:                                           # #1263 — 거절을 성공 문구로 적지 않는다
-            problems.append(f"실측 넘김 #{k}: {noted.get('why')}")
-            lines.append(f"[주의] 실측 넘김 실패: {ids} → #{k} — {noted.get('why')}")
-    try:
-        got = IL.take_handover(lroot, n, by=by, logf=lock_logf(log))
-    except Exception as e:                              # noqa: BLE001 — 꺼내지 못했으면 장부는 그대로다
-        got = []
-        problems.append(f"넘겨받기: {type(e).__name__}: {e}")
-        lines.append(f"[주의] 넘겨받기 실패 — {type(e).__name__}: {e}")
-    for m in sorted({i["issue_id"] for i in got}):
-        items = [i for i in got if i["issue_id"] == m]
-        ids = ", ".join(i["id"] for i in items)
-        try:
-            held = IL.hold_verify(lroot, m, items, by=by, why=f"#{n} 마감 — 넘겨받은 실측 차례",
-                                  logf=lock_logf(log))
-        except Exception as e:                          # noqa: BLE001 — 아래에서 장부에 되돌린다
-            held = {"ok": False, "why": f"{type(e).__name__}: {e}"}
-        if held.get("ok"):
-            lines.append(f"#{m} {ids} 실측 차례 — #{m} 가 실측 점유를 쥔다(실측 뒤 충족·실패로 정리)")
-            continue
-        # #1263 — 꺼낸 항목을 넘겨받기 장부에 되돌려 다음 마감·사람이 이어받게 한다(유실 금지)
-        try:                                            # `#1299` R886-1·R887-2 — 되돌림 예외도 이 m 에 가둔다
-            back = IL.note_handover(lroot, n, m, items, by=by, why=f"#{n} 마감 — 실측 점유 실패로 되돌림",
-                                    logf=lock_logf(log))
-        except Exception as e:                          # noqa: BLE001
-            back = {"ok": False, "why": f"{type(e).__name__}: {e}"}
-        kept = "넘겨받기 장부에 되돌림" if back.get("ok") else f"되돌림도 실패 — {back.get('why')}"
-        problems.append(f"넘겨받은 실측 #{m}: {held.get('why')} · {kept}")
-        lines.append(f"[주의] #{m} {ids} 실측 점유 실패 — {held.get('why')} · {kept}")
-    for line in lines:
-        log("handover", line)
-    return lines
-
-
-def handover_preview(lroot, n: int, *, live, log: Log) -> dict | None:
-    """`#1200` — 마감 미리보기용: 이 마감이 일으킬 실측 넘김을 읽기만 해 보인다(장부 무변경).
-
-    `incoming` 은 다른 일감이 「실측: #N」 으로 넘겨 둔 항목(마감하면 그 일감이 실측 점유를 쥔다),
-    `outgoing` 은 이 일감의 「실측: #K」 항목(마감하면 #K 마감 때로 넘어간다)이다. 둘 다 없으면 None —
-    응답 필드·로그를 남기지 않는다. 장부를 못 읽으면 `error` 와 [주의] 로그로 보인다(미리보기는 그대로).
-    """
-    from master import issue_lock as IL
-    if lroot is NO_LOCK:                                # #1265 R784-1 — 실제 pass_handover 도 [] 다
-        return None
-    outgoing = [{"to": int(str(i.get("when"))[1:]), "id": i["id"], "item": i.get("item", "")}
-                for i in live or []
-                if str(i.get("when") or "").startswith("#") and str(i.get("when"))[1:].isdigit()]
-    incoming, error = [], ""
-    try:
-        incoming = [{"issue_id": i["issue_id"], "id": i["id"], "item": i.get("item", "")}
-                    for i in IL.peek_handover(lroot, n)]
-    except Exception as e:                              # noqa: BLE001 — 미리보기는 막지 않고 알린다
-        error = f"{type(e).__name__}: {e}"
-    lines = []
-    for m in sorted({i["issue_id"] for i in incoming}):
-        ids = ", ".join(i["id"] for i in incoming if i["issue_id"] == m)
-        lines.append(f"마감하면 #{m} {ids} 실측 차례 — #{m} 가 실측 점유를 쥔다")
-    for k in sorted({i["to"] for i in outgoing}):
-        ids = ", ".join(i["id"] for i in outgoing if i["to"] == k)
-        lines.append(f"마감하면 {ids} → #{k} 마감 때 실측 차례")
-    if error:
-        lines.append(f"[주의] 넘겨받을 실측을 못 읽었다 — {error}")
-    for line in lines:
-        log("handover", line)
-    if not lines:
-        return None
-    out = {"incoming": incoming, "outgoing": outgoing, "lines": lines}
-    if error:
-        out["error"] = error
-    return out
-
-
-def _release_lock_text(lroot, n: int, *, why: str, plain: str, log: Log, done: list, problems: list, by: str,
-                       live=None) -> tuple:
-    """`#1240` — 잠금 해제 뒤 처리 공용: `_release_lock` → 잠금 문구 → 인계 줄. `(해제 성공, 잠금 문구)`.
-
-    해제할지(대역 실행·잠금 기록 없음·등록 실패)는 호출자가 정한다. 실패면 「해제 실패 — 사유」, 실측 점유로
-    옮겼으면 `VERIFY_LOCK_TEXT`, 아니면 호출자의 일반 해제 문구 `plain` 이다. 성공했을 때만 `pass_handover`
-    줄을 「\\n- 」로 붙인다. `_finish_lock_text`·`finish_no_code_record` 공용.
-    """
-    ok, reason = _release_lock(lroot, n, why=why, log=log, done=done, problems=problems, by=by, live=live)
+    ok, reason = _release_lock(lroot, n, why=why, log=log, done=done, problems=problems, by=by)
     if not ok:
         return False, f"해제 실패 — {reason}"
-    text = (VERIFY_LOCK_TEXT.format(ids=", ".join(i["id"] for i in verify_items(live))) if "verify" in done
-            else plain)
-    extra = pass_handover(lroot, n, live=live, log=log, problems=problems, by=by)
-    return True, text + "".join(f"\n- {x}" for x in extra)
-
+    return True, plain
 
 def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round, log: Log,  # noqa: A002
-                      done: list, problems: list, by: str, live=None) -> str:
+                      done: list, problems: list, by: str) -> str:
     """`finish_record` 의 잠금 단계 — 등록이 성공했을 때만 푼다. 노트의 잠금 문구를 돌려준다."""
     if lroot is NO_LOCK:
         return "미사용(대역 실행)"
@@ -405,20 +278,17 @@ def _finish_lock_text(lroot, n: int, *, lock_held: bool, registered: bool, round
         return "유지 — 마감 추적 등록이 실패해 풀지 않았다(리뷰가 이어지지 않은 채 다음으로 가지 않게)"
     _, text = _release_lock_text(lroot, n, why=f"마감 추적 라운드 {round} 등록",
                                  plain="해제(finish) — 다음 일감을 시작할 수 있다", log=log, done=done,
-                                 problems=problems, by=by, live=live)
+                                 problems=problems, by=by)
     return text
 
 
 def _finish_note(state: str, *, base: str, end: str, commits: list, branch: str, deleted: str, track: str,
-                 lock: str, fixes, live=None, structure=None, health_line: str = "") -> str:
+                 lock: str, fixes, structure=None, health_line: str = "") -> str:
     """`finish_record` 의 「리뷰 요청」 노트 — `state` 문단만 닫기 결과에 따라 다르다."""
-    from master import plan_checklist as PC
     lines = "\n".join(f"- `{c[:12]}` {c[41:]}" for c in commits)
-    pending = PC.live_line(live or [])
     return FINISH_NOTE.format(base=base, end=end, n=len(commits), end12=end[:12], branch=branch,
                               deleted=deleted, commits=lines, track=track, lock=lock, state=state) \
         + (f"\n{fixes['line']}" if fixes and fixes.get("line") else "") \
-        + (f"\n{pending}" if pending else "") \
         + (f"\n{structure['text']}" if structure and structure.get("text") else "") \
         + (f"\n{health_line}" if health_line else "")
 
@@ -524,7 +394,7 @@ NO_CODE_CLOSE_FAIL = "닫기 실패 — {why}. 사람이 확인한다"
 
 
 def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool, lroot, lock_held: bool, noter,
-                          log: Log, done: list, problems: list, by: str, map_hook=None, live=None) -> dict:
+                          log: Log, done: list, problems: list, by: str, map_hook=None) -> dict:
     """`#1123` — 커밋 0 인 코드 무변경(verify) 일감 종료의 기록 쪽: 잠금 해제 → 「완료」·100 노트 → `map_hook`.
 
     등록할 커밋 범위가 없으므로 `finish_record` 의 추적 등록·리뷰 연결은 없다. 잠금 해제가 실패하면 닫지 않는다
@@ -537,7 +407,7 @@ def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool
     if lock_held and lroot is not NO_LOCK:
         released, lock_text = _release_lock_text(lroot, n, why=f"코드 무변경 마감(분류 {category})",
                                                  plain="해제(finish)", log=log, done=done, problems=problems,
-                                                 by=by, live=live)
+                                                 by=by)
 
     def note(state: str) -> str:
         return NO_CODE_NOTE.format(category=category, branch=branch, deleted="" if deleted else " 실패",
@@ -568,5 +438,5 @@ def finish_no_code_record(issue_id, *, category: str, branch: str, deleted: bool
             log("redmine", "마감 노트(닫지 않음)")
 
     map_result = _run_map(map_hook, n, log=log, done=done) if closed else None
-    return {"lock_released": "release" in done, "verify_held": "verify" in done, "closed": closed, "redmine": res,
+    return {"lock_released": "release" in done, "closed": closed, "redmine": res,
             "map": map_result}

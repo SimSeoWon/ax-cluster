@@ -19,7 +19,7 @@ from master.test_interview import FakeIssue      # noqa: E402
 PASS = FAIL = 0
 CATS = IC.load()
 SIX = ("### 문제·맥락\n\n왜\n\n### 초반 분류\n\n신규\n\n### 관측 결과\n\n명령\n\n"
-       "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n검사\n\n### 열린 결정\n\n없음")
+       "### 범위·비범위\n\n안 함\n\n### 완료 조건\n\n- K1 [E2E] 화면 · 경로: 8103 /cluster · 입력: 페이지 열기 · 기대: 지휘 상태 카드 · 명령: curl -s localhost:8103/cluster\n\n### 열린 결정\n\n없음")
 ORIGINAL = "## 요청\n\n사용자가 쓴 원문 — `백틱` 과 표\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
 
 

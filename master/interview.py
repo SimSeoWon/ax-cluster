@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from master import interview_categories as IC
 from master import plan_block as PB
 from master import spec_block as SB
+from master import spec_cases as SC
 
 CLASSIFY = "classify"
 ORDER: tuple[str, ...] = (CLASSIFY,) + IC.STEPS
@@ -553,6 +554,10 @@ def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater
         raise InterviewError(f"「{cats[st.category].label.split(' — ')[0]}」 스펙은 완료 조건에 「{PRESERVE_WORD}」 확인 줄이 "
                              "있어야 한다 — 도구·스키마 스냅샷 비교 · AST·호출자 대조 · 기존 검사 기대값 불변 중 무엇으로 "
                              "볼지 적는다 (#1283)")
+    try:
+        SC.check(content)                                # #1333 — 완료 조건 실측 케이스(수준·명령·대역 거절)
+    except SC.CaseError as e:
+        raise InterviewError(str(e)) from e
     try:
         new_body = SB.put(body, content)
     except SB.SpecError as e:

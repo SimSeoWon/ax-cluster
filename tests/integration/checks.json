@@ -1115,6 +1115,26 @@
     "timeout": 180
   },
   {
+    "path": "master/test_spec_cases.py",
+    "count_pattern": "(?m)^OK test_spec_cases: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 120
+  },
+  {
+    "path": "master/test_case_run.py",
+    "count_pattern": "(?m)^OK test_case_run: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 120
+  },
+  {
+    "path": "master/test_spec_rewrite.py",
+    "count_pattern": "(?m)^OK test_spec_rewrite: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 120
+  },
+  {
+    "path": "master/test_post_e2e.py",
+    "count_pattern": "(?m)^OK test_post_e2e: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 120
+  },
+  {
     "path": "master/test_spec_block.py",
     "count_pattern": "(?m)^OK test_spec_block: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180

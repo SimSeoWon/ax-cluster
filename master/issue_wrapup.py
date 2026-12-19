@@ -136,6 +136,24 @@ def _session_mcp(git: Callable, repo: Path, base: str, end: str) -> str:
     return f"세션 MCP 재연결 필요 — {' · '.join(hits)}" if hits else ""
 
 
+def _e2e(issue_id: int, repo: Path) -> tuple[list, str]:
+    """`#1333` — 운영 저장소에서 스펙의 E2E 케이스를 다시 돌린다. (결과 목록, 못 돌린 사유)."""
+    from master import case_run as CR
+    from master import issue_infra as INF
+    got = INF.default_getter(issue_id)
+    if not isinstance(got, dict) or got.get("error"):
+        return [], f"일감을 읽지 못했다 — {(got or {}).get('error') if isinstance(got, dict) else got}"
+    cases, why = CR.from_body(got.get("description") or "")
+    if why:
+        return [], why
+    return CR.run(cases, cwd=str(repo), levels=("E2E",)), ""
+
+
+def _post_e2e(issue_id: int, failed: list, occupant) -> None:
+    from master import interview_ledger as L
+    L.record_post_e2e(L.default_root("AXCluster"), issue_id, failed, occupant=occupant)
+
+
 def _note(issue_id: int, notes: str) -> str:
     from master import issue_infra as INF
     return INF.default_noter(issue_id, notes=notes)
@@ -154,6 +172,8 @@ class Deps:
     master_local: Callable = _master_local
     note: Callable = _note
     sleep: Callable = time.sleep
+    e2e: Callable = _e2e
+    post_e2e: Callable = _post_e2e
 
 
 @dataclass
@@ -284,6 +304,30 @@ def run(issue_id: int, *, project: str = "AXCluster", repo: Path | None = None, 
         say("restart", f"재기동 뒤 판정 깨끗 {targets}")
     else:
         say("restart", "재기동 대상 없음")
+
+    # ④-2 🔴 재기동 뒤 E2E (#1333) — 운영 코드로 다시 돌린다. 실패면 잠금·Redmine 은 바꾸지 않고 기록만 남기고
+    #   멈춘다 — Stop 훅이 세션을 멈춰 「점유 일감 보류 후 복귀」 Y/N 을 묻게 한다(사용자 결정 2026-12-19)
+    if dry_run:
+        say("e2e", "(dry-run) 재기동 뒤 E2E 생략")
+    else:
+        try:
+            results, why = d.e2e(issue_id, repo)
+        except Exception as e:                                      # noqa: BLE001
+            return fail("e2e", f"재기동 뒤 E2E 를 돌리지 못했다 ({type(e).__name__}: {e})")
+        if why:
+            return fail("e2e", f"재기동 뒤 E2E 를 돌리지 못했다 — {why}")
+        bad = [r for r in results if not r["ok"]]
+        if bad:
+            occupant = (lk or {}).get("issue_id")
+            try:
+                d.post_e2e(issue_id, bad, occupant)
+            except Exception as e:                                  # noqa: BLE001
+                return fail("e2e", f"E2E 실패 기록 실패 ({type(e).__name__}: {e}) — 실패: "
+                                   + "; ".join(f"{r['id']} rc={r['rc']}" for r in bad))
+            return fail("e2e", "재기동 뒤 E2E 실패 — " + " · ".join(
+                f"{r['id']} rc={r['rc']} 기대 「{r['expect']}」 끝줄 {(r['tail'] or [''])[-1][:120]}" for r in bad)
+                + " · 잠금·일감 상태는 그대로다. 기록을 남겼다(다음 Stop 에서 Y/N)")
+        say("e2e", f"재기동 뒤 E2E {len(results)}/{len(results)} 통과")
 
     # ⑤ 인수인계 확인 — 배달 전에. `#1203` — 사용자가 갱신을 거절했으면(--no-handoff) 확인 없이 배달로 간다
     skipped = False

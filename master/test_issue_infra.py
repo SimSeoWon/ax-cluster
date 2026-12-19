@@ -235,30 +235,6 @@ def t_finish_checklist(tmp):
     check(".33 표시 뒤 → 진행(check_only ok)", r["ok"], str(r)[:300])
 
 
-def t_finish_pending_live_1060(tmp):
-    """#1060 — 실측 대기는 마감을 막지 않고 로그·「리뷰 요청」 노트에 목록으로 남는다(두 경로 공용 부품)."""
-    ck = checklist_issue(("단위 검사", "실물 확인"))
-    PT.transition(1, "C1", "충족", "커밋 abc1234 · 검사 rc0", getter=ck.get, updater=ck.update)
-    PT.transition(1, "C2", "실측 대기", "대역 통과 · 실측: 마감 뒤", user_answer="1", getter=ck.get, updater=ck.update)
-    lines, found = [], {}
-    bad = INF.checklist_gate(1, getter=ck.get, injected=True, log=lambda s, m: lines.append(f"{s} {m}"), found=found)
-    check("[중요] 실측 대기만 남음 → 관문 통과", bad is None, str(bad))
-    check("관문 로그에 실측 대기 목록", any("실측 대기 1건: C2(마감 뒤)" in x for x in lines), str(lines))
-    check("found 에 목록", [x["id"] for x in found.get("live", [])] == ["C2"], str(found))
-    note = INF._finish_note("상태", base=R1, end=R2, commits=[f"{R2} 수정"], branch="issue/1", deleted="",
-                            track="t", lock="l", fixes=None, live=found["live"])
-    check("[중요] 리뷰 요청 노트 끝에 실측 대기 줄", note.rstrip().endswith(
-        "실측 대기 1건: C2(마감 뒤) — 실측 뒤 plan_transition 으로 충족(실물 근거)"), note[-200:])
-    plain = INF._finish_note("상태", base=R1, end=R2, commits=[f"{R2} 수정"], branch="issue/1", deleted="",
-                             track="t", lock="l", fixes=None)
-    check("목록 없으면 노트에 실측 줄 없음", "실측 대기" not in plain)
-    with tempfile.TemporaryDirectory() as d:          # 마감 뒤 — 다른 일감이 잠금을 잡아도 충족 전이는 된다
-        IL.acquire(Path(d), 9, branch="issue/9", start_rev="r")
-        out = PT.transition(1, "C2", "충족", "마감 뒤 실물 확인 — 장부 answered", getter=ck.get, updater=ck.update,
-                            lock_root=Path(d))
-        check("[중요] 마감 뒤 실측 대기→충족(잠금 무관)", out["ok"] and out["from"] == "실측 대기", str(out))
-
-
 def t_verify(tmp):
     """`#933` — 마감 범위를 git 에서 확인·도출한다. 실제 임시 저장소."""
     git, c1, c2, c3, side = _mkrepo(tmp / "repo")
@@ -716,97 +692,6 @@ def t_infra_fixes_1171(tmp):
     check("#1176 .33 — 본문 못 읽음 → [주의] 한 줄 · 마감은 그대로", r["closed"] is True
           and "본문을 못 읽어 Review-Items 대조" in iss5.notes[-1][0], iss5.notes[-1][0][-300:])
 
-def t_finish_verify_hold_1195(tmp):
-    """`#1195` — 마감 뒤 실측이 남으면 잠금을 풀지 않고 실측 점유로 옮기고, 시작·작업중 전이가 거절된다."""
-    def ok_reg(root, n, **kw):
-        return {"ok": True, "round": 1}
-
-    def ok_link(root, n, logf=None):
-        return {"ok": True, "linked": [], "untouched": []}
-
-    live = [{"id": "C4", "item": "새 세션 실측", "when": "마감 뒤"}, {"id": "C5", "item": "다른 일감 뒤", "when": "#1300"}]
-    IL.acquire(tmp, 1193, branch="issue/1193", start_rev=R1)
-    log = INF.Log("finish", 1193, tag="test")
-    done, problems = [], []
-    iss = Issue(SPEC + PLAN)
-    got = INF.finish_record(1193, project=P, track_root_fn=lambda: tmp, lroot=tmp, lock_held=True,
-                            base=R1, end=R3, commits=[f"{R2} 첫", f"{R3} 둘"], branch="issue/1193",
-                            deleted="", register=ok_reg, link=ok_link, noter=iss.note, log=log,
-                            done=done, problems=problems, by="test", live=live)
-    held = IL.verifying(tmp)
-    check("#1195 마감 → 실측 점유(마감 뒤 항목만) · 활성 비움 · 닫힘", got["closed"] and "verify" in done
-          and "release" not in done and IL.current(tmp) is None
-          and [i["id"] for i in held.get(1193, {}).get("items", [])] == ["C4"], str((done, held, problems)))
-    check("#1195 노트 잠금 문구 = 실측 점유", any("실측 점유(C4)" in n for n, _s in iss.notes), str(iss.notes[-1:]))
-    bad, _a, _p = INF.lock_gate(tmp, 1194, log=INF.Log("start", 1194, tag="test"))
-    check("#1195 [중요] 다른 일감 시작 관문 거절 — 실측 대기 사유", bad is not None and "실측 대기" in bad["why"]
-          and bad.get("holder") == 1193, str(bad))
-    check("#1195 같은 일감은 시작 관문 통과(실측 실패 재개)", INF.lock_gate(tmp, 1193, log=INF.Log("start", 1193, tag="test"))[0] is None)
-    try:
-        PT._lock_gate(1194, tmp)
-        check("#1195 다른 일감 작업중 전이 거절", False)
-    except PT.PlanToolError as e:
-        check("#1195 다른 일감 작업중 전이 거절", "실측 대기" in str(e), str(e))
-    IL.clear_verify(tmp, 1193, done=["C4"])
-    check("#1195 충족 뒤 시작 관문 통과", INF.lock_gate(tmp, 1194, log=INF.Log("start", 1194, tag="test"))[0] is None)
-
-    IL.acquire(tmp, 1200, branch="issue/1200", start_rev=R1)
-    done2: list = []
-    txt = INF._finish_lock_text(tmp, 1200, lock_held=True, registered=True, round=1, log=INF.Log("f", 1200),
-                                done=done2, problems=[], by="t", live=[{"id": "C1", "when": "#1300"}])
-    check("#1195 「실측: #N」 만 남음 → 점유 없이 해제(종전)", "release" in done2 and IL.verifying(tmp) == {}
-          and txt.startswith("해제(finish)"), str((done2, txt)))
-    check("#1195 T4 노트에 넘김 줄 · 장부에 넘겨받기", "C1 → #1300 마감 때 실측 차례" in txt
-          and acq_ok(tmp, 1300), txt)
-    done3: list = []
-    txt3 = INF._finish_lock_text(tmp, 1300, lock_held=True, registered=True, round=1, log=INF.Log("f", 1300),
-                                 done=done3, problems=[], by="t", live=[])
-    held = IL.verifying(tmp)
-    check("[중요] #1195 T4 #1300 마감 → #1200 실측 점유 · 노트 「실측 차례」", "release" in done3
-          and [i["id"] for i in held.get(1200, {}).get("items", [])] == ["C1"]
-          and "#1200 C1 실측 차례" in txt3 and IL.take_handover(tmp, 1300) == [], str((held, txt3)))
-    b = IL.acquire(tmp, 1301, branch="issue/1301", start_rev=R1)
-    check("#1195 T4 넘겨받은 실측도 다른 일감 시작을 막는다 — #1193 C5(#1300 뒤)도 같은 차례",
-          not b["ok"] and b["reason"] == "verify_pending" and b["holder"] == 1193
-          and [i["id"] for i in held[1193]["items"]] == ["C5"], str((b, held)))
-
-
-def acq_ok(root, n) -> bool:
-    """활성으로 잡았다가 바로 푼다 — 자리가 비어 있는지 본다."""
-    got = IL.acquire(root, n, branch=f"issue/{n}", start_rev=R1)
-    return bool(got.get("ok"))
-
-
-def t_handover_preview_1200(tmp):
-    """`#1200` — 게임 요청자 점검 모드도 넘김을 보이고, 공용 도우미는 장부를 바꾸지 않는다."""
-    lines: list = []
-    log = lambda s, m: lines.append(f"{s} {m}")       # noqa: E731
-    check("#1200 넘김 없음 → None · 로그 없음", INF.handover_preview(tmp, 7, live=[], log=log) is None and not lines)
-    check("#1200 잠금 없는 경로 → 넘겨받기 조회 안 함",
-          INF.handover_preview(INF.NO_LOCK, 7, live=None, log=log) is None and not lines)
-    lk = tmp / "twin"
-    iss = Issue(SPEC + PLAN)
-    INF.infra_start(P, 7, branch="issue/7", start_rev=R1, getter=iss.get, noter=iss.note, lock_root=lk)
-    IL.note_handover(lk, 7, 1193, [{"id": "C5", "item": "실측", "when": "#7"}])
-    ck = checklist_issue(("구현", "실물 확인"))
-    PT.transition(1, "C1", "충족", "커밋 abc1234 · 검사 rc0", getter=ck.get, updater=ck.update)
-    PT.transition(1, "C2", "실측 대기", "대역 통과 · 실측: #1300", user_answer="1", getter=ck.get, updater=ck.update)
-    n0 = len(iss.notes)
-    r = INF.infra_finish(P, 7, base=R1, end=R2, hashes=[R2], noter=iss.note, getter=ck.get, lock_root=lk,
-                         check_only=True)
-    ho = r.get("handover") or {}
-    check("[중요] #1200 check_only → 양방향", r["ok"] and r["check_only"]
-          and [(i["issue_id"], i["id"]) for i in ho.get("incoming", [])] == [(1193, "C5")]
-          and [(i["to"], i["id"]) for i in ho.get("outgoing", [])] == [(1300, "C2")], str(r)[:400])
-    check("#1200 check_only 로그 두 줄", any("#1193 C5 실측 차례" in x for x in r["log"])
-          and any("C2 → #1300 마감 때 실측 차례" in x for x in r["log"]), str(r["log"])[-300:])
-    check("#1200 check_only → 장부·노트 그대로", len(IL.peek_handover(lk, 7)) == 1 and len(iss.notes) == n0
-          and (IL.current(lk) or {}).get("issue_id") == 7)
-    r = INF.infra_finish(P, 7, base=R1, end=R2, hashes=[R2], noter=iss.note, lock_root=lk, check_only=True)
-    check("#1200 체크리스트 없음 → 넘겨받기만", r["ok"] and not (r.get("handover") or {}).get("outgoing")
-          and len((r.get("handover") or {}).get("incoming", [])) == 1, str(r)[:300])
-
-
 def t_release_lock_text_1240(tmp):
     """`#1240` — 잠금 해제 뒤 처리 공용 함수와 두 마감 경로의 잠금 문구가 종전과 같다."""
     from master import issue_record as IR
@@ -815,59 +700,39 @@ def t_release_lock_text_1240(tmp):
     IL.acquire(a, 1240, branch="issue/1240", start_rev=R1)
     done, problems = [], []
     ok, txt = IR._release_lock_text(a, 1240, why="w", plain="일반 해제", log=log, done=done, problems=problems,
-                                    by="t", live=[])
+                                    by="t")
     check("#1240 해제 성공 → (True, plain) · release", ok and txt == "일반 해제" and done == ["release"]
           and not problems, str((ok, txt, done, problems)))
 
-    b = tmp / "b"
-    IL.acquire(b, 1240, branch="issue/1240", start_rev=R1)
-    done, problems = [], []
-    ok, txt = IR._release_lock_text(b, 1240, why="w", plain="일반 해제", log=log, done=done, problems=problems,
-                                    by="t", live=[{"id": "C5", "item": "재기동", "when": "마감 뒤"}])
-    check("#1240 실측 점유 → VERIFY_LOCK_TEXT · verify", ok and txt == INF.VERIFY_LOCK_TEXT.format(ids="C5")
-          and done == ["verify"], str((ok, txt, done)))
-
-    c = tmp / "c"
-    IL.acquire(c, 1240, branch="issue/1240", start_rev=R1)
-    done, problems = [], []
-    ok, txt = IR._release_lock_text(c, 1240, why="w", plain="일반 해제", log=log, done=done, problems=problems,
-                                    by="t", live=[{"id": "C2", "when": "#1300"}])
-    check("#1240 인계 줄 「\\n- 」 · 장부에 넘겨받기", ok and txt == "일반 해제\n- 실측 넘김: C2 → #1300 마감 때 실측 차례"
-          and len(IL.peek_handover(c, 1300)) == 1, txt)
-
     d = tmp / "d"
     IL.acquire(d, 1500, branch="issue/1500", start_rev=R1)
-    IL.note_handover(d, 1241, 1193, [{"id": "C9", "item": "실측", "when": "#1241"}])
     done, problems = [], []
     ok, txt = IR._release_lock_text(d, 1241, why="w", plain="일반 해제", log=log, done=done, problems=problems,
-                                    by="t", live=[])
-    check("#1240 해제 실패 → (False, 「해제 실패 — 사유」) · 인계 줄 없음 · 넘겨받기 미소비", not ok
-          and txt.startswith("해제 실패 — ") and "\n- " not in txt and done == [] and len(problems) == 1
-          and len(IL.peek_handover(d, 1241)) == 1, str((ok, txt, done, problems)))
+                                    by="t")
+    check("#1240 해제 실패 → (False, 「해제 실패 — 사유」)", not ok and txt.startswith("해제 실패 — ")
+          and done == [] and len(problems) == 1, str((ok, txt, done, problems)))
 
     e = tmp / "e"
     IL.acquire(e, 1240, branch="issue/1240", start_rev=R1)
     txt = INF._finish_lock_text(e, 1240, lock_held=True, registered=True, round=2, log=log, done=[], problems=[],
-                                by="t", live=[{"id": "C2", "when": "#1300"}])
-    check("#1240 코드 변경 경로 문구 종전 그대로",
-          txt == "해제(finish) — 다음 일감을 시작할 수 있다\n- 실측 넘김: C2 → #1300 마감 때 실측 차례", txt)
+                                by="t")
+    check("#1240 코드 변경 경로 문구", txt == "해제(finish) — 다음 일감을 시작할 수 있다", txt)
 
     f = tmp / "f"
     IL.acquire(f, 1240, branch="issue/1240", start_rev=R1)
     iss = Issue(SPEC + PLAN)
     done = []
     got = INF.finish_no_code_record(1240, category="verify", branch="issue/1240", deleted=True, lroot=f,
-                                    lock_held=True, noter=iss.note, log=log, done=done, problems=[], by="t",
-                                    live=[{"id": "C2", "when": "#1300"}])
+                                    lock_held=True, noter=iss.note, log=log, done=done, problems=[], by="t")
     note = iss.notes[-1][0]
-    check("#1240 코드 무변경 경로 문구 종전 그대로 · 닫힘", got["closed"] and got["lock_released"]
-          and "· 잠금 해제(finish)\n- 실측 넘김: C2 → #1300 마감 때 실측 차례" in note, note[-300:])
+    check("#1240 코드 무변경 경로 문구 · 닫힘", got["closed"] and got["lock_released"]
+          and "· 잠금 해제(finish)" in note and "실측" not in note, note[-300:])
 
     g = tmp / "g"
     IL.acquire(g, 1500, branch="issue/1500", start_rev=R1)
     iss = Issue(SPEC + PLAN)
     got = INF.finish_no_code_record(1241, category="verify", branch="issue/1241", deleted=True, lroot=g,
-                                    lock_held=True, noter=iss.note, log=log, done=[], problems=[], by="t", live=[])
+                                    lock_held=True, noter=iss.note, log=log, done=[], problems=[], by="t")
     check("#1240 코드 무변경 경로 해제 실패 → 열어 둔다", not got["closed"] and not got["lock_released"]
           and "해제 실패 — " in iss.notes[-1][0] and "열어 둔다" in iss.notes[-1][0], iss.notes[-1][0][-300:])
 
@@ -879,14 +744,14 @@ def t_no_code_note_states_1265(tmp):
     IL.acquire(g, 1500, branch="issue/1500", start_rev=R1)
     iss = Issue(SPEC + PLAN)
     got = INF.finish_no_code_record(1241, category="verify", branch="issue/1241", deleted=True, lroot=g,
-                                    lock_held=True, noter=iss.note, log=log, done=[], problems=[], by="t", live=[])
+                                    lock_held=True, noter=iss.note, log=log, done=[], problems=[], by="t")
     note = iss.notes[-1][0]
     check("#1265 해제 실패 → 「열어 둔다」만 · 「완료」·100 없음", not got["closed"] and "열어 둔다" in note
           and "「완료」·100" not in note, note[-300:])
 
     iss = Issue(SPEC + PLAN)
     INF.finish_no_code_record(1242, category="verify", branch="issue/1242", deleted=True, lroot=INF.NO_LOCK,
-                              lock_held=False, noter=iss.note, log=log, done=[], problems=[], by="t", live=[])
+                              lock_held=False, noter=iss.note, log=log, done=[], problems=[], by="t")
     note = iss.notes[-1][0]
     check("#1265 닫기 성공 → 「완료」·100 · 「열어 둔다」 없음", "「완료」·100" in note and "열어 둔다" not in note,
           note[-300:])
@@ -898,8 +763,7 @@ def t_no_code_note_states_1265(tmp):
         return "[주의] 거절(test)" if status_name else "ok"
     problems: list = []
     got = INF.finish_no_code_record(1243, category="verify", branch="issue/1243", deleted=True, lroot=INF.NO_LOCK,
-                                    lock_held=False, noter=refuse, log=log, done=[], problems=problems, by="t",
-                                    live=[])
+                                    lock_held=False, noter=refuse, log=log, done=[], problems=problems, by="t")
     last = calls[-1][1] if calls else ""
     check("[중요] #1265 닫기 거절 → 상태 없이 노트만 다시 보낸다 · 사유 · 「완료」·100 없음",
           not got["closed"] and len(calls) == 2 and calls[1][0] == "" and "닫기 실패 — " in last
@@ -908,8 +772,7 @@ def t_no_code_note_states_1265(tmp):
     # #1272 R901-1 — 노트만 다시 보낸 결과도 done·log 에 남는다(_close_or_note 와 같은 규칙)
     log2, done2, problems2 = INF.Log("finish", 1272, tag="test"), [], []
     INF.finish_no_code_record(1244, category="verify", branch="issue/1244", deleted=True, lroot=INF.NO_LOCK,
-                              lock_held=False, noter=refuse, log=log2, done=done2, problems=problems2, by="t",
-                              live=[])
+                              lock_held=False, noter=refuse, log=log2, done=done2, problems=problems2, by="t")
     check("#1272 닫기 거절 · 노트 재전송 성공 → done 에 redmine · log 한 줄", done2 == ["redmine"]
           and any("finish.redmine: 마감 노트" in s for s in log2.lines) and len(problems2) == 1,
           str((done2, log2.lines, problems2)))
@@ -918,34 +781,15 @@ def t_no_code_note_states_1265(tmp):
         return "[주의] 거절(test)"
     log3, done3, problems3 = INF.Log("finish", 1272, tag="test"), [], []
     INF.finish_no_code_record(1245, category="verify", branch="issue/1245", deleted=True, lroot=INF.NO_LOCK,
-                              lock_held=False, noter=refuse_all, log=log3, done=done3, problems=problems3, by="t",
-                              live=[])
+                              lock_held=False, noter=refuse_all, log=log3, done=done3, problems=problems3, by="t")
     check("#1272 노트 재전송도 실패 → done 없음 · problems 2 · 실패 log", done3 == [] and len(problems3) == 2
           and any("finish.redmine: 기록 실패" in s for s in log3.lines), str((done3, log3.lines, problems3)))
     log4, done4 = INF.Log("finish", 1272, tag="test"), []
     INF.finish_no_code_record(1246, category="verify", branch="issue/1246", deleted=True, lroot=INF.NO_LOCK,
                               lock_held=False, noter=Issue(SPEC + PLAN).note, log=log4, done=done4, problems=[],
-                              by="t", live=[])
+                              by="t")
     check("#1272 닫기 성공 경로는 그대로 — done close·redmine · redmine log 없음", done4 == ["close", "redmine"]
           and not any("finish.redmine" in s for s in log4.lines), str((done4, log4.lines)))
-
-
-def t_handover_preview_gate_1265(tmp):
-    """`#1265` R784-1·2·3 — 미리보기는 실제 넘김 조건(잠금 사용 · 잠금 기록 있음)에서만 넘김을 보인다."""
-    live = [{"id": "C2", "item": "x", "when": "#1300"}]
-    check("#1265 NO_LOCK → 미리보기 None(실제 pass_handover 도 [])",
-          INF.handover_preview(INF.NO_LOCK, 7, live=live, log=lambda s, m: None) is None
-          and INF.pass_handover(INF.NO_LOCK, 7, live=live, log=lambda s, m: None, problems=[], by="t") == [])
-    lk = tmp / "twin1265"
-    lk.mkdir()
-    ck = checklist_issue(("구현", "실물 확인"))
-    PT.transition(1, "C1", "충족", "커밋 abc1234 · 검사 rc0", getter=ck.get, updater=ck.update)
-    PT.transition(1, "C2", "실측 대기", "대역 통과 · 실측: #1300", user_answer="1", getter=ck.get, updater=ck.update)
-    iss = Issue(SPEC + PLAN)
-    r = INF.infra_finish(P, 8, base=R1, end=R2, hashes=[R2], noter=iss.note, getter=ck.get, lock_root=lk,
-                         check_only=True)
-    check("[중요] #1265 잠금 기록 없음 check_only → 넘김 미리보기 없음(실제 마감도 넘기지 않는다)",
-          r.get("ok") and r.get("lock_held") is False and "handover" not in r, str(r)[:400])
 
 
 def t_review_link_gate_1268(tmp):
@@ -1033,86 +877,6 @@ def t_unlinked_health_real_linkable_1286(tmp):
         check("#1286 다른 일감에 연결된 확정 H 는 그 번호와 함께 거절", got == ["H4(#99)"], str(got))
 
 
-def t_verify_handover_gaps_1263(tmp):
-    """`#1263` — 복수 점유에서 당사자 시작 관문 통과 · 넘김 거절은 실패로 · 점유 실패한 넘김 항목은 장부에 되돌린다."""
-    from unittest.mock import patch
-    from master import issue_record as IR
-    log = INF.Log("start", 5, tag="test")
-    v = tmp / "v"
-    IL.hold_verify(v, 5, [{"id": "C1"}])
-    IL.hold_verify(v, 6, [{"id": "C2"}])
-    bad, _a, _p = INF.lock_gate(v, 5, log=log)
-    check("[중요] #1263 다른 점유가 있어도 점유 당사자 시작 관문 통과", bad is None, str(bad))
-    bad, _a, _p = INF.lock_gate(v, 7, log=INF.Log("start", 7, tag="test"))
-    check("#1263 점유 밖 일감은 실측 대기로 거절 유지", bad is not None and "실측 대기" in bad["why"], str(bad))
-    IL.acquire(v, 5, branch="issue/5", start_rev=R1)
-    bad, _a, _p = INF.lock_gate(v, 5, log=log)
-    check("#1263 재개해 활성이 된 당사자 재시작도 통과", bad is None, str(bad))
-
-    h = tmp / "h"
-    IL.note_handover(h, 9, 3, [{"id": "C1", "item": "실측", "when": "#9"}])
-    problems: list = []
-    with patch.object(IL, "hold_verify", lambda *a, **k: {"ok": False, "why": "busy"}):
-        lines = IR.pass_handover(h, 9, live=[], log=INF.Log("finish", 9, tag="test"), problems=problems, by="t")
-    check("[중요] #1263 넘겨받은 항목 점유 실패 → 넘겨받기 장부에 되돌린다(유실 0)",
-          [(i["issue_id"], i["id"]) for i in IL.peek_handover(h, 9)] == [(3, "C1")] and 3 not in IL.verifying(h),
-          str(IL.peek_handover(h, 9)))
-    check("#1263 점유 실패는 problems·주의 줄", problems and "되돌림" in problems[0]
-          and any(x.startswith("[주의]") for x in lines), f"{problems} {lines}")
-
-    n = tmp / "n"
-    problems = []
-    with patch.object(IL, "note_handover", lambda *a, **k: {"ok": False, "why": "거절"}):
-        lines = IR.pass_handover(n, 9, live=[{"id": "C1", "item": "x", "when": "#12"}],
-                                 log=INF.Log("finish", 9, tag="test"), problems=problems, by="t")
-    check("[중요] #1263 넘김 거절을 성공 문구로 적지 않는다", problems == ["실측 넘김 #12: 거절"]
-          and not any(x.startswith("실측 넘김:") for x in lines) and "실측 넘김 실패" in lines[0], f"{problems} {lines}")
-
-
-def t_handover_exception_scope_1299(tmp):
-    """`#1299` R886-1·R886-2·R887-2·R887-3 — 실측 넘김 예외를 일감마다 가둔다(나머지 진행 · 유실 0)."""
-    from unittest.mock import patch
-    from master import issue_record as IR
-    log = INF.Log("finish", 9, tag="test")
-    a = tmp / "a"
-    IL.note_handover(a, 9, 4, [{"id": "C9", "item": "실측", "when": "#9"}])
-    real_note = IL.note_handover
-
-    def note_k5_raises(lroot, k, n, items, **kw):
-        if k == 5:
-            raise OSError("lock busy")
-        return real_note(lroot, k, n, items, **kw)
-    problems: list = []
-    with patch.object(IL, "note_handover", note_k5_raises):
-        IR.pass_handover(a, 9, live=[{"id": "C2", "item": "x", "when": "#5"}, {"id": "C3", "item": "y", "when": "#6"}],
-                         log=log, problems=problems, by="t")
-    check("[중요] #1299 넘김 #5 예외 → #6 넘김은 진행",
-          [(i["issue_id"], i["id"]) for i in IL.peek_handover(a, 6)] == [(9, "C3")], str(IL.peek_handover(a, 6)))
-    check("[중요] #1299 넘김 예외 → 이 마감의 넘겨받기도 진행(#4 실측 점유)", 4 in IL.verifying(a)
-          and not IL.peek_handover(a, 9), f"{IL.verifying(a)} {IL.peek_handover(a, 9)}")
-    check("#1299 넘김 예외는 problems 에 일감 번호와 함께", any("#5" in p and "OSError" in p for p in problems), str(problems))
-
-    b = tmp / "b"
-    IL.note_handover(b, 9, 7, [{"id": "C1", "item": "실측", "when": "#9"}])
-    IL.note_handover(b, 9, 8, [{"id": "C4", "item": "실측", "when": "#9"}])
-    real_hold = IL.hold_verify
-
-    def hold_7_raises(lroot, m, items, **kw):
-        if m == 7:
-            raise OSError("io")
-        return real_hold(lroot, m, items, **kw)
-
-    def note_back_raises(lroot, k, n, items, **kw):
-        raise OSError("lock busy")
-    problems = []
-    with patch.object(IL, "hold_verify", hold_7_raises), patch.object(IL, "note_handover", note_back_raises):
-        lines = IR.pass_handover(b, 9, live=[], log=log, problems=problems, by="t")
-    check("[중요] #1299 #7 점유·되돌림 둘 다 예외 → #8 은 실측 점유로 전환(유실 0)", 8 in IL.verifying(b),
-          str(IL.verifying(b)))
-    check("[중요] #1299 되돌림 예외는 「되돌림도 실패」로 problems·주의 줄", any("#7" in p and "되돌림도 실패" in p for p in problems)
-          and any(x.startswith("[주의]") and "#7" in x for x in lines), f"{problems} {lines}")
-
-
 def t_review_link_gate_getter_1274(tmp):
     """`#1274` R905-1·R906-6 — 본문 읽기 예외는 전파하지 않고 착수 거절(step review)로 바꾼다."""
     def boom(_issue_id):
@@ -1127,10 +891,9 @@ def t_review_link_gate_getter_1274(tmp):
 
 
 def main() -> int:
-    for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_finish_pending_live_1060, t_verify, t_requester, t_cancel,
+    for fn in (t_project_and_input, t_start, t_pause_resume, t_finish, t_finish_checklist, t_verify, t_requester, t_cancel,
                t_finish_map_hook, t_finish_health_hook_1137, t_finish_fixes_hook_1169,
-               t_infra_fixes_1171, t_finish_verify_hold_1195, t_handover_preview_1200, t_release_lock_text_1240, t_no_code_note_states_1265, t_handover_preview_gate_1265, t_review_link_gate_1268, t_review_link_gate_getter_1274, t_handover_exception_scope_1299, t_review_link_gate_health_1281, t_unlinked_health_real_linkable_1286,
-               t_verify_handover_gaps_1263):
+               t_infra_fixes_1171, t_release_lock_text_1240, t_no_code_note_states_1265, t_review_link_gate_1268, t_review_link_gate_getter_1274, t_review_link_gate_health_1281, t_unlinked_health_real_linkable_1286):
         run(fn)
     t_span_source()
     t_shared_with_local()

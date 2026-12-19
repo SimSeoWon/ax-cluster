@@ -312,31 +312,6 @@ def _lock_root(lock_root, project: str = ""):
     return IL.default_root(project) if project else IL.default_root()
 
 
-REOPEN_STATUS = "진행"
-LIVE_FAILED_NEXT = ("실측 실패 — 같은 일감을 다시 연다(Redmine 「진행」). 실측 점유는 그대로 둔다: "
-                    "plan_propose → 동의 → plan_set 으로 태스크를 더하고 issue_start 로 다시 잡는다(새 일감 0)")
-
-
-def _verify_after(issue_id, task_id: str, to: str, lock_root, project: str) -> dict:
-    """`#1195` — 체크리스트 전이 뒤 실측 점유를 맞춘다. 충족·제외면 그 항목을 빼고(남은 것이 없으면 푼다).
-
-    `#1263` — 「제외」도 마감 가능 상태(`plan_checklist.judge`)라 점유에서 뺀다.
-    """
-    from master import issue_lock as IL
-    if to not in (PS.MET, PS.EXCLUDED):
-        return {}
-    try:
-        got = IL.clear_verify(_lock_root(lock_root, project), issue_id, done=[task_id], by="plan_transition",
-                              why=f"{task_id} {to}")
-    except Exception as e:                              # noqa: BLE001 — 기록은 이미 됐다, 사람이 본다
-        return {"ok": False, "why": f"실측 점유 정리 실패 — {type(e).__name__}: {e}"}
-    if not got.get("held"):
-        return {}
-    left = [i["id"] for i in got.get("left", [])]
-    return {"ok": True, "left": left,
-            "say": f"실측 점유 남은 항목 {', '.join(left)}" if left else "실측 점유 해제 — 다음 일감을 시작할 수 있다"}
-
-
 def _lock_gate(issue_id, lock_root, project: str = "") -> str:
     """「작업중」 전이의 잠금 검사(`#883`). 거절이면 `PlanToolError`, 아니면 알릴 문장(없으면 "").
 
@@ -352,14 +327,9 @@ def _lock_gate(issue_id, lock_root, project: str = "") -> str:
         assigned = int(issue_id) in IL.node_assignments(root)
         active = IL.current(root)
         paused = IL.paused(root)
-        held = IL.verifying(root)
     except Exception as e:                              # noqa: BLE001 — IssueLockError·경로 해석
         raise PlanTransportError(f"일감 잠금 상태를 못 읽었다 — {type(e).__name__}: {e}") from e
     n = int(issue_id)
-    others = {k: v for k, v in held.items() if k != n}
-    mine = n in held or bool(active and active["issue_id"] == n)   # #1263 — 점유 당사자·재개해 활성이 된 당사자
-    if others and not mine:                             # #1195 — 실측 점유가 자리를 쥔다
-        raise PlanToolError(IL.verify_why(others[min(others)]))
     if assigned:
         raise PlanToolError(f"#{n} 는 분산 노드 배정으로 관리 중이다 — 단독 경로로 작업중 전이하지 않는다")
     if active and active["issue_id"] != n:
@@ -456,12 +426,7 @@ def transition(issue_id, task_id: str, to: str, note: str = "", *, user_answer: 
             warn = evidence_warning(note) if to == PS.DONE else ""
         if warn:
             line += "\n" + warn
-        failed = PS.is_check_id(task_id) and to == PS.LIVE_FAILED
-        if failed:
-            line += "\n" + LIVE_FAILED_NEXT
-        result = _write(issue_id, new_body, line, updater or _default_updater,
-                        status=REOPEN_STATUS if failed else "")
-    verify = _verify_after(issue_id, task_id, to, lock_root, project) if PS.is_check_id(task_id) and live_lock else {}
+        result = _write(issue_id, new_body, line, updater or _default_updater)
     nxt = ST.assess(new_body)
     out = {"ok": True, "issue_id": issue_id, "task": task_id, "from": before, "to": to,
            "next": nxt.as_dict(), "redmine": result}
@@ -469,8 +434,4 @@ def transition(issue_id, task_id: str, to: str, note: str = "", *, user_answer: 
         out["lock_note"] = lock_note
     if warn:
         out["evidence_warning"] = warn
-    if verify:
-        out["verify"] = verify
-    if failed:
-        out["reopen"] = LIVE_FAILED_NEXT
     return out

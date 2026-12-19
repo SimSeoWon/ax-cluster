@@ -154,6 +154,7 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
             "status": "open"}
     if stage == "spec" and lightweight is None:
         from master import spec_block as SB
+        from master import spec_cases as SC
 
         body = _text(content, "스펙 본문(content)")
         missing = SB.missing(body)
@@ -161,12 +162,14 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
             raise LedgerError(f"스펙 여섯 항목 중 빠진 것 {missing} — 보이기 전에 채운다 (#1273)")
         try:
             SB.put("", body)                           # #1306 F — 기록 단계가 거절할 본문은 보이기 전에 거절
-        except SB.SpecError as exc:
+            SC.check(body)                             # #1333 — 완료 조건 실측 케이스
+        except (SB.SpecError, SC.CaseError) as exc:
             raise LedgerError(str(exc)) from exc
         item["content"] = body
     if lightweight is not None:
         from master import plan_block as PB
         from master import spec_block as SB
+        from master import spec_cases as SC
 
         if stage != "spec" or not alts or not prompt_id:
             raise LedgerError("경량 선택은 현재 입력 ID와 일반 절차 보기가 있는 스펙 질문에서 등록한다")
@@ -178,8 +181,9 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
             raise LedgerError(f"스펙 여섯 항목 중 빠진 것 {missing}")
         try:
             SB.put("", content)
+            SC.check(content)                          # #1333
             PB.validate_lightweight_scope(lightweight["paths"], lightweight["checks"])
-        except (SB.SpecError, PB.PlanError) as exc:
+        except (SB.SpecError, SC.CaseError, PB.PlanError) as exc:
             raise LedgerError(str(exc)) from exc
         item["lightweight"] = {**lightweight, "content": content}
         visible_scope = json.dumps({"paths": lightweight["paths"], "checks": lightweight["checks"]},
@@ -530,6 +534,20 @@ def stop_check(root, *, active_issue, verdict: dict | None, session: str = "") -
                 and (last is None or last["at"] < question["at"])
                 and (question["stage"] in GATED or question["issue_id"] == n)):
             return {"block": False, "reason": f"#{question['issue_id']} 답 대기 질문 {question['stage']}"}
+        post = [r for r in data.get("post_e2e", []) if r.get("status") == "open"]
+        if post and not hidden:                          # #1333 — 재기동 뒤 E2E 실패는 사람이 Y/N 으로 정리할 때까지 멈춘다
+            reason = post_e2e_reason(post[0])
+            blocks = data.setdefault("stop_blocks", {})
+            key = session or "-"
+            count = int(blocks.get(key, 0)) + 1
+            if count > MAX_BLOCKS:
+                blocks[key] = 0
+                _save(root, data)
+                return {"block": False, "reason": f"{reason} — 연속 차단 상한 {MAX_BLOCKS}(기록됨)", "overflow": True}
+            blocks[key] = count
+            _save(root, data)
+            return {"block": True, "reason": f"{reason} ({count}/{MAX_BLOCKS})", "issue_id": post[0]["issue_id"],
+                    "verdict": "post_e2e", "tasks": [], "session_bound": True}
         if hidden:
             question = hidden
         pending = (question and question["stage"] in GATED and last and last["at"] > question["at"]
@@ -564,6 +582,53 @@ def stop_check(root, *, active_issue, verdict: dict | None, session: str = "") -
         _save(root, data)
     return {"block": True, "reason": f"{reason} ({count}/{MAX_BLOCKS})", "issue_id": n,
             "verdict": v, "tasks": tasks, "session_bound": bool(pending)}
+
+
+def record_post_e2e(root, issue_id, failed: list, *, occupant=None) -> dict:
+    """`#1333` — 재기동 뒤 E2E 가 실패한 마감 일감을 적는다. 잠금·Redmine 은 바꾸지 않는다(사용자 결정 2026-12-19).
+
+    같은 일감의 열린 기록이 있으면 실패 목록만 새로 쓴다. 정리는 사람이 Y/N 으로 답한 뒤 `close_post_e2e`.
+    """
+    n = int(issue_id)
+    item = {"issue_id": n, "at": _now(), "status": "open", "occupant": int(occupant) if occupant else None,
+            "failed": [{k: f.get(k) for k in ("id", "level", "command", "expect", "rc", "tail")} for f in failed]}
+    with _locked(root):
+        data = _load(root)
+        rows = data.setdefault("post_e2e", [])
+        rows[:] = [r for r in rows if not (r.get("issue_id") == n and r.get("status") == "open")]
+        rows.append(item)
+        del rows[:max(0, len(rows) - CAP)]
+        _save(root, data)
+    return item
+
+
+def open_post_e2e(root) -> list[dict]:
+    """열린 재기동 뒤 E2E 실패 기록(오래된 것부터)."""
+    with _locked(root):
+        return [dict(r) for r in _load(root).get("post_e2e", []) if r.get("status") == "open"]
+
+
+def close_post_e2e(root, issue_id, decision: str, *, question_id: str = "") -> dict | None:
+    """열린 기록을 닫는다(`decision` = yes|no). 없으면 None."""
+    n = int(issue_id)
+    with _locked(root):
+        data = _load(root)
+        for r in data.get("post_e2e", []):
+            if r.get("issue_id") == n and r.get("status") == "open":
+                r.update(status="closed", decision=decision, question=question_id, closed_at=_now())
+                _save(root, data)
+                return dict(r)
+    return None
+
+
+def post_e2e_reason(row: dict) -> str:
+    """멈춤 사유 — 사실만 싣는다(자동 경로 명령형 금지, CLAUDE.md)."""
+    n, m = row["issue_id"], row.get("occupant")
+    fails = " · ".join(f"{f['id']}[{f.get('level')}] rc={f.get('rc')} 기대 「{f.get('expect')}」"
+                       for f in row.get("failed", [])) or "항목 미기록"
+    where = (f"지금 점유 #{m} — #{m} 보류 후 #{n} 복귀 여부(Y/N) 답 대기" if m and m != n
+             else f"점유 일감 없음 — #{n} 다시 열기 여부(Y/N) 답 대기")
+    return f"[AX 마감 뒤 E2E 실패] #{n} 재기동 뒤 E2E 실패: {fails} · {where}"
 
 
 def reset_stop_blocks(root, session: str = "") -> None:

@@ -37,8 +37,11 @@ class World:
     def __init__(self, *, verdicts=None, after=None, handoff=True, dirty="", branch="main",
                  origin=HEAD, track=True, lock=None, busy=0, deliver_rc=0, deliver_err=None,
                  restart_err=None, active_err=None, fetch_rc=0, handoff_log_rc=0, note="ok", ml_rc=None, ml_err=None,
-                 diff=(), diff_rc=0):
+                 diff=(), diff_rc=0, e2e=None, e2e_why=""):
         self.calls: list = []
+        self.e2e_v = e2e if e2e is not None else [{"id": "K1", "level": "E2E", "command": "c", "expect": "x",
+                                                     "rc": 0, "ok": True, "tail": ["x"]}]
+        self.e2e_why = e2e_why
         self.verdicts = verdicts if verdicts is not None else [V("ax-projects"), V("ax-broker")]
         self.after = after
         self.handoff, self.dirty, self.branch, self.origin = handoff, dirty, branch, origin
@@ -118,9 +121,16 @@ class World:
             self.calls.append(("note", text))
             return self.note_v
 
+        def e2e(n, repo):
+            self.calls.append(("e2e", n))
+            return self.e2e_v, self.e2e_why
+
+        def post_e2e(n, failed, occupant):
+            self.calls.append(("post_e2e", n, [f["id"] for f in failed], occupant))
+
         return W.Deps(git=self.git, track=track, lock=lock, freshness=freshness, restart=restart,
                       active_state=active_state, deliver=deliver, master_local=master_local, note=note,
-                      sleep=lambda s: self.calls.append(("sleep", s)))
+                      sleep=lambda s: self.calls.append(("sleep", s)), e2e=e2e, post_e2e=post_e2e)
 
     def did(self, kind):
         return [c for c in self.calls if c[0] == kind]
@@ -385,10 +395,33 @@ def test_session_mcp_notice_1275() -> None:
           not [c for c in w5.calls if c[:3] == ("git", "diff", "--name-only")], str(w5.calls))
 
 
+def test_post_e2e_1333() -> None:
+    w = World(verdicts=[V("ax-projects", stale=True)], after=[V("ax-projects")])
+    r, log = go(w)
+    order = [c[0] for c in w.calls if c[0] in ("restart", "e2e", "deliver")]
+    check("[중요] #1333 재기동 → E2E → 배달 순서", order == ["restart", "e2e", "deliver"], str(order))
+    check("#1333 통과 로그", "e2e: 재기동 뒤 E2E 1/1 통과" in log, log)
+    bad = [{"id": "K2", "level": "E2E", "command": "curl", "expect": "카드", "rc": 7, "ok": False,
+            "tail": ["connection refused"]}]
+    w2 = World(e2e=bad, lock={"issue_id": 1400})
+    r2, log2 = go(w2)
+    check("[중요] #1333 E2E 실패 → rc1 · 배달·노트 없음", r2.rc == W.RC_FAIL and not w2.did("deliver")
+          and not w2.did("note") and "K2 rc=7" in log2, log2)
+    check("[중요] #1333 실패 기록 — 점유 일감과 함께 · 잠금은 안 건드림", w2.did("post_e2e") == [("post_e2e", 921, ["K2"], 1400)],
+          str(w2.calls))
+    w3 = World(e2e=[], e2e_why="스펙 영역이 없다")
+    r3, log3 = go(w3)
+    check("#1333 E2E 를 못 돌리면 멈춘다", r3.rc == W.RC_FAIL and not w3.did("deliver") and "스펙 영역" in log3, log3)
+    w4 = World()
+    go(w4, dry_run=True)
+    check("#1333 dry-run 은 E2E 를 안 돌린다", not w4.did("e2e"), str(w4.calls))
+
+
 def main() -> int:
     for fn in (test_clean_path, test_restart_only_judged, test_oneshot_wait, test_wait_per_service_922, test_wait_independent_1059, test_master_local_align_1061,
                test_handoff_gate, test_no_handoff_1203,
-               test_stops, test_dry_run, test_r298_regressions, test_session_mcp_notice_1275):
+               test_stops, test_dry_run, test_r298_regressions, test_session_mcp_notice_1275,
+               test_post_e2e_1333):
         fn()
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_wrapup: {PASS}/{PASS + FAIL} 통과")
     return 1 if FAIL else 0
