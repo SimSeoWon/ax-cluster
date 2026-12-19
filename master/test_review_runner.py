@@ -1306,6 +1306,9 @@ def test_인증_만료면_교차_계열_대체_1072():
             check(f"#1320 {tag} 대체 성공이면 항목 done", r.state == "done", r.state)
             check(f"#1320 {tag} 는 인증 대기를 남기지 않는다", "agy" not in (Q.read_auth_hold().get("reviewers") or {}),
                   str(Q.read_auth_hold()))
+            saves = [x for x in lines if "[fix] 번호" in x or ".md (행" in x]
+            check(f"#1322 {tag} 대체 뒤 저장·[fix] 줄 접두는 실제 리뷰어 Codex",
+                  saves and all(x.startswith("[리뷰큐] Codex ") for x in saves), str(saves))
             shutil.rmtree(root)
         check("#1320 codex 리뷰어의 쿼터 소진은 대체하지 않는다",
               R.fallback_reason("codex", "RESOURCE_EXHAUSTED (code 429) quota exceeded") == "")
@@ -1316,12 +1319,15 @@ def test_인증_만료면_교차_계열_대체_1072():
         IT.register(root, 8, project="P", base="a" * 40, end=head, hashes=[head], authors=["claude"])
         Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
         Q.note_auth(root, "agy", AGY_SIGNIN)
-        calls = []
+        calls, plain = [], []
         orig = _patched_reviewers(calls)
         try:
-            R.run_once(Paths(root))
+            R.run_once(Paths(root), logf=plain.append)
         finally:
             _restore_reviewers(orig)
+        saves = [x for x in plain if "[fix] 번호" in x or ".md (행" in x]
+        check("#1322 대체 없음 — 저장·[fix] 줄 접두는 Antigravity 그대로",
+              saves and all(x.startswith("[리뷰큐] Antigravity ") for x in saves), str(saves))
         check("#1072 agy 로 성공하면 agy 인증 대기를 지운다", "agy" not in (Q.read_auth_hold().get("reviewers") or {}),
               str(Q.read_auth_hold()))
         shutil.rmtree(root)
@@ -1342,8 +1348,12 @@ def test_인증_만료면_교차_계열_대체_1072():
         def range_codex(_p, **kw):
             used.append("codex")
             return _review_body()
+        rlines = []
         r = R.run_once(Paths(root), review_call=range_agy, fallback_calls={"codex": range_codex},
-                       range_noter=lambda issue, **kw: "노트")
+                       range_noter=lambda issue, **kw: "노트", logf=rlines.append)
+        saves = [x for x in rlines if "[fix] 번호" in x or ".md (행" in x]
+        check("#1322 범위 리뷰 대체 뒤 저장·[fix] 줄 접두는 Codex",
+              saves and all(x.startswith("[리뷰큐] Codex ") for x in saves), str(saves))
         body = Path(r.written).read_text(encoding="utf-8") if r.written else ""
         check("#1072 범위 리뷰 — agy 인증 만료 → codex 대체 · 머리 표시",
               used == ["agy", "codex"] and r.state == "done" and "대체 리뷰어" in body, f"{used} {r.state} {r.why}")

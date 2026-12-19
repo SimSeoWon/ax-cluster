@@ -774,14 +774,14 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
                 provenance=provenance,
                 diff_max_chars=None, message=message, issue_context=issue_section,
                 issue_tasks=issue_tasks, homonyms=homonym_map,
-                logf=lambda _kind, msg: log(f"[리뷰큐] {label} {msg}"))
+                logf=lambda _kind, msg: log(f"[리뷰큐] {_REVIEWERS[used['used']][0]} {msg}"))  # #1322 실제 리뷰어
     if reviewed.error or not reviewed.written or not reviewed.format_ok:
         if reviewed.written and not reviewed.format_ok:
             # 파서가 일부 행만 읽는 일을 막되, 실패 산출물은 조사할 수 있게 보존한다.
             bad = Path(paths.root) / rg.REVIEWS_DIRNAME / "_rejected"
             bad.mkdir(parents=True, exist_ok=True)
             Path(reviewed.written).replace(bad / Path(reviewed.written).name)
-        why = reviewed.error or "Antigravity 정형 리뷰 형식 위반"
+        why = reviewed.error or f"{_REVIEWERS[used['used']][0]} 정형 리뷰 형식 위반"  # #1322
         rq.finish(paths.root, item["id"], ok=False, why=why, logf=log)
         res.state, res.why = "failed", why
         return res
@@ -1196,13 +1196,13 @@ def run_range(paths, item: dict, res: RunnerResult, *, logf=None,
                 provenance=provenance, commits=len(commits),
                 issue_round=rnum, findings=findings, uncovered=uncovered,
                 issue_context=issue_section, issue_tasks=issue_tasks, homonyms=homonym_map,
-                logf=lambda _kind, msg: log(f"[리뷰큐] {label} {msg}"))
+                logf=lambda _kind, msg: log(f"[리뷰큐] {_REVIEWERS[used['used']][0]} {msg}"))  # #1322 실제 리뷰어
     if reviewed.error or not reviewed.written or not reviewed.format_ok:
         if reviewed.written and not reviewed.format_ok:
             bad = Path(paths.root) / rg.REVIEWS_DIRNAME / "_rejected"
             bad.mkdir(parents=True, exist_ok=True)
             Path(reviewed.written).replace(bad / Path(reviewed.written).name)
-        why = reviewed.error or "Antigravity 정형 리뷰 형식 위반"
+        why = reviewed.error or f"{_REVIEWERS[used['used']][0]} 정형 리뷰 형식 위반"  # #1322
         rq.finish(paths.root, item["id"], ok=False, why=why, logf=log)
         res.state, res.why = "failed", why
         return res
