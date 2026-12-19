@@ -14,6 +14,7 @@
     summary_line(result) -> str                        마감 노트·진행 노트 한 줄
     parse_review_items(body) · missing_line(body, out) `#1176` 본문 Review-Items 줄 대비 트레일러 누락 경고(경고만)
     on_finish(root, N, repo=, base=, end=, ...)        마감 훅 — 읽기·적용·마감 추적 라운드 기록(`issue_track.set_fixes`)
+                                                       `#1297` — 처리한 항목의 짝 후보(`review_pairs`)를 `pairs`·노트 한 줄로 보인다
     retry(root, round, ...)                            주기 동기화 — pending 다시 적용 · 못 읽은 범위 다시 읽기
 
 [중요] **추론하지 않는다** — 트레일러 줄 밖의 R 번호(본문 언급·제목·일감 본문)는 읽지 않는다.
@@ -296,7 +297,26 @@ def on_finish(root, issue_id, *, repo, base: str, end: str, branch: str = "", ro
     out = scan_and_apply(root, repo, base, end, issue_id=issue_id, branch=branch, by=by, logf=logf, **kw)
     out = _record(root, issue_id, out, round=round, logf=logf)
     out["line"] = note_line(out)
+    _attach_pairs(root, out, logf=logf)
     return out
+
+
+def _attach_pairs(root, out: dict, *, logf=None) -> None:
+    """`#1297` — 트레일러로 처리한 항목의 짝 후보(같은 일감 다른 리뷰의 같은 지적·미결)를 `pairs` 와
+    노트 한 줄에 싣는다. **보이기만 한다** — 후보를 applied 로 기록하지 않는다(트레일러 밖 번호는 읽지 않는다).
+    짝이 없으면 응답·노트는 그대로다."""
+    done = [r["item"] for r in out.get("results") or () if r.get("result") in ("applied", "already")]
+    if not done:
+        return
+    from . import review_pairs as RP
+    got = RP.pairs_for(root, done, exclude=[e["item"] for e in out.get("entries") or ()], logf=logf)
+    extra = RP.summary_line(got)
+    if not extra:
+        return
+    out["pairs"] = got.get("pairs") or []
+    if got.get("error"):
+        out["pairs_error"] = got["error"]
+    out["line"] = (out.get("line") or "") + " · " + extra
 
 
 def retry(root, rnd: dict, *, repo=None, by: str = "issue_progress.sync", logf=None, **kw) -> dict | None:

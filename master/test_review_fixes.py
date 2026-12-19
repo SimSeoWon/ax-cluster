@@ -244,6 +244,53 @@ def t_lines_1264():
     check("#1264 summary_line bad 수·scan_error", "형식 아닌 토큰 1" in line and "범위 읽기 실패 — rc=128" in line, line)
 
 
+def t_pairs_1297():
+    """#1297 — 트레일러로 처리한 항목의 짝 후보(같은 일감 종합 리뷰의 같은 지적)를 pairs·노트에 보인다.
+    후보는 applied 로 기록하지 않는다 · 짝이 없으면 노트 그대로."""
+    from master.context_synth import issue_track as IT
+    from master.test_review_pairs import commit_review, range_review
+    root, repo = Path(tempfile.mkdtemp(prefix="revfix-pairs-")), Path(tempfile.mkdtemp(prefix="revfix-pgit-"))
+    try:
+        a, b, c = "a" * 40, "b" * 40, "c" * 40
+        au, rg = root / "reviews" / "sim", root / "reviews" / "_range"
+        au.mkdir(parents=True)
+        rg.mkdir(parents=True)
+        (au / "2026-12-18_2251_aaaaaaaa.md").write_text(
+            commit_review(a, [("m/t.py", "423-454"), ("m/u.py", "7")]), encoding="utf-8")
+        F.sweep(root)
+        (rg / "2026-12-18_2314_issue1281_cccccccc-aaaaaaaa.md").write_text(
+            range_review(c, a, 1281, [("m/t.py", "423-454")]), encoding="utf-8")
+        F.sweep(root)
+        docs = F.load(root)["docs"]
+        ra = next(s for s, d in docs.items() if d.get("commit") == a)
+        rs = next(s for s, d in docs.items() if d.get("range"))
+        IT.register(root, 1281, project="AX", base=c, end=a, hashes=[a])
+        IT.set_hash(root, 1281, a, state="done", serial=ra)
+        git(repo, "init", "-q")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "config", "user.name", "t")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+        base = git(repo, "rev-parse", "HEAD")
+        git(repo, "commit", "-q", "--allow-empty", "-m", f"fix\n\nFixes-Review: {ra}-1")
+        end = git(repo, "rev-parse", "HEAD")
+        out = R.on_finish(root, 1281, repo=repo, base=base, end=end)
+        ids = [x["id"] for p in out.get("pairs") or () for x in p["candidates"]]
+        check("#1297 마감 트레일러 — 짝 후보 pairs", ids == [f"{rs}-1"], str(out.get("pairs")))
+        check("#1297 노트 한 줄에 짝 후보", f"{rs}-1 ← {ra}-1" in out["line"] and "짝 후보 미결 1건" in out["line"],
+              out["line"])
+        check("#1297 짝 후보는 applied 로 기록하지 않는다",
+              state(root, f"{ra}-1").get("state") == "applied" and f"{rs}-1" not in F.load(root)["status"],
+              str(F.load(root)["status"]))
+        git(repo, "commit", "-q", "--allow-empty", "-m", f"fix2\n\nFixes-Review: {ra}-2")
+        end2 = git(repo, "rev-parse", "HEAD")
+        out = R.on_finish(root, 1281, repo=repo, base=end, end=end2)
+        check("#1297 짝 없으면 pairs 없음 · 노트 그대로", "pairs" not in out and "짝 후보" not in out["line"]
+              and out["line"] == R.note_line(out), out["line"])
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(repo, ignore_errors=True)
+
+
 def t_retry_1264():
     """R685-9·R685-10 — 빈 재스캔도 기록해 scan_error 를 지우고, pending 재시도는 bad 기록을 덮지 않는다."""
     from master.context_synth import issue_track as IT
@@ -274,7 +321,7 @@ def t_retry_1264():
 
 if __name__ == "__main__":
     for t in (t_parse, t_plan_entries, t_rules, t_failures, t_git_range, t_review_items_1176, t_review_items_health_1281,
-              t_rules_other_states_1264, t_non_utf8_message_1264, t_lines_1264, t_retry_1264):
+              t_rules_other_states_1264, t_non_utf8_message_1264, t_lines_1264, t_retry_1264, t_pairs_1297):
         t()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)
