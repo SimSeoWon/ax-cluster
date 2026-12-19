@@ -397,9 +397,12 @@ def parse(body: str) -> MapBlock | None:
 
 def _pending_line(item: str) -> Pending:
     """`#1096` 「#N ← 계기 — 까닭」 한 줄을 읽는다."""
-    if PENDING_ARROW not in item or PENDING_SEP not in item:
-        raise MapError(f"{PENDING} 줄은 「#N{PENDING_ARROW}계기{PENDING_SEP}까닭」이다: {item[:80]!r}")
+    form = f"{PENDING} 줄은 「#N{PENDING_ARROW}계기{PENDING_SEP}까닭」이다: {item[:80]!r}"
+    if PENDING_ARROW not in item:
+        raise MapError(form)
     head, rest = item.split(PENDING_ARROW, 1)
+    if PENDING_SEP not in rest:                        # #1306 E — 구분자는 화살표 뒤에 있어야 한다
+        raise MapError(form)
     trigger, why = rest.rsplit(PENDING_SEP, 1)
     if not trigger.strip() or not why.strip():
         raise MapError(f"{PENDING} 줄의 계기·까닭이 비었다: {item[:80]!r}")

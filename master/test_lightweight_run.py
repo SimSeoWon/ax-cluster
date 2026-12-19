@@ -324,8 +324,27 @@ def t_plain_plan_unchanged(base: Path):
     check("경량 플랜의 완료 밖 전이는 관문 없음", out["ok"], str(out))
 
 
+def t_parse_stream_types_1306():
+    """#1306 A — input 이 dict 아님 · id/tool_use_id 비문자열이면 예외 없이 그 블록을 무시한다."""
+    evs = [{"type": "assistant", "message": {"content": [
+               {"type": "tool_use", "name": "Bash", "input": "ls", "id": "a"},
+               {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}, "id": ["x"]},
+               {"type": "tool_use", "name": "Bash", "input": {"command": "pwd"}, "id": "ok"}]}},
+           {"type": "user", "message": {"content": [
+               {"type": "tool_result", "tool_use_id": ["x"], "is_error": False},
+               {"type": "tool_result", "tool_use_id": "ok", "is_error": False}]}}]
+    try:
+        got = LR.parse_stream("\n".join(json.dumps(e) for e in evs))
+    except Exception as e:                               # noqa: BLE001 — 고치기 전 모양
+        check("#1306 A 비정상 타입에 예외 없음", False, f"{type(e).__name__}: {e}")
+        return
+    check("#1306 A 정상 블록만 남는다", got["bash"] == [{"id": "ok", "command": "pwd"}] and got["results"] == {"ok": False},
+          str(got))
+
+
 def main() -> int:
     t_argv()
+    t_parse_stream_types_1306()
     for fn in (t_refusals, t_t1_pass, t_t1_out_of_scope, t_no_reason_marker, t_t2, t_review_and_gate, t_older_run_gate,
                t_plain_plan_unchanged):
         with tempfile.TemporaryDirectory(prefix="ax-lightweight-") as d:

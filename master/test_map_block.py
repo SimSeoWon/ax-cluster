@@ -348,8 +348,23 @@ def test_pending_empty_1301():
     check("#1301 정상 대기 줄은 왕복 그대로", MB.parse(MB.render(ok)) == ok)
 
 
+def test_pending_line_sep_1306():
+    """#1306 E — 구분자가 화살표 앞에만 있으면 ValueError 가 아니라 MapError."""
+    line = f"#1{MB.PENDING_SEP}x{MB.PENDING_ARROW}계기"
+    try:
+        MB._pending_line(line)
+        got = "통과"
+    except MB.MapError:
+        got = "MapError"
+    except Exception as e:                               # noqa: BLE001 — 고치기 전 모양
+        got = type(e).__name__
+    check("#1306 E 화살표 뒤 구분자 없음 → MapError", got == "MapError", got)
+    ok = MB._pending_line(f"#1{MB.PENDING_ARROW}계기{MB.PENDING_SEP}까닭")
+    check("#1306 E 정상 줄은 그대로", (ok.trigger, ok.why) == ("계기", "까닭"), str(ok))
+
+
 def main() -> int:
-    for fn in (test_fog_keys_goal_1091, test_roundtrip, test_examples_parse, test_put, test_tag_rejections, test_section_rejections,
+    for fn in (test_pending_line_sep_1306, test_fog_keys_goal_1091, test_roundtrip, test_examples_parse, test_put, test_tag_rejections, test_section_rejections,
                test_table_rejections, test_render_rejections, test_node_marker, test_quoted_marker_1027,
                test_planned_keys_1036, test_pending_empty_1301):
         fn()

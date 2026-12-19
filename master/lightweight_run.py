@@ -188,10 +188,12 @@ def parse_stream(text: str) -> dict:
             if not isinstance(block, dict):
                 continue
             if kind == "assistant" and block.get("type") == "tool_use" and block.get("name") == "Bash":
-                cmd = (block.get("input") or {}).get("command")
-                if isinstance(cmd, str):
-                    bash.append({"id": block.get("id"), "command": cmd})
-            elif kind == "user" and block.get("type") == "tool_result" and block.get("tool_use_id"):
+                inp = block.get("input")                   # #1306 A — 비정상 타입 블록은 무시한다
+                cmd = inp.get("command") if isinstance(inp, dict) else None
+                if isinstance(cmd, str) and isinstance(block.get("id"), str):
+                    bash.append({"id": block["id"], "command": cmd})
+            elif (kind == "user" and block.get("type") == "tool_result"
+                  and isinstance(block.get("tool_use_id"), str) and block["tool_use_id"]):
                 results[block["tool_use_id"]] = bool(block.get("is_error"))
     return {"bash": bash, "results": results, "final": final}
 

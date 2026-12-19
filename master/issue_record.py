@@ -107,6 +107,12 @@ def health_ask(hook, issue_id, *, project: str, repo, log: Log) -> tuple:
     if not items:
         return None, ""
     ids, files = [x["id"] for x in items], list(got.get("paths") or ())
+    if not files:                                       # #1306 H — 파일 목록이 비면 항목 path 로 보완
+        files = list(dict.fromkeys(x["path"] for x in items if isinstance(x.get("path"), str) and x["path"]))
+    if not files:
+        line = f"연결 확정 H {', '.join(ids)} — 재검사 권고 생략(대상 파일 없음)"
+        log("health", line)
+        return None, line
     py = f"AX_PROJECTS_ROOT={repo} {repo}/.venv/bin/python -m master.health_check"
     ask = {"items": items, "calls": len(files),
            "question": HEALTH_ASK.format(n=len(ids), ids=", ".join(ids), m=len(files)),

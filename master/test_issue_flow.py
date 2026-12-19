@@ -434,6 +434,22 @@ def t_finish_health_ask_1282(tmp):
           and "연결 H 재검사 권고 생략 — OSError: 진단 DB 잠김" in iss3.notes[-1][0], str(r)[:400])
 
 
+def t_health_ask_paths_1306(tmp):
+    """#1306 H — 파일 목록이 비면 항목 path 로 보완하고, 그래도 없으면 질문 없이 생략 한 줄."""
+    from master import issue_record as REC
+    lines = []
+
+    def log(*a):
+        lines.append(" ".join(map(str, a)))
+    ask, line = REC.health_ask(lambda n, project: {"ok": True, "items": [{"id": "H1", "path": "a.py"}], "paths": []},
+                               5, project="P", repo="/r", log=log)
+    check("#1306 H paths 비면 항목 path 로 보완", ask is not None and ask["calls"] == 1
+          and ask["command"].endswith("--paths a.py") and "0개" not in ask["question"], str(ask))
+    ask, line = REC.health_ask(lambda n, project: {"ok": True, "items": [{"id": "H1"}], "paths": []},
+                               5, project="P", repo="/r", log=log)
+    check("#1306 H 파일 0개 → 질문 없음·생략 한 줄", ask is None and "생략" in line and "H1" in line, f"{ask} {line}")
+
+
 def t_finish_structure_default_hook_1138(tmp):
     """`#1138` — 기본 훅: AXCluster 트윈을 마운트와 무관하게 resolve 하고 플랜 대상 칸을 계획 근거로 넘긴다."""
     from master import health_delta as HD
@@ -1937,7 +1953,7 @@ def main() -> int:
                t_authors_reach_track_round, t_unknown_client_warns,
                t_finish_lightweight_1198, t_finish_lightweight_note_failure_1198, t_finish_lightweight_no_code_1263,
                t_finish_lightweight_no_code_note_failure_1299,
-               t_finish_structure_1138, t_finish_structure_failure_1138, t_finish_structure_default_hook_1138, t_finish_health_ask_1282,
+               t_finish_structure_1138, t_finish_structure_failure_1138, t_finish_structure_default_hook_1138, t_finish_health_ask_1282, t_health_ask_paths_1306,
                t_structure_report_one_line_1260, t_structure_default_hook_note_on_summary_1260):
         run(fn)
     for tpl in _TPL:
