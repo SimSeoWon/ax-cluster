@@ -1216,8 +1216,10 @@ def test_인증_만료면_교차_계열_대체_1072():
     hold = _hold_env()
     try:
         check("#1072 대체 후보 — 작성 claude → codex", R.fallback_for("agy", ("claude",)) == "codex")
-        check("#1072 대체 후보 — 작성 codex → 없음(claude 는 후보 아님)", R.fallback_for("agy", ("codex",)) == "")
-        check("#1072 대체 후보 — 작성 agy(리뷰어 codex) → 없음", R.fallback_for("codex", ("agy",)) == "")
+        check("#1324 대체 후보 — 작성 codex → 같은 계열 codex(claude 는 후보 아님)", R.fallback_for("agy", ("codex",)) == "codex")
+        check("#1324 대체 후보 — 작성 agy(리뷰어 codex) → 같은 계열 agy", R.fallback_for("codex", ("agy",)) == "agy")
+        check("#1324 교차 계열이 있으면 그쪽이 먼저", R.fallback_for("agy", ("claude",)) == "codex"
+              and not R.same_family("codex", ("claude",)) and R.same_family("codex", ("codex",)))
         check("#1072 claude 는 대체 순서에 없다", "claude" not in R.FALLBACK_ORDER)
 
         root, head = make_repo()
@@ -1255,10 +1257,12 @@ def test_인증_만료면_교차_계열_대체_1072():
         finally:
             _restore_reviewers(orig)
         it = Q.items(root)[0]
-        check("#1072 작성 codex — 대체 없음 · codex 를 부르지 않는다", calls == ["agy"], str(calls))
-        check("#1072 대체 없으면 auth 대기(시도 0 · pending)", it["state"] == "pending" and it["last_kind"] == Q.AUTH
-              and it["attempts"] == 0, str(it))
-        check("#1072 로그 — 대체 없음 사유", any("대체 리뷰어 없음" in x for x in lines), str(lines)[-300:])
+        body = Path(r.written).read_text(encoding="utf-8") if r.written else ""
+        check("#1324 작성 codex — 같은 계열 codex 로 한 번", len(calls) == 2 and calls[0] == "agy"
+              and calls[1][0] == "codex", str(calls))
+        check("#1324 같은 계열 대체 성공 → done", r.state == "done" and it["state"] == "done", str(it))
+        check("#1324 리뷰 머리에 같은 계열 표시", "같은 계열 리뷰 — 교차 계열 불가: Antigravity 인증 만료" in body, body[:400])
+        check("#1324 로그 — 같은 계열 대체 한 줄", any("같은 계열" in x and "Codex" in x for x in lines), str(lines)[-300:])
         shutil.rmtree(root)
 
         root, head = make_repo()

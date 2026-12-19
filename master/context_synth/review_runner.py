@@ -403,10 +403,17 @@ def fallback_reason(reviewer: str, why: str) -> str:
 
 
 def fallback_for(reviewer: str, authors) -> str:
-    for cand in FALLBACK_ORDER:
-        if cand != reviewer and cand not in (authors or ()):
+    """대체 리뷰어. 교차 계열(`#920`)을 먼저 고르고, 없으면 같은 계열로 둔다(`#1324` — 강제가 아니라 우선순위)."""
+    others = [c for c in FALLBACK_ORDER if c != reviewer]
+    for cand in others:
+        if cand not in (authors or ()):
             return cand
-    return ""
+    return others[0] if others else ""
+
+
+def same_family(reviewer: str, authors) -> bool:
+    """`#1324` — 리뷰어가 작성 계열과 같은가(같은 계열 리뷰 표시용)."""
+    return reviewer in (authors or ())
 
 
 def auth_fallback(primary, reviewer: str, authors, make_ask, *, root, provenance: dict, log):
@@ -436,8 +443,12 @@ def auth_fallback(primary, reviewer: str, authors, make_ask, *, root, provenance
                     f"(작성 계열 {list(authors) or '미상'} · claude 는 후보 아님) · 대기로 둔다")
                 raise
             label, alt_label = _REVIEWERS[reviewer][0], _REVIEWERS[alt][0]
-            log(f"[리뷰큐] {label} {reason} — 대체 리뷰어 {alt_label} 로 한 번 (작성 계열 {list(authors) or '미상'})")
-            provenance["review_model"] = f"{alt_label} (대체 리뷰어 — 사유: {label} {reason})"
+            same = same_family(alt, authors)
+            log(f"[리뷰큐] {label} {reason} — 대체 리뷰어 {alt_label} 로 한 번 (작성 계열 {list(authors) or '미상'})"
+                + (" · 같은 계열 리뷰(교차 계열 불가, #1324)" if same else ""))
+            provenance["review_model"] = (
+                f"{alt_label} (대체 리뷰어 — 같은 계열 리뷰 — 교차 계열 불가: {label} {reason})" if same
+                else f"{alt_label} (대체 리뷰어 — 사유: {label} {reason})")
             state.update(used=alt, ask=alt_ask)
             return alt_ask(prompt, **kw)
 
