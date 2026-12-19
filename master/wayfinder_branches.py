@@ -179,7 +179,11 @@ def _merge(repo, target: str, child: str, *, remote: str, check, push: bool, mes
     if not t.target_tip or not t.child_tip:
         t.error = f"원격 브랜치가 없다 — {target}={t.target_tip[:12] or '없음'} · {child}={t.child_tip[:12] or '없음'}"
         return t
-    _git(repo, "fetch", "--quiet", remote)
+    try:                                                    # `#1304` R560-3 — fetch 실패도 Trial(error)
+        _git(repo, "fetch", "--quiet", remote)
+    except BranchError as error:
+        t.error = str(error)
+        return t
     rc, _ = _git(repo, "merge-base", "--is-ancestor", t.child_tip, t.target_tip, check=False)
     if rc == 0:
         t.already = True

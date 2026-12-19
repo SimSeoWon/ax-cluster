@@ -728,6 +728,7 @@ def prune_note(result: dict) -> str:
     for w in result["workers"]:
         lines.append(f"- {w['host']}: 지움 {len(w['deleted'])} · 남김 {len(w['kept'])} · "
                      f"원격추적 남음 {len(w['tracking'])}" + (" · fetch --prune 함" if w["fetched"] else ""))
+        lines += [f"  - 지움 `{b}` {t[:12]}" for b, t in w["deleted"]]          # `#1304` R546-1
         lines += [f"  - 남김 `{b}` {t[:12]} — {why}" for b, t, why in w["kept"]]
     lines += [f"- [주의] {e}" for e in result["errors"]]
     return "\n".join(lines)

@@ -1787,6 +1787,9 @@ def test_prune_worker_1070():
     note = dispatch.prune_note(res)
     check("#1070 Root 노트 — 지운 것·워커별 결과·오류", "[#1070]" in note and "wayfinder/1008/root" in note
           and "192.168.0.43" in note and "[주의] bad:" in note, note)
+    gone = [f"  - 지움 `{b}` {t[:12]}" for b, t in res["workers"][1]["deleted"]]
+    check("#1304 R546-1·R561-1 워커가 지운 브랜치도 한 줄씩(Gitea 쪽과 같은 모양)",
+          gone and all(x in note.splitlines() for x in gone), note)
 
 
 def test_cycle_track_guard_1071():

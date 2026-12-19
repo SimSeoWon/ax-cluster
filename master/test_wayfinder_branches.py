@@ -193,6 +193,27 @@ def test_prune_remote() -> None:
         check("기준 브랜치가 없으면 오류로 멈춘다(지움 0)", not empty.ok and not empty.deleted, str(empty.as_dict()))
 
 
+def test_fetch_failure_is_trial_1304() -> None:
+    """`#1304` R560-3 — fetch 실패도 예외가 아니라 Trial(error) 로 돌아온다(다른 git 실패와 같은 모양)."""
+    orig_tip, orig_git = WB.remote_tip, WB._git
+
+    def fake_git(repo, *args, check=True):
+        if args[0] == "fetch":
+            raise WB.BranchError("git fetch --quiet origin 실패(rc=128) — 대역")
+        return orig_git(repo, *args, check=check)
+    WB.remote_tip = lambda repo, branch, remote="origin": "c" * 40
+    WB._git = fake_git
+    try:
+        try:
+            t = WB.trial_merge(Path("/nonexistent"), R, WB.child_branch(R, 1, 7))
+            check("#1304 fetch 실패 → Trial(error) · 머지·push 0", "fetch" in (t.error or "")
+                  and not t.ok and not t.merged and not t.pushed, str(t.as_dict()))
+        except WB.BranchError as e:
+            check("#1304 fetch 실패 → Trial(error)", False, f"예외 전파: {e}")
+    finally:
+        WB.remote_tip, WB._git = orig_tip, orig_git
+
+
 def test_independent_module() -> None:
     src = Path(WB.__file__).read_text(encoding="utf-8")
     names = set()
@@ -206,7 +227,8 @@ def test_independent_module() -> None:
 
 
 def main() -> int:
-    for fn in (test_names, test_root_and_children, test_prune_remote, test_independent_module):
+    for fn in (test_names, test_root_and_children, test_prune_remote, test_fetch_failure_is_trial_1304,
+               test_independent_module):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_wayfinder_branches: {PASS}/{total} 통과")
