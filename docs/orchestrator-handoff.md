@@ -1,5 +1,7 @@
 # 현재 AX 작업 인수인계
 
+> **2026-12-19 16:02 KST #1320 마감 기록**(`454b269`). 운영 `main` = `origin/main` = `454b269`+인계 커밋 · #1320(agy 1.6.1 Neon 표시명 거절 — 버그) 「완료」로 닫힘(리포트 380) · 이 커밋 직후 wrapup(재기동 판정·배달). 원인: 11:52 agy 자동 갱신(1.6.1)이 표시명에서 세대 번호를 뺌('Gemini Neon (Medium)') → #1105 Neon 검사 거절 → agy 자동 경로 전부 호출 전 실패. 수정: usage.neon_label_matches(`6592e93`) · 리뷰 큐 대체 확장 D1 — agy 쿼터 소진·모델 정책 실패도 Codex 로 한 번(`a4641a2`, 사용자 결정) · revive-agy-policy D2(`454b269`). 🔴 **실측 점유 #1320 C5·C6** — 재기동·배달 뒤 운영 코드로 재현 1회 · `python -m master.context_synth.review_queue revive-agy-policy --confirm`(미리보기 24건). 12월 1~3일 다른 정책 실패 포기 12건(absent: gemini-3.8-flash-medium)은 D2 밖 — 되살릴지 사용자 몫. agy 쿼터 소진 기록 02:08(Resets 36h) — 그동안 리뷰는 Codex 대체.
+
 > **2026-12-19 15:39 KST #1309 Root 마감**(사용자 「추천안대로 #1309 마감해」) — 노드 #1310·#1311·#1312·#1315~#1319 완료 · 열린 노드 0 · 안개 0 · blockers 0. 결과: app.py __call__ 322→32줄 · 라우팅 표 · RAG 로그 도우미 rag_logs.py · H1 applied · H2 소멸. 지도 밖 후보는 아래 「바로 이어서 할 일」 0번.
 
 > **2026-12-19 15:38 KST #1319 마감 기록**(`527ddbc`, 코드 무변경). 운영 `main` = `origin/main` = `527ddbc`+인계 커밋 · #1319(#1309 V H1 분할 검증) 「완료」로 닫힘(리포트 379) · **H1 applied**(사용자 동의, 커밋 6de43c1) · H2 는 기록 도구 거절 → 재검사로 소멸, 노트에만 · 이 커밋 직후 wrapup(배달). 지도는 #1318 영향 판정 대기 — 그 뒤 decide(Root 마감 검토 또는 후속 노드).
@@ -47,7 +49,7 @@
    - [주의] 마감 구조 검사 **신규 1** — `WebUI` 메서드 35개(`app.py:304`). 플랜 때 「WebUI 의심 [0.7]」과 같은 클래스 · 처리 함수를 클래스 밖으로 뺄지는 V 노드 재검사 또는 별도 노드에서 정할 일(사용자 미결정).
    - N3 결과: `_ROUTES` 16행(exact·prefix·regex, if 순서 그대로 — /reviews/candidates 가 상세 정규식보다 앞) + `_route` · `_h_static`…`_h_cluster` · `_Req.paths/match` · 디스패처는 해석 뒤(O5 유지) · `__call__` 221→149줄.
    - N2 결과: `[DOC]` 삭제 · `_PRE_ROUTES` 3행 + `_h_reports`/`_h_rag_logs`/`_h_usage` · `_Req` · `_method_refusal`(S1)·`_resolve_failure`(S2, 문구 그대로) · `__call__` 322→221줄. 빈 `_ROUTES` 는 들이지 않았다 — N3 에서 첫 행과 함께(사용자 선택, 호출부 0 표 금지).
-   - 후속 후보(임계 미만 · 등록은 사용자 결정): rag_logs.py 공개 가공·제목 캐시 동거(N5 F1 선택의 결과) · app.py 장문 이력 주석 · S2 해석 실패 503 예외 문자열(동작 변경 — 기준선 갱신 사람 승인) · agy 레인 non-Neon catalog label 실패(별도 일감 후보) — 모두 지도 밖, 고르는 것은 사용자
+   - 후속 후보(임계 미만 · 등록은 사용자 결정): rag_logs.py 공개 가공·제목 캐시 동거(N5 F1 선택의 결과) · app.py 장문 이력 주석 · S2 해석 실패 503 예외 문자열(동작 변경 — 기준선 갱신 사람 승인) · agy 레인 실패는 #1320 으로 처리 — 모두 지도 밖, 고르는 것은 사용자
    - N1 산출물: `master/test_webui_route_baseline.py`(대역 41 · 요청 117 · 대역 표↔app.py AST 대조) · `master/testdata/webui_route_baseline.json`. 분리 노드마다 이 검사가 동등성 판정이다 — 기준선이 달라지면 동작 변경이므로 사람에게 묻고, 재생성(`--write-baseline`)은 승인 뒤에만. 처리 함수 예외 3건(`/reports`·`/reviews`·`/api/v1/health`)은 현재 바깥으로 전파되는 동작 그대로 기준선에 있다(N6 에서 정함).
    - [주의] sweep 은 `AX_PROJECTS_ROOT=/home/sim/ax-cluster` 를 줘야 `test_sandbox` 가 통과한다.
    - #1311 판정: 맞음 8(N1~N4 basis 가능) · 틀림 3 — S2 해석 실패 503 예외 문자열(절대 경로 노출 가능, 분할안에 없는 새 수정 후보 — 동작 변경이라 기준선 갱신은 사람 승인) · R552-1·R448-7·R648-3 성립(N6) · [DOC] 잔재·rag-logs 검증 중복(N2·N5) · 모름 1 — O5 정적·고정 페이지 해석 의존(안개 후보).
