@@ -110,15 +110,16 @@ def _review_body():
 
 def _patched_reviewers(calls, *, codex=None):
     """기본 경로(`review_call` 없음)를 타며 실제 CLI 대신 어느 리뷰어가 불렸는지만 적는다."""
-    orig = R.draft, R.agy_only, R.codex_only
+    orig = R.draft, R.agy_only, R.codex_only, R.claude_only
     R.draft = lambda *a, **kw: ("초안", "")
     R.agy_only = lambda _p, **kw: calls.append(("agy", kw)) or _review_body()
     R.codex_only = codex or (lambda _p, **kw: calls.append(("codex", kw)) or _review_body())
+    R.claude_only = lambda _p, **kw: calls.append(("claude", kw)) or _review_body()   # #1338 실제 CLI 금지
     return orig
 
 
 def _restore_reviewers(orig):
-    R.draft, R.agy_only, R.codex_only = orig
+    R.draft, R.agy_only, R.codex_only, R.claude_only = orig
 
 
 def test_antigravity_작성분은_codex가_본다():
@@ -894,6 +895,126 @@ def test_막힌_리뷰어만_건너뛰고_회차를_계속한다_1324():
     shutil.rmtree(root)
 
 
+def _queue_two(authors_first, authors_head):
+    root, head = make_repo()
+    repo = Path(root) / "repo"
+    first = git(repo, "rev-parse", "HEAD~1").stdout.strip()
+    IT.register(root, 41, project="P", base="a" * 40, end=first, hashes=[first], authors=authors_first)
+    IT.register(root, 42, project="P", base="a" * 40, end=head, hashes=[head], authors=authors_head)
+    Q.enqueue(root, key=first, files=["Source/M/A.cpp"])
+    Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
+    return root
+
+
+def _quota(name, calls, why):
+    def fn(_p, **kw):
+        calls.append(name)
+        raise RG.ReviewChatError(why)
+    return fn
+
+
+CODEX_429 = "Codex 실패 — rc=1: error: Individual quota reached. RESOURCE_EXHAUSTED (code 429)"
+AGY_COOL = "Antigravity 실패 — gemini-4-neon-medium: model cooldown 68000s"
+CLAUDE_429 = "Claude 실패 — rc=1: API Error: 429 rate_limit_error"
+
+
+def _drain_with(root, calls, *, codex=None, agy=None, claude=None):
+    """리뷰어 셋을 대역으로 바꿔 한 회차를 돌린다 — 이름만 적는 성공 대역이 기본이다."""
+    logs = []
+    orig = R.draft, R.agy_only, R.codex_only, getattr(R, "claude_only", None)
+    R.draft = lambda *a, **kw: ("초안", "")
+    R.agy_only = agy or (lambda _p, **kw: calls.append("agy") or _review_body())
+    R.codex_only = codex or (lambda _p, **kw: calls.append("codex") or _review_body())
+    R.claude_only = claude or (lambda _p, **kw: calls.append("claude") or _review_body())
+    try:
+        R.drain(Paths(root), limit=5, logf=logs.append)
+    finally:
+        R.draft, R.agy_only, R.codex_only, R.claude_only = orig
+    return logs
+
+
+def test_막힌_대체_리뷰어는_다시_부르지_않는다_1338():
+    """`#1338` — 회차 안에서 한도로 막힌 리뷰어는 원래·대체 자리 모두 다시 부르지 않는다(`#847`)."""
+    # K1 — codex 한도(작성 agy 커밋) → 다음 항목 agy 한도 → 막힌 codex 대신 claude 로 리뷰
+    root = _queue_two(["agy"], ["claude"])
+    calls = []
+    logs = _drain_with(root, calls, codex=_quota("codex", calls, CODEX_429), agy=_quota("agy", calls, AGY_COOL))
+    check("#1338 K1 막힌 codex 를 다시 부르지 않고 claude 로 리뷰", calls == ["codex", "agy", "claude"], str(calls))
+    its = Q.items(root)
+    check("#1338 K1 claude 로 리뷰한 항목 done · codex 한도 항목은 시도 미소비 대기",
+          sorted(it["state"] for it in its) == ["done", "pending"]
+          and all(it["attempts"] == 0 for it in its if it["state"] == "pending"), str(its))
+    check("#1338 K1 claude 대체는 같은 계열 표시", any("같은 계열 리뷰 — 교차 계열 불가: Antigravity 쿼터 소진" in x
+                                                for x in logs), str(logs[-6:]))
+    shutil.rmtree(root)
+
+    # K2 — agy 한도 → 첫 대체 codex 도 한도 → codex 를 막힘으로 기록 · 다음 항목은 claude 로
+    root = _queue_two(["claude"], ["claude"])
+    calls = []
+    _drain_with(root, calls, codex=_quota("codex", calls, CODEX_429), agy=_quota("agy", calls, AGY_COOL))
+    check("#1338 K2 첫 대체 한도도 막힘 기록 — codex 한 번 · 다음 항목은 claude", calls == ["agy", "codex", "claude"],
+          str(calls))
+    shutil.rmtree(root)
+
+    # K2 — 후보 셋이 모두 막히면 회차 종료 · 막힌 리뷰어는 한 번씩만
+    root = _queue_two(["claude"], ["claude"])
+    calls = []
+    logs = _drain_with(root, calls, codex=_quota("codex", calls, CODEX_429), agy=_quota("agy", calls, AGY_COOL),
+                       claude=_quota("claude", calls, CLAUDE_429))
+    check("#1338 K2 모두 막힘 — 리뷰어마다 한 번씩만", calls == ["agy", "codex"] or calls == ["agy", "codex", "claude"],
+          str(calls))
+    check("#1338 K2 「모든 리뷰어 이번 회차 막힘 · 회차 종료」", any("모든 리뷰어 이번 회차 막힘" in x for x in logs)
+          or all(it["state"] == "pending" for it in Q.items(root)), str(logs[-4:]))
+    check("#1338 K2 한도 항목은 시도 미소비", all(it["attempts"] == 0 for it in Q.items(root)), str(Q.items(root)))
+    shutil.rmtree(root)
+
+
+def test_대체_후보와_같은_계열_문구_1338():
+    """`#1338` — 후보에 claude · 막히지 않은 후보 중 교차 계열 우선 · 로그와 머리말 문구가 같다(K3)."""
+    check("#1338 대체 순서 agy · codex · claude", tuple(R.FALLBACK_ORDER) == ("agy", "codex", "claude"))
+    check("#1338 작성 codex → 교차 계열 claude", R.fallback_for("agy", ("codex",)) == "claude")
+    check("#1338 작성 claude → 교차 계열 codex", R.fallback_for("agy", ("claude",)) == "codex")
+    check("#1338 막힌 후보는 고르지 않는다", R.fallback_for("agy", ("claude",), {"codex"}) == "claude")
+    check("#1338 모두 막히면 빈 값", R.fallback_for("agy", (), {"codex", "claude"}) == "")
+    tmp = tempfile.mkdtemp(prefix="ax-rr-1338-")
+    try:
+        for authors, alt, same in ((("codex", "claude"), "codex", True), (("codex",), "claude", False)):
+            logs, prov, seen = [], {}, []
+
+            def primary(_p, **kw):
+                raise RG.ReviewChatError(AGY_COOL)
+
+            def make_ask(name):
+                return lambda _p, **kw: seen.append(name) or "본문"
+            chat, state = R.auth_fallback(primary, "agy", authors, make_ask, root=tmp, provenance=prov,
+                                          log=logs.append, blocked=set())
+            out = chat("p")
+            phrase = "같은 계열 리뷰 — 교차 계열 불가: Antigravity 쿼터 소진"
+            check(f"#1338 작성 {authors} → 대체 {alt}", out == "본문" and seen == [alt] and state["used"] == alt,
+                  f"{seen} {state['used']}")
+            check(f"#1338 작성 {authors} 로그·머리말 같은 문구={same}",
+                  (phrase in prov["review_model"]) == same and any(phrase in x for x in logs) == same,
+                  f"{prov} {logs}")
+        # 첫 대체 호출의 한도도 막힘으로 남는다
+        blocked = set()
+
+        def primary2(_p, **kw):
+            raise RG.ReviewChatError(AGY_COOL)
+
+        def alt_quota(_p, **kw):
+            raise RG.ReviewChatError(CODEX_429)
+        chat, _state = R.auth_fallback(primary2, "agy", ("claude",), lambda n: alt_quota, root=tmp, provenance={},
+                                       log=lambda m: None, blocked=blocked)
+        try:
+            chat("p")
+            raised = False
+        except RG.ReviewChatError:
+            raised = True
+        check("#1338 첫 대체 한도 → 예외 전파 · agy·codex 둘 다 막힘", raised and blocked == {"agy", "codex"}, str(blocked))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_종합_리뷰_회차_기록이_없으면_실패다():
     """`#884` T4 — meta track 인데 마감 회차 기록이 없으면 해시 지적 없이 리뷰하지 않는다(모델 0)."""
     root = Path(tempfile.mkdtemp(prefix="ax-rr-track-"))
@@ -1270,11 +1391,12 @@ def test_인증_만료면_교차_계열_대체_1072():
     hold = _hold_env()
     try:
         check("#1072 대체 후보 — 작성 claude → codex", R.fallback_for("agy", ("claude",)) == "codex")
-        check("#1324 대체 후보 — 작성 codex → 같은 계열 codex(claude 는 후보 아님)", R.fallback_for("agy", ("codex",)) == "codex")
-        check("#1324 대체 후보 — 작성 agy(리뷰어 codex) → 같은 계열 agy", R.fallback_for("codex", ("agy",)) == "agy")
+        check("#1338 대체 후보 — 작성 codex·claude → 같은 계열 codex", R.fallback_for("agy", ("codex", "claude")) == "codex")
+        check("#1338 대체 후보 — 작성 agy·claude(리뷰어 codex) → 같은 계열 agy",
+              R.fallback_for("codex", ("agy", "claude")) == "agy")
         check("#1324 교차 계열이 있으면 그쪽이 먼저", R.fallback_for("agy", ("claude",)) == "codex"
               and not R.same_family("codex", ("claude",)) and R.same_family("codex", ("codex",)))
-        check("#1072 claude 는 대체 순서에 없다", "claude" not in R.FALLBACK_ORDER)
+        check("#1338 claude 는 대체 순서 마지막", R.FALLBACK_ORDER[-1] == "claude")
 
         root, head = make_repo()
         IT.register(root, 5, project="P", base="a" * 40, end=head, hashes=[head], authors=["claude"])
@@ -1301,7 +1423,7 @@ def test_인증_만료면_교차_계열_대체_1072():
         shutil.rmtree(root)
 
         root, head = make_repo()
-        IT.register(root, 6, project="P", base="a" * 40, end=head, hashes=[head], authors=["codex"])
+        IT.register(root, 6, project="P", base="a" * 40, end=head, hashes=[head], authors=["codex", "claude"])
         Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
         calls, lines = [], []
         orig = _patched_reviewers(calls)
@@ -1427,7 +1549,8 @@ def test_인증_만료면_교차_계열_대체_1072():
 
 
 if __name__ == "__main__":
-    for fn in (test_막힌_리뷰어만_건너뛰고_회차를_계속한다_1324, test_인증_만료면_교차_계열_대체_1072, test_동명_클래스_고지_971, test_동명_단순행_강등_1166, test_로컬뒤_antigravity가_퇴고한다, test_커밋_리뷰도_범위밖_파일을_싣는다_970, test_range_context_annotation_970,
+    for fn in (test_막힌_리뷰어만_건너뛰고_회차를_계속한다_1324, test_막힌_대체_리뷰어는_다시_부르지_않는다_1338,
+               test_대체_후보와_같은_계열_문구_1338, test_인증_만료면_교차_계열_대체_1072, test_동명_클래스_고지_971, test_동명_단순행_강등_1166, test_로컬뒤_antigravity가_퇴고한다, test_커밋_리뷰도_범위밖_파일을_싣는다_970, test_range_context_annotation_970,
                test_로컬_없음이어도_antigravity가_본다,
                test_초안_실패여도_antigravity가_마무리한다,
                test_기존_초안_재사용과_실패_보존,

@@ -370,8 +370,18 @@ def codex_only(prompt: str, *, timeout: int = rg.REVIEW_TIMEOUT, workdir=None, l
     return out
 
 
+def claude_only(prompt: str, *, timeout: int = rg.REVIEW_TIMEOUT, workdir=None, log=None) -> str:
+    """Claude 단독 호출(`#1338`) — 대체 리뷰어 후보. 실패해도 폴백하지 않는다."""
+    from .. import layer2_verify as l2
+    kw = {} if workdir is None else {"workdir": str(workdir)}
+    out, why = l2.call_claude_why(prompt, timeout=timeout, **kw)
+    if not (out or "").strip():
+        raise rg.ReviewChatError("Claude 실패 — " + (why or "사유 미기록"))
+    return out
+
+
 # 🔴 `#920` — 교차 계열: 작성 계열에 agy 가 있으면 Codex 가 본다. 그 밖(모름·손 커밋 포함)은 종전대로 agy.
-_REVIEWERS = {"agy": ("Antigravity", "agy_only"), "codex": ("Codex", "codex_only")}
+_REVIEWERS = {"agy": ("Antigravity", "agy_only"), "codex": ("Codex", "codex_only"), "claude": ("Claude", "claude_only")}
 
 
 def reviewer_for(authors) -> str:
@@ -379,14 +389,15 @@ def reviewer_for(authors) -> str:
 
 
 # 🔴 `#1072` (사용자 결정 2026-11-29) — 리뷰어 **인증 만료일 때만** 다른 계열로 한 번 넘긴다.
-#    후보는 agy → codex 뿐이다: claude 는 넣지 않는다(2026-09-19 비용 결정 — 호출당 자동 로드 ≈2만 토큰).
+#    후보는 agy → codex → claude (`#1338`, 사용자 2026-12-20 — 교차 계열이 강제가 아니라 우선순위가 되어
+#    2026-09-19 비용 결정의 claude 제외를 뒤집었다).
 #    작성 계열은 후보에서 빠진다(교차 계열 `#920`). 인증 만료가 아닌 실패는 지금처럼 폴백하지 않는다
 #    (2026-11-08 결정). 대체가 없으면 원래 실패가 그대로 큐로 가서 auth 대기가 된다.
 # 🔴 `#1320` (사용자 결정 2026-12-19 D1) — agy 리뷰어에 한해 **쿼터 소진**(QUOTA 갈래: 429·model
 #    cooldown)과 **호출 전 모델 정책 실패**(`agy model policy`)도 같은 대체 대상이다. 2026-12-19 agy
 #    1.6.1 표시명 변경으로 정책 실패가 transient 3회 → 포기 24건을 냈고, 쿼터 소진 동안은 리뷰가 멈췄다.
 #    그 밖의 실패(타임아웃 등)는 종전대로 폴백하지 않는다.
-FALLBACK_ORDER = ("agy", "codex")
+FALLBACK_ORDER = ("agy", "codex", "claude")
 
 
 def fallback_reason(reviewer: str, why: str) -> str:
@@ -403,9 +414,12 @@ def fallback_reason(reviewer: str, why: str) -> str:
     return ""
 
 
-def fallback_for(reviewer: str, authors) -> str:
-    """대체 리뷰어. 교차 계열(`#920`)을 먼저 고르고, 없으면 같은 계열로 둔다(`#1324` — 강제가 아니라 우선순위)."""
-    others = [c for c in FALLBACK_ORDER if c != reviewer]
+def fallback_for(reviewer: str, authors, blocked=()) -> str:
+    """대체 리뷰어. 교차 계열(`#920`)을 먼저 고르고, 없으면 같은 계열로 둔다(`#1324` — 강제가 아니라 우선순위).
+
+    `blocked` (`#1338`) — 이번 회차 한도로 막힌 리뷰어는 후보에서 뺀다(`#847` 재호출 금지). 남는 후보가 없으면 "".
+    """
+    others = [c for c in FALLBACK_ORDER if c != reviewer and c not in (blocked or ())]
     for cand in others:
         if cand not in (authors or ()):
             return cand
@@ -429,8 +443,8 @@ def blocked_out(reviewer: str, authors, blocked, alt_ok) -> bool:
         return False
     if reviewer != "agy":
         return True
-    alt = fallback_for(reviewer, authors)
-    return not alt or alt in blocked or not alt_ok(alt)
+    alt = fallback_for(reviewer, authors, blocked)
+    return not alt or not alt_ok(alt)
 
 
 def _skip_blocked(paths, item, res, authors, blocked, review_call, fallback_calls, log) -> bool:
@@ -457,38 +471,48 @@ def auth_fallback(primary, reviewer: str, authors, make_ask, *, root, provenance
     state = {"used": reviewer, "ask": primary}
     blocked = blocked if blocked is not None else set()
 
-    def chat(prompt, **kw):
+    def call(prompt, **kw):
         try:
-            if state["used"] == reviewer and reviewer in blocked:
-                # `#1324` — 이번 회차 한도로 막힌 리뷰어는 다시 부르지 않는다(`#847`) — 곧바로 대체로 간다
-                raise rg.ReviewChatError(f"{_REVIEWERS[reviewer][0]} 실패 — {BLOCKED_WHY}")
+            if state["used"] in blocked:
+                # `#1324`·`#1338` — 이번 회차 한도로 막힌 리뷰어는 원래·대체 자리 모두 다시 부르지 않는다(`#847`)
+                raise rg.ReviewChatError(f"{_REVIEWERS[state['used']][0]} 실패 — {BLOCKED_WHY}")
             return state["ask"](prompt, **kw)
         except rg.ReviewChatError as error:
             if rq.is_quota(rq.classify(str(error))):
                 blocked.add(state["used"])                 # `#1324` — drain 이 이번 회차 막힌 리뷰어를 기억한다
-            if state["used"] != reviewer:
+            raise
+
+    def switch(error) -> bool:
+        reason = fallback_reason(reviewer, str(error))
+        if not reason:
+            return False
+        who = rq.auth_reviewer(str(error))
+        if who:
+            rq.note_auth(root, who, str(error), logf=log)
+        alt = fallback_for(reviewer, authors, blocked)     # `#1338` — 막힌 후보는 고르지 않는다
+        alt_ask = make_ask(alt) if alt else None
+        if alt_ask is None:
+            log(f"[리뷰큐] {_REVIEWERS[reviewer][0]} {reason} — 대체 리뷰어 없음"
+                f"(작성 계열 {list(authors) or '미상'} · 이번 회차 막힘 {sorted(blocked)}) · 대기로 둔다")
+            return False
+        label, alt_label = _REVIEWERS[reviewer][0], _REVIEWERS[alt][0]
+        # `#1338` — 로그와 리뷰 머리말이 같은 문구를 쓴다
+        same = f"같은 계열 리뷰 — 교차 계열 불가: {label} {reason}" if same_family(alt, authors) else ""
+        log(f"[리뷰큐] {label} {reason} — 대체 리뷰어 {alt_label} 로 한 번 (작성 계열 {list(authors) or '미상'})"
+            + (f" · {same}" if same else ""))
+        provenance["review_model"] = (f"{alt_label} (대체 리뷰어 — {same})" if same
+                                      else f"{alt_label} (대체 리뷰어 — 사유: {label} {reason})")
+        state.update(used=alt, ask=alt_ask)
+        return True
+
+    def chat(prompt, **kw):
+        try:
+            return call(prompt, **kw)
+        except rg.ReviewChatError as error:
+            if state["used"] != reviewer or not switch(error):
                 raise
-            reason = fallback_reason(reviewer, str(error))
-            if not reason:
-                raise
-            who = rq.auth_reviewer(str(error))
-            if who:
-                rq.note_auth(root, who, str(error), logf=log)
-            alt = fallback_for(reviewer, authors)
-            alt_ask = make_ask(alt) if alt else None
-            if alt_ask is None:
-                log(f"[리뷰큐] {_REVIEWERS[reviewer][0]} {reason} — 대체 리뷰어 없음"
-                    f"(작성 계열 {list(authors) or '미상'} · claude 는 후보 아님) · 대기로 둔다")
-                raise
-            label, alt_label = _REVIEWERS[reviewer][0], _REVIEWERS[alt][0]
-            same = same_family(alt, authors)
-            log(f"[리뷰큐] {label} {reason} — 대체 리뷰어 {alt_label} 로 한 번 (작성 계열 {list(authors) or '미상'})"
-                + (" · 같은 계열 리뷰(교차 계열 불가, #1324)" if same else ""))
-            provenance["review_model"] = (
-                f"{alt_label} (대체 리뷰어 — 같은 계열 리뷰 — 교차 계열 불가: {label} {reason})" if same
-                else f"{alt_label} (대체 리뷰어 — 사유: {label} {reason})")
-            state.update(used=alt, ask=alt_ask)
-            return alt_ask(prompt, **kw)
+        # `#1338` — 첫 대체 호출은 except 밖에서 같은 call 로 한다: 그 한도도 blocked 에 남는다
+        return call(prompt, **kw)
 
     return chat, state
 
