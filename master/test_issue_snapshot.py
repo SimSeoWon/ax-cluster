@@ -123,5 +123,20 @@ class SnapshotTests(unittest.TestCase):
         open_url.assert_called_once_with("https://redmine.example/issues/1177.json", timeout=2.0)
 
 
+
+class HeadingTests(unittest.TestCase):
+    """#1299 R444-3·R454-4 — 「#855 …」 처럼 # 뒤 공백 없는 일감 참조 줄은 헤딩이 아니다."""
+
+    def test_issue_reference_line_is_body(self):
+        self.assertEqual(list(S._paragraphs("첫 문단\n#855 에서 이어진 결함이다\n같은 문단 끝")),
+                         ["첫 문단 #855 에서 이어진 결함이다 같은 문단 끝"])
+        spec = "## 문제\n본문 앞\n#979 참조 줄\n본문 뒤\n## 다음\n밖"
+        self.assertEqual(S._problem_section(spec), "본문 앞\n#979 참조 줄\n본문 뒤")
+
+    def test_real_headings_still_split(self):
+        self.assertEqual(list(S._paragraphs("앞\n## 제목\n뒤\n#\n끝")), ["앞", "뒤", "끝"])
+        self.assertEqual(S._problem_section("#문제 아님\n## 문제점\n가\n### 다음"), "가")
+
+
 if __name__ == "__main__":
     unittest.main()

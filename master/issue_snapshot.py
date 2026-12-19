@@ -35,7 +35,8 @@ ACTIVE_STATE = "작업중"
 
 _cache: dict = {}
 _lock = threading.Lock()
-_HEADING_RE = re.compile(r"^\s*#{1,6}\s*(.*?)\s*$")
+# `#1299` R444-3·R454-4 — # 뒤 공백(또는 줄 끝)이 있어야 헤딩이다. 「#855 …」 일감 참조 줄은 본문이다
+_HEADING_RE = re.compile(r"^\s*#{1,6}(?:\s+(.*?))?\s*$")
 
 
 def _fetch_public(issue_id: int) -> dict:
@@ -68,7 +69,7 @@ def _problem_section(spec: str) -> str:
             continue
         if start is not None:
             return "\n".join(lines[start:i])
-        if m.group(1).startswith("문제"):
+        if (m.group(1) or "").startswith("문제"):
             start = i + 1
     return "\n".join(lines[start:]) if start is not None else spec or ""
 
