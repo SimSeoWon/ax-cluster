@@ -45,8 +45,9 @@ def default_base(root: Path) -> str:
 
 def changed_files(root: Path, base: str) -> list[str]:
     """`base` 이후 바뀐 파일(커밋·미커밋·삭제·추적 안 되는 새 파일) — 저장소 상대 경로."""
-    names = set(_git(root, "diff", "--name-only", base).split())
-    names |= set(_git(root, "ls-files", "--others", "--exclude-standard").split())
+    # R781-1 — -z 로 NUL 분리(공백·비ASCII 경로가 쪼개지거나 따옴표·8진수가 되지 않는다)
+    names = set(_git(root, "diff", "--name-only", "-z", base, "--").split("\0"))
+    names |= set(_git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0"))
     return sorted(n for n in names if n)
 
 

@@ -275,8 +275,29 @@ def test_cli_changed_1205() -> None:
         check("--changed + --only 는 rc2", S.main(["--changed", "--only", "x"]) == 2)
 
 
+def test_changed_files_odd_paths_1303() -> None:
+    """R781-1·R782-1 — 공백·한글 경로를 -z 로 그대로 받는다(쪼개지거나 따옴표·8진수가 되지 않는다)."""
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        repo = Path(d)
+
+        def g(*a):
+            return subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout
+        g("init", "-q")
+        for n in ("a b.py", "한글.py"):
+            (repo / n).write_text("x\n", encoding="utf-8")
+        g("add", "-A")
+        g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i")
+        base = g("rev-parse", "HEAD").strip()
+        (repo / "a b.py").write_text("y\n", encoding="utf-8")
+        (repo / "새 파일.py").write_text("z\n", encoding="utf-8")
+        got = CT.changed_files(repo, base)
+        check("#1303 changed_files 공백·한글 경로 그대로", got == ["a b.py", "새 파일.py"], str(got))
+
+
 def main() -> int:
-    for t in (test_parse_counts, test_sweep_real_children, test_parallel_is_actually_parallel,
+    for t in (test_changed_files_odd_paths_1303, test_parse_counts, test_sweep_real_children, test_parallel_is_actually_parallel,
               test_timeout_and_child_env, test_unittest_ok_variants_and_timeout_bytes_970, test_child_tmpdir_is_isolated_and_removed_970,
               test_cli_projects_root_warning, test_cli_setting_source, test_changed_selection_1205,
               test_cli_changed_1205):

@@ -261,6 +261,19 @@ class FilesDeltaTests(DeltaBase):
         self.assertEqual(self.mirror_state(), before)
         self.assertEqual(self.git("rev-parse", "HEAD"), base)
 
+    def test_mode_lookup_is_literal_pathspec_1303(self):
+        # R874-2·R877-4 — 경로의 glob 메타문자를 패턴으로 읽지 않는다(a[1].py 가 a1.py 의 모드를 빌리지 않는다)
+        calls = []
+        real = hd._plumb
+
+        def spy(repo, *args, **kw):
+            calls.append(args)
+            return real(repo, *args, **kw)
+        with patch.object(hd, "_plumb", spy):
+            self.files_delta(self.c0, {"pkg/a[1].py": "x = 1\n"})
+        looked = [a for a in calls if a[:2] == ("ls-files", "-s")]
+        self.assertEqual([a[-1] for a in looked], [":(literal)pkg/a[1].py"], looked)
+
     def test_base_missing_and_bad_paths(self):
         with self.assertRaisesRegex(hc.HealthError, "미러에 없다"):
             self.files_delta("0" * 40, {"pkg/a.py": "x = 1\n"})

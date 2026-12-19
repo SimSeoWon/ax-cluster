@@ -92,7 +92,8 @@ def health_marks(warnings) -> list[dict]:
 
 
 # 경로 안의 <이름>을 먼저 토큰에 포함시켜, 그 뒤 파일명만 경고 대상으로 잡지 않는다.
-_PATH_TOKEN_RE = re.compile(r"(?:[\w./-]|<[^<>\r\n]*>)+")
+# #1303 R675-1 — 닫히지 않은 < · 짝 없는 > 도 토큰에 묶어 그 토큰 전체를 뺀다.
+_PATH_TOKEN_RE = re.compile(r"(?:[\w./<>-]|<[^<>\r\n]*>)+")
 _PATH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:py|h|hpp|cpp|cc|cs|ts|js)\b")
 
 
@@ -106,7 +107,7 @@ def plan_target_files(body: str) -> list[str]:
     found = set()
     for task in plan.tasks if plan else ():
         for token in _PATH_TOKEN_RE.findall(task.target or ""):
-            if "<" not in token:
+            if "<" not in token and ">" not in token:
                 found.update(_PATH_RE.findall(token))
     return sorted(found)
 

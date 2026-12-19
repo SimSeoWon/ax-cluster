@@ -136,7 +136,9 @@ def target_of(name: str) -> str:
 def _tree(paths: ProjectPaths, rev: str, git=_git) -> dict:
     """리비전의 검사 대상 → `{파일: blob}`. 헤더가 먼저 온다."""
     out: dict = {}
-    for row in git(paths.repo, "ls-tree", "-r", rev).splitlines():
+    for row in git(paths.repo, "ls-tree", "-rz", rev).split("\0"):    # R802-1 — 비ASCII 경로 원문
+        if not row:
+            continue
         meta, _, name = row.partition("\t")
         if in_scope(paths, name):
             out.setdefault(target_of(name), {})[name] = meta.split()[2]

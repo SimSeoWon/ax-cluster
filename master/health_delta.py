@@ -241,7 +241,8 @@ def files_delta(paths, base: str, files: dict, *, planned=(), git=common._git) -
                 rows.append(f"0 {'0' * 40}\t{name}")
                 continue
             blob = _plumb(tmp, "hash-object", "-w", "--stdin", data=str(text).encode("utf-8")).strip()
-            mode = (_plumb(tmp, "ls-files", "-s", "--", name, env=env).split() or ["100644"])[0]
+            # R874-2 — glob 메타문자를 패턴으로 읽지 않게 literal pathspec
+            mode = (_plumb(tmp, "ls-files", "-s", "--", f":(literal){name}", env=env).split() or ["100644"])[0]
             rows.append(f"{mode} {blob}\t{name}")
         _plumb(tmp, "update-index", "--index-info", env=env, data="".join(r + "\n" for r in rows).encode("utf-8"))
         tree = _plumb(tmp, "write-tree", env=env).strip()

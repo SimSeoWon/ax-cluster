@@ -991,6 +991,28 @@ class SearchWarningTests(Base):
         self.assertEqual(hw.health_marks([{"file": "pkg/한글.py", "label": "H9"}]), [])
         self.assertEqual((hw.lane_note([]), hw.health_marks([])), ("", []))
 
+    def test_plan_targets_skip_unclosed_placeholder_1303(self):
+        # R675-1·R676-1 — 닫히지 않은 < · 짝 없는 > 가 든 토큰은 뒤쪽 조각도 경로로 뽑지 않는다
+        body = ("<!-- ax:plan:begin v=1 -->\n| ID | 상태 | 목표 | 대상 | 선행 | 검증 | 근거 |\n|---|---|---|---|---|---|---|\n"
+                "| T1 | 대기 | x | pkg/<name/a.py · pkg/ok.py | — | y | |\n"
+                "| T2 | 대기 | x | pkg/x>/b.py | — | y | |\n"
+                "<!-- ax:plan:end -->")
+        self.assertEqual(hw.plan_target_files(body), ["pkg/ok.py"])
+
+    def test_tree_keeps_non_ascii_paths_1303(self):
+        # R802-1 — ls-tree 를 -z 로 읽어 한글·공백 경로가 원문 키로 잡힌다
+        from master import health_common as hcm
+        for name in ("pkg/한 글.py", "pkg/plain.py"):
+            p = self.repo / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "k"],
+                       check=True)
+        got = hcm._tree(self.paths, "HEAD")
+        self.assertIn("pkg/한 글.py", got)
+        self.assertIn("pkg/plain.py", got)
+
     def test_ticket_warnings_from_plan_targets_1133(self):
         body = ("<!-- ax:plan:begin v=1 -->\n| ID | 상태 | 목표 | 대상 | 선행 | 검증 | 근거 |\n|---|---|---|---|---|---|---|\n"
                 "| T1 | 대기 | x | `pkg/a.py`, (pkg/b.py) · `Source/G/Private/Foo.cpp` | — | y | |\n"
