@@ -57,6 +57,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from master import compare_block as CB
 from master import map_block as MB
 from master import map_diagram as MD
 
@@ -80,6 +81,7 @@ OUT_TO_FOG = "out_to_fog"
 NODE_OUT = "node_out"                               # `#1000` T3 — 노드를 표에서 빼 범위 밖으로
 HALT = "halt"                                       # `#1350` 골 오류 — 지도를 멈춘다(사유 필수)
 DESTINATION_RESET = "destination_reset"             # `#1350` 정지 중에만 — 골 재지정 + 이전 노드 재검증
+RESTART_REOPEN = "restart_reopen"                   # `#1350` 보정 — 재시작 중 「완료」로 남은 이전 노드 일감을 연다
 EDIT_LABELS = {
     FOG_ADD: "안개 추가",
     FOG_RESOLVE: "안개 해소",
@@ -90,6 +92,7 @@ EDIT_LABELS = {
     NODE_OUT: "노드 → 범위 밖",
     HALT: "정지",
     DESTINATION_RESET: "골 재지정",
+    RESTART_REOPEN: "재시작 일감 열기(보정)",
 }
 OUT_SEP = " — "                                     # 범위 밖 줄 「요지 — 이유」
 
@@ -458,82 +461,72 @@ def next_action(block: MB.MapBlock) -> dict:
 
 
 def restart_stage(block: MB.MapBlock) -> dict:
-    """🔴 `#1350` — 재시작 단계. 이전 노드(재시작 절) 밖에서 ① 골 쪽 프리필 · ② 바닥 쪽 프리필이 끝났는가.
+    """🔴 `#1350` — 재시작 단계. **새 노드 없이** 이전 노드(재시작 절)를 셋으로 나눈다.
 
-    {"goal": [노드…], "floor": [노드…], "goal_done", "floor_done", "stage": 1|2|3}. 재시작 절이 비면 stage 0.
+    ① 골 쪽 프리필 → ② 바닥 쪽 프리필 → ③ 나머지. 재시작 절에 남은 노드가 아직 대조·확인이 안 끝난 것이다
+    (다시 완료되거나 확인되면 절에서 걷힌다). 단계 = 남은 노드가 있는 가장 앞 묶음.
+    {"goal", "floor", "rest": [노드…], "goal_done", "floor_done", "stage": 1|2|3}. 재시작 절이 비면 stage 0.
     """
     if not block.restart:
-        return {"goal": [], "floor": [], "goal_done": True, "floor_done": True, "stage": 0}
-    old = set(block.restart)
-    new = [n for n in sorted(block.nodes, key=lambda x: MB.id_key(x.id)) if n.id not in old and n.type == PREFILL]
-    goal = [n for n in new if side_of(block, n.id) == "goal"]
-    floor = [n for n in new if side_of(block, n.id) == "floor"]
-    goal_done = any(n.state == DONE for n in goal)
-    floor_done = any(n.state == DONE for n in floor)
-    stage = 1 if not goal_done else 2 if not floor_done else 3
-    return {"goal": goal, "floor": floor, "goal_done": goal_done, "floor_done": floor_done, "stage": stage}
+        return {"goal": [], "floor": [], "rest": [], "goal_done": True, "floor_done": True, "stage": 0}
+    old = [block.node(x) for x in block.restart]
+    old = sorted((n for n in old if n is not None and n.state != DONE), key=lambda x: MB.id_key(x.id))
+    goal = [n for n in old if n.type == PREFILL and side_of(block, n.id) == "goal"]
+    floor = [n for n in old if n.type == PREFILL and side_of(block, n.id) == "floor"]
+    rest = [n for n in old if n not in goal and n not in floor]
+    stage = 1 if goal else 2 if floor else 3
+    return {"goal": goal, "floor": floor, "rest": rest, "goal_done": not goal, "floor_done": not floor,
+            "stage": stage}
+
+
+def restart_turn(block: MB.MapBlock) -> list:
+    """`#1350` — 지금 단계에서 대조할 이전 노드 목록(번호 순)."""
+    st = restart_stage(block)
+    return {1: st["goal"], 2: st["floor"], 3: st["rest"]}.get(st["stage"], [])
 
 
 def restart_gate_why(block: MB.MapBlock, nid=None, *, verify: bool = False) -> str:
-    """🔴 `#1350` — 정지·재시작 순서 관문. 거절 사유 글(통과면 "").
+    """🔴 `#1350` — 정지·재시작 관문. 거절 사유 글(통과면 "").
 
-    정지 중이면 모두 거절. 재시작 중 선점은 ①(골 쪽 새 프리필) → ②(바닥 쪽 새 프리필, ① 완료 뒤)만,
-    이전 노드의 확인(`verify=True` — 재검증 완료·유지·재작업)은 ①② 완료 뒤에만.
+    정지 중이면 모두 거절. 재시작 중(사용자 결정 2026-12-20): 새 노드 등록·선점·분산 발주는 **전부 거절**한다 —
+    이전 노드는 대조 → 확인 닫기·재작업으로만 처리하고, 새 노드는 재시작이 끝난 뒤 붙인다. `verify=True`(대조·확인
+    닫기·재작업)는 그 노드가 지금 단계(①골 쪽 프리필 → ②바닥 쪽 프리필 → ③나머지)의 노드일 때만 통과.
     """
     if block.halt:
         return (f"지도 정지 중이다 — {block.halt}. 골 재지정(op {DESTINATION_RESET})으로 정지를 푼 뒤 진행한다")
     if not block.restart:
         return ""
     st = restart_stage(block)
+    turn = restart_turn(block)
+    turn_s = ", ".join(MB.label(n.id) for n in turn)
     if verify:
-        if st["stage"] < 3:
-            return (f"재시작 {'①' if st['stage'] == 1 else '②'} 이 안 끝났다 — 새 골 리서치(①)와 지금 상태 판정(②)이 "
-                    "끝난 뒤 이전 노드를 하나씩 확인한다")
-        return ""
-    if nid is None:
-        return "재시작 중이다 — ①골 프리필 · ②상태 프리필 노드만 선점한다(분산 발주 없음)"
-    if nid in block.restart:
-        return f"{MB.label(nid)} 는 이전 골의 노드다 — 재시작 ③ 에서 확인(재검증 완료·재작업·범위 밖)으로 처리한다"
-    if any(n.id == nid for n in st["goal"]):
-        return ""
-    if any(n.id == nid for n in st["floor"]):
-        return "" if st["goal_done"] else "재시작 ① 골 프리필이 끝나기 전에는 ② 상태 프리필을 선점하지 않는다"
-    return "재시작 중에는 ①골 프리필 · ②상태 프리필 노드만 선점한다 — 이전 노드 확인(③)이 끝난 뒤 다음 노드로 간다"
+        if nid is None or nid not in block.restart or any(n.id == nid for n in turn):
+            return ""
+        return (f"{MB.label(nid)} 는 아직 차례가 아니다 — 지금은 재시작 {_STAGE_NAMES[st['stage']]} 단계: {turn_s}. "
+                "앞 단계 노드의 대조·확인이 끝난 뒤 다음 단계로 간다")
+    return (f"재시작 중이다(지금 {_STAGE_NAMES[st['stage']]}: {turn_s}) — 이전 노드 대조가 다 끝날 때까지 새 노드 "
+            "등록·선점·분산 발주를 하지 않는다. 이전 노드는 wayfinder_compare_tool 로 대조한 뒤 확인 닫기·재작업한다")
+
+
+_STAGE_NAMES = {1: "① 골 쪽 프리필", 2: "② 바닥 쪽 프리필", 3: "③ 나머지 이전 노드"}
 
 
 def _restart_action(block: MB.MapBlock) -> dict:
-    """`#1350` next_action 의 restart 갈래 — 단계별 할 일."""
+    """`#1350` next_action 의 restart 갈래 — 지금 단계의 다음 이전 노드와 그 노드의 「이전 작업 대조」."""
     st = restart_stage(block)
     old = [_brief(block.node(x)) for x in block.restart]
-    old_s = ", ".join(f"{MB.label(x['id'])} {x['title']}({x['state']})" for x in old)
+    turn = restart_turn(block)
     fog = list(block.fog)
-    out = {"kind": "restart", "stage": st["stage"], "nodes": old, "fog": fog}
-    fog_s = (" · 안개를 새 골 기준으로 다시 본다: " + " / ".join(fog)) if fog else ""
-    if st["stage"] == 1:
-        open_ = [n for n in st["goal"] if n.state != DONE]
-        if open_:
-            out["options"] = ["wayfinder_claim_tool"]
-            out["say"] = (f"재시작 ① 골 프리필 진행: {', '.join(_node_row(n) for n in open_)} — 새 골을 리서치·분석한다"
-                          + fog_s)
-        else:
-            out["options"] = ["wayfinder_propose_tool"]
-            out["say"] = ("재시작 ① — 새 골을 리서치·분석할 골 쪽 프리필(부모 「목적지」)을 wayfinder_propose_tool 로 "
-                          "제안한다(동의 뒤 등록)" + fog_s)
-    elif st["stage"] == 2:
-        open_ = [n for n in st["floor"] if n.state != DONE]
-        target = f" 판정표 대상에 이전 노드 결과물(커밋·파일)을 넣는다: {old_s}"
-        if open_:
-            out["options"] = ["wayfinder_claim_tool"]
-            out["say"] = f"재시작 ② 상태 프리필 진행: {', '.join(_node_row(n) for n in open_)} —" + target
-        else:
-            out["options"] = ["wayfinder_propose_tool"]
-            out["say"] = ("재시작 ② — 새 골 기준으로 지금 상태를 판정할 바닥 쪽 프리필(부모 Root)을 제안한다 —"
-                          + target)
-    else:
-        out["options"] = ["wayfinder_verified_tool", "wayfinder_rework_tool", "wayfinder_edit_propose_tool"]
-        out["say"] = (f"재시작 ③ 이전 노드를 하나씩 새 골과 대조한다: {old_s} — 맞으면 wayfinder_verified_tool(근거) · "
-                      "틀리면 wayfinder_rework_tool(동의 — 그 노드 일감을 다시 열어 롤백·수정) · 필요 없으면 "
-                      f"op={NODE_OUT}")
+    nxt = turn[0]
+    out = {"kind": "restart", "stage": st["stage"], "nodes": old, "fog": fog,
+           "turn": [_brief(n) for n in turn], "compare": _brief(nxt),
+           "options": ["wayfinder_compare_tool", "wayfinder_verified_tool", "wayfinder_rework_tool"]}
+    fog_s = (" · 안개도 새 골 기준으로 다시 본다: " + " / ".join(fog)) if fog else ""
+    out["say"] = (f"재시작 {_STAGE_NAMES[st['stage']]} — 다음 노드 {_node_row(nxt)}: 먼저 이전 작업 대조"
+                  f"(wayfinder_compare_tool, 행 없이 = 옛 스펙·플랜·커밋·판정표를 새 골과 나란히 본다) → 항목마다 "
+                  "맞음/다름/필요 없음을 사용자와 정해 기록 → 전부 맞음이면 wayfinder_verified_tool(확인 닫기) · "
+                  "다름/필요 없음이 있으면 wayfinder_rework_tool(동의 — 옛 기준을 「이전 골 기준」 절로 옮기고 그 노드에서 "
+                  f"새 인터뷰). 이 단계 남은 노드: {', '.join(_node_row(n) for n in turn)}" + fog_s)
     return out
 
 
@@ -1195,9 +1188,15 @@ def _sync(rid: int, closed_node, note: str, rm, log: _Log) -> dict:
         n = block.node(cid)
         if n is None:
             return _refuse(log, f"#{cid} 는 Root #{rid} 지도의 노드가 아니다")
-        status = _get(rm, cid).get("status")
+        ciss = _get(rm, cid)
+        status = ciss.get("status")
         if status != DONE:
             return _refuse(log, f"#{cid} 의 Redmine 상태가 「{status}」다 — 「{DONE}」일 때만 완료로 옮긴다")
+        if n.state != DONE and cid in block.restart:  # 🔴 #1350 — 대조에 「필요 없음」이 있던 재시작 노드는 롤백됨 절에
+            line = _rollback_line(block, cid, ciss.get("description") or "")
+            if line and line not in block.rollback:
+                block.rollback.append(line)
+                log(f"롤백됨 + {line}")
         if n.state != DONE:
             log(f"#{cid} 상태 {n.state} → {DONE}")
             fresh = n.state != REVERIFY
@@ -1224,6 +1223,21 @@ def _sync(rid: int, closed_node, note: str, rm, log: _Log) -> dict:
                            + " (등록은 제안·동의 뒤, wayfinder_propose_tool·wayfinder_edit_propose_tool fog_add)")
     log(f"다음 행동({nxt['kind']}) — {nxt['say']}")
     return {"ok": True, "changed": changed, "frontier": _frontier_list(new), "next": nxt, "log": log.lines}
+
+
+def _rollback_line(block: MB.MapBlock, cid, body: str) -> str:
+    """`#1350` — 마감하는 재시작 노드의 지금 골 기준 대조에 「필요 없음」이 있으면 롤백됨 절 한 줄, 없으면 ""."""
+    try:
+        rows = CB.parse(body)
+        current = CB.goal_of(body) == CB.goal_key(block.destination)
+    except CB.CompareError:
+        return ""
+    if not current or not CB.has_unneeded(rows):
+        return ""
+    heads = CB.prev_sections(body)
+    m = re.search(r"\d{4}-\d{2}-\d{2}", heads[-1]) if heads else None
+    gist = "필요 없음: " + ", ".join(r.target for r in rows if r.verdict == CB.UNNEEDED)
+    return MB.rollback_text(cid, m.group(0) if m else _today(), gist)
 
 
 def _impact_candidates(block: MB.MapBlock, cid, rm=None) -> list:
@@ -1496,7 +1510,7 @@ def register_node(root_id, proposal, *, user_answer, prompt_id="", prompts=None,
     root = _get(rm, rid)
     body = root.get("description") or ""
     block = _parse_map(body, rid)
-    if block.halt:                                 # 🔴 #1350 — 정지 중에는 노드를 붙이지 않는다
+    if block.halt or block.restart:                # 🔴 #1350 — 정지·재시작 중에는 노드를 붙이지 않는다
         return _refuse(log, restart_gate_why(block))
     diffs = _differences(rm, rid, block)
     if diffs:
@@ -1551,7 +1565,7 @@ def register_node(root_id, proposal, *, user_answer, prompt_id="", prompts=None,
 # ── 지도 편집 (`#1000` T2) ────────────────────────────────────────────────
 
 _SECTION_NAMES = {"destination": "목적지", "fog": "안개", "out_of_scope": "범위 밖", "nodes": "노드",
-                  "halt": "정지"}
+                  "halt": "정지", "restart": "재시작"}
 
 
 def _no_text(op: str, text) -> None:
@@ -1657,6 +1671,30 @@ def _plan_destination_reset(b, target, text, reason, exact) -> dict:
             "extra": {"restart": list(b.restart), "reverify": turned, "same_text": same}}
 
 
+def _plan_restart_reopen(b, target, text, reason, exact) -> dict:
+    """`#1350` 보정 — 지도는 바꾸지 않는다. 재시작 중일 때만. 열 일감은 Redmine 을 읽어 propose/apply 가 정한다."""
+    if b.halt:
+        raise _RuleRefusal(f"지도 정지 중이다 — 골 재지정(op {DESTINATION_RESET})이 먼저다")
+    if not b.restart:
+        raise _RuleRefusal("재시작 중이 아니다 — 다시 열 이전 노드가 없다")
+    if target is not None:
+        raise WayfinderError(f"{RESTART_REOPEN}: target 을 받지 않는다 — 재시작 절의 노드 전부가 대상이다")
+    _no_text(RESTART_REOPEN, text)
+    return {"target": None, "text": "", "sections": ("restart",)}
+
+
+def _reopen_targets(rm, block: MB.MapBlock) -> list:
+    """`#1350` 보정 대상 — 재시작 절의 일감 있는 노드 중 지도는 재검증인데 Redmine 이 「완료」인 것(번호 순)."""
+    out = []
+    for nid in sorted(block.restart, key=MB.id_key):
+        n = block.node(nid)
+        if n is None or MB.is_planned(nid) or n.state != REVERIFY:
+            continue
+        if _get(rm, nid).get("status") == DONE:
+            out.append(nid)
+    return out
+
+
 def _plan_out_edit(b, target, text, reason, exact) -> dict:
     line = _pick(b.out_of_scope, target, "범위 밖", exact=exact)
     text = _check_line(text, "범위 밖")
@@ -1716,6 +1754,7 @@ def _plan_node_out(b, target, text, reason, exact) -> dict:
     b.out_of_scope.append(line)
     computed = compute_states(b)                      # 미리보기에도 바뀐 상태(Frontier)를 보인다
     b.nodes, b.diagram = computed.nodes, computed.diagram
+    b.restart = computed.restart                      # `#1350` — 범위 밖으로 뺀 노드는 재시작 대상에서도 빠진다
     return {"target": nid, "text": line, "sections": ("nodes", "out_of_scope"),
             "extra": {"node": node, "children": [], "dependents": dependents}}
 
@@ -1730,6 +1769,7 @@ _EDIT_PLANNERS = {
     NODE_OUT: _plan_node_out,
     HALT: _plan_halt,
     DESTINATION_RESET: _plan_destination_reset,
+    RESTART_REOPEN: _plan_restart_reopen,
 }
 
 
@@ -1766,7 +1806,8 @@ def _plan_edit(block: MB.MapBlock, op, target, text, reason, *, exact: bool = Fa
 def _fmt_sections(sec: dict) -> str:
     parts = []
     for k, v in sec.items():
-        shown = (" · ".join(v) or "없음") if isinstance(v, list) else v
+        shown = (" · ".join(MB.label(x) if isinstance(x, int) else str(x) for x in v) or "없음") \
+            if isinstance(v, list) else v
         parts.append(f"{_SECTION_NAMES.get(k, k)} [{shown}]")
     return " / ".join(parts)
 
@@ -1803,6 +1844,11 @@ def propose_edit(root_id, op, *, target=None, text="", reason="", rm=None, logf=
     if plan["unlinks"]:                           # `#1091` — 노드 없이 걷히는 안개를 기다리던 선행이 풀린다
         proposal["unlinks"] = plan["unlinks"]
         extra = " · " + " · ".join(plan["unlinks"])
+    if op == RESTART_REOPEN:
+        proposal["reopen"] = _reopen_targets(rm, block)
+        if not proposal["reopen"]:
+            return _refuse(log, f"Root #{rid} {label} 거절 — 「완료」로 남은 재시작 대상 일감이 없다 · 쓰기 0건")
+        extra = " · 다시 열 일감 " + ", ".join(MB.label(x) for x in proposal["reopen"]) + f" → 「{REWORK_STATUS}」·0%"
     if op == NODE_OUT:
         rels = _relations_of(rm, plan["target"])
         proposal.update(plan["extra"], relations=sorted(r["id"] for r in rels))
@@ -1845,7 +1891,7 @@ def apply_edit(root_id, proposal, *, user_answer, rm=None, logf=None, lock_root=
         return _refuse(log, f"Root #{rid} 지도와 Redmine 이 어긋난다 — 고치지 않는다 ({len(diffs)}건)",
                        differences=diffs)
     # fog_resolve·fog_to_out·node_out 의 제안 text 는 결과 표시일 뿐 입력이 아니다(out_to_fog 는 제안 때 정한 글 그대로)
-    text = "" if op in (FOG_RESOLVE, FOG_TO_OUT, NODE_OUT, HALT) else proposal.get("text", "")
+    text = "" if op in (FOG_RESOLVE, FOG_TO_OUT, NODE_OUT, HALT, RESTART_REOPEN) else proposal.get("text", "")
     try:
         plan = _plan_edit(block, op, proposal.get("target"), text, proposal.get("reason", ""),
                           exact=True)
@@ -1869,6 +1915,15 @@ def apply_edit(root_id, proposal, *, user_answer, rm=None, logf=None, lock_root=
         if held:
             return _refuse(log, "일감 잠금 중인 이전 노드가 있다 — 보류(issue_pause)·마감부터 한다: "
                            + ", ".join(MB.label(x) for x in held), locked=held)
+    reopen: list = []
+    if op == RESTART_REOPEN:                       # 🔴 #1350 보정 — 지금 Redmine 으로 다시 계산한다
+        reopen = _reopen_targets(rm, plan["block"])
+        if not reopen:
+            return _refuse(log, f"Root #{rid} {label} 거절 — 「완료」로 남은 재시작 대상 일감이 없다 · 쓰기 0건")
+        held = sorted(set(_locked_nodes(rid, rm, lock_root)) & set(reopen), key=MB.id_key)
+        if held:
+            return _refuse(log, "일감 잠금 중인 노드가 있다 — 보류·마감부터 한다: "
+                           + ", ".join(MB.label(x) for x in held), locked=held)
     notes = (f"Wayfinder 맵 편집 — {label}\n"
              f"전: {_fmt_sections(plan['before'])}\n"
              f"후: {_fmt_sections(plan['after'])}\n"
@@ -1879,6 +1934,8 @@ def apply_edit(root_id, proposal, *, user_answer, rm=None, logf=None, lock_root=
                 f" · 완료 → 재검증: {' · '.join(MB.label(x) for x in plan['extra']['reverify']) or '없음'}"
                 + (" · 목적지 문장 그대로 — 재시작만" if plan["extra"]["same_text"] else "") + "\n"
                 if op == DESTINATION_RESET else "")
+             + (f"다시 열 일감(「{REWORK_STATUS}」·0%): {' · '.join(MB.label(x) for x in reopen)}\n"
+                if op == RESTART_REOPEN else "")
              + f"사용자 답: {user_answer}")
     log(f"편집 적용 Root #{rid} {label} — 사용자 답: {user_answer}")
     if op == NODE_OUT:
@@ -1889,22 +1946,53 @@ def apply_edit(root_id, proposal, *, user_answer, rm=None, logf=None, lock_root=
         return _stopped(log, "Root 본문", str(e), [])
     out = {"ok": True, "op": op, "before": plan["before"], "after": plan["after"],
            "pending": [MB.pending_text(p) for p in queued], "next": next_action(new), "log": log.lines}
-    if op == DESTINATION_RESET:                    # 이전 노드 일감은 닫지 않는다 — 노트만(명세·히스토리 보존)
+    if op == DESTINATION_RESET:                    # 🔴 완료였던 이전 노드 일감은 다시 연다 — 명세·히스토리는 그대로
         out.update(restart=plan["extra"]["restart"], reverify=plan["extra"]["reverify"],
-                   **_reset_notes(rm, rid, plan, log))
+                   **_reset_issues(rm, rid, plan, log))
+    if op == RESTART_REOPEN:                       # 지도는 그대로 — 일감만 연다(명세·플랜·노트는 그대로)
+        done, failed = [], []
+        for nid in reopen:
+            err = _reopen_issue(rm, nid, rid, f"웨이파인더 재시작 보정 — 맵 Root #{rid} 골 재지정 뒤 「완료」로 남아 "
+                                f"있던 이전 노드 일감을 다시 연다. 이전 작업을 새 골과 대조한 뒤 확인 닫기 또는 재작업한다\n"
+                                f"사용자 답: {user_answer}", log)
+            (failed if err else done).append(nid)
+        out.update(reopened=done, reopen_failed=failed)
+        if failed:
+            out.update(ok=False, step="일감 다시 열기", map_written=True)
     return out
 
 
-def _reset_notes(rm, rid: int, plan: dict, log: _Log) -> dict:
-    """`#1350` — 골 재지정 뒤 이전 노드 일감마다 노트 한 줄. 실패는 지도를 되돌리지 않고 목록으로 알린다."""
-    noted, failed = [], []
+def _reopen_issue(rm, nid, rid: int, note: str, log: _Log) -> str:
+    """`#1350` — 노드 일감을 「진행」·0% + 노트로 연다. 실패 사유 글(성공이면 "")."""
+    try:
+        got = rm.update_issue(nid, notes=note, status_name=REWORK_STATUS, done_ratio=0)
+    except Exception as e:                           # noqa: BLE001 — 지도는 이미 썼다, 목록으로 알린다
+        got = f"[주의] {type(e).__name__}: {e}"
+    if str(got).startswith("[주의]"):
+        log(f"[주의] #{nid} 다시 열기 실패 — {got} (지도는 이미 썼다)")
+        return str(got)
+    log(f"쓰기 — #{nid} 「{REWORK_STATUS}」·0% 로 다시 열기 (Root #{rid} 골 재지정)")
+    return ""
+
+
+def _reset_issues(rm, rid: int, plan: dict, log: _Log) -> dict:
+    """🔴 `#1350` — 골 재지정 뒤 이전 노드 일감: 완료였던 노드(지도 → 재검증)는 「진행」·0% + 노트로 다시 열고,
+    나머지는 노트만 남긴다. 명세·플랜·노트는 지우지 않는다(대조·롤백 근거). 실패는 지도를 되돌리지 않고 목록으로 알린다."""
+    reopened, noted, failed = [], [], []
+    turned = set(plan["extra"]["reverify"])
     for nid in plan["extra"]["restart"]:
         if MB.is_planned(nid):
             continue
+        note = (f"웨이파인더 골 재지정 — 맵 Root #{rid} 목적지가 바뀌었다: {plan['text']}\n"
+                "이 노드는 재시작 순서(①골 쪽 프리필 → ②바닥 쪽 프리필 → ③나머지)에 따라 먼저 이전 작업을 새 골과 "
+                "대조한다(wayfinder_compare_tool). 옛 명세·플랜·판정표는 그대로 남아 있다")
+        if nid in turned:
+            err = _reopen_issue(rm, nid, rid, note, log)
+            (failed if err else reopened).append(nid)
+            continue
         try:
-            got = rm.update_issue(nid, notes=f"웨이파인더 골 재지정 — 맵 Root #{rid} 목적지가 바뀌었다. 이 노드는 "
-                                             f"새 골과 다시 대조한다(재시작 ③): {plan['text']}")
-        except Exception as e:                       # noqa: BLE001 — 지도는 이미 썼다, 목록으로 알린다
+            got = rm.update_issue(nid, notes=note)
+        except Exception as e:                       # noqa: BLE001
             got = f"[주의] {type(e).__name__}: {e}"
         if str(got).startswith("[주의]"):
             failed.append(nid)
@@ -1912,7 +2000,7 @@ def _reset_notes(rm, rid: int, plan: dict, log: _Log) -> dict:
         else:
             noted.append(nid)
             log(f"쓰기 — #{nid} 골 재지정 노트")
-    return {"noted": noted, "note_failed": failed}
+    return {"reopened": reopened, "noted": noted, "note_failed": failed}
 
 
 def _apply_node_out(rm, rid: int, body: str, new: MB.MapBlock, plan: dict, notes: str, log: _Log) -> dict:
@@ -2050,9 +2138,192 @@ def claim(root_id, node_id, owner="", *, prepare_only=False, project="", rm=None
             "log": log.lines}
 
 
+# ── 이전 작업 대조 (`#1350` T9) ─────────────────────────────────────────
+
+def _today() -> str:
+    return datetime.now().astimezone().date().isoformat()
+
+
+def _default_track(rid: int, rm):
+    """노드 일감 번호 → 마감 추적 라운드 목록 · (base, end) → 바뀐 파일. Root 프로젝트의 트윈·작업 저장소에서 읽는다."""
+    import subprocess
+
+    from master import wayfinder_project as WP
+    from master.context_synth import issue_track
+    from master.issue_flow import _default_review_root
+    project = WP.for_root(rid, rm=rm, require_mount=False)
+    twin = _default_review_root(project.name)
+
+    def rounds(nid):
+        return issue_track.rounds(twin, nid)
+
+    def files(base, end):
+        r = subprocess.run(["git", "-C", str(project.checkout), "diff", "--name-only", "-z", base, end],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode:
+            raise RuntimeError((r.stderr or r.stdout).strip()[-200:] or f"git diff rc {r.returncode}")
+        return [x for x in r.stdout.split("\0") if x]
+    return rounds, files
+
+
+def _old_work(body: str, nid, rounds, files, unread: list) -> dict:
+    """노드 일감 본문·마감 추적에서 옛 작업 — 스펙 글 · 플랜 태스크·체크리스트 · 판정표 · 마감 커밋과 바뀐 파일."""
+    from master import plan_block as PB
+    from master import spec_block as SB
+    from master import verdict_block as VB
+    out: dict = {"spec": None, "plan": [], "checklist": [], "verdict": [], "commits": []}
+    try:
+        out["spec"] = SB.parse(body)
+    except Exception as e:                                   # noqa: BLE001 — 읽지 못한 것은 목록으로
+        unread.append(f"스펙 영역: {e}")
+    try:
+        plan = PB.parse(body)
+        if plan is not None:
+            out["plan"] = [{"id": t.id, "state": t.state, "goal": t.goal, "target": t.target,
+                            "evidence": t.evidence} for t in plan.tasks]
+            out["checklist"] = [{"id": c.id, "state": c.state, "item": c.item, "evidence": c.evidence}
+                                for c in plan.checklist]
+    except Exception as e:                                   # noqa: BLE001
+        unread.append(f"플랜 영역: {e}")
+    try:
+        out["verdict"] = [{"target": v.target, "verdict": v.verdict, "evidence": v.evidence}
+                          for v in (VB.parse(body) or [])]
+    except Exception as e:                                   # noqa: BLE001
+        unread.append(f"판정표: {e}")
+    try:
+        for r in rounds(nid) if rounds else ():
+            item = {"base": r.get("base"), "end": r.get("end"),
+                    "hashes": [h.get("sha") for h in r.get("hashes") or []], "files": []}
+            try:
+                item["files"] = files(item["base"], item["end"]) if files else []
+            except Exception as e:                           # noqa: BLE001
+                unread.append(f"바뀐 파일 {str(item['base'])[:12]}..{str(item['end'])[:12]}: {e}")
+            out["commits"].append(item)
+    except Exception as e:                                   # noqa: BLE001
+        unread.append(f"마감 추적: {e}")
+    return out
+
+
+def compare_view(root_id, node_id, *, rm=None, logf=None, track=None) -> dict:
+    """🔴 `#1350` — 이전 작업 대조 보기(읽기만). 노드의 옛 스펙·플랜·판정표·마감 커밋과 바뀐 파일을 새 골과 나란히.
+
+    `track` 은 (rounds(nid), files(base, end)) — 비우면 Root 프로젝트의 마감 추적·작업 저장소에서 읽는다.
+    못 읽은 것은 거절하지 않고 `unread` 에 사유로 남긴다(사람이 보고 판단한다).
+    """
+    log, rm = _log_of(logf), _port(rm)
+    rid = _issue_id(root_id, "Root")
+    nid = _node_ref(node_id, "노드")
+    _, block = _load(rm, rid)
+    block = compute_states(block)
+    n = block.node(nid)
+    if n is None:
+        return _refuse(log, f"{MB.label(nid)} 는 Root #{rid} 지도의 노드가 아니다")
+    unread: list = []
+    goal = CB.goal_key(block.destination)
+    out = {"ok": True, "root": rid, "node": _brief(n), "destination": block.destination, "goal": goal,
+           "restart_target": nid in block.restart, "in_turn": any(x.id == nid for x in restart_turn(block)),
+           "stage": restart_stage(block)["stage"]}
+    if MB.is_planned(nid):
+        out.update(planned=True, spec=None, plan=[], checklist=[], verdict=[], commits=[], compare=None,
+                   prev_sections=[], unread=["예정 노드 — 일감이 없어 옛 작업이 없다"], log=log.lines)
+        return out
+    body = _get(rm, nid).get("description") or ""
+    if track is None:
+        try:
+            track = _default_track(rid, rm)
+        except Exception as e:                               # noqa: BLE001
+            unread.append(f"마감 추적·저장소를 풀지 못했다: {e}")
+            track = (None, None)
+    out.update(_old_work(body, nid, track[0], track[1], unread))
+    try:
+        rows = CB.parse(body)
+        out["compare"] = None if rows is None else {
+            "goal": CB.goal_of(body), "current": CB.goal_of(body) == goal,
+            "rows": [{"target": r.target, "verdict": r.verdict, "evidence": r.evidence} for r in rows]}
+    except CB.CompareError as e:
+        out["compare"] = None
+        unread.append(f"대조 영역: {e}")
+    out["prev_sections"] = CB.prev_sections(body)
+    out["unread"] = unread
+    log(f"이전 작업 대조 보기 {MB.label(nid)} — 플랜 {len(out['plan'])} · 판정표 {len(out['verdict'])} · "
+        f"마감 {len(out['commits'])}회 · 못 읽음 {len(unread)}")
+    out["log"] = log.lines
+    return out
+
+
+def _restart_compare(rm, block: MB.MapBlock, nid) -> tuple[list | None, str]:
+    """재시작 대상 노드의 지금 골 기준 대조 행 → (행|None, 거절 사유)."""
+    body = _get(rm, nid).get("description") or ""
+    try:
+        rows = CB.parse(body)
+        got_goal = CB.goal_of(body)
+    except CB.CompareError as e:
+        return None, f"{MB.label(nid)} 대조 영역이 깨졌다 — {e}"
+    if rows is None or got_goal != CB.goal_key(block.destination):
+        return None, (f"{MB.label(nid)} 는 지금 골 기준 이전 작업 대조가 없다 — wayfinder_compare_tool 로 먼저 보고 "
+                      "항목마다 맞음/다름/필요 없음을 사용자와 정해 기록한다")
+    return rows, ""
+
+
+@_root_locked
+def compare_write(root_id, node_id, rows, *, user_answer, rm=None, logf=None) -> dict:
+    """🔴 `#1350` — 이전 작업 대조 결과를 노드 일감 본문 `ax:compare` 영역에 적는다(사람 게이트).
+
+    재시작 대상·지금 단계 노드만, 일감 있는 노드만. 행은 {target, verdict(맞음/다름/필요 없음), evidence}.
+    지금 골 표지로 적는다 — 다른 골의 옛 대조는 「이전 골 기준」 절로 옮겨진다(`compare_block.put`). 지도는 바꾸지 않는다.
+    """
+    log, rm = _log_of(logf), _port(rm)
+    rid = _issue_id(root_id, "Root")
+    nid = _node_ref(node_id, "노드")
+    if not str(user_answer or "").strip():
+        return _refuse(log, "사용자 답(user_answer)이 없다 — 대조를 기록하지 않는다")
+    if not isinstance(rows, (list, tuple)) or not rows:
+        return _refuse(log, "대조 행(rows)이 없다 — {target, verdict, evidence} 를 하나 이상 준다")
+    try:
+        items = [CB.Row(str(r.get("target", "")).strip(), str(r.get("verdict", "")).strip(),
+                        str(r.get("evidence", "")).strip()) for r in rows]
+    except AttributeError:
+        return _refuse(log, "대조 행은 {target, verdict, evidence} dict 다")
+    _, block = _load(rm, rid)
+    block = compute_states(block)
+    if block.node(nid) is None:
+        return _refuse(log, f"{MB.label(nid)} 는 Root #{rid} 지도의 노드가 아니다")
+    if nid not in block.restart:
+        return _refuse(log, f"{MB.label(nid)} 는 재시작 대상이 아니다 — 이전 작업 대조는 골 재지정 뒤 이전 노드만")
+    if MB.is_planned(nid):
+        return _refuse(log, f"{nid} 는 일감이 없는 예정 노드다 — 대조를 적을 본문이 없다")
+    gate = restart_gate_why(block, nid, verify=True)
+    if gate:
+        return _refuse(log, gate)
+    body = _get(rm, nid).get("description") or ""
+    goal = CB.goal_key(block.destination)
+    try:
+        new_body = CB.put(body, items, goal, date=_today())
+    except CB.CompareError as e:
+        return _refuse(log, f"{MB.label(nid)} 대조 기록 거절 — {e} · 쓰기 0건")
+    counts = {v: sum(1 for r in items if r.verdict == v) for v in CB.VERDICTS}
+    summary = " · ".join(f"{v} {k}" for v, k in counts.items())
+    got = rm.update_issue(nid, description=new_body,
+                          notes=f"웨이파인더 이전 작업 대조 — 맵 Root #{rid} 새 골 기준({goal}): {summary}\n"
+                                f"사용자 답: {user_answer}")
+    if str(got).startswith("[주의]"):
+        return _stopped(log, f"대조 기록 #{nid}", str(got), [])
+    same = CB.all_same(items)
+    log(f"쓰기 — #{nid} 이전 작업 대조 {summary}")
+    return {"ok": True, "id": nid, "goal": goal, "counts": counts, "all_same": same,
+            "next": ("wayfinder_verified_tool — 전부 맞음: 확인 닫기" if same
+                     else "wayfinder_rework_tool — 다름·필요 없음: 옛 기준을 이전 골 기준 절로 옮기고 새 인터뷰"),
+            "log": log.lines}
+
+
 @_root_locked
 def mark_verified(root_id, node_id, evidence, *, rm=None, logf=None) -> dict:
-    """재검증 노드를 근거와 함께 완료로 되돌린다. 근거가 없으면 거절."""
+    """재검증 노드를 근거와 함께 완료로 되돌린다. 근거가 없으면 거절.
+
+    🔴 `#1350` 재시작 대상(일감 있는 노드)은 지금 골 기준 이전 작업 대조가 **전부 맞음**일 때만:
+    완료였던 노드(재검증) → 지도 완료 + 일감 「완료」·100 + 근거 노트 · 완료 아니었던 노드 → 상태 그대로 두고 재시작
+    대상에서만 빼며 일감엔 근거 노트만(사용자 결정 2026-12-20). 재시작 밖 재검증(`#1096`)은 종전대로 지도만.
+    """
     log, rm = _log_of(logf), _port(rm)
     rid = _issue_id(root_id, "Root")
     nid = _node_ref(node_id, "노드")
@@ -2064,9 +2335,22 @@ def mark_verified(root_id, node_id, evidence, *, rm=None, logf=None) -> dict:
         return _refuse(log, f"{MB.label(nid)} 는 Root #{rid} 지도의 노드가 아니다")
     old = nid in block.restart
     gate = restart_gate_why(block, nid, verify=True) if (old or block.halt) else ""
-    if gate:                                       # 🔴 #1350 — 이전 노드 확인은 ①골 ②상태 프리필이 끝난 뒤
+    if gate:                                       # 🔴 #1350 — 이전 노드는 ①→②→③ 차례대로
         return _refuse(log, gate)
-    if old and n.state not in (REVERIFY, DONE):    # `#1350` — 완료 전이던 이전 노드: 새 골에 맞으면 그대로 유지
+    if old and not MB.is_planned(nid):             # 🔴 #1350 — 대조 전부 맞음일 때만 확인 닫기
+        rows, why = _restart_compare(rm, block, nid)
+        if rows is None:
+            return _refuse(log, why)
+        if not CB.all_same(rows):
+            bad = ", ".join(f"{r.target}({r.verdict})" for r in rows if r.verdict != CB.SAME)
+            return _refuse(log, f"{MB.label(nid)} 대조에 맞음이 아닌 항목이 있다 — {bad}. 확인 닫기가 아니라 "
+                                "wayfinder_rework_tool(재작업)로 간다")
+    if old and n.state not in (REVERIFY, DONE):    # 완료 아니었던 이전 노드: 새 골에 맞으면 그대로 유지
+        if not MB.is_planned(nid):
+            got = rm.update_issue(nid, notes=f"웨이파인더 재시작 확인 — 맵 Root #{rid}: 이전 작업 대조 전부 맞음, "
+                                             f"상태 그대로({n.state}) · 근거: {evidence}")
+            if str(got).startswith("[주의]"):
+                return _stopped(log, f"근거 노트 #{nid}", str(got), [])
         block.restart = [x for x in block.restart if x != nid]
         new = compute_states(block)
         try:
@@ -2078,12 +2362,22 @@ def mark_verified(root_id, node_id, evidence, *, rm=None, logf=None) -> dict:
                 "next": next_action(new), "log": log.lines}
     if n.state != REVERIFY:
         return _refuse(log, f"{MB.label(nid)} 는 재검증 상태가 아니다 (지금 {n.state})")
+    if old and not MB.is_planned(nid):            # 🔴 #1350 — 다시 열었던 일감을 근거와 함께 닫는다
+        waits = [d for d in n.deps if not MB.is_fog_key(d) and (block.node(d) is None or block.node(d).state != DONE)]
+        if waits:                                  # Redmine 은 열린 선행(blocks)이 있는 일감을 닫지 않는다 — 먼저 알린다
+            return _refuse(log, f"{MB.label(nid)} 의 선행 " + ", ".join(MB.label(d) for d in waits)
+                           + " 가 아직 완료가 아니다 — 선행이 다시 완료된 뒤 확인 닫기한다")
+        got = rm.update_issue(nid, notes=f"웨이파인더 재시작 확인 닫기 — 맵 Root #{rid}: 이전 작업 대조 전부 맞음 · "
+                                         f"근거: {evidence}", status_name=DONE, done_ratio=100)
+        if str(got).startswith("[주의]"):
+            return _stopped(log, f"노드 닫기 #{nid}", str(got), [])
+        log(f"쓰기 — #{nid} 「{DONE}」·100 (재시작 확인 닫기)")
     n.state = DONE
     new = compute_states(block)
     try:
         _write_root(rm, rid, body, new, f"{MB.label(nid)} 재검증 완료 — 근거: {evidence}", log)
     except WayfinderTransportError as e:
-        return _stopped(log, "Root 본문", str(e), [])
+        return _stopped(log, "Root 본문", str(e), [f"#{nid} 닫기"] if old else [])
     return {"ok": True, "id": nid, "state": DONE, "frontier": _frontier_list(new), "next": next_action(new),
             "log": log.lines}
 
@@ -2093,12 +2387,14 @@ REWORK_STATUS = "진행"                               # `#1350` D1 — 재작�
 
 @_root_locked
 def rework(root_id, node_id, reason, *, owner, user_answer, rm=None, logf=None) -> dict:
-    """🔴 `#1350` — 재검증 노드가 새 골·현재 결과에 맞지 않으면 그 노드에서 다시 작업한다(롤백 포함).
+    """🔴 `#1350` — 이전 노드가 새 골·현재 결과에 맞지 않으면 그 노드에서 다시 작업한다(롤백 포함).
 
-    사람 게이트: `user_answer`(동의 원문)·`reason`(무엇이 틀렸나)·`owner` 필수. 재시작 ③ 대상이면 ①골·②상태
-    프리필이 끝난 뒤에만. 쓰기 순서: 노드 일감 「진행」·완료율 0 + 노트 → Root 지도(작업중 · 담당). 일감을 다시
-    열 뿐 명세·플랜·노트는 그대로다 — 롤백·수정은 그 노드 일감에서 ax-plan 으로 하고 issue_finish 마감이 다시
-    완료로 옮긴다(sync).
+    사람 게이트: `user_answer`(동의 원문)·`reason`(무엇이 틀렸나)·`owner` 필수.
+    재시작 대상(일감 있는 노드)은 지금 차례여야 하고 지금 골 기준 대조에 **다름·필요 없음이 하나 이상** 있어야 한다.
+    그때 옛 스펙·플랜·판정표 영역을 노드 일감 본문 「## 이전 골 기준 (골 재지정 날짜)」 절로 글자 그대로 옮긴다
+    (표지만 `ax:prev-*`, 바이트 대조 — 그 노드는 새 인터뷰부터) · 일감이 「완료」면 「진행」·0% 로 연다(이미 열렸으면
+    상태 쓰기 없음) → Root 지도 작업중·담당. 재시작 밖 재검증 노드는 종전대로 일감만 다시 연다.
+    롤백·수정은 그 노드 일감에서 ax-plan 으로 하고 issue_finish 마감이 다시 완료로 옮긴다(sync).
     """
     log, rm = _log_of(logf), _port(rm)
     rid = _issue_id(root_id, "Root")
@@ -2116,24 +2412,49 @@ def rework(root_id, node_id, reason, *, owner, user_answer, rm=None, logf=None) 
     n = block.node(nid)
     if n is None:
         return _refuse(log, f"{MB.label(nid)} 는 Root #{rid} 지도의 노드가 아니다")
-    gate = restart_gate_why(block, nid, verify=True) if (nid in block.restart or block.halt) else ""
+    old = nid in block.restart
+    gate = restart_gate_why(block, nid, verify=True) if (old or block.halt) else ""
     if gate:
         return _refuse(log, gate)
-    if n.state != REVERIFY:
-        return _refuse(log, f"{MB.label(nid)} 는 재검증 상태가 아니다 (지금 {n.state}) — 재작업은 재검증 노드만")
     if MB.is_planned(nid):
         return _refuse(log, f"{nid} 는 일감이 없는 예정 노드다 — 다시 열 작업이 없다")
+    if old:
+        if n.state == DONE:
+            return _refuse(log, f"{MB.label(nid)} 는 이미 완료다")
+        rows, why = _restart_compare(rm, block, nid)
+        if rows is None:
+            return _refuse(log, why)
+        if CB.all_same(rows):
+            return _refuse(log, f"{MB.label(nid)} 대조가 전부 맞음이다 — 재작업이 아니라 wayfinder_verified_tool(확인 닫기)")
+    elif n.state != REVERIFY:
+        return _refuse(log, f"{MB.label(nid)} 는 재검증 상태가 아니다 (지금 {n.state}) — 재작업은 재검증 노드만")
     diffs = _differences(rm, rid, block)
     if diffs:
         return _refuse(log, f"Root #{rid} 지도와 Redmine 이 어긋난다 — 고치지 않는다 ({len(diffs)}건)",
                        differences=diffs)
+    iss = _get(rm, nid)
+    kw: dict = {}
+    moved = ""
+    if old:
+        nbody = iss.get("description") or ""
+        try:
+            arch = CB.archive(nbody, date=_today())
+        except CB.CompareError as e:
+            return _refuse(log, f"{MB.label(nid)} 옛 기준 옮기기 거절 — {e} · 쓰기 0건")
+        if arch != nbody:
+            kw["description"] = arch
+            moved = CB.prev_sections(arch)[-1]
+    if iss.get("status") == DONE or not old:
+        kw.update(status_name=REWORK_STATUS, done_ratio=0)
     out = rm.update_issue(nid, notes=f"웨이파인더 재작업 — 맵 Root #{rid}: {reason}\n"
-                                     "롤백·수정은 이 일감에서 ax-plan 으로 하고 issue_finish 로 다시 마감한다\n"
-                                     f"사용자 답: {user_answer}",
-                          status_name=REWORK_STATUS, done_ratio=0)
+                                     + (f"옛 스펙·플랜·판정표를 「{moved[3:]}」 절로 옮겼다(글자 그대로) — 이 일감은 새 골 "
+                                        "기준 인터뷰부터 다시 한다\n" if moved else "")
+                                     + "롤백·수정은 이 일감에서 ax-plan 으로 하고 issue_finish 로 다시 마감한다\n"
+                                     f"사용자 답: {user_answer}", **kw)
     if str(out).startswith("[주의]"):
         return _stopped(log, f"노드 다시 열기 #{nid}", str(out), [])
-    log(f"쓰기 — #{nid} 「{REWORK_STATUS}」·0% 로 다시 열기 (재작업)")
+    log(f"쓰기 — #{nid} 재작업" + (f" · 「{REWORK_STATUS}」·0%" if "status_name" in kw else "")
+        + (" · 이전 골 기준 절로 옮김" if moved else ""))
     n.state, n.owner = WORKING, owner
     new = compute_states(block)
     try:
@@ -2141,7 +2462,8 @@ def rework(root_id, node_id, reason, *, owner, user_answer, rm=None, logf=None) 
                                         f"사용자 답: {user_answer}", log)
     except WayfinderTransportError as e:
         return _stopped(log, "Root 본문", str(e), [f"#{nid} 다시 열기"])
-    return {"ok": True, "id": nid, "state": WORKING, "owner": owner, "next": next_action(new), "log": log.lines}
+    return {"ok": True, "id": nid, "state": WORKING, "owner": owner, "archived": bool(moved),
+            "next": next_action(new), "log": log.lines}
 
 
 NO_IMPACT, SHAKEN = "영향 없음", "흔들림"

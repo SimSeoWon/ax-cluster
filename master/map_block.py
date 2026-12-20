@@ -58,7 +58,9 @@ SECTIONS = ("목적지", "다이어그램", "노드", "안개", "범위 밖")
 PENDING = "영향 판정 대기"
 HALT = "정지"                     # `#1350` 골 오류 — 지도를 멈춘 사유 한 줄(선택 절)
 RESTART = "재시작"                # `#1350` 골 재지정 뒤 새 골에 다시 대조할 이전 노드 목록(선택 절)
-OPTIONAL = (HALT, RESTART, PENDING)   # 필수 절 뒤 이 순서로만 온다 — 없으면 쓰지 않는다
+ROLLBACK = "롤백됨"               # `#1350` 대조에 「필요 없음」이 있어 재작업·마감한 노드 — 「#N — 날짜 · 요지」(선택 절)
+OPTIONAL = (HALT, RESTART, PENDING, ROLLBACK)   # 필수 절 뒤 이 순서로만 온다 — 없으면 쓰지 않는다
+ROLLBACK_RE = re.compile(r"(#\d+|P\d+) — (\d{4}-\d{2}-\d{2}) · (\S.*)")
 PENDING_ARROW = " ← "
 PENDING_SEP = " — "
 COLUMNS = ("노드", "제목", "타입", "부모", "상태", "선행", "담당", "요약")
@@ -187,6 +189,7 @@ class MapBlock:
     pending: list[Pending] = field(default_factory=list)
     halt: str = ""                                            # `#1350` 정지 사유("" = 진행 중)
     restart: list[int | str] = field(default_factory=list)    # `#1350` 재시작 ③ 대상 이전 노드
+    rollback: list[str] = field(default_factory=list)         # `#1350` 「#N — 날짜 · 요지」 줄(상태는 완료 그대로)
 
     def node(self, node_id) -> MapNode | None:
         return next((n for n in self.nodes if n.id == node_id), None)
@@ -399,6 +402,10 @@ def parse(body: str) -> MapBlock | None:
     if RESTART in sec and not restart:
         raise MapError(f"{RESTART} 절이 비었다 — 대상이 없으면 절을 쓰지 않는다")
     _check_restart(nodes, restart)
+    rollback = _bullets(sec.get(ROLLBACK, []), ROLLBACK)
+    if ROLLBACK in sec and not rollback:
+        raise MapError(f"{ROLLBACK} 절이 비었다 — 롤백한 노드가 없으면 절을 쓰지 않는다")
+    _check_rollback(nodes, rollback)
     return MapBlock(
         destination=destination,
         diagram="\n".join(sec["다이어그램"]),
@@ -408,7 +415,31 @@ def parse(body: str) -> MapBlock | None:
         pending=pending,
         halt=halt[0] if halt else "",
         restart=restart,
+        rollback=rollback,
     )
+
+
+def rollback_text(node_id, date: str, gist: str) -> str:
+    """`#1350` 롤백됨 절 한 줄 「#N — YYYY-MM-DD · 요지」."""
+    return f"{label(node_id)} — {date} · {' '.join(str(gist).split())}"
+
+
+def rollback_node(line: str):
+    """롤백됨 줄의 노드 id."""
+    m = ROLLBACK_RE.fullmatch(line)
+    if not m:
+        raise MapError(f"{ROLLBACK} 줄은 「#N — YYYY-MM-DD · 요지」다: {line[:80]!r}")
+    return _node_id(m.group(1), ROLLBACK)
+
+
+def _check_rollback(nodes: list[MapNode], rollback: list) -> None:
+    """`#1350` — 롤백됨 줄은 형식이 맞고 표 안 노드다. 같은 줄은 한 번."""
+    ids = {n.id for n in nodes}
+    if len(set(rollback)) != len(rollback):
+        raise MapError(f"{ROLLBACK}: 같은 줄이 겹친다")
+    gone = [label(x) for x in (rollback_node(r) for r in rollback) if x not in ids]
+    if gone:
+        raise MapError(f"{ROLLBACK}: 표에 없는 노드 " + ", ".join(gone))
 
 
 def _check_restart(nodes: list[MapNode], restart: list) -> None:
@@ -532,11 +563,13 @@ def render(block: MapBlock) -> str:
     halt = ["- " + _item(block.halt, HALT)] if block.halt else []
     _check_restart(block.nodes, block.restart)
     restart = ["- " + label(x) for x in block.restart]
+    _check_rollback(block.nodes, block.rollback)
+    rollback = ["- " + _item(x, ROLLBACK) for x in block.rollback]
 
     parts = [f"<!-- ax:map:begin v={FORMAT_VERSION} -->"]
     sections = [(SECTIONS[0], [dest]), (SECTIONS[1], [diagram] if diagram else []),
                 (SECTIONS[2], rows), (SECTIONS[3], fog), (SECTIONS[4], oos)]
-    for name, body in ((HALT, halt), (RESTART, restart), (PENDING, pend)):
+    for name, body in ((HALT, halt), (RESTART, restart), (PENDING, pend), (ROLLBACK, rollback)):
         if body:
             sections.append((name, body))
     for name, body in sections:

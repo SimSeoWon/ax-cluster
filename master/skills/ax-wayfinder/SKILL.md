@@ -72,7 +72,8 @@ description: AX 마스터에서 탐색이 필요한 큰 일감을 웨이파인�
     ax-projects:wayfinder_register_tool(root_id, proposal, user_answer)   제안 등록 (사람 게이트)
     ax-projects:wayfinder_claim_tool(root_id, node_id, owner, prepare_only)   Frontier 선점 또는 분산 인터뷰용 티켓 준비
     ax-projects:wayfinder_impact_tool(root_id, decision, why, targets)   영향 판정 대기 판정 (#1096)
-    ax-projects:wayfinder_rework_tool(root_id, node_id, reason, owner, user_answer)   재검증 노드 재작업 (#1350, 사람 게이트)
+    ax-projects:wayfinder_compare_tool(root_id, node_id, rows, user_answer)   이전 작업 대조 보기·기록 (#1350)
+    ax-projects:wayfinder_rework_tool(root_id, node_id, reason, owner, user_answer)   이전 노드 재작업 (#1350, 사람 게이트)
     ax-projects:wayfinder_verified_tool(root_id, node_id, evidence)    재검증 노드 완료 (근거 필수)
     ax-projects:wayfinder_verdict_tool(node_id, rows)                   바닥 쪽 프리필 본문 판정표 쓰기 (#1174)
     ax-projects:wayfinder_close_tool(root_id, confirm, user_answer)    Root 마감 미리보기·마감 (사람 게이트)
@@ -265,25 +266,30 @@ basis 는 선점 때 노드 일감 본문 근거 줄로 남는다(목적지 변�
 ## 10. 골 오류 — 정지 · 골 재지정 · 재시작
 
 `#1350` (사용자 2026-12-20). 목적지 문구를 다듬는 것(8절 `destination`)과 다르다 — **골 자체가 틀렸다**고 사용자가
-알아챘을 때의 흐름이다. 순서는 코드가 강제한다(`next.kind` halted → restart, 단계 `next.stage` 1·2·3).
+알아챘을 때의 흐름이다. 🔴 **새 노드를 만들지 않는다** — 기존 노드를 새 골로 다시 본다. 순서는 코드가 강제한다
+(`next.kind` halted → restart, 단계 `next.stage` 1·2·3, 다음 노드 `next.compare`).
 
 1. **정지** — `ax-projects:wayfinder_edit_propose_tool(root_id, "halt", reason=무엇이 틀렸나)` → 보이고 동의 →
    `ax-projects:wayfinder_edit_apply_tool`. 지도에 「정지」 절이 생기고 선점·분산 발주·노드 등록·Root 마감이 거절된다.
-2. **골 재지정 인터뷰** — 2절 1처럼 새 목적지를 「끝났을 때 무엇이 관측되는가」로 사용자와 정한다. 그리고
-   `destination_reset(text=새 목적지)` 를 제안 → 동의 → 적용한다(정지 중에만 받는다). 이전 노드는 **끊거나 지우거나
-   닫지 않는다** — 노드 표·Redmine 부모(Root)·명세·플랜·노트 그대로, 완료 노드만 「재검증」이 되고 이전 노드 전부가
-   「재시작」 절(③ 대상)에 오른다. 이전 노드 일감에는 노트 한 줄만 남는다. 일감 잠금(작업 중·보류·분산 배정)이 걸린
-   이전 노드가 있으면 거절된다 — 그 일감을 먼저 보류·마감한다.
-3. **재시작** — 새 골과 지금 상태를 대조하는 것부터 다시 한다:
-   ① 골 프리필(부모 「목적지」) — 제안 → 동의 → 등록 → 선점 → 마감. 새 골을 리서치·분석한다.
-   ② 지금 상태 프리필(부모 Root) — ① 완료 뒤에만 선점된다. 판정표 대상에 **이전 노드의 결과물(커밋·파일)** 을 넣는다.
-   ③ 이전 노드를 하나씩 새 골과 대조한다(①② 완료 뒤에만):
-      맞음 → `ax-projects:wayfinder_verified_tool(근거)` (완료 전이던 노드는 상태 그대로 「유지」)
-      틀림 → `ax-projects:wayfinder_rework_tool(reason, owner, user_answer)` — 동의 뒤에만. 그 노드 일감이
-             「진행」·0% 로 다시 열리고 지도는 작업중이 된다. **롤백·수정은 그 노드 일감에서** `ax-plan` 으로 하고
-             `ax-projects:issue_finish_tool` 마감이 다시 완료로 옮긴다
-      필요 없음 → 8절 `node_out`
-   ③ 대상이 다 끝나면 「재시작」 절이 걷히고 `next` 가 보통 흐름(3절)으로 돌아온다. 남은 안개도 새 골 기준으로
-   다시 본다(8절).
+2. **골 재지정** — 2절 1처럼 새 목적지를 사용자와 정하고 `destination_reset(text=새 목적지)` 를 제안 → 동의 → 적용한다
+   (정지 중에만). 이전 노드는 **지우지 않는다** — 전부 「재시작」 절에 오르고, 완료였던 노드는 지도 「재검증」 + 일감
+   「진행」·0% 로 다시 열린다(나머지는 노트만). 명세·플랜·노트는 그대로 남는다. 일감 잠금이 걸린 이전 노드가 있으면
+   거절된다 — 먼저 보류·마감한다. 재시작 중 「완료」로 남은 일감이 있으면(옛 흐름으로 재지정한 지도) 보정 op
+   `restart_reopen` 을 제안 → 동의 → 적용해 연다(지도 불변).
+3. **재시작** — ①골 쪽 프리필 → ②바닥 쪽 프리필 → ③나머지 순서로 이전 노드를 하나씩 본다. 재시작이 끝날 때까지
+   새 노드 등록·선점·분산 발주는 거절된다. 노드마다:
+   1. **이전 작업 대조 보기** — `ax-projects:wayfinder_compare_tool(root_id, node_id)` (rows 없이, 쓰기 0). 옛 스펙·플랜
+      태스크와 근거·체크리스트·판정표·마감 커밋과 바뀐 파일이 새 골과 나란히 온다. 사용자에게 보인다.
+   2. **판정** — 항목마다 맞음/다름/필요 없음과 근거를 사용자와 정해 같은 도구에 `rows`·`user_answer` 로 기록한다
+      (노드 일감 본문 `ax:compare`). 판정을 대신 정하지 않는다.
+   3. **갈래** — 전부 맞음 → `ax-projects:wayfinder_verified_tool(근거)` 확인 닫기(완료였던 노드는 지도 완료 + 일감
+      「완료」·100, 완료 아니었던 노드는 상태 그대로 대상에서만 빠진다). 다름·필요 없음이 있으면 →
+      `ax-projects:wayfinder_rework_tool(reason, owner, user_answer)` — 동의 뒤에만. 옛 스펙·플랜·판정표가 노드 일감
+      「## 이전 골 기준 (골 재지정 날짜)」 절로 글자 그대로 옮겨지고(표지 `ax:prev-*`) 지도는 작업중이 된다. 그 노드
+      일감에서 `ax-plan` 새 인터뷰부터 롤백·수정하고 `ax-projects:issue_finish_tool` 로 마감한다 — 대조에 「필요 없음」이
+      있었으면 지도 「롤백됨」 절에 한 줄이 남는다.
+   예정 노드(P<n>, 일감 없음)는 대조 없이 — 필요하면 `ax-projects:wayfinder_verified_tool(근거)`, 필요 없으면 8절 `node_out`.
+   선행이 아직 완료가 아니면 확인 닫기가 거절된다(Redmine 이 열린 선행이 있는 일감을 닫지 않는다).
+   대상이 다 끝나면 「재시작」 절이 걷히고 `next` 가 보통 흐름(3절)으로 돌아온다. 남은 안개도 새 골 기준으로 다시 본다.
 4. 읽기만 할 때는 `python -m master.wayfinder status <Root>`(운영 저장소, `AX_PROJECTS_ROOT` 필요)가
    `ax-projects:wayfinder_status_tool` 과 같은 값(정지·재시작 포함)을 JSON 으로 낸다.

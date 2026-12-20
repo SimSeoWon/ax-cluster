@@ -385,6 +385,18 @@ def test_halt_restart_1350():
     check("#1350 표에 없는 재시작 노드 렌더 거절", _raises(lambda: MB.render(ghost), "표에 없는"))
     dup = MB.MapBlock("목적", "", nodes, [], [], restart=[1, 1])
     check("#1350 재시작 중복 거절", _raises(lambda: MB.render(dup), "겹친다"))
+    line = MB.rollback_text(2, "2026-12-20", "필요 없음:  프로필   YAML")
+    check("#1350 롤백됨 줄 형식", line == "#2 — 2026-12-20 · 필요 없음: 프로필 YAML" and MB.rollback_node(line) == 2, line)
+    rb = MB.MapBlock("목적", "", nodes, [], [], pending=[MB.Pending(1, "목적지 변경", "골")], restart=[1],
+                     rollback=[line])
+    t3 = MB.render(rb)
+    check("#1350 롤백됨 왕복 · 맨 끝 절", MB.parse(t3) == rb and t3.index("## " + MB.PENDING) < t3.index("## 롤백됨"), t3)
+    check("#1350 롤백됨 없으면 절 없음", "## 롤백됨" not in text)
+    check("#1350 롤백됨 형식 어긋남 거절", _raises(lambda: MB.render(MB.MapBlock("목적", "", nodes, [], [],
+                                                                         rollback=["#2 롤백"])), "롤백됨 줄"))
+    check("#1350 표에 없는 롤백 노드 거절", _raises(lambda: MB.render(MB.MapBlock(
+        "목적", "", nodes, [], [], rollback=[MB.rollback_text(9, "2026-12-20", "x")])), "표에 없는"))
+    check("#1350 롤백됨 빈 절 거절", _raises(lambda: MB.parse(t3.replace("- " + line, "")), "비었다"))
 
 
 def main() -> int:

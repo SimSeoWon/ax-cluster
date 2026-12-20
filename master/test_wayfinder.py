@@ -13,7 +13,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from master import map_block as MB               # noqa: E402
+from master import compare_block as CB
+from master import map_block as MB
+from master import spec_block as SB               # noqa: E402
 from master import wayfinder as WF               # noqa: E402
 
 PASS = FAIL = 0
@@ -2967,14 +2969,20 @@ def test_halt_reset_1350():
     check("#1350 완료 아닌 이전 노드는 상태 그대로", blk.node(c["A3"]).state not in (WF.REVERIFY, WF.DONE),
           blk.node(c["A3"]).state)
     check("#1350 이전 노드 전부 재시작 대상", sorted(blk.restart) == sorted(c.values()) == sorted(out["restart"]))
-    check("#1350 노드 표·부모 보존(지우지 않는다)", len(blk.nodes) == len(c)
-          and all(rm.issues[i]["parent"] == ROOT and rm.issues[i]["status"] == before[i]["status"] for i in c.values()))
-    check("#1350 이전 노드 일감에 노트(닫지 않음)", sorted(out["noted"]) == sorted(c.values())
-          and all("골 재지정" in rm.issues[i]["journals"][-1]["notes"] for i in c.values())
-          and not any(x[0] == "update_issue" and x[2]["status_name"] for x in rm.writes()[n1:]), str(out))
+    check("#1350 노드 표·부모 보존(지우지 않는다 · 새 노드 없음)", len(blk.nodes) == len(c)
+          and all(rm.issues[i]["parent"] == ROOT for i in c.values()))
+    ups = {x[1]: x[2] for x in rm.writes()[n1:] if x[0] == "update_issue" and x[1] != ROOT}
+    check("#1350 완료였던 노드 일감은 「진행」·0% 로 다시 연다", sorted(out["reopened"]) == sorted(done)
+          and all(rm.issues[i]["status"] == "진행" and ups[i]["status_name"] == "진행" and ups[i]["done_ratio"] == 0
+                  for i in done), str(out))
+    check("#1350 완료 아닌 노드는 노트만(상태 그대로)", out["noted"] == [c["A3"]]
+          and rm.issues[c["A3"]]["status"] == before[c["A3"]]["status"] and not ups[c["A3"]].get("status_name"))
+    check("#1350 모든 이전 노드 일감에 골 재지정 노트 · 본문 그대로", all(
+          "골 재지정" in rm.issues[i]["journals"][-1]["notes"] and not ups[i].get("description") for i in c.values()))
     check("#1350 Root 노트에 재시작 대상", "재시작 ③ 대상" in rm.issues[ROOT]["journals"][-1]["notes"])
-    check("#1350 다음 행동 restart ①", out["next"]["kind"] == "restart" and out["next"]["stage"] == 1,
-          str(out["next"]))
+    check("#1350 다음 행동 restart — 골 쪽 프리필 없으면 ② 부터 · 첫 노드 대조", out["next"]["kind"] == "restart"
+          and out["next"]["stage"] == 2 and out["next"]["compare"]["id"] == c["A"]
+          and "wayfinder_compare_tool" in out["next"]["options"], str(out["next"]))
     check("#1350 지도 대조 차이 없음", WF.check(ROOT, rm=rm, logf=lg)["ok"])
     rm2, c2 = _tree()
     dest = MB.parse(rm2.issues[ROOT]["description"]).destination
@@ -3001,77 +3009,145 @@ def _close_node(rm, nid):
     return got
 
 
-def _new_prefill(rm, title, parent):
-    lg = _quiet()[1]
-    pr = WF.propose_node(ROOT, title, "프리필", parent, rm=rm, logf=lg)
-    reg = WF.register_node(ROOT, pr["proposal"], user_answer="응", rm=rm, logf=lg)
-    assert reg["ok"], reg
-    return reg["id"]
+def _goal_tree():
+    """`#1350` — _tree() 에 골 쪽 프리필 G(완료, 부모 목적지)를 더한 지도를 정지 → 골 재지정한 것."""
+    rm, c = _tree()
+    specs = [{"key": "G", "title": "골 리서치", "type": "프리필", "parent": MB.GOAL}]
+    lg = WF._log_of(lambda *_: None)
+    order = WF._validate_specs(specs, lg)
+    nid, why = WF._create_node_issue(rm, root_id=ROOT, title="골 리서치", type_="프리필", summary="",
+                                     parent_id=ROOT, version=rm.issues[ROOT]["fixed_version"], project="", log=lg)
+    assert nid and not why, why
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    blk.nodes.append(MB.MapNode(id=nid, title="골 리서치", type="프리필", parent=MB.GOAL, deps=[], state="완료"))
+    rm.issues[nid]["status"] = "완료"
+    rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
+    c["G"] = nid
+    assert order and _halt(rm)[1]["ok"]
+    assert _edit(rm, WF.DESTINATION_RESET, text="새 골 — 일감 스펙 기준")[1]["ok"]
+    return rm, c
+
+
+SAME_ROW = [{"target": "완료 조건 K1", "verdict": "맞음", "evidence": "옛 마감 노트 — 새 골에도 그대로"}]
+
+
+def _cmp(rm, nid, rows=None, answer="1"):
+    got = WF.compare_write(ROOT, nid, rows or SAME_ROW, user_answer=answer, rm=rm, logf=_quiet()[1])
+    assert got["ok"], got
+    return got
+
+
+def _verify(rm, nid, evidence="검사 OK"):
+    _cmp(rm, nid)
+    got = WF.mark_verified(ROOT, nid, evidence, rm=rm, logf=_quiet()[1])
+    assert got["ok"], got
+    return got
 
 
 def test_restart_rework_1350():
-    """🔴 `#1350` T3 — 재시작 순서 ①골 프리필 → ②상태 프리필 → ③이전 노드 확인(재검증 완료·유지·재작업)."""
-    rm, c = _reset_tree()
+    """🔴 `#1350` T8 — 재시작은 새 노드 없이 이전 노드를 ①골 쪽 프리필 → ②바닥 쪽 프리필 → ③나머지 순으로 확인한다.
+
+    재시작 중에는 새 노드 등록·선점·분산 발주를 거절한다(사용자 결정 2026-12-20)."""
+    import tempfile
+
+    from master import wayfinder_dispatch as WD
+
+    rm, c = _goal_tree()
     lg = _quiet()[1]
-    got = WF.claim(ROOT, c["A3"], "claude", rm=rm, logf=lg)
-    check("#1350 이전 노드는 선점하지 않는다", got.get("refused") and "이전 골" in got["why"], str(got))
-    got = WF.mark_verified(ROOT, c["A"], "검사 다시", rm=rm, logf=lg)
-    check("#1350 ①② 전 이전 노드 확인 거절", got.get("refused") and "①" in got["why"], str(got))
-    got = WF.rework(ROOT, c["A1"], "틀렸다", owner="claude", user_answer="응", rm=rm, logf=lg)
-    check("#1350 ①② 전 재작업 거절", got.get("refused") and "①" in got["why"], str(got))
-    goal = _new_prefill(rm, "새 골 리서치", MB.GOAL)
-    floor = _new_prefill(rm, "새 골 기준 상태 판정", MB.ROOT)
-    got = WF.claim(ROOT, floor, "claude", rm=rm, logf=lg)
-    check("#1350 ① 끝나기 전 ② 선점 거절", got.get("refused") and "①" in got["why"], str(got))
-    got = WF.claim(ROOT, goal, "claude", rm=rm, logf=lg)
-    check("#1350 ① 골 프리필 선점 ok", got["ok"], str(got))
-    goal = got["id"]
-    nxt = _close_node(rm, goal)["next"]
-    check("#1350 ① 마감 뒤 다음은 ②", nxt["kind"] == "restart" and nxt["stage"] == 2
-          and "판정표 대상" in nxt["say"], str(nxt))
-    got = WF.claim(ROOT, floor, "claude", rm=rm, logf=lg)
-    check("#1350 ② 상태 프리필 선점 ok", got["ok"], str(got))
-    floor = got["id"]
-    nxt = _close_node(rm, floor)["next"]
-    check("#1350 ② 마감 뒤 다음은 ③", nxt["kind"] == "restart" and nxt["stage"] == 3
-          and "wayfinder_rework_tool" in nxt["options"], str(nxt))
-    got = WF.claim(ROOT, c["A3"], "claude", rm=rm, logf=lg)
-    check("#1350 ③ 중에도 이전 노드 선점 거절", got.get("refused"), str(got))
-    got = WF.mark_verified(ROOT, c["A"], "새 골에도 전투 조사 결론 유효 — 검사 OK", rm=rm, logf=lg)
     blk = MB.parse(rm.issues[ROOT]["description"])
-    check("#1350 ③ 재검증 완료 → 완료 · 재시작 대상에서 빠짐", got["ok"] and blk.node(c["A"]).state == WF.DONE
-          and c["A"] not in blk.restart, str(got))
+    st = WF.restart_stage(blk)
+    check("#1350 단계 ① = 골 쪽 프리필", st["stage"] == 1 and [n.id for n in st["goal"]] == [c["G"]]
+          and sorted(n.id for n in st["floor"]) == sorted([c["A"], c["B"]]), str(st))
+    nxt = WF.next_action(blk)
+    check("#1350 다음 행동 ① 대조 안내", nxt["kind"] == "restart" and nxt["stage"] == 1
+          and nxt["compare"]["id"] == c["G"] and "대조" in nxt["say"], str(nxt))
+    n0 = len(rm.writes())
+    pr = WF.propose_node(ROOT, "새 골 리서치", "프리필", MB.GOAL, rm=rm, logf=lg)
+    got = WF.register_node(ROOT, pr["proposal"], user_answer="응", rm=rm, logf=lg)
+    check("#1350 재시작 중 새 노드 등록 거절", got.get("refused") and "재시작 중" in got["why"], str(got))
+    got = WF.claim(ROOT, c["A3"], "claude", rm=rm, logf=lg)
+    check("#1350 재시작 중 선점 거절", got.get("refused") and "재시작 중" in got["why"], str(got))
+    with tempfile.TemporaryDirectory() as tmp:
+        got = WD.candidates(ROOT, [c["A3"]], rm=rm, lock_root=tmp)
+    check("#1350 재시작 중 분산 발주 거절", not got["ok"] and "재시작 중" in got["why"], str(got))
+    got = WF.mark_verified(ROOT, c["A"], "검사 다시", rm=rm, logf=lg)
+    check("#1350 ① 중 ② 노드 확인 거절", got.get("refused") and "차례가 아니다" in got["why"], str(got))
+    got = WF.rework(ROOT, c["A1"], "틀렸다", owner="claude", user_answer="응", rm=rm, logf=lg)
+    check("#1350 ① 중 ③ 노드 재작업 거절", got.get("refused") and "차례가 아니다" in got["why"], str(got))
+    check("#1350 관문 거절은 쓰기 0", len(rm.writes()) == n0, str(rm.writes()[n0:]))
+    got = WF.mark_verified(ROOT, c["G"], "골 리서치 결론 새 골에도 유효", rm=rm, logf=lg)
+    check("#1350 대조 없이 확인 닫기 거절", got.get("refused") and "대조가 없다" in got["why"], str(got))
+    got = WF.compare_write(ROOT, c["A"], SAME_ROW, user_answer="1", rm=rm, logf=lg)
+    check("#1350 차례 아닌 노드 대조 기록 거절", got.get("refused") and "차례가 아니다" in got["why"], str(got))
+    got = WF.compare_write(ROOT, c["G"], SAME_ROW, user_answer="", rm=rm, logf=lg)
+    check("#1350 대조 기록 — 사용자 답 필수", got.get("refused") and "사용자 답" in got["why"], str(got))
+    got = WF.compare_write(ROOT, c["G"], [{"target": "x", "verdict": "틀림", "evidence": "y"}], user_answer="1",
+                           rm=rm, logf=lg)
+    check("#1350 대조 기록 — 판정 형식 거절", got.get("refused") and "모르는 판정" in got["why"], str(got))
+    _verify(rm, c["G"], "골 리서치 결론 새 골에도 유효")
+    check("#1350 확인 닫기 — 일감 「완료」·100 · 근거 노트", rm.issues[c["G"]]["status"] == "완료"
+          and "확인 닫기" in rm.issues[c["G"]]["journals"][-1]["notes"])
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    check("#1350 ① 끝나면 ②", WF.restart_stage(blk)["stage"] == 2 and WF.next_action(blk)["compare"]["id"] == c["A"])
+    for k in ("A", "B"):
+        _verify(rm, c[k])
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    nxt = WF.next_action(blk)
+    check("#1350 ② 끝나면 ③ 나머지", nxt["stage"] == 3 and nxt["compare"]["id"] == c["A1"]
+          and sorted(x["id"] for x in nxt["turn"]) == sorted(c[k] for k in ("A1", "A2", "A3", "A1a", "A2x", "Bx")),
+          str(nxt))
+    got = WF.claim(ROOT, c["A3"], "claude", rm=rm, logf=lg)
+    check("#1350 ③ 중에도 선점 거절", got.get("refused"), str(got))
     a3 = blk.node(c["A3"]).state
+    a3_status = rm.issues[c["A3"]]["status"]
+    _cmp(rm, c["A3"])
     got = WF.mark_verified(ROOT, c["A3"], "착수 전 노드 — 새 골에도 필요", rm=rm, logf=lg)
     blk = MB.parse(rm.issues[ROOT]["description"])
     check("#1350 ③ 완료 전 노드는 유지 — 상태 그대로 · 대상에서 빠짐", got["ok"] and got.get("kept")
-          and blk.node(c["A3"]).state == a3 and c["A3"] not in blk.restart, str(got))
-    n0 = len(rm.writes())
-    for kw, needle in (({"user_answer": "", "owner": "claude"}, "사용자 답"),
-                       ({"user_answer": "응", "owner": "claude", "reason": " "}, "사유")):
-        reason = kw.pop("reason", "골과 다르다")
-        got = WF.rework(ROOT, c["A1"], reason, rm=rm, logf=lg, **kw)
-        check(f"#1350 재작업 거절 — {needle}", got.get("refused") and needle in got["why"], str(got))
-    got = WF.rework(ROOT, c["A3"], "x", owner="claude", user_answer="응", rm=rm, logf=lg)
-    check("#1350 재검증 아닌 노드 재작업 거절", got.get("refused") and "재검증 상태가 아니다" in got["why"], str(got))
-    check("#1350 재작업 거절은 쓰기 0", len(rm.writes()) == n0, str(rm.writes()[n0:]))
-    journals = len(rm.issues[c["A1"]]["journals"])
-    got = WF.rework(ROOT, c["A1"], "체력 컴포넌트가 옛 골 기준 — 롤백 필요", owner="claude",
+          and blk.node(c["A3"]).state == a3 and c["A3"] not in blk.restart
+          and rm.issues[c["A3"]]["status"] == a3_status and "상태 그대로" in rm.issues[c["A3"]]["journals"][-1]["notes"],
+          str(got))
+    got = WF.rework(ROOT, c["A1"], "틀렸다", owner="claude", user_answer="응", rm=rm, logf=lg)
+    check("#1350 대조 없이 재작업 거절", got.get("refused") and "대조가 없다" in got["why"], str(got))
+    _cmp(rm, c["A1"])
+    got = WF.rework(ROOT, c["A1"], "틀렸다", owner="claude", user_answer="응", rm=rm, logf=lg)
+    check("#1350 전부 맞음이면 재작업 거절", got.get("refused") and "확인 닫기" in got["why"], str(got))
+    a1 = c["A1"]
+    rm.issues[a1]["description"] = SB.put(rm.issues[a1]["description"], "## 문제·맥락\n- 옛 골 체력")
+    _cmp(rm, a1, [{"target": "체력 컴포넌트 구현", "verdict": "다름", "evidence": "abc123 — 옛 골 기준"},
+                  {"target": "체력 로그", "verdict": "필요 없음", "evidence": "새 골에 없다"}])
+    got = WF.mark_verified(ROOT, a1, "검사 OK", rm=rm, logf=lg)
+    check("#1350 다름이 있으면 확인 닫기 거절", got.get("refused") and "rework" in got["why"], str(got))
+    before = rm.issues[a1]["description"]
+    got = WF.rework(ROOT, a1, "체력 컴포넌트가 옛 골 기준 — 롤백 필요", owner="claude",
                     user_answer="1 재작업해", rm=rm, logf=lg)
     blk = MB.parse(rm.issues[ROOT]["description"])
-    up = [x for x in rm.writes()[n0:] if x[0] == "update_issue" and x[1] == c["A1"]]
-    check("#1350 재작업 ok — 일감 「진행」·0% · 지도 작업중", got["ok"] and rm.issues[c["A1"]]["status"] == "진행"
-          and up and up[0][2]["done_ratio"] == 0 and blk.node(c["A1"]).state == WF.WORKING
-          and blk.node(c["A1"]).owner == "claude", str(got))
-    check("#1350 재작업은 히스토리를 남긴다(노트 추가 · 본문 그대로)",
-          len(rm.issues[c["A1"]]["journals"]) == journals + 1 and not up[0][2]["description"]
-          and "재작업" in rm.issues[c["A1"]]["journals"][-1]["notes"])
-    check("#1350 재작업 중에도 재시작 대상", c["A1"] in blk.restart)
-    for k in ("B", "A2", "A1a", "A2x", "Bx"):
-        assert WF.mark_verified(ROOT, c[k], "검사 OK", rm=rm, logf=lg)["ok"]
-    blk = WF.compute_states(MB.parse(rm.issues[ROOT]["description"]))
-    check("#1350 재작업 노드만 남았다", blk.restart == [c["A1"]], str(blk.restart))
+    after = rm.issues[a1]["description"]
+    check("#1350 재작업 ok — 지도 작업중 · 재시작 대상 유지", got["ok"] and blk.node(a1).state == WF.WORKING
+          and a1 in blk.restart and got["archived"], str(got))
+    check("#1350 재작업 — 옛 스펙을 이전 골 기준 절로(지금 스펙 없음 · 대조는 남음)",
+          SB.parse(after) is None and "ax:prev-spec:begin" in after and "옛 골 체력" in after
+          and CB.parse(after) is not None and len(CB.prev_sections(after)) == 1, after)
+    check("#1350 재작업 — 이미 열린 일감은 상태 쓰기 없음", rm.issues[a1]["status"] == "진행"
+          and "재작업" in rm.issues[a1]["journals"][-1]["notes"])
+    check("#1350 재작업 — 영역 밖 본문 보존", after.split("## 이전 골 기준")[0].strip() in before)
+    _cmp(rm, c["A1a"])
+    got = WF.mark_verified(ROOT, c["A1a"], "검사 OK", rm=rm, logf=lg)
+    check("#1350 선행이 열려 있으면 확인 닫기 거절(쓰기 전)", got.get("refused") and "선행" in got["why"]
+          and rm.issues[c["A1a"]]["status"] == "진행", str(got))
+    for k in ("A2", "A2x", "Bx"):
+        _verify(rm, c[k])
     got = _close_node(rm, c["A1"])
+    check("#1350 재작업 노드 마감 → 선행 영향 판정 대기(#1096 그대로)", got["next"]["kind"] == "judge", str(got["next"]))
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    check("#1350 필요 없음이 있던 노드 마감 → 롤백됨 절(상태는 완료)", blk.node(c["A1"]).state == WF.DONE
+          and len(blk.rollback) == 1 and blk.rollback[0].startswith(f"#{c['A1']} — ")
+          and "필요 없음: 체력 로그" in blk.rollback[0] and "## 롤백됨" in rm.issues[ROOT]["description"], str(blk.rollback))
+    assert WF.judge_impact(ROOT, WF.NO_IMPACT, "롤백은 체력 컴포넌트 안 — 전투 조사 결론 그대로", rm=rm, logf=lg)["ok"]
+    nxt = WF.next_action(MB.parse(rm.issues[ROOT]["description"]))
+    check("#1350 판정 뒤 남은 이전 노드는 재시작", nxt["kind"] == "restart" and nxt["compare"]["id"] == c["A1a"], str(nxt))
+    _verify(rm, c["A1a"])
+    got = WF.sync(ROOT, rm=rm, logf=lg)
     blk = MB.parse(rm.issues[ROOT]["description"])
     check("#1350 재작업 노드 마감 → 완료 · 재시작 끝", blk.node(c["A1"]).state == WF.DONE and blk.restart == []
           and "## 재시작" not in rm.issues[ROOT]["description"], str(got))
@@ -3079,8 +3155,104 @@ def test_restart_rework_1350():
     check("#1350 끝까지 지도 대조 차이 없음", WF.check(ROOT, rm=rm, logf=lg)["ok"])
 
 
+def test_compare_view_1350():
+    """🔴 `#1350` T9 — 이전 작업 대조 보기(읽기만): 옛 스펙·플랜·판정표·마감 커밋과 바뀐 파일을 새 골과 나란히."""
+    from master import plan_block as PB
+    from master import verdict_block as VB
+    rm, c = _reset_tree()
+    lg = _quiet()[1]
+    a = c["A"]
+    body = SB.put(rm.issues[a]["description"], "## 문제·맥락\n- 옛 골 전투 조사")
+    body += ("\n## 플랜\n\n<!-- ax:plan:begin v=3 -->\n| ID | 상태 | 목표 | 대상 | 단계 | 선행 | 검증 | 근거 |\n"
+             "|---|---|---|---|---|---|---|---|\n| T1 | 완료 | 전투 조사 | docs/a.md | — | — | 읽기 | 커밋 abc |\n"
+             "<!-- ax:plan:end -->\n")
+    body = VB.put(body, [VB.Verdict("master/a.py", "맞음", "rag:x")])
+    rm.issues[a]["description"] = body
+    assert PB.parse(body) is not None
+    n0 = len(rm.writes())
+    seen = []
+    track = (lambda nid: [{"base": "b" * 40, "end": "e" * 40, "hashes": [{"sha": "e" * 40}]}],
+             lambda base, end: seen.append((base, end)) or ["docs/a.md", "master/a.py"])
+    got = WF.compare_view(ROOT, a, rm=rm, logf=lg, track=track)
+    check("#1350 대조 보기 — 새 골 · 차례", got["ok"] and got["destination"] == "새 골 — 일감 스펙 기준"
+          and got["restart_target"] and got["in_turn"] and got["goal"] == CB.goal_key(got["destination"]), str(got))
+    check("#1350 대조 보기 — 옛 스펙·플랜·판정표", "옛 골 전투 조사" in got["spec"]
+          and got["plan"][0]["evidence"] == "커밋 abc" and got["verdict"][0]["target"] == "master/a.py", str(got))
+    check("#1350 대조 보기 — 마감 커밋·바뀐 파일", got["commits"][0]["files"] == ["docs/a.md", "master/a.py"]
+          and got["commits"][0]["hashes"] == ["e" * 40] and seen == [("b" * 40, "e" * 40)], str(got["commits"]))
+    check("#1350 대조 보기는 쓰기 0", len(rm.writes()) == n0)
+    _cmp(rm, a)
+    got = WF.compare_view(ROOT, a, rm=rm, logf=lg, track=(lambda nid: 1 / 0, None))
+    check("#1350 대조 보기 — 기록된 대조·지금 골", got["compare"]["current"] and got["compare"]["rows"] == SAME_ROW,
+          str(got["compare"]))
+    check("#1350 대조 보기 — 못 읽은 것은 사유로(거절 아님)", got["ok"] and any("마감 추적" in u for u in got["unread"]),
+          str(got["unread"]))
+
+
+def test_restart_planned_1350():
+    """🔴 `#1350` T9 — 예정 노드(일감 없음)도 재시작 대상: 대조 기록 없이 근거로 확인하거나 node_out 으로 뺀다."""
+    rm = _fresh()
+    lg = _quiet()[1]
+    specs = [{"key": "a", "title": "조사", "type": "프리필", "parent": "Root"},
+             {"key": "b", "title": "후속 작업", "type": "작업", "parent": "a", "deps": ["a"]}]
+    c = _legacy(rm, "옛 골", specs)
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    blk.node(c["a"]).state = "완료"
+    rm.issues[c["a"]]["status"] = "완료"
+    blk.nodes.append(MB.MapNode(id="P1", title="예정 A", type="작업", parent=c["a"], deps=[c["a"]], state="대기"))
+    blk.nodes.append(MB.MapNode(id="P2", title="예정 B", type="작업", parent=c["a"], deps=[c["a"]], state="대기"))
+    rm.issues[ROOT]["description"] = MB.put(rm.issues[ROOT]["description"], WF.compute_states(blk))
+    assert _halt(rm)[1]["ok"]
+    _, out, _, _ = _edit(rm, WF.DESTINATION_RESET, text="새 골")
+    check("#1350 예정 노드도 재시작 대상 · 일감 쓰기 없음", out["ok"] and "P1" in out["restart"] and "P2" in out["restart"]
+          and "P1" not in out["noted"] + out["reopened"], str(out))
+    _verify(rm, c["a"])
+    got = WF.compare_write(ROOT, "P1", SAME_ROW, user_answer="1", rm=rm, logf=lg)
+    check("#1350 예정 노드 대조 기록 거절(본문 없음)", got.get("refused") and "예정 노드" in got["why"], str(got))
+    view = WF.compare_view(ROOT, "P1", rm=rm, logf=lg, track=(None, None))
+    check("#1350 예정 노드 대조 보기 — 옛 작업 없음", view["ok"] and view["planned"] and view["unread"], str(view))
+    n0 = len(rm.writes())
+    got = WF.mark_verified(ROOT, "P1", "새 골에도 필요 — 후속 작업 전제", rm=rm, logf=lg)
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    check("#1350 예정 노드 확인 — 그대로 · 대상에서 빠짐 · Root 노트만", got["ok"] and got.get("kept")
+          and "P1" not in blk.restart and blk.node("P1") is not None
+          and all(x[1] == ROOT for x in rm.writes()[n0:]), str(got))
+    _, out, _, _ = _edit(rm, WF.NODE_OUT, target="P2", reason="새 골에 필요 없다")
+    blk = MB.parse(rm.issues[ROOT]["description"])
+    check("#1350 예정 노드 node_out — 지도·재시작 대상에서 빠짐", out["ok"] and blk.node("P2") is None
+          and "P2" not in blk.restart, str(out))
+
+
+def test_restart_reopen_1350():
+    """🔴 `#1350` T8 — 보정 op: 재시작 중 「완료」로 남은 재시작 대상 일감을 「진행」·0% 로 연다(지도는 그대로)."""
+    rm, c = _tree()
+    lg = _quiet()[1]
+    got = WF.propose_edit(ROOT, WF.RESTART_REOPEN, rm=rm, logf=lg)
+    check("#1350 보정 — 재시작 중이 아니면 거절", got.get("refused") and "재시작 중이 아니다" in got["why"], str(got))
+    rm, c = _reset_tree()
+    done = [c[k] for k in ("A", "B", "A1", "A2", "A1a", "A2x", "Bx")]
+    for i in done[:3]:                                  # 첫 라운드 골 재지정(노트만)으로 「완료」에 남은 상태를 흉내
+        rm.issues[i]["status"] = "완료"
+    body = rm.issues[ROOT]["description"]
+    n0 = len(rm.writes())
+    p, out, zero, _ = _edit(rm, WF.RESTART_REOPEN, user_answer="1")
+    check("#1350 보정 제안 쓰기 0 · 대상 = 「완료」로 남은 것만", zero and p["proposal"]["reopen"] == sorted(done[:3]),
+          str(p))
+    check("#1350 보정 적용 — 「진행」·0%", out["ok"] and sorted(out["reopened"]) == sorted(done[:3])
+          and all(rm.issues[i]["status"] == "진행" for i in done[:3]), str(out))
+    check("#1350 보정은 지도를 바꾸지 않는다", MB.parse(rm.issues[ROOT]["description"]) == MB.parse(body))
+    check("#1350 보정 노트 — Root·노드", "보정" in rm.issues[ROOT]["journals"][-1]["notes"]
+          and all("보정" in rm.issues[i]["journals"][-1]["notes"] for i in done[:3]))
+    check("#1350 보정 일감 본문 그대로", not any(x[2].get("description") for x in rm.writes()[n0:]
+                                           if x[0] == "update_issue" and x[1] != ROOT))
+    got = WF.propose_edit(ROOT, WF.RESTART_REOPEN, rm=rm, logf=lg)
+    check("#1350 보정 — 열 일감이 없으면 거절", got.get("refused") and "없다" in got["why"], str(got))
+    check("#1350 보정 — target·text 거절", _raises(lambda: WF.propose_edit(ROOT, WF.RESTART_REOPEN, text="x",
+                                                                          rm=rm, logf=lg), "text"))
+
+
 def main() -> int:
-    for fn in (test_halt_reset_1350, test_restart_rework_1350, test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
+    for fn in (test_halt_reset_1350, test_restart_rework_1350, test_restart_reopen_1350, test_compare_view_1350, test_restart_planned_1350, test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
                test_recommend_candidates_1091, test_stopped_created_1301, test_close_confirm_checks_once_1301, test_verdict_rows_parent_mentions_1304, test_judge_dup_goal_lookup_1304, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
