@@ -2,6 +2,7 @@
 
 실행: .venv/bin/python -B master/test_pre_tool_guard.py
 """
+import os
 import json
 import subprocess
 import sys
@@ -231,6 +232,40 @@ check("url_host scp·ssh·https", [G.url_host(u) for u in ("gitea@192.168.0.57:a
                                                          "https://u:p@github.com/x", "/srv/repo.git")]
       == ["192.168.0.57", "192.168.0.57", "github.com", ""])
 check("사유에 자격증명을 싣지 않는다", "p@" not in G._redact("https://u:p@github.com/x"))
+
+# 정밀 대상·옵션 (#1339 T3)
+AT_REASON = G.REASON["agenttest"]
+CM_REASON = G.REASON["claude_md"]
+check("K5 cp -t AgentTest 차단", r("cp -t /home/sim/AgentTest /tmp/x.py", cwd="/tmp")[1] == AT_REASON)
+check("cp --target-directory= 차단", r("cp --target-directory=/home/sim/AgentTest /tmp/x.py", cwd="/tmp")[1] == AT_REASON)
+check("install -tDIR 차단", r("install -t/home/sim/AgentTest /tmp/x.py", cwd="/tmp")[1] == AT_REASON)
+check("mv -t AgentTest 차단", r("mv -t /home/sim/AgentTest /tmp/x.py", cwd="/tmp")[1] == AT_REASON)
+check("ln -t AgentTest 차단", r("ln -s -t /home/sim/AgentTest /tmp/x.py", cwd="/tmp")[1] == AT_REASON)
+check("cp -t /tmp AgentTest 원본 읽기는 통과", r("cp -t /tmp /home/sim/AgentTest/README.md", cwd="/tmp")[0] is None)
+check("K6 sed -ni ~/CLAUDE.md 차단", r("sed -ni 's/a/b/p' /home/sim/CLAUDE.md", cwd="/tmp")[1] == CM_REASON)
+check("sed -Ei.bak 차단", r("sed -Ei.bak 's/a/b/' /home/sim/CLAUDE.md", cwd="/tmp")[1] == CM_REASON)
+check("sed -n 's/i/x/p' 읽기는 통과", r("sed -n 's/i/x/p' /home/sim/CLAUDE.md", cwd="/tmp")[0] is None)
+check("sed -e 의 i 는 옵션이 아니다", r("sed -es/i/x/ /home/sim/CLAUDE.md", cwd="/tmp")[0] is None)
+check("K9 //home 접두도 차단", r("rm //home/sim/AgentTest/x.py", cwd="/tmp")[1] == AT_REASON)
+_link = _tf.mkdtemp(prefix="guard_link_") + "/at"
+os.symlink("/home/sim/AgentTest", _link)
+check("링크 너머 AgentTest 차단", r(f"touch {_link}/x.py", cwd="/tmp")[1] == AT_REASON)
+os.unlink(_link)
+check("K10 systemctl --host 값 옵션 건너뜀", r("systemctl --host localhost restart ax-broker", cwd="/tmp")[1] == G.REASON["systemctl"])
+check("systemctl -M x restart ax- 차단", r("systemctl -M x restart ax-projects", cwd="/tmp")[1] == G.REASON["systemctl"])
+check("sudo -n systemctl --host 통과", r("sudo -n systemctl --host localhost restart ax-broker", cwd="/tmp")[0] is None)
+check("K11 wget --method DELETE 차단", r("wget --method DELETE http://192.168.0.57:8080/issues/1.json", cwd="/tmp")[1] == G.REASON["redmine"])
+check("wget -d 읽기는 통과", r("wget -d -qO- http://192.168.0.57:8080/issues/1.json", cwd="/tmp")[0] is None)
+check("curl -Ffield 차단", r("curl -Ffile=@x http://192.168.0.57:8080/uploads.json", cwd="/tmp")[1] == G.REASON["redmine"])
+check("curl -Tfile 차단", r("curl -Tx http://192.168.0.57:8080/uploads.json", cwd="/tmp")[1] == G.REASON["redmine"])
+check("curl -sXPUT 묶음 차단", r("curl -sXPUT http://192.168.0.57:8080/issues/1.json", cwd="/tmp")[1] == G.REASON["redmine"])
+check("curl -H 'X-Redmine-API-Key;' 차단",
+      r("curl -H 'X-Redmine-API-Key;' http://192.168.0.57:8080/issues.json", cwd="/tmp")[1] == G.REASON["redmine"])
+check("curl -sS 읽기는 통과", r("curl -sS http://192.168.0.57:8080/issues/1.json", cwd="/tmp")[0] is None)
+check("}>파일 붙은 리다이렉트 차단", r("{ echo x; }>/home/sim/CLAUDE.md", cwd="/tmp")[1] == CM_REASON)
+check(">& 파일은 쓰기", r("echo x >& /home/sim/CLAUDE.md", cwd="/tmp")[1] == CM_REASON)
+check("2>&1 은 복제", r("ls 2>&1", cwd="/tmp")[0] is None)
+check("&>> 리다이렉트 차단", r("echo x &>> /home/sim/AgentTest/a", cwd="/tmp")[1] == AT_REASON)
 
 # API 키 검사 (#1336 T3) — 실제 임시 git 저장소로: -am · 경로 커밋 · 삭제 키 · 조회 실패
 def git(repo, *args):

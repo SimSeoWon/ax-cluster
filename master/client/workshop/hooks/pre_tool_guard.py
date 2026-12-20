@@ -237,8 +237,14 @@ REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<>"}
 SKIP_NEXT = {"<", "<<", "<<<", "<<-", ">&", "<&"}
 SYSTEMCTL_VERBS = {"restart", "stop", "start", "reload", "try-restart", "reload-or-restart",
                    "try-reload-or-restart", "kill"}
+REDIR_TAIL = re.compile(r"(&>>|&>|>>|>\||<>|>&|<&|<<<|<<-|<<|>|<)$")
+SYSTEMCTL_VALUE_OPTS = {"-H", "--host", "-M", "--machine", "-p", "--property", "-t", "--type", "-s", "--signal",
+                        "--state", "-n", "--lines", "-o", "--output", "--root", "--kill-whom", "--kill-value",
+                        "--job-mode", "--what", "--timestamp", "--boot-loader-entry", "--reboot-argument",
+                        "--message", "--image", "--drop-in", "--when", "-P"}
+CURL_VALUE_SHORT = set("XdFTHuoeAbcEKrxYyzCDLmQtwP")   # curl 짧은 옵션 중 값을 받는 것
 HTTP_WRITE = {"POST", "PUT", "PATCH", "DELETE"}
-RM_HEADER = re.compile(r"X-Redmine-API-Key\s*:", re.I)   # 키 헤더를 실은 요청 — 판정용 패턴(헤더를 보내지 않는다)
+RM_HEADER = re.compile(r"X-Redmine-API-Key\s*[:;]", re.I)   # 키 헤더를 실은 요청 — 판정용 패턴(헤더를 보내지 않는다)
 CURL_DATA = ("--data", "--json", "--form", "--upload-file")
 PY_NAME = re.compile(r"python[0-9.]*$")
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
@@ -420,7 +426,8 @@ def _abs(path: str, cwd: str) -> str:
         path = HOME + path[1:]
     elif path.startswith("$HOME"):
         path = HOME + path[5:]
-    return os.path.normpath(os.path.join(cwd or HOME, path))
+    out = os.path.normpath(os.path.join(cwd or HOME, path))
+    return "/" + out.lstrip("/") if out.startswith("//") else out      # POSIX 는 // 를 남긴다(R1090-9)
 
 
 def _tokens(seg: str):
@@ -432,6 +439,12 @@ def _tokens(seg: str):
     while i < len(toks):
         t = toks[i]
         nxt = toks[i + 1] if i + 1 < len(toks) else ""
+        if t and set(t) <= set("();&|<>{}") and t not in REDIRECTS and t not in SKIP_NEXT:
+            m = REDIR_TAIL.search(t)                    # )>file · }>>file · ;>file 처럼 붙은 연산자(R1097-27)
+            if m:
+                t = m.group(0)
+        if t in (">&", "<&") and nxt and not re.fullmatch(r"\d+-?|-", nxt):
+            t = ">"                                     # >& 파일 은 쓰기다(복제가 아니다)
         if t in REDIRECTS:
             if words and words[-1].isdigit():
                 words.pop()
@@ -498,9 +511,39 @@ def _operands(args: list) -> list:
     return out
 
 
+def _sed_inplace(args: list) -> bool:
+    """sed 제자리 편집인가 — -i · --in-place · 묶음(-ni · -Ei.bak). -e·-f 뒤 글자는 값이다(R1090-7)."""
+    for a in args:
+        if a == "--":
+            break
+        if a.startswith("--in-place"):
+            return True
+        if a.startswith("-") and not a.startswith("--"):
+            for ch in a[1:]:
+                if ch in "ef":
+                    break
+                if ch == "i":
+                    return True
+    return False
+
+
+def _target_dir(args: list):
+    """-t DIR · -tDIR · --target-directory=DIR 의 값 — 없으면 None (R1090-8)."""
+    for i, a in enumerate(args):
+        if a == "--":
+            break
+        if a in ("-t", "--target-directory") and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith("--target-directory="):
+            return a.split("=", 1)[1]
+        if a.startswith("-t") and len(a) > 2 and not a.startswith("--"):
+            return a[2:]
+    return None
+
+
 def _write_targets(name: str, args: list) -> list:
     if name == "sed":
-        if not any(a.startswith("-i") or a.startswith("--in-place") for a in args):
+        if not _sed_inplace(args):
             return []
         ops = _operands(args)
         return ops if any(a in ("-e", "-f") or a.startswith("--expression") for a in args) else ops[1:]
@@ -509,6 +552,9 @@ def _write_targets(name: str, args: list) -> list:
     if name not in WRITERS:
         return []
     ops = _operands(args)
+    tdir = _target_dir(args) if name in LAST_ONLY | {"mv"} else None
+    if tdir is not None:
+        return [tdir] + ([o for o in ops if o != tdir] if name == "mv" else [])
     if name in LAST_ONLY:
         return ops[-1:]
     if name in MODE_FIRST:
@@ -653,21 +699,36 @@ def _redact(url: str) -> str:
     return re.sub(r"//[^@/]*@", "//***@", url)
 
 
-def _curl_writes(args: list) -> bool:
+def _curl_writes(args: list, name: str = "curl") -> bool:
+    """curl·wget 이 쓰기 요청인가 — 메서드·본문·업로드·키 헤더. 짧은 옵션 묶음(-sXPUT · -Ffield · -Tfile)과
+    값이 따로 오는 긴 옵션(--method DELETE)도 본다(R1093-1·2 · R1095-1 · R1097-25·26)."""
     for i, a in enumerate(args):
         nxt = args[i + 1] if i + 1 < len(args) else ""
-        if a in ("-X", "--request") and nxt.upper() in HTTP_WRITE:
-            return True
-        if (a.startswith("-X") and a[2:].upper() in HTTP_WRITE) or (
-                a.startswith("--request=") and a.split("=", 1)[1].upper() in HTTP_WRITE):
-            return True
-        if a.startswith(CURL_DATA) or a in ("-F", "-T") or (a.startswith("-d") and not a.startswith("--")):
-            return True
-        if a in ("-H", "--header") and RM_HEADER.search(nxt):
-            return True
-        if a.startswith(("--post-data", "--post-file", "--body-data", "--body-file")) or (
-                a.startswith("--method") and a.split("=", 1)[-1].upper() in HTTP_WRITE):
-            return True
+        if a == "--":
+            break
+        if a.startswith("--"):
+            key, eq, val = a.partition("=")
+            val = val if eq else nxt
+            if key in ("--request", "--method") and val.upper() in HTTP_WRITE:
+                return True
+            if key.startswith(CURL_DATA) or key in ("--form-string", "--post-data", "--post-file", "--body-data",
+                                                     "--body-file", "--upload-file"):
+                return True
+            if key == "--header" and RM_HEADER.search(val):
+                return True
+            continue
+        if not a.startswith("-") or a == "-" or name != "curl":
+            continue
+        for j, ch in enumerate(a[1:], 1):
+            if ch in CURL_VALUE_SHORT:
+                val = a[j + 1:] or nxt
+                if ch == "X" and val.upper() in HTTP_WRITE:
+                    return True
+                if ch in "dFT":
+                    return True
+                if ch == "H" and RM_HEADER.search(val):
+                    return True
+                break
     return False
 
 
@@ -739,6 +800,7 @@ def _rule_files(name: str, args: list, redirs: list, cwd: str, git) -> str:
     targets = [_abs(t, cwd) for t in raws]
     if git and git[1] in GIT_WRITE:
         targets.append(git[0])
+    targets += [os.path.realpath(t) for t in targets if not t.startswith(HOME + "/CLAUDE.md")]   # 링크 너머(R1090-13)
     if any(t == AT_ROOT or t.startswith(AT_ROOT + "/") for t in targets) or (
             cwd.startswith(AT_ROOT) and targets and git):
         return REASON["agenttest"]
@@ -765,15 +827,28 @@ def _rule_subst(seg: str, depth: int = 0) -> str:
     return ""
 
 
+def _systemctl_operands(args: list) -> list:
+    """systemctl 피연산자 — --host·-M 같은 값 옵션의 값은 빼고 본다(R1090-14)."""
+    out, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in SYSTEMCTL_VALUE_OPTS:
+            skip = True
+        elif not a.startswith("-"):
+            out.append(a)
+    return out
+
+
 def _rule_command(seg: str, name: str, args: list, sudo_n: bool) -> str:
     """명령 하나에 붙은 규칙 — 백틱 python -c · sudo -n 없는 AX systemctl · Redmine 쓰기."""
     if PY_NAME.match(name) and "-c" in args and live_backtick(seg):
         return REASON["backtick"]
     if name == "systemctl" and not sudo_n:
-        ops = _operands(args)
+        ops = _systemctl_operands(args)
         if ops and ops[0] in SYSTEMCTL_VERBS and any(u.startswith("ax-") for u in ops[1:]):
             return REASON["systemctl"]
-    if name in ("curl", "wget") and any(":8080" in a or "redmine" in a.lower() for a in args) and _curl_writes(args):
+    if name in ("curl", "wget") and any(":8080" in a or "redmine" in a.lower() for a in args) and _curl_writes(args, name):
         return REASON["redmine"]
     return ""
 
