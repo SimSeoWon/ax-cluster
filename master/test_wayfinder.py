@@ -2976,6 +2976,14 @@ def test_halt_reset_1350():
     check("#1350 다음 행동 restart ①", out["next"]["kind"] == "restart" and out["next"]["stage"] == 1,
           str(out["next"]))
     check("#1350 지도 대조 차이 없음", WF.check(ROOT, rm=rm, logf=lg)["ok"])
+    rm2, c2 = _tree()
+    dest = MB.parse(rm2.issues[ROOT]["description"]).destination
+    assert _halt(rm2)[1]["ok"]
+    _, out, _, _ = _edit(rm2, WF.DESTINATION_RESET, text=dest)
+    blk = MB.parse(rm2.issues[ROOT]["description"])
+    check("#1350 같은 목적지 문장도 재지정 — 재시작만", out["ok"] and blk.destination == dest and not blk.halt
+          and sorted(blk.restart) == sorted(c2.values())
+          and "문장 그대로" in rm2.issues[ROOT]["journals"][-1]["notes"], str(out))
 
 
 def _reset_tree():

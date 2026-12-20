@@ -1642,8 +1642,7 @@ def _plan_destination_reset(b, target, text, reason, exact) -> dict:
     if target is not None:
         raise WayfinderError(f"{DESTINATION_RESET}: target 을 받지 않는다 — 새 목적지는 text 로 준다")
     text = _check_line(text, "목적지")
-    if text == b.destination:
-        raise _Conflict("목적지가 지금과 같다 — 골 재지정이 아니다")
+    same = text == b.destination                 # `#1350` — 재지정의 목적은 재시작이다: 같은 문장도 받는다
     b.destination = text
     b.halt = ""
     b.pending = []
@@ -1655,7 +1654,7 @@ def _plan_destination_reset(b, target, text, reason, exact) -> dict:
             turned.append(n.id)
     b.restart = sorted(set(b.restart) | set(old), key=MB.id_key)
     return {"target": None, "text": text, "sections": ("destination", "halt", "nodes"),
-            "extra": {"restart": list(b.restart), "reverify": turned}}
+            "extra": {"restart": list(b.restart), "reverify": turned, "same_text": same}}
 
 
 def _plan_out_edit(b, target, text, reason, exact) -> dict:
@@ -1877,7 +1876,8 @@ def apply_edit(root_id, proposal, *, user_answer, rm=None, logf=None, lock_root=
              + (f"선행 해제: {' · '.join(plan['unlinks'])}\n" if plan["unlinks"] else "")
              + ("영향 판정 대기: " + " / ".join(MB.pending_text(p) for p in queued) + "\n" if queued else "")
              + (f"재시작 ③ 대상(이전 노드): {' · '.join(MB.label(x) for x in plan['extra']['restart']) or '없음'}"
-                f" · 완료 → 재검증: {' · '.join(MB.label(x) for x in plan['extra']['reverify']) or '없음'}\n"
+                f" · 완료 → 재검증: {' · '.join(MB.label(x) for x in plan['extra']['reverify']) or '없음'}"
+                + (" · 목적지 문장 그대로 — 재시작만" if plan["extra"]["same_text"] else "") + "\n"
                 if op == DESTINATION_RESET else "")
              + f"사용자 답: {user_answer}")
     log(f"편집 적용 Root #{rid} {label} — 사용자 답: {user_answer}")
