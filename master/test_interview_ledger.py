@@ -575,12 +575,38 @@ def t_approves_1337(root):
     check("#1337 되돌린 뒤 다시 쓸 수 있다", True)
 
 
+def t_choice_1340(root):
+    """#1340 — 선택지 창 선택(kind=choice)도 원문 일치로 답이 된다 · 승인 질문 답으로는 거절."""
+    check("#1340 모르는 입력 종류 거절", L.record_prompt(root, "x", session="c", kind="bogus")["ok"] is False)
+    start = L.record_prompt(root, "진행해", session="c")
+    L.ask(root, 1340, "decision", "어느 쪽?", "A안", ["B안"], 80, prompt_id=start["id"])
+    pick = L.record_prompt(root, "A안", session="c", source="claude", kind="choice")
+    check("#1340 선택 기록 · 종류 표시", pick["ok"] and L._load(root)["prompts"][-1].get("kind") == "choice", str(pick))
+    why = refused(L.assess_answer, root, 1340, "decision", "B안", prompt_id=pick["id"], action=L.CONFIRM,
+                  divergence=L.FLIP, divergence_reason="다른 보기", option=2)
+    check("[중요] #1340 선택 원문과 다른 답 거절", "일치하지" in why, why)
+    got = L.assess_answer(root, 1340, "decision", "A안", prompt_id=pick["id"], action=L.CONFIRM,
+                          divergence=L.NONE, divergence_reason="선택지 창 1번", option=1)
+    check("[중요] #1340 선택 기록으로 결정 답 통과", got["status"] == "answered", str(got))
+    SC = {"repo": "/srv/r", "branch": "issue/1340"}
+    q = L.ask(root, 1340, "decision", "커밋할까?", "Y", ["N"], 90, prompt_id=pick["id"], approves=["commit"], scope=SC)
+    yes = L.record_prompt(root, "Y", session="c", kind="choice")
+    why = refused(L.assess_answer, root, 1340, "decision", "Y", prompt_id=yes["id"], action=L.CONFIRM,
+                  divergence=L.NONE, divergence_reason="Y", option=1)
+    check("[중요] #1340 승인 질문은 선택지 창 답 거절", "선택지 창" in why, why)
+    check("#1340 거절 뒤 승인 질문은 열린 채", L._load(root)["questions"][-1]["status"] == "open", str(q))
+    chat = L.record_prompt(root, "Y", session="c")
+    got = L.assess_answer(root, 1340, "decision", "Y", prompt_id=chat["id"], action=L.CONFIRM,
+                          divergence=L.NONE, divergence_reason="Y", option=1)
+    check("#1340 같은 승인 질문은 채팅 Y 로 통과", got["status"] == "answered", str(got))
+
+
 def main() -> int:
     for fn in (t_approves_1337, t_spec_put_check_1306, t_ask_rules, t_no_question, t_session_answers, t_fabricated_answer, t_unrelated_answer,
                t_choices_and_confidence, t_open_questions, t_record_gate, t_set_plan_gate, t_failures,
                t_stop_check, t_prestart_stop, t_decision_gate_1057, t_hidden_answer_1273, t_spec_content_1273,
                t_lightweight_ask_1198,
-               t_runs_1198, t_approves_1336, t_guard_notice_1339):
+               t_runs_1198, t_approves_1336, t_guard_notice_1339, t_choice_1340):
         with tempfile.TemporaryDirectory(prefix="ax-ledger-") as d:
             try:
                 fn(Path(d))

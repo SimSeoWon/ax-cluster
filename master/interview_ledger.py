@@ -275,12 +275,23 @@ def open_questions(root, issue_id=None) -> list[dict]:
 
 # ── 입력 장부 ────────────────────────────────────────────────────────────────
 
-def record_prompt(root, text: str, *, session: str = "", source: str = "") -> dict:
-    """사용자 입력 원문 한 건 — 훅만 부른다. 빈 입력은 남기지 않는다."""
+PROMPT_KINDS = ("input", "choice")    # #1340 — 채팅 입력 · 선택지 창(AskUserQuestion) 선택
+
+
+def record_prompt(root, text: str, *, session: str = "", source: str = "", kind: str = "input") -> dict:
+    """사용자 입력 원문 한 건 — 훅만 부른다. 빈 입력은 남기지 않는다.
+
+    kind="choice" 는 선택지 창에서 고른 보기 글이다(#1340, PostToolUse 훅이 적는다). 답 대조는
+    채팅 입력과 같은 원문 일치이고, 승인 질문(approves)의 답으로는 받지 않는다.
+    """
     if not isinstance(text, str) or not text.strip():
         return {"ok": False, "why": "빈 입력"}
+    if kind not in PROMPT_KINDS:
+        return {"ok": False, "why": f"입력 종류는 {'·'.join(PROMPT_KINDS)} 중 하나다"}
     item = {"id": uuid4().hex, "at": _now(), "text": text, "session": str(session or "")[:80],
             "source": str(source or "")[:40]}
+    if kind != "input":
+        item["kind"] = kind
     with _locked(root):
         data = _load(root)
         data["prompts"].append(item)
@@ -339,6 +350,8 @@ def assess_answer(root, issue_id, stage: str, user_answer: str, *, prompt_id: st
         if type(option) is not int or not 0 <= option <= len(q["alternatives"]) + 1:
             raise LedgerError("선택 번호가 등록된 보기 범위를 벗어난다")
         if q.get("approves"):                           # #1336 — 승인 질문은 Y/N 만 확정한다
+            if prompt.get("kind") == "choice":           # #1340 — 승인은 채팅 Y/N 만(선택지 창 제외)
+                raise LedgerError("승인 질문은 선택지 창 답으로 확정하지 않는다 — 채팅으로 Y/N 을 받는다")
             want = {CONFIRM: 1, STOP: 2, FOLLOWUP: 0}[action]
             if option != want:
                 raise LedgerError("승인 질문(Y/N): Y 는 1번+confirm, N 은 2번+stop, Y/N 이 아닌 답은 "

@@ -115,6 +115,7 @@ class InterviewPromptReq(BaseModel):
     text: str
     session: str = ""
     source: str = ""
+    kind: str = "input"            # #1340 — "choice" = 선택지 창(AskUserQuestion) 선택
 
 
 class InterviewStopReq(BaseModel):
@@ -264,10 +265,11 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         p = project or req.project.strip()
         try:
             got = interview_ledger.record_prompt(interview_ledger.default_root(p), req.text,
-                                                 session=req.session, source=req.source)
+                                                 session=req.session, source=req.source,
+                                                 kind=req.kind)
         except Exception as e:                               # noqa: BLE001
             got = {"ok": False, "why": f"{type(e).__name__}: {e}"}
-        _tq_log(f"[ledger] prompt project={p} source={req.source or '-'} len={len(req.text)} → ok={got.get('ok')}",
+        _tq_log(f"[ledger] prompt project={p} source={req.source or '-'} kind={req.kind} len={len(req.text)} → ok={got.get('ok')}",
                 root)
         return got
 

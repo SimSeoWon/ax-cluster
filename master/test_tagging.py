@@ -420,6 +420,13 @@ def test_ledger_routes_live() -> None:
         tq_logs = "".join(p.read_text(encoding="utf-8", errors="replace")
                           for p in tmp.rglob("*.log") if p.is_file())
         check("[중요] 입력 원문은 큐 로그에 남지 않는다", secret not in tq_logs)
+        r = c.post("/api/v1/interview/prompt", json={"project": "AXCluster", "text": "보기 A", "source": "t",
+                                                      "kind": "choice"}, headers=H)
+        led = json.loads((proots / "AXCluster" / "interview_ledger.json").read_text(encoding="utf-8"))
+        check("[중요] #1340 선택 기록 — kind=choice 로 장부에", r.json().get("ok") and led["prompts"][-1].get("kind") == "choice",
+              r.text[:200])
+        r = c.post("/api/v1/interview/prompt", json={"project": "AXCluster", "text": "x", "kind": "bogus"}, headers=H)
+        check("#1340 모르는 종류 → ok:false", r.json().get("ok") is False, r.text[:200])
         r = c.post("/api/v1/interview/prompt", json={"text": secret}, headers=H)
         check("[중요] 태그 없음 → no_project_tag", r.json().get("status") == "no_project_tag", r.text[:200])
         r = c.post("/api/v1/interview/stop", json={"project": "AXCluster", "session": "s"}, headers=H)
