@@ -95,13 +95,13 @@ def _review_body():
     return """### Source/M
 
 ## 1. 변경분 코딩 컨벤션
-| 파일 | 항목 | 위반 내용 | 라인 | 심각도 |
-|---|---|---|---|---|
+| 파일 | 항목 | 위반 내용 | 라인 | 심각도 | 발생 근거 | 평가 심각도 | 발생 가능성 | 영향 범위 | 수정 위험 | 판단 근거 |
+|---|---|---|---|---|---|---|---|---|---|---|
 
 ## 2. 변경분 버그·안전성
-| 파일 | 위험도 | 라인 | 설명 | 권장 수정 |
-|---|---|---|---|---|
-| Source/M/A.cpp | 높음 | 3 | 0으로 나눔 | 분모 검사 |
+| 파일 | 위험도 | 라인 | 설명 | 권장 수정 | 발생 근거 | 평가 심각도 | 발생 가능성 | 영향 범위 | 수정 위험 | 판단 근거 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Source/M/A.cpp | 높음 | 3 | 0으로 나눔 | 분모 검사 | 코드 확정 | 높음 | 일반 | 국소 | 국소 | DIFF 에서 도달 경로 확인 |
 
 ## 3. 영향 분석
 런타임 오류 위험.
@@ -635,8 +635,8 @@ def make_piece_repo():
 
 
 def _intent_body(rows=""):
-    return (_review_body().rstrip() + "\n\n## 4. 골조 지시 이행\n" + RG._INTENT_HEADER
-            + "\n|---|---|---|---|---|\n" + rows)
+    return (_review_body().rstrip() + "\n\n## 4. 골조 지시 이행\n" + RG._INTENT_FULL
+            + "\n|---|---|---|---|---|" + RG._ASSESS_SEP + "\n" + rows)
 
 
 def test_골조_지시_이행_절():
@@ -657,7 +657,8 @@ def test_골조_지시_이행_절():
     root, head = make_piece_repo()
     Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
     drafts, finals, logs = [], [], []
-    row = "| Source/M/A.cpp | 실패하면 false 를 돌려준다 | 늘 true 를 돌려준다 | 3 | 불이행 |\n"
+    row = ("| Source/M/A.cpp | 실패하면 false 를 돌려준다 | 늘 true 를 돌려준다 | 3 | 불이행 "
+           "| 코드 확정 | 중간 | 일반 | 국소 | 국소 | 반환값이 지시와 반대 |\n")
     r = R.run_once(Paths(root), draft_call=lambda p: drafts.append(p) or "없음",
                    review_call=lambda p: finals.append(p) or _intent_body(row),
                    logf=logs.append)
@@ -1352,9 +1353,11 @@ def test_동명_단순행_강등_1166():
     check("1166 변경과 무관하면 강등 재료 없음", R.homonym_names(None, ["x.py"], class_files=pyg) == {})
 
     graph = {"AFoo": {"Source/M/A.cpp", "Source/X/Other.cpp"}}
-    body = _review_body().replace("| Source/M/A.cpp | 높음 | 3 | 0으로 나눔 | 분모 검사 |\n",
-                                  "| Source/M/A.cpp | 높음 | 3 | 0으로 나눔 | 분모 검사 |\n"
-                                  "| Source/M/A.cpp | 낮음 | 1 | AFoo 가 다른 파일과 이름이 같아 혼동 | 개명 검토 |\n")
+    # `#1342` — 평가 6열이 붙은 11칸 동명 행도 강등한다
+    body = _review_body().replace("| DIFF 에서 도달 경로 확인 |\n",
+                                  "| DIFF 에서 도달 경로 확인 |\n"
+                                  "| Source/M/A.cpp | 낮음 | 1 | AFoo 가 다른 파일과 이름이 같아 혼동 | 개명 검토 "
+                                  "| 관찰 | 낮음 | 미확인 | 국소 | 국소 | 이름만 같다 |\n")
     root, head = make_repo()
     Q.enqueue(root, key=head, files=["Source/M/A.cpp"])
     logs = []

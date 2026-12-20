@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,22 @@ def fixture():
 CANNED = """### Source/M
 
 ## 1. 변경분 코딩 컨벤션
+| 파일 | 항목 | 위반 내용 | 라인 | 심각도 | 발생 근거 | 평가 심각도 | 발생 가능성 | 영향 범위 | 수정 위험 | 판단 근거 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Source/M/A.cpp | 네이밍 | 접두사 b 누락 | 12 | 중간 | 코드 확정 | 높음 | 일반 | 국소 | 국소 | DIFF 에서 도달 경로 확인 |
+
+## 2. 변경분 버그·안전성
+| 파일 | 위험도 | 라인 | 설명 | 권장 수정 | 발생 근거 | 평가 심각도 | 발생 가능성 | 영향 범위 | 수정 위험 | 판단 근거 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Source/M/A.cpp | 높음 | 3 | null 체크 누락 | IsValid 가드 | 코드 확정 | 높음 | 일반 | 국소 | 국소 | DIFF 에서 도달 경로 확인 |
+
+## 3. 영향 분석
+없음.
+"""
+
+CANNED_OLD = """### Source/M
+
+## 1. 변경분 코딩 컨벤션
 | 파일 | 항목 | 위반 내용 | 라인 | 심각도 |
 |---|---|---|---|---|
 | Source/M/A.cpp | 네이밍 | 접두사 b 누락 | 12 | 중간 |
@@ -73,17 +90,18 @@ CANNED = """### Source/M
 
 ## 3. 영향 분석
 없음.
-"""
+"""   # `#1342` — 평가 열 없는 옛 5열 리뷰
+
 
 EMPTY_TABLES = """### Source/M
 
 ## 1. 변경분 코딩 컨벤션
-| 파일 | 항목 | 위반 내용 | 라인 | 심각도 |
-|---|---|---|---|---|
+| 파일 | 항목 | 위반 내용 | 라인 | 심각도 | 발생 근거 | 평가 심각도 | 발생 가능성 | 영향 범위 | 수정 위험 | 판단 근거 |
+|---|---|---|---|---|---|---|---|---|---|---|
 
 ## 2. 변경분 버그·안전성
-| 파일 | 위험도 | 라인 | 설명 | 권장 수정 |
-|---|---|---|---|---|
+| 파일 | 위험도 | 라인 | 설명 | 권장 수정 | 발생 근거 | 평가 심각도 | 발생 가능성 | 영향 범위 | 수정 위험 | 판단 근거 |
+|---|---|---|---|---|---|---|---|---|---|---|
 
 ## 3. 영향 분석
 영향 없음.
@@ -112,6 +130,25 @@ def test_producer_to_collector_roundtrip():
           conv.commit_hash == commit, conv.commit_hash)
     check("모듈이 ### 절에서 온다", conv.module == "Source/M", conv.module)
     check("원본 리뷰 파일명이 남는다", conv.source_review.endswith(".md"))
+
+
+def test_assessment_rows_parse_as_one_issue_1342():
+    """`#1342` — 평가 6열이 붙은 새 리뷰와 옛 5열 리뷰가 같은 지적을 같은 칸으로 읽힌다(유령 행 없음)."""
+    from master.context_synth.review_collector import parse_review_reports
+    d = Path(tempfile.mkdtemp())
+    try:
+        got = {}
+        for name, body in (("2026-12-20_0001_new.md", CANNED), ("2026-12-20_0002_old.md", CANNED_OLD)):
+            sub = d / name[:-3]
+            sub.mkdir()
+            (sub / name).write_text("# 자동 코드 리뷰\n\n- 커밋: `abc123`\n\n" + body, encoding="utf-8")
+            got[name] = [(i.category, i.file, i.line, i.severity, i.description, i.recommendation)
+                         for i in parse_review_reports(sub, "0000-00-00")]
+        new, old = got.values()
+        check("#1342 새 형식은 지적 2건(유령 행 없음)", len(new) == 2, str(new))
+        check("#1342 새·옛 형식이 같은 칸을 읽는다", new == old, f"{new} / {old}")
+    finally:
+        shutil.rmtree(d)
 
 
 def test_empty_tables_yield_zero_issues():
@@ -198,6 +235,7 @@ def test_group_issues():
 
 def main() -> int:
     for fn in (test_producer_to_collector_roundtrip, test_empty_tables_yield_zero_issues,
+               test_assessment_rows_parse_as_one_issue_1342,
                test_parse_conventions, test_group_issues):
         fn()
     print(f"{'OK' if not FAIL else '[실패]'} test_review_collect: {PASS}/{PASS + FAIL} 통과")

@@ -135,15 +135,23 @@ def parse_review_reports(author_reviews_dir: Path, since_date: str, *,
     return issues
 
 
+_ROW = re.compile(
+    r'\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)\s*'
+    r'\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|')
+
+
 def _parse_table_rows(text: str, category: str, module: str,
                       date: str, commit: str, source_file: str,
                       out_list: list) -> None:
-    """마크다운 테이블 행을 파싱하여 ReviewIssue로 변환한다."""
-    for m in re.finditer(
-        r'\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)\s*'
-        r'\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|',
-        text,
-    ):
+    """마크다운 테이블 행을 파싱하여 ReviewIssue로 변환한다.
+
+    `#1342` — 줄 머리에서 한 번만 읽는다. 평가 6열이 붙은 11칸 행의 뒤 칸이
+    별개 지적으로 읽히지 않게 앞 5칸만 지적 내용으로 쓴다.
+    """
+    for ln in text.splitlines():
+        m = _ROW.match(ln.strip())
+        if not m:
+            continue
         vals = [v.strip() for v in m.groups()]
         # 헤더/구분선 건너뛰기
         if vals[0] in ("파일", "") or any("---" in v for v in vals[:2]):

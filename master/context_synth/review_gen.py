@@ -34,6 +34,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import review_priority as RP
 from . import synth
 
 REVIEWS_DIRNAME = "reviews"
@@ -70,7 +71,11 @@ def parseable_rows(body: str) -> int:
     세면 검증기가 통과시킨 것을 소비자가 못 읽는다."""
     n = 0
     for blk in re.split(r'^###\s+', body, flags=re.M)[1:]:
-        for m in _TABLE_ROW.finditer(blk):
+        # `#1342` — 줄 머리에서 한 번만 본다. 평가 6열이 붙은 11칸 행을 두 행으로 세지 않는다.
+        for ln in blk.splitlines():
+            m = _TABLE_ROW.match(ln.strip())
+            if not m:
+                continue
             head = m.group(1).strip()
             if head in ("파일", "") or "---" in head or "---" in m.group(2):
                 continue
@@ -79,6 +84,11 @@ def parseable_rows(body: str) -> int:
 
 
 _CONV_HEADER = "| 파일 | 항목 | 위반 내용 | 라인 | 심각도 |"
+# `#1342` — 새 리뷰는 R 번호가 생기는 세 표(1·2·4절)의 5열 뒤에 평가 6열을 붙인다(D1 · 사용자 2026-12-20).
+#    옛 5열 헤더가 새 헤더의 앞부분이라 `format_ok`(부분 문자열 판정)는 옛 리뷰와 새 리뷰를 함께 통과시킨다.
+_ASSESS_TAIL = " " + " | ".join(RP.ASSESSMENT_HEADERS) + " |"
+_ASSESS_SEP = "---|" * len(RP.ASSESSMENT_HEADERS)
+_CONV_FULL = _CONV_HEADER + _ASSESS_TAIL
 _CONV_TITLE = "## 1. 변경분 코딩 컨벤션"
 
 
@@ -113,6 +123,7 @@ def drop_python_conventions(body: str) -> tuple[str, int]:
         out.append(ln)
     return "\n".join(out) + ("\n" if body.endswith("\n") else ""), dropped
 _SAFETY_HEADER = "| 파일 | 위험도 | 라인 | 설명 | 권장 수정 |"
+_SAFETY_FULL = _SAFETY_HEADER + _ASSESS_TAIL
 _SAFETY_TITLE = "## 2. 변경분 버그·안전성"
 _IMPACT_TITLE = "## 3. 영향 분석"
 HOMONYM_DEMOTED = "[동명 — 버그·안전성 표에서 내림 #1166]"
@@ -143,7 +154,7 @@ def demote_homonym_rows(body: str, homonyms: dict | None) -> tuple[str, int]:
     def simple_homonym(cells: list) -> bool:
         # `#1251` — 설명·권장 칸만 본다(R847-1: 파일 경로 칸의 이름으로 강등하지 않는다).
         #    그 칸에 동명 관련 표현이 없으면 동명 행이 아니다(R847-2). 위험도는 보지 않는다.
-        text = " ".join(cells[3:])
+        text = " ".join(cells[3:5])                              # `#1342` — 평가 열은 보지 않는다
         if not _HOMONYM_TALK.search(text):
             return False
         for pat, full in pats.values():
@@ -177,8 +188,9 @@ def demote_homonym_rows(body: str, homonyms: dict | None) -> tuple[str, int]:
                 _SAFETY_TITLE if s.startswith(_SAFETY_TITLE) else s)
         elif section == _SAFETY_TITLE and s.startswith("|"):
             cells = [c.strip() for c in s.strip("|").split("|")]
-            if len(cells) == 5 and cells[0] not in ("파일", "") and "---" not in cells[0] and simple_homonym(cells):
-                f, _risk, line, desc, rec = cells
+            if (len(cells) in (5, 5 + len(RP.ASSESSMENT_HEADERS)) and cells[0] not in ("파일", "")
+                    and "---" not in cells[0] and simple_homonym(cells)):
+                f, _risk, line, desc, rec = cells[:5]
                 moved.append(f"- {HOMONYM_DEMOTED} `{f}`:{line} — {desc}" + (f" · 권장: {rec}" if rec else ""))
                 n += 1
                 continue
@@ -194,6 +206,7 @@ def demote_homonym_rows(body: str, homonyms: dict | None) -> tuple[str, int]:
 # `#815` ④ — 골조 지시 이행 (사용자 결정 2026-10-18: 층2 차단이 아니라 리뷰 큐 지적으로 모은다).
 #    구분은 둘 — `불이행`(지시를 안 따랐다) · `골조 모순`(지시가 동결 선언·다른 지시와 충돌, 코드는 한쪽을 따랐다)
 _INTENT_HEADER = "| 파일 | 지시([PSEUDO]) | 실제 구현 | 라인 | 구분 |"
+_INTENT_FULL = _INTENT_HEADER + _ASSESS_TAIL
 INTENT_KINDS = ("불이행", "골조 모순")
 # `#884` T4 — 종합 리뷰의 해시별 지적 판정 표. [중요] **3열이다** — 소비자 표 정규식(`_TABLE_ROW`·
 #    `review_collector._parse_table_rows`)은 5열만 읽으므로 이 표의 행은 지적으로 세지지 않는다.
@@ -239,15 +252,62 @@ def format_ok(body: str, *, intent: bool = False, verdict: bool = False) -> bool
             and (not verdict or (bool(_VERDICT_SECTION_RE.search(body)) and _VERDICT_HEADER in body)))
 
 
+def assessment_problems(body: str) -> list:
+    """`#1342` — 새 리뷰의 평가 열 문제 목록. 빈 목록이면 세 표(1·2·4절)가 평가 6열 계약을 지켰다.
+
+    표는 옛 5열 헤더로 찾는다(새 헤더의 앞부분). 헤더에 평가 열이 없거나, 데이터 행의 칸 수가 다르거나,
+    `review_priority.assess` 가 오류를 내면 문제로 센다. 판정 절 표는 R 번호가 없어 보지 않는다.
+    문제가 남아도 리뷰는 저장한다 — 그 행은 읽을 때 검증 대기가 된다(사용자 2026-12-20).
+    """
+    full = {_CONV_HEADER: _CONV_FULL, _SAFETY_HEADER: _SAFETY_FULL, _INTENT_HEADER: _INTENT_FULL}
+    width = 5 + len(RP.ASSESSMENT_HEADERS)
+    problems, table = [], ""
+    for ln in body.splitlines():
+        s = ln.strip()
+        head = next((h for h in full if s.startswith(h)), "")
+        if head:
+            table = head
+            if s != full[head]:
+                problems.append(f"헤더 평가 열 누락: {s[:60]}")
+            continue
+        if not s.startswith("|"):
+            table = ""
+            continue
+        if not table or "---" in s:
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if len(cells) != width:
+            problems.append(f"칸 {len(cells)}개 (기대 {width}개): {s[:60]}")
+            continue
+        legacy = cells[4] if table != _INTENT_HEADER else ""
+        if table == _SAFETY_HEADER:
+            legacy = cells[1]
+        error = RP.assess(cells[5:], legacy)["error"]
+        if error:
+            problems.append(f"{error}: {s[:60]}")
+    return problems
+
+
+def _retry_prompt(problems: list) -> str:
+    """형식 재시도 머리 — 평가 열 문제가 있으면 무엇이 틀렸는지 함께 싣는다."""
+    head = ("직전 응답이 형식을 어겼다. 아래 골격 **그대로**, `### ` 로 시작해 "
+            "표만으로 다시 써라. 표 밖 산문은 ## 3 에만.\n\n")
+    if problems:
+        head += ("평가 열 문제 (`#1342` — 지적은 그대로 두고 평가 칸만 고친다):\n"
+                 + "\n".join(f"- {p}" for p in problems) + "\n\n")
+    return head
+
+
 _FORMAT_EXAMPLE = (
     "### Source/ModularStage/Mission\n\n"
     "## 1. 변경분 코딩 컨벤션\n"
-    f"{_CONV_HEADER}\n"
-    "|---|---|---|---|---|\n"
-    "| Source/ModularStage/Mission/X.cpp | 네이밍 | bFlag 접두 누락 | 12 | 낮음 |\n\n"
+    f"{_CONV_FULL}\n"
+    f"|---|---|---|---|---|{_ASSESS_SEP}\n"
+    "| Source/ModularStage/Mission/X.cpp | 네이밍 | bFlag 접두 누락 | 12 | 낮음 "
+    "| 코드 확정 | 낮음 | 일반 | 국소 | 국소 | 선언부 12행만 바뀐 이름 |\n\n"
     "## 2. 변경분 버그·안전성\n"
-    f"{_SAFETY_HEADER}\n"
-    "|---|---|---|---|---|\n\n"
+    f"{_SAFETY_FULL}\n"
+    f"|---|---|---|---|---|{_ASSESS_SEP}\n\n"
     "## 3. 영향 분석\n"
     "호출부 영향 없음.\n\n"
     "(위반·위험이 없으면 위 안전성 표처럼 **헤더만 두고 행을 비워 둔다** — "
@@ -256,13 +316,13 @@ _EXAMPLE_ANCHOR = "호출부 영향 없음.\n\n"
 # [주의] 예시 표는 비워 둔다 — 행을 보여 주면 과생성을 부른다(review_runner 실측 1.9~6x).
 _INTENT_EXAMPLE = (
     "## 4. 골조 지시 이행\n"
-    f"{_INTENT_HEADER}\n"
-    "|---|---|---|---|---|\n\n")
+    f"{_INTENT_FULL}\n"
+    f"|---|---|---|---|---|{_ASSESS_SEP}\n\n")
 
 # `#815` ④ — 측정한 문구(scratchpad l2intent `INTENT_AXIS`, 회수 6/6 · 음성 1/36)를 표 계약에 맞춰 옮겼다
 _INTENT_RULES = (
     "  ## 4. 골조 지시 이행 (이 커밋은 골조 지시를 본문으로 바꾼 조각이다 — 각 `### ` 절에 이 표도 쓴다)\n"
-    f"  {_INTENT_HEADER}\n"
+    f"  {_INTENT_FULL}\n"
     "- 골조 지시 이행은 지적만 한다(차단·판정이 아니다). DIFF 에서 **지워진** `[PSEUDO]`·`[DOC]` "
     "주석이 이 변경의 작업 지시서다. 지시 하나하나를 그 자리에 **추가된** 코드와 대조한다.\n"
     "  - 지시가 요구한 동작을 코드가 실제로 구현했는지 본다: 필요한 단계, 반환값과 모양, 조건, "
@@ -535,6 +595,27 @@ def domain_hint(paths, files: list) -> str:
     return "\n".join(hints)
 
 
+def _choices(values) -> str:
+    return " · ".join(values)
+
+
+# `#1342` — 평가 열 규칙. 우선순위는 모델이 쓰지 않고 `review_priority.assess` 가 계산한다.
+ASSESS_RULES = (
+    "- 평가 열: R 번호가 생기는 표(1·2절, 4절이 있으면 4절도)의 **모든 데이터 행** 끝에 평가 6칸을 채운다. "
+    "지적을 빼거나 합치지 않는다 — 같은 결함이 다시 보이면 다시 적는다.\n"
+    f"  - 발생 근거: {_choices(RP.BASIS)} — 실측(실행·로그로 관측) · 코드 확정(DIFF·코드로 도달 경로 확인) · "
+    "조건부(구체 조건에서만 생긴다) · 미확인(도달·근거를 확인하지 못함) · 관찰(결함이 아닌 의견)\n"
+    f"  - 평가 심각도: {_choices(RP.SEVERITY)} — 치명적은 운영 장애·데이터 손실·보호 실패\n"
+    f"  - 발생 가능성: {_choices(RP.LIKELIHOOD)} — 일반(평소 경로) · 특정(특정 입력·설정) · 극단(비정상·악의적 입력)\n"
+    f"  - 영향 범위: {_choices(RP.IMPACT)} — 코어·전체는 실제 의존·호출·공유 상태·신뢰 경계를 판단 근거에 "
+    "적을 때만 쓴다. 테스트는 테스트 코드에만 닿는 결함\n"
+    f"  - 수정 위험: {_choices(RP.CHANGE_RISK)} — 고치는 변경이 건드릴 범위다(결함의 무게와 별개)\n"
+    "  - 판단 근거: 한 문장. 극단 입력의 보안·보호 우회면 "
+    + " 또는 ".join(f"`{x}`" for x in RP.PROTECTION_PREFIXES) + " 로 시작한다\n"
+    "  - 각 칸에는 위 값 하나만 장식 없이 쓴다. 칸 안에 `|` 를 쓰지 않는다. 우선순위는 쓰지 않는다.\n"
+)
+
+
 def build_prompt(*, diff: str, files: list, commit: str, domains: str = "",
                  grounding: str = "", kind: str = "unreal", intent: bool = False,
                  subject: str = "", history: str = "", collected: str = "",
@@ -580,9 +661,9 @@ def build_prompt(*, diff: str, files: list, commit: str, domains: str = "",
         "- 모듈(디렉토리) 단위로 `### <모듈>` 절을 만들고, 각 절 안에 아래 두 표를 쓴다.\n"
         "- 표 형식(열 순서 고정 — 파서가 읽는다):\n"
         "  ## 1. 변경분 코딩 컨벤션\n"
-        "  | 파일 | 항목 | 위반 내용 | 라인 | 심각도 |\n"
+        f"  {_CONV_FULL}\n"
         "  ## 2. 변경분 버그·안전성\n"
-        "  | 파일 | 위험도 | 라인 | 설명 | 권장 수정 |\n"
+        f"  {_SAFETY_FULL}\n"
         "  ## 3. 영향 분석\n"
         + ("  (자유 서술 — 호출자·모듈·CLI·서비스에 줄 수 있는 영향)\n"
            "- Python 검토: 예외 처리·반환값·자원 수명·동시성·입력 검증을 diff 근거로 확인한다.\n"
@@ -596,6 +677,7 @@ def build_prompt(*, diff: str, files: list, commit: str, domains: str = "",
             + (_ISSUE_RULE_TASKS.format(who="이 범위의 커밋들이(커밋별 T#)" if subject else "이 커밋이")
                if issue_tasks else ""))
            if issue_context else "")
+        + ASSESS_RULES
         +
         "- [중요] 출력은 반드시 `### ` 로 시작한다. 표 밖의 산문은 ## 3 절에만 쓴다.\n"
         "- 출력 예시 (이 골격 그대로):\n"
@@ -673,6 +755,7 @@ class ReviewResult:
     format_ok: bool = True      # [중요] False = 사람은 읽어도 **소비자는 0건으로 읽는다** (카나리)
     retried: bool = False
     pseudo_removed: int = 0     # `#815` ④ — 지워진 [PSEUDO] 줄 수. >0 이면 4절을 요청했다
+    assessment_problems: list = field(default_factory=list)  # `#1342` — 재시도 뒤에도 남은 평가 열 문제
     serial: str = ""            # 수정 항목 번호 (`#627` — R35). 비면 부여 실패 → `serial_error`
     serial_error: str = ""
 
@@ -823,11 +906,11 @@ def review_commit(paths, commit: str, files: list, *,
         # [중요] 형식 검증은 어떤 백엔드에도 그대로 둔다 — 첫 라이브 런(2026-08-17)의 교훈은
         #    "형식은 지시가 아니라 검증이 지킨다"였고, 그 결은 모델과 무관하다.
         #    grounding 과 같은 자리: 계약 위반은 조용히 통과시키지 않는다.
-        if not format_ok(body or "", intent=intent):
+        problems = assessment_problems(body or "")
+        if not format_ok(body or "", intent=intent) or problems:
             r.retried = True
-            log("review", f"{commit[:8]} 형식 위반 — 예시를 앞세워 1회 재시도")
-            body = _ask("직전 응답이 형식을 어겼다. 아래 골격 **그대로**, `### ` 로 시작해 "
-                        "표만으로 다시 써라. 표 밖 산문은 ## 3 에만.\n\n"
+            log("review", f"{commit[:8]} 형식 위반(평가 열 문제 {len(problems)}건) — 예시를 앞세워 1회 재시도")
+            body = _ask(_retry_prompt(problems)
                         + format_example(review_kind(paths), intent=intent) + "\n\n" + prompt)
     except ReviewChatError as e:
         r.error = f"리뷰 생성 실패: {e}"
@@ -836,6 +919,9 @@ def review_commit(paths, commit: str, files: list, *,
         r.error = "리뷰 응답이 비었다"
         return r
     r.format_ok = format_ok(body, intent=intent)
+    r.assessment_problems = assessment_problems(body)
+    if r.assessment_problems:
+        log("review", f"{commit[:8]} [주의] 평가 열 문제 {len(r.assessment_problems)}건 — 지적은 저장, 해당 행은 검증 대기")
     if review_kind(paths) == "code":
         body, dropped = drop_python_conventions(body)
         if dropped:
@@ -1062,11 +1148,11 @@ def review_range(paths, issue_id, base: str, end: str, files: list, *,
     _ask = chat if chat is not None else _recorded_chat(paths, end)
     try:
         body = _ask(prompt)
-        if not format_ok(body or "", intent=intent, verdict=verdict):
+        problems = assessment_problems(body or "")
+        if not format_ok(body or "", intent=intent, verdict=verdict) or problems:
             r.retried = True
-            log("review", f"{subject} 형식 위반 — 예시를 앞세워 1회 재시도")
-            body = _ask("직전 응답이 형식을 어겼다. 아래 골격 **그대로**, `### ` 로 시작해 "
-                        "표만으로 다시 써라. 표 밖 산문은 ## 3 에만.\n\n"
+            log("review", f"{subject} 형식 위반(평가 열 문제 {len(problems)}건) — 예시를 앞세워 1회 재시도")
+            body = _ask(_retry_prompt(problems)
                         + format_example(review_kind(paths), intent=intent, verdict=verdict)
                         + "\n\n" + prompt)
     except ReviewChatError as e:
@@ -1076,6 +1162,9 @@ def review_range(paths, issue_id, base: str, end: str, files: list, *,
         r.error = "리뷰 응답이 비었다"
         return r
     r.format_ok = format_ok(body, intent=intent, verdict=verdict)
+    r.assessment_problems = assessment_problems(body)
+    if r.assessment_problems:
+        log("review", f"{subject} [주의] 평가 열 문제 {len(r.assessment_problems)}건 — 지적은 저장, 해당 행은 검증 대기")
     if review_kind(paths) == "code":
         body, dropped = drop_python_conventions(body)
         if dropped:

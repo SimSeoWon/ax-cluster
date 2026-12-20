@@ -119,18 +119,20 @@ _ORIGIN_TABLE_RE = re.compile(       # 원전 review_collector._parse_table_rows
 CANNED = """### Source/M
 
 ## 1. 변경분 코딩 컨벤션
-| 파일 | 항목 | 위반 내용 | 라인 | 심각도 |
-|---|---|---|---|---|
-| Source/M/A.cpp | 네이밍 | 함수명이 파스칼케이스가 아님 | 2 | 중간 |
+| 파일 | 항목 | 위반 내용 | 라인 | 심각도 | 발생 근거 | 평가 심각도 | 발생 가능성 | 영향 범위 | 수정 위험 | 판단 근거 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Source/M/A.cpp | 네이밍 | 함수명이 파스칼케이스가 아님 | 2 | 중간 | 코드 확정 | 높음 | 일반 | 국소 | 국소 | DIFF 에서 도달 경로 확인 |
 
 ## 2. 변경분 버그·안전성
-| 파일 | 위험도 | 라인 | 설명 | 권장 수정 |
-|---|---|---|---|---|
-| Source/M/A.cpp | 높음 | 3 | null 체크 누락 | IsValid 가드 추가 |
+| 파일 | 위험도 | 라인 | 설명 | 권장 수정 | 발생 근거 | 평가 심각도 | 발생 가능성 | 영향 범위 | 수정 위험 | 판단 근거 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Source/M/A.cpp | 높음 | 3 | null 체크 누락 | IsValid 가드 추가 | 코드 확정 | 높음 | 일반 | 국소 | 국소 | DIFF 에서 도달 경로 확인 |
 
 ## 3. 영향 분석
 호출부 2곳에 영향 없음.
 """
+CANNED_OLD = '### Source/M\n\n## 1. 변경분 코딩 컨벤션\n| 파일 | 항목 | 위반 내용 | 라인 | 심각도 |\n|---|---|---|---|---|\n| Source/M/A.cpp | 네이밍 | 함수명이 파스칼케이스가 아님 | 2 | 중간 |\n\n## 2. 변경분 버그·안전성\n| 파일 | 위험도 | 라인 | 설명 | 권장 수정 |\n|---|---|---|---|---|\n| Source/M/A.cpp | 높음 | 3 | null 체크 누락 | IsValid 가드 추가 |\n\n## 3. 영향 분석\n호출부 2곳에 영향 없음.\n'   # `#1342` — 평가 열 없는 옛 5열 형식
+
 
 
 def test_report_is_parseable_by_origin_collector():
@@ -438,14 +440,15 @@ def test_serial_travels_to_journal():
 #    갱신 전에 「새 프롬프트에서 그 덩이만 빼면 옛 해시와 같다」를 넷 다 확인했다(`ex-*` 는 그대로).
 #    계약은 여전히 「intent=False 는 intent 절 외에 다른 것이 섞이지 않는다」다.
 _GOLD_DIFF = "--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,1 @@\n-import json, os\n+import os\n"
+# `#1184` — Python 프롬프트에 「1절은 헤더만」 한 줄 · code 예시에서 컨벤션 행을 뺐다(의도된 변경)
+# `#1342` — 세 표 헤더 뒤 평가 6열 · 평가 열 규칙 · 예시 행 평가 칸(의도된 변경)
 _GOLDEN = {
-    "bp-unreal-False": "fec46f197150526ae43e4e79272442e4a4a0bb2ca3cf47d6184cdd845c706ef4",
-    "bp-unreal-True": "07b61c0d81de6cf9b8b72f9edab1447f11cae6a9a45bb76c9e24d57b9989be5f",
-    "ex-unreal": "2af61ce6d0e2d718d4941bb5803984f1c6cd4f7f467c408d41b777496173dfb4",
-    # `#1184` — Python 프롬프트에 「1절은 헤더만」 한 줄 · code 예시에서 컨벤션 행을 뺐다(의도된 변경)
-    "bp-code-False": "fe94a770ca01de74f30ca60dc112957ccd0af9608402ac63cdc659e1fb834e03",
-    "bp-code-True": "be73214a819fdbebf7dc55b8357e242ceba077885c5d13e8f6a5983293ca61ae",
-    "ex-code": "cf644d45b3cfb5db9e6d1362ee86d85f40bfd6e18a680255c0153fa873bee068",
+    "bp-unreal-False": "d4c9281726a232efe6bb7aacf06424381b70af52fea99cd6150fd4d9f81bb96d",
+    "bp-unreal-True": "33026979a934627f4b1f80a7972990d263846ba322ffa65bce4bb5ac7d3aca47",
+    "ex-unreal": "8bd8f20d2862a8df8eea6273a698c30c73a16f47218a8f1f7743ff99096bab0d",
+    "bp-code-False": "57dd12d20ad1aa82640eb6a745cba1575197adf1aca50eb48e6a1c515a33eb9c",
+    "bp-code-True": "3cb50b817a3c422f52baae2968c114142d0da35b01e2c5cd23a97213357d850d",
+    "ex-code": "e4e81b1ffca5df92aada49015caadce5fecd7f2c521c1a6884f99173bcf11cd4",
 }
 
 _PSEUDO_DIFF = ("--- a/m.py\n+++ b/m.py\n@@ -1,3 +1,2 @@\n"
@@ -530,7 +533,7 @@ def test_intent_format_is_fail_closed():
     check("요청 여부·줄 수를 로그 한 줄로 남긴다",
           any("골조 지시 이행 절 요청 — 지워진 [PSEUDO] 1줄" in m for m in logs), str(logs))
 
-    good = CANNED.rstrip() + "\n\n## 4. 골조 지시 이행\n" + RG._INTENT_HEADER + "\n|---|---|---|---|---|\n"
+    good = CANNED.rstrip() + "\n\n## 4. 골조 지시 이행\n" + RG._INTENT_FULL + "\n|---|---|---|---|---|" + RG._ASSESS_SEP + "\n"
     r2 = RG.review_commit(p, c, ["Source/M/A.cpp"], chat=lambda pr: good)
     check("4절이 있으면 재시도 없이 통과", r2.format_ok and not r2.retried)
 
@@ -781,7 +784,13 @@ def test_review_priority_1342():
         ("코드 확정", "낮음", "일반", "테스트", "정리 누락", "P3"),
         ("미확인", "치명적", "일반", "코어", "경로 미확인", "검증 대기"),
         ("코드 확정", "높음", "미확인", "코어", "운영 설정 미확인", "검증 대기"),
-        ("조건부", "치명적", "특정", "코어", "실행 경로 확인 필요", "검증 대기"),
+        ("조건부", "치명적", "특정", "코어", "실행 경로 확인 필요", "P1"),       # #1342 T2 C — 현실적 심각 위험
+        ("조건부", "높음", "일반", "국소", "설정 조건", "P1"),
+        ("코드 확정", "치명적", "일반", "테스트", "테스트만", "P3"),             # B — 테스트 영향은 P3 상한
+        ("코드 확정", "높음", "특정", "테스트", "테스트만", "P3"),
+        ("관찰", "중간", "일반", "국소", "의견이지만 중간", "검증 대기"),        # A — 관찰은 낮음만 정보
+        ("관찰", "치명적", "일반", "코어", "의견이지만 치명적", "검증 대기"),
+        ("코드 확정", "낮음", "극단", "국소", "특수 입력", "검증 대기"),         # G — 결정표 그대로
         ("코드 확정", "높음", "극단", "코어", "특수 입력", "검증 대기"),
         ("코드 확정", "높음", "극단", "코어", "핵심 보호 우회: 승인 소비 경로", "P1"),
         ("관찰", "낮음", "미확인", "국소", "단순 개선 의견", "정보"),
@@ -798,6 +807,66 @@ def test_review_priority_1342():
         check("#1342 누락/오류 평가는 검증 대기", got["priority"] == "검증 대기" and bool(got["error"]))
 
 
+def test_review_priority_t2_1342():
+    """#1342 T2 — 장식 정규화(D)·정렬 키(E)·기존 심각도 불일치 표시(F)·보호 우회 접두 공백."""
+    from master.context_synth.review_priority import assess, sort_key
+
+    got = assess(["**코드 확정**", "`높음`", " 일반 ", "_코어_", "국소", "근거"])
+    check("#1342 D 장식 벗겨 판정", got["priority"] == "P1" and not got["error"], str(got))
+    check("#1342 F 기존 심각도 불일치는 표시만",
+          assess(["코드 확정", "치명적", "일반", "코어", "국소", "근거"], "낮음")["mismatch"]
+          and assess(["코드 확정", "치명적", "일반", "코어", "국소", "근거"], "낮음")["priority"] == "P0")
+    check("#1342 F 치명적은 기존 높음과 일치",
+          not assess(["코드 확정", "치명적", "일반", "코어", "국소", "근거"], "높음")["mismatch"])
+    check("#1342 보호 우회 접두 공백 허용",
+          assess(["코드 확정", "높음", "극단", "코어", "국소", "보안 우회 : 토큰 재사용"])["priority"] == "P1")
+    check("#1342 보호 우회 접두 뒤 설명이 없으면 검증 대기",
+          assess(["코드 확정", "높음", "극단", "코어", "국소", "보안 우회:"])["priority"] == "검증 대기")
+    pend_big = assess(["미확인", "치명적", "일반", "코어", "국소", "경로 미확인"])
+    pend_small = assess(["미확인", "낮음", "일반", "국소", "국소", "경로 미확인"])
+    rows = sorted([assess(None), pend_small, assess(["코드 확정", "낮음", "일반", "국소", "국소", "x"]),
+                   pend_big, assess(["실측", "치명적", "일반", "코어", "국소", "x"])], key=sort_key)
+    check("#1342 E 정렬: P0 → P3 → 검증 대기(잠재 피해 큰 것 먼저) → 미평가",
+          [r["priority"] for r in rows] == ["P0", "P3", "검증 대기", "검증 대기", "미평가"]
+          and rows[2] is pend_big, str([r["priority"] for r in rows]))
+
+
+def test_assessment_columns_t2_1342():
+    """#1342 T2 — 세 표 평가 6열 검사·재시도 1회 공유·실패해도 저장."""
+    check("#1342 새 형식 본문은 평가 열 문제 0", RG.assessment_problems(CANNED) == [],
+          str(RG.assessment_problems(CANNED)))
+    old_problems = RG.assessment_problems(CANNED_OLD)
+    check("#1342 옛 5열 본문은 헤더·행 문제를 낸다", len(old_problems) == 4, str(old_problems))
+    check("#1342 옛 5열 본문도 format_ok 는 그대로 통과(옛 리뷰 호환)", RG.format_ok(CANNED_OLD))
+    bad = CANNED.replace("| 코드 확정 | 높음 | 일반 | 국소 | 국소 | DIFF 에서 도달 경로 확인 |",
+                         "| 코드 확정 | 아주 높음 | 일반 | 국소 | 국소 | DIFF 에서 도달 경로 확인 |", 1)
+    check("#1342 허용 밖 값은 문제", len(RG.assessment_problems(bad)) == 1, str(RG.assessment_problems(bad)))
+    check("#1342 11칸 행은 한 행으로 센다", RG.parseable_rows(CANNED) == 2)
+    for kind in ("unreal", "code"):
+        pr = RG.build_prompt(diff=_GOLD_DIFF, files=["x.py"], commit="abcdef1234567890", kind=kind, intent=True)
+        check(f"#1342 프롬프트에 세 표 새 헤더·평가 규칙 ({kind})",
+              RG._CONV_FULL in pr and RG._SAFETY_FULL in pr and RG._INTENT_FULL in pr
+              and pr.count(RG.ASSESS_RULES) == 1 and "우선순위는 쓰지 않는다" in pr)
+        check(f"#1342 예시는 평가 계약을 지킨다 ({kind})",
+              RG.assessment_problems(RG.format_example(kind, intent=True)) == [])
+
+    root, p = fixture()
+    c = commit_change(p, "int F() { return 9; }\n", msg="평가 열")
+    calls, logs = [], []
+    r = RG.review_commit(p, c, ["Source/M/A.cpp"], chat=lambda pr: calls.append(pr) or CANNED_OLD,
+                         logf=lambda k, m: logs.append(m))
+    check("#1342 평가 열 없으면 1회 재시도하고 문제를 싣는다",
+          r.retried and len(calls) == 2 and "평가 열 문제" in calls[1], str(len(calls)))
+    check("#1342 재시도 뒤에도 틀리면 지적은 저장(검증 대기)",
+          r.written and r.format_ok and len(r.assessment_problems) == 4
+          and "| null 체크 누락 |" in Path(r.written).read_text(encoding="utf-8"))
+    check("#1342 남은 평가 문제를 로그로 남긴다", any("평가 열 문제 4건" in m for m in logs), str(logs))
+    calls2 = []
+    r2 = RG.review_commit(p, commit_change(p, "int F() { return 8; }\n", msg="새 형식"),
+                          ["Source/M/A.cpp"], chat=lambda pr: calls2.append(pr) or CANNED)
+    check("#1342 새 형식은 재시도 없이 저장", not r2.retried and len(calls2) == 1 and not r2.assessment_problems)
+
+
 def main() -> int:
     for fn in (test_serial_travels_to_journal, test_excluded_files_are_named_in_prompt_970,
                test_trivial_detection, test_author_exclusion_skips_before_llm,
@@ -811,7 +880,8 @@ def main() -> int:
                test_issue_context_injection, test_review_commit_passes_context,
                test_drop_python_conventions_1184, test_demote_homonym_rows_1166,
                test_demote_keeps_unrelated_defects_1251, test_review_gen_filters_1264,
-               test_review_priority_1342):
+               test_review_priority_1342, test_review_priority_t2_1342,
+               test_assessment_columns_t2_1342):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_review_gen: {PASS}/{total} 통과")
