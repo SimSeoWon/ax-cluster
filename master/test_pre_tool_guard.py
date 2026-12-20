@@ -507,10 +507,10 @@ check("비 UTF-8 내용은 검사 실패가 아니다(바이트)", kc(_k, "-m", 
 _k = krepo()
 Path(_k, "b.txt").write_text(KEY, encoding="utf-8")
 _sp.run(["git", "-C", _k, "add", "b.txt"], check=True)
-_before = _sp.run(["git", "-C", _k, "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout
+_before = _sp.run(["git", "-C", _k, "diff", "--cached", "--name-only", "-z"], capture_output=True, text=True).stdout
 kc(_k, "-am", "x")
 check("검사는 진짜 인덱스를 바꾸지 않는다",
-      _sp.run(["git", "-C", _k, "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout == _before)
+      _sp.run(["git", "-C", _k, "diff", "--cached", "--name-only", "-z"], capture_output=True, text=True).stdout == _before)
 _e = _tf.mkdtemp(prefix="guard_key0_")
 _sp.run(["git", "init", "-q", _e], check=True)
 Path(_e, "k.txt").write_text(KEY, encoding="utf-8")
