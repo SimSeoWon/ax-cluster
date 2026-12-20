@@ -1,0 +1,22 @@
+{
+  "node": 1347,
+  "root": 1344,
+  "base": "5f4d135",
+  "rag": "a9d7629ea123408e9dac908e162d5df8",
+  "rows": {
+    "V1": ["리뷰 프롬프트가 프로필 성격(purpose·overview)을 받는다", "틀림",
+           "review_gen.py:619-623 build_prompt 인자에 프로필 없음 · 호출 :897·:1143 · project_line 호출은 client/bundle.py:737·:746 뿐"],
+    "V2": ["프로필이 character(audience·threat_model)를 저장·검증한다", "틀림",
+           "profile.py:278 save known 칸에 character 없음 · payload/profile/*.yaml 5개에 키 없음"],
+    "V3": ["프로필이 areas(paths·role·threat_model)를 저장하고 첫 일치를 찾는다", "틀림",
+           "profile.py:278 known 칸에 areas 없음 · 경로 매칭 함수 없음 · YAML 5개에 키 없음"],
+    "V4": ["리뷰 출력이 지적마다 위협 모델 안/밖(「위협 모델 밖:」)을 표시할 수 있다", "틀림",
+           "review_gen.py:613-614 판단 근거 접두 지시는 「보안 우회:」·「핵심 보호 우회:」뿐"],
+    "V5": ["결정표가 G1·G2·G3(위협 모델 입력)을 받는다", "틀림",
+           "review_priority.py:55·:67 _priority 입력에 위협 모델 없음 · :78-83 극단+보호 우회→P1 무조건"],
+    "V6": ["ModularStage·NS 의 Modules[].Type 을 마스터에서 읽을 수 있다", "맞음",
+           "ModularStage/repo/ModularStage.uproject [Runtime, Editor] · NS/repo/NS.uproject [Runtime] · .uplugin 0 (코드 리더는 없음 — client/bundle.py:604 는 Build.cs 이름만)"],
+    "V7": ["MotionForge 의 Modules[].Type 을 읽을 수 있다", "모름",
+           "projects.yaml 등록 목록에 없음 · 마스터 미러 없음 · 프로필 YAML 만 있음"]
+  }
+}
