@@ -120,7 +120,10 @@ check("curl -XPUT 붙여 쓰기 차단", b("curl -XPUT http://192.168.0.57:8080/
 check("curl 키 헤더 실은 요청 차단", b("curl -H 'X-Redmine-API-Key: k' http://192.168.0.57:8080/issues.json") == "deny")
 check("curl --json 차단", b("curl --json '{}' http://192.168.0.57:8080/issues.json") == "deny")
 check("curl 읽기 | python 통과", b("curl -s http://192.168.0.57:8080/issues/1.json | python3 -m json.tool") is None)
-check("작은따옴표 안 백틱 python -c 통과(D1)", b("python3 -c 'print(\"`x`\")'") is None)
+check("K12 작은따옴표 안 백틱 python -c 도 차단(D1 철회)", b("python3 -c 'print(\"`x`\")'") == "deny")
+check("python3 -Bc 묶음 백틱 차단", b("python3 -Bc 'print(\"`x`\")'") == "deny")
+check("python 스크립트 인수의 백틱은 python -c 가 아니다", b("python3 tool.py -c '`x`'") is None)
+check("백틱 사유 문구", "백틱" in G.judge_bash("python3 -c 'print(\"`x`\")'", "/tmp")[1])
 check("큰따옴표 안 맨 백틱 python -c 차단(D1)", b('python3 -c "print(`x`)"') == "deny")
 check("heredoc 본문은 명령이 아니다", b("git commit -F - <<'EOF'\nrm ~/AgentTest/x\nsystemctl restart ax-x\nEOF",
                                      cwd=ISSUE_TREE, issue=77) is None)

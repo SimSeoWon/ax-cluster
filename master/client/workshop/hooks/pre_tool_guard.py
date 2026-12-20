@@ -406,21 +406,6 @@ def substitutions(seg: str) -> list:
     return out
 
 
-def live_backtick(seg: str) -> bool:
-    """작은따옴표 밖의 백틱이 있나 — D1(사용자 2026-12-20): 작은따옴표 안만 허용, 큰따옴표·맨 셸은 막는다."""
-    q = None
-    for i, c in enumerate(seg):
-        if q == "'":
-            q = None if c == "'" else q
-        elif c == "`":
-            return True
-        elif c == "\\":
-            continue
-        elif c in "'\"" and (i == 0 or seg[i - 1] != "\\"):
-            q = None if q == c else (c if q is None else q)
-    return False
-
-
 def _abs(path: str, cwd: str) -> str:
     if path == "~" or path.startswith("~/"):
         path = HOME + path[1:]
@@ -827,6 +812,16 @@ def _rule_subst(seg: str, depth: int = 0) -> str:
     return ""
 
 
+def _py_inline(args: list) -> bool:
+    """python 이 -c 로 코드를 받나 — -c · -Bc 같은 묶음(스크립트 이름 뒤 인수는 그 스크립트의 것)."""
+    for a in args:
+        if not a.startswith("-") or a in ("-", "--"):
+            return False
+        if not a.startswith("--") and "c" in a[1:]:
+            return True
+    return False
+
+
 def _systemctl_operands(args: list) -> list:
     """systemctl 피연산자 — --host·-M 같은 값 옵션의 값은 빼고 본다(R1090-14)."""
     out, skip = [], False
@@ -842,8 +837,8 @@ def _systemctl_operands(args: list) -> list:
 
 def _rule_command(seg: str, name: str, args: list, sudo_n: bool) -> str:
     """명령 하나에 붙은 규칙 — 백틱 python -c · sudo -n 없는 AX systemctl · Redmine 쓰기."""
-    if PY_NAME.match(name) and "-c" in args and live_backtick(seg):
-        return REASON["backtick"]
+    if PY_NAME.match(name) and "`" in seg and _py_inline(args):
+        return REASON["backtick"]                       # 따옴표와 무관하게 막는다(#1339 T4 · D1 철회)
     if name == "systemctl" and not sudo_n:
         ops = _systemctl_operands(args)
         if ops and ops[0] in SYSTEMCTL_VERBS and any(u.startswith("ax-") for u in ops[1:]):
