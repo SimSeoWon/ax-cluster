@@ -768,6 +768,36 @@ def test_review_gen_filters_1264():
         safety("| master/commit_scope.py | 낮음 | 3 | Scope shadows the other Scope | 개명 |"), py)[1] == 1)
 
 
+def test_review_priority_1342():
+    """#1342 — 평가 축과 공통 결정표, 기존 5열 및 잘못된 신규 평가."""
+    from master.context_synth.review_priority import assess
+
+    for basis, severity, likelihood, impact, reason, expected in (
+        ("실측", "치명적", "일반", "코어", "실행 실패 관측", "P0"),
+        ("코드 확정", "치명적", "특정", "국소", "호출 경로 확인", "P0"),
+        ("코드 확정", "높음", "특정", "국소", "오류 확인", "P1"),
+        ("코드 확정", "중간", "일반", "코어", "공유 상태 변경", "P1"),
+        ("조건부", "중간", "특정", "국소", "입력 조건", "P2"),
+        ("코드 확정", "낮음", "일반", "테스트", "정리 누락", "P3"),
+        ("미확인", "치명적", "일반", "코어", "경로 미확인", "검증 대기"),
+        ("코드 확정", "높음", "미확인", "코어", "운영 설정 미확인", "검증 대기"),
+        ("조건부", "치명적", "특정", "코어", "실행 경로 확인 필요", "검증 대기"),
+        ("코드 확정", "높음", "극단", "코어", "특수 입력", "검증 대기"),
+        ("코드 확정", "높음", "극단", "코어", "핵심 보호 우회: 승인 소비 경로", "P1"),
+        ("관찰", "낮음", "미확인", "국소", "단순 개선 의견", "정보"),
+    ):
+        for change_risk in ("광범위", "제한적", "국소", "미확인"):
+            got = assess([basis, severity, likelihood, impact, change_risk, reason])
+            check(f"#1342 {basis}/{severity}/{likelihood}/{impact}/{change_risk}",
+                  got["priority"] == expected and not got["error"] and got["change_risk"] == change_risk,
+                  str(got))
+    check("#1342 기존 5열 미평가", assess(None)["priority"] == "미평가")
+    for cells in ([], ["실측", "높음", "일반", "코어", "국소", ""],
+                  ["실측", "알 수 없음", "일반", "코어", "국소", "근거"]):
+        got = assess(cells)
+        check("#1342 누락/오류 평가는 검증 대기", got["priority"] == "검증 대기" and bool(got["error"]))
+
+
 def main() -> int:
     for fn in (test_serial_travels_to_journal, test_excluded_files_are_named_in_prompt_970,
                test_trivial_detection, test_author_exclusion_skips_before_llm,
@@ -780,7 +810,8 @@ def main() -> int:
                test_scope_rules, test_diff_cap_is_opt_out,
                test_issue_context_injection, test_review_commit_passes_context,
                test_drop_python_conventions_1184, test_demote_homonym_rows_1166,
-               test_demote_keeps_unrelated_defects_1251, test_review_gen_filters_1264):
+               test_demote_keeps_unrelated_defects_1251, test_review_gen_filters_1264,
+               test_review_priority_1342):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_review_gen: {PASS}/{total} 통과")
