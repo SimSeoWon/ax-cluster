@@ -12,6 +12,7 @@
     ⑧ [중요] 깨진 색인은 **덮지 않는다** (덮으면 번호가 다시 매겨진다)
     ⑨ 동시에 훑어도 번호가 겹치지 않는다 (파일 잠금)
     ⑩ 「4. 골조 지시 이행」 행도 R 항목이다 — 분류 intent · 불이행=mid · 골조 모순=low (`#815` ④)
+    ⑬ 평가 6열 행의 우선순위·평가 근거 · 요약 집계 · 우선순위 필터 · 옛 리뷰 미평가 (`#1342`)
 
 `.venv/bin/python master/test_fix_index.py`
 """
@@ -401,12 +402,74 @@ def test_filter_docs():
     shutil.rmtree(root)
 
 
+def test_priority_items_1342():
+    """#1342 — 평가 6열 행의 우선순위·평가 · 요약 집계 · 우선순위 필터 · 옛 리뷰는 미평가·번호 그대로."""
+    root = make_root()
+    F.sweep(root)
+    before = {s: [i["id"] for i in F.get_doc(root, s)["items_detail"]] for s in ("R1", "R2", "R3")}
+    tail = " 발생 근거 | 평가 심각도 | 발생 가능성 | 영향 범위 | 수정 위험 | 판단 근거 |"
+    sep = "|---|" + "---|" * 10
+    body = (f"# 자동 코드 리뷰 — {'f' * 12}\n\n- 커밋: `{'f' * 40}`\n- 작성자: Simkung\n\n"
+            "### m\n\n## 1. 변경분 코딩 컨벤션\n| 파일 | 항목 | 위반 내용 | 라인 | 심각도 |" + tail + "\n" + sep + "\n"
+            "| m/a.py | 정리 | 테스트 정리 누락 | 3 | 낮음 | 코드 확정 | 낮음 | 일반 | 테스트 | 국소 | 정리 누락 |\n\n"
+            "## 2. 변경분 버그·안전성\n| 파일 | 위험도 | 라인 | 설명 | 권장 수정 |" + tail + "\n" + sep + "\n"
+            "| m/a.py | 높음 | 9 | 승인 없이 삭제 | 가드 | 실측 | 치명적 | 일반 | 코어 | 제한적 | 실행 로그로 삭제 관측 |\n"
+            "| m/a.py | 중간 | 12 | 평가 칸 누락 | 확인 |\n"
+            "| m/a.py | 높음 | 15 | 미확인 경로 | 추적 | 미확인 | 높음 | 미확인 | 코어 | 미확인 | 호출자 미확인 |\n\n"
+            "## 4. 골조 지시 이행\n| 파일 | 지시([PSEUDO]) | 실제 구현 | 라인 | 구분 |" + tail + "\n" + sep + "\n"
+            "| m/a.py | False 반환 | True 반환 | 20 | 불이행 | 코드 확정 | 중간 | 일반 | 국소 | 국소 | 반환값 반대 |\n")
+    (root / "reviews" / "Simkung" / "2026-09-14_0900_ffffffff.md").write_text(body, encoding="utf-8")
+    F.sweep(root)
+    serial = F.serial_for_commit(root, "f" * 40)
+    items = F.get_doc(root, serial)["items_detail"]
+    check("⑬ 11칸 행도 지적 하나씩 — 컨벤션 1 · 안전성 3 · 지시 이행 1",
+          [i["category"] for i in items] == ["convention", "safety", "safety", "safety", "intent"],
+          str([i["category"] for i in items]))
+    check("⑬ 우선순위 — 테스트 P3 · 실측 치명적 P0 · 평가 누락 검증 대기 · 미확인 검증 대기 · 지시 이행 P2",
+          [i["priority"] for i in items] == ["P3", "P0", "검증 대기", "검증 대기", "P2"],
+          str([i["priority"] for i in items]))
+    check("⑬ 평가 근거·수정 위험을 항목에서 회수", items[1]["assessment"]["reason"] == "실행 로그로 삭제 관측"
+          and items[1]["assessment"]["change_risk"] == "제한적" and items[1]["assessment"]["basis"] == "실측")
+    check("⑬ 평가 누락은 오류 사유와 함께 지적 유지", items[2]["assessment"]["error"]
+          and items[2]["description"] == "평가 칸 누락", str(items[2]))
+    check("⑬ 기존 심각도 칸은 종전 그대로(high/mid/low)",
+          [i["severity"] for i in items] == ["low", "high", "mid", "high", "mid"], str([i["severity"] for i in items]))
+    check("⑬ 기존 심각도 불일치 표시(높음 vs 치명적은 일치)", items[1]["assessment"]["mismatch"] == "")
+    old = F.get_doc(root, "R1")["items_detail"]
+    check("⑬ 옛 5열 리뷰는 미평가", {i["priority"] for i in old} == {"미평가"}, str(old))
+    after = {s: [i["id"] for i in F.get_doc(root, s)["items_detail"]] for s in ("R1", "R2", "R3")}
+    check("⑬ [중요] 옛 리뷰의 번호·항목은 그대로", before == after, f"{before} {after}")
+    docs = F.list_docs(root, do_sweep=False)["docs"]
+    mine = next(d for d in docs if d["serial"] == serial)
+    check("⑬ 요약 우선순위 집계", mine["priority"] == {"P3": 1, "P0": 1, "검증 대기": 2, "P2": 1}, str(mine))
+    check("⑬ [중요] 요약에 판단 근거·설명 본문이 없다", "실행 로그" not in json.dumps(docs, ensure_ascii=False)
+          and "평가 칸 누락" not in json.dumps(docs, ensure_ascii=False))
+    got = [d["serial"] for d in F.filter_docs(root, docs, priority="P0")]
+    check("⑬ 우선순위 필터 P0", got == [serial], str(got))
+    got = sorted(d["serial"] for d in F.filter_docs(root, docs, priority=" P1 , 미평가 "))
+    check("⑬ 우선순위 목록 — 미평가는 옛 리뷰 · 플랜 제외", got == ["R1", "R2", "R3"], str(got))
+    F.set_status(root, f"{serial}-2", "dismissed", note="테스트")
+    docs = F.list_docs(root, do_sweep=False)["docs"]
+    check("⑬ 미결만 + P0 — 결정된 P0 은 빠진다",
+          F.filter_docs(root, docs, priority="P0", open_only=True) == []
+          and [d["serial"] for d in F.filter_docs(root, docs, priority="P0")] == [serial])
+    check("⑬ 미결만 + 검증 대기 — 남는다",
+          [d["serial"] for d in F.filter_docs(root, docs, priority="검증 대기", open_only=True)] == [serial])
+    for bad in ("P9", " , ", "높음"):
+        try:
+            F.filter_docs(root, docs, priority=bad)
+            check(f"⑬ 우선순위 값 거절 {bad!r}", False)
+        except ValueError:
+            check(f"⑬ 우선순위 값 거절 {bad!r}", True)
+    shutil.rmtree(root)
+
+
 if __name__ == "__main__":
     for fn in (test_serials_and_idempotent, test_archive_move_keeps_serial,
                test_header_less_review_binds_by_prefix, test_missing_then_revived,
                test_summary_has_no_body, test_status_validation, test_plan_status_frontmatter,
                test_review_issue_link, test_broken_index_is_not_overwritten, test_concurrent_sweeps,
-               test_intent_rows_are_items, test_filter_docs):
+               test_intent_rows_are_items, test_filter_docs, test_priority_items_1342):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")
     sys.exit(1 if FAIL else 0)

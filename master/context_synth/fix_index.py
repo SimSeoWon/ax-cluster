@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+from . import review_priority as RP
 from .review_collector import parse_review_reports
 
 FIXES_DIRNAME = "fixes"
@@ -336,10 +337,13 @@ def _review_items(root: Path, doc: dict, serial: str, cache: dict) -> list:
         cache[key] = by_file
     out = []
     for n, i in enumerate(cache[key].get(f.name, []), 1):
+        # `#1342` — 우선순위·평가는 덧붙이기만 한다. 번호·심각도·본문 칸은 종전 그대로다
+        a = i.assessment or RP.assess(None)
         out.append({"id": f"{serial}-{n}", "no": n, "category": i.category,
                     "severity": i.severity, "file": i.file, "line": i.line,
                     "description": i.description, "recommendation": i.recommendation,
-                    "module": i.module})
+                    "module": i.module, "priority": a["priority"],
+                    "assessment": {k: a.get(k, "") for k in (*RP.ASSESSMENT_KEYS, "error", "mismatch")}})
     return out
 
 
@@ -386,6 +390,16 @@ def _summary(root: Path, data: dict, serial: str, cache: dict) -> tuple:
             row = by_state.setdefault(st, {"high": 0, "mid": 0, "low": 0})
             row[it["severity"]] = row.get(it["severity"], 0) + 1
         s["severity_by_state"] = by_state
+        # `#1342` — 우선순위도 전체 수와 상태별 수를 따로 센다. 옛 리뷰의 행은 「미평가」로 센다
+        prio, prio_by_state = {}, {}
+        for it in items:
+            st = (status.get(it["id"]) or {}).get("state", "open")
+            p = it.get("priority") or "미평가"
+            prio[p] = prio.get(p, 0) + 1
+            row = prio_by_state.setdefault(st, {})
+            row[p] = row.get(p, 0) + 1
+        s["priority"] = prio
+        s["priority_by_state"] = prio_by_state
     if issues:
         s["issues"] = issues
     return s, items
@@ -426,7 +440,7 @@ def _issue_serials(root, issue: int) -> set:
 
 def filter_docs(root, docs: list, *, issue: int = 0, serial: str = "", since: str = "",
                 until: str = "", open_only: bool = False, author: str = "",
-                stale_only: bool = False) -> list:
+                stale_only: bool = False, priority: str = "") -> list:
     """목록 요약을 거른다 (`#1180`) — 인자가 모두 비면 `docs` 를 그대로 돌려준다.
 
     - `serial`: 번호 목록(`"R12, R13"` · 행 번호는 문서 번호로 접는다).
@@ -436,7 +450,9 @@ def filter_docs(root, docs: list, *, issue: int = 0, serial: str = "", since: st
       플랜·건강도는 open 만.
     - `stale_only`: stale(대조 대기) 항목이 하나라도 있는 리뷰 문서만(`#1270`).
     - `author`: 작성자 쉼표 목록(`#1181`) — 대소문자 무시 완전 일치 · 별칭 없음 · 작성자 없는 문서(건강도)는 빠진다.
-    날짜 형식이 틀리거나 `author` 에 이름이 하나도 없으면 `ValueError`.
+    - `priority`: 우선순위 쉼표 목록(`#1342`, 예 `P0,P1` · `검증 대기` · `미평가`) — 그 우선순위 항목이 하나라도 있는
+      리뷰 문서만. `open_only`·`stale_only` 와 함께면 그 상태의 항목으로만 본다. 리뷰가 아닌 문서는 빠진다.
+    날짜 형식이 틀리거나 `author` 에 이름이 하나도 없거나 `priority` 값이 목록 밖이면 `ValueError`.
     """
     for v in (since, until):
         if v and not _DATE.fullmatch(v):
@@ -453,7 +469,13 @@ def filter_docs(root, docs: list, *, issue: int = 0, serial: str = "", since: st
         authors = {a.strip().lower() for a in str(author).split(",") if a.strip()}
         if not authors:
             raise ValueError(f"작성자 이름이 없다 (받은 값 {author!r}) — 예: SimSeoWon,Simkung")
-    if not (serials or issue or since or until or open_only or authors or stale_only):
+    priorities = {p.strip() for p in str(priority or "").split(",") if p.strip()}
+    unknown = sorted(priorities - set(RP.PRIORITIES))
+    if unknown:
+        raise ValueError(f"우선순위는 {', '.join(RP.PRIORITIES)} 중에서 고른다 (받은 값 {', '.join(unknown)})")
+    if priority and not priorities:
+        raise ValueError(f"우선순위가 없다 (받은 값 {priority!r}) — 예: P0,P1")
+    if not (serials or issue or since or until or open_only or authors or stale_only or priorities):
         return docs
     mine = _issue_serials(root, issue) if issue else set()
     out = []
@@ -475,6 +497,13 @@ def filter_docs(root, docs: list, *, issue: int = 0, serial: str = "", since: st
             continue
         if authors and str(d.get("author") or "").strip().lower() not in authors:
             continue
+        if priorities:
+            if not review:
+                continue
+            by_state = d.get("priority_by_state") or {}
+            wanted = (["stale"] if stale_only else ["open", "stale"]) if (open_only or stale_only) else list(by_state)
+            if not any((by_state.get(st) or {}).get(p) for st in wanted for p in priorities):
+                continue
         out.append(d)
     return out
 

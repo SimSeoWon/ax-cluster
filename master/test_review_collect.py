@@ -137,13 +137,17 @@ def test_assessment_rows_parse_as_one_issue_1342():
     from master.context_synth.review_collector import parse_review_reports
     d = Path(tempfile.mkdtemp())
     try:
-        got = {}
+        got, prio = {}, {}
         for name, body in (("2026-12-20_0001_new.md", CANNED), ("2026-12-20_0002_old.md", CANNED_OLD)):
             sub = d / name[:-3]
             sub.mkdir()
             (sub / name).write_text("# 자동 코드 리뷰\n\n- 커밋: `abc123`\n\n" + body, encoding="utf-8")
+            parsed = parse_review_reports(sub, "0000-00-00")
             got[name] = [(i.category, i.file, i.line, i.severity, i.description, i.recommendation)
-                         for i in parse_review_reports(sub, "0000-00-00")]
+                         for i in parsed]
+            prio[name] = [i.assessment["priority"] for i in parsed]
+        check("#1342 새 형식 평가 → P1 · 옛 형식 → 미평가",
+              list(prio.values()) == [["P1", "P1"], ["미평가", "미평가"]], str(prio))
         new, old = got.values()
         check("#1342 새 형식은 지적 2건(유령 행 없음)", len(new) == 2, str(new))
         check("#1342 새·옛 형식이 같은 칸을 읽는다", new == old, f"{new} / {old}")

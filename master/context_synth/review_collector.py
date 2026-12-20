@@ -15,6 +15,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import review_priority as RP
+
 
 @dataclass
 class ReviewIssue:
@@ -28,6 +30,8 @@ class ReviewIssue:
     commit_hash: str
     module: str
     source_review: str = ""  # 원본 리뷰 파일명
+    # `#1342` — 평가 6열 판정(`review_priority.assess`). 옛 5열 표의 행은 「미평가」다
+    assessment: dict | None = None
 
 
 def _normalize_severity(raw: str) -> str:
@@ -148,14 +152,22 @@ def _parse_table_rows(text: str, category: str, module: str,
     `#1342` — 줄 머리에서 한 번만 읽는다. 평가 6열이 붙은 11칸 행의 뒤 칸이
     별개 지적으로 읽히지 않게 앞 5칸만 지적 내용으로 쓴다.
     """
+    assessed = False                     # 지금 표의 헤더가 평가 6열을 달았나
     for ln in text.splitlines():
         m = _ROW.match(ln.strip())
         if not m:
             continue
         vals = [v.strip() for v in m.groups()]
-        # 헤더/구분선 건너뛰기
-        if vals[0] in ("파일", "") or any("---" in v for v in vals[:2]):
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if vals[0] == "파일":
+            assessed = cells[5:6] == [RP.ASSESSMENT_HEADERS[0]]
             continue
+        # 헤더/구분선 건너뛰기
+        if vals[0] == "" or any("---" in v for v in vals[:2]):
+            continue
+        # 새 표의 행은 평가 칸이 비거나 틀려도 지적을 버리지 않는다 — 검증 대기로 읽는다
+        legacy = vals[1] if category == "safety" else vals[4] if category == "convention" else ""
+        assessment = RP.assess(cells[5:], legacy) if assessed or len(cells) > 5 else RP.assess(None)
 
         if category == "convention":
             # | 파일 | 항목 | 위반 내용 | 라인 | 심각도 |
@@ -166,7 +178,7 @@ def _parse_table_rows(text: str, category: str, module: str,
                 description=f"{vals[1]}: {vals[2]}",
                 recommendation="",
                 review_date=date, commit_hash=commit,
-                module=module, source_review=source_file,
+                module=module, source_review=source_file, assessment=assessment,
             ))
         elif category == "intent":
             # | 파일 | 지시([PSEUDO]) | 실제 구현 | 라인 | 구분 | — 목록 화면이 분류 칸을 안 그리므로 설명이 스스로 밝힌다
@@ -177,7 +189,7 @@ def _parse_table_rows(text: str, category: str, module: str,
                 description=f"골조 지시 이행({vals[4]}): 지시 「{vals[1]}」 · 실제 「{vals[2]}」",
                 recommendation="",
                 review_date=date, commit_hash=commit,
-                module=module, source_review=source_file,
+                module=module, source_review=source_file, assessment=assessment,
             ))
         else:
             # | 파일 | 위험도 | 라인 | 설명 | 권장 수정 |
@@ -188,5 +200,5 @@ def _parse_table_rows(text: str, category: str, module: str,
                 description=vals[3],
                 recommendation=vals[4],
                 review_date=date, commit_hash=commit,
-                module=module, source_review=source_file,
+                module=module, source_review=source_file, assessment=assessment,
             ))
