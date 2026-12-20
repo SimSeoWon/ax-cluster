@@ -1551,9 +1551,82 @@ def test_flow_list_unresolved_1271():
     check("⑥ #1271 list 가 전체 심각도도 남긴다", "{'high': 2, 'mid': 0, 'low': 1}" in out, out)
 
 
+def test_web_priority_1342():
+    """`#1342` — /reviews 목록 미결 우선순위 칩·필터·링크 유지 · 상세 우선순위·평가 근거·수정 위험·미평가 · 이스케이프."""
+    import io
+    from contextlib import redirect_stdout
+    from master.webui import fixes_page
+    root = make_root()
+    reg = FakeRegistry({"NS": root}, "NS")
+    tail = " 발생 근거 | 평가 심각도 | 발생 가능성 | 영향 범위 | 수정 위험 | 판단 근거 |"
+    sep = "|---|" + "---|" * 10
+    body = (f"# 자동 코드 리뷰 — {'f' * 12}\n\n- 커밋: `{'f' * 40}`\n- 작성자: Simkung\n- 생성: 2026-12-20 10:00\n\n"
+            "### m\n\n## 1. 변경분 코딩 컨벤션\n| 파일 | 항목 | 위반 내용 | 라인 | 심각도 |" + tail + "\n" + sep + "\n\n"
+            "## 2. 변경분 버그·안전성\n| 파일 | 위험도 | 라인 | 설명 | 권장 수정 |" + tail + "\n" + sep + "\n"
+            "| m/a.py | 높음 | 9 | 승인 없이 삭제 | 가드 | 실측 | 치명적 | 일반 | 코어 | 제한적 | 근거<script>x</script>관측 |\n"
+            "| m/a.py | 중간 | 12 | 평가 칸 누락 | 확인 |\n")
+    (root / "reviews" / "Simkung" / "2026-12-20_1000_ffffffff.md").write_text(body, encoding="utf-8")
+    FX.sweep(root)
+    new = FX.serial_for_commit(root, "f" * 40)
+
+    st, lst = fixes_page.render("NS", registry=reg)
+    check("⑭ #1342 목록 칸 「미결 우선순위」", st == 200 and "미결 우선순위</th>" in lst, lst[-3000:])
+    check("⑭ #1342 새 리뷰 P0 · 검증 대기 칩", '<span class="pri p0">P0 1</span>' in lst
+          and '<span class="pri wait">검증 대기 1</span>' in lst, lst[-3000:])
+    check("⑭ #1342 옛 리뷰는 미평가 칩", '<span class="pri none">미평가 ' in lst)
+    check("⑭ #1342 [중요] 목록에 판단 근거가 없다(요약만)", "관측" not in lst and "평가 칸 누락" not in lst)
+    check("⑭ #1342 우선순위 필터 줄", 'href="/reviews?project=NS&amp;priority=P0"' in lst
+          and "우선순위 · <b>전체</b>" in lst, lst[-3000:])
+
+    def rows(text):
+        import re as _re
+        return _re.findall(r'href="/reviews/(R\d+)\?project=NS"', text)
+    st, only = fixes_page.render("NS", registry=reg, priority="P0")
+    check("⑭ #1342 priority=P0 → 새 리뷰만", rows(only) == [new], str(rows(only)))
+    check("⑭ #1342 필터 링크가 priority 를 유지", 'href="/reviews?project=NS&amp;priority=P0&amp;view=all"' in only
+          and "<b>P0</b>" in only, only[-3000:])
+    st, allp = fixes_page.render("NS", registry=reg, priority="미평가", view="all")
+    check("⑭ #1342 전체 보기 + 미평가 → 옛 리뷰들", set(rows(allp)) == {"R1", "R2", "R3"}, str(rows(allp)))
+    st, bad = fixes_page.render("NS", registry=reg, priority="P9<x>")
+    check("⑭ #1342 모르는 우선순위 → 안내 · 거르지 않음 · 값 미노출",
+          st == 200 and "우선순위 값을 알아보지 못했다" in bad and "P9<x>" not in bad and new in rows(bad))
+    seen, real = [], fixes_page.render
+    fixes_page.render = lambda *a, **k: (seen.append(k) or (200, "x"))
+    try:
+        fixes_page.page("NS", "", "", "P0")
+    finally:
+        fixes_page.render = real
+    check("⑭ #1342 page() 가 priority 를 넘긴다", seen and seen[0].get("priority") == "P0", str(seen))
+    import inspect
+    from master.webui import app as WA
+    check("⑭ #1342 /reviews 핸들러가 쿼리 priority 를 page() 로 넘긴다",
+          '(qs.get("priority") or [""])[0]' in inspect.getsource(WA) and '{"priority": prio}' in inspect.getsource(WA))
+
+    st, det = fixes_page.render_detail(new, "NS", registry=reg)
+    check("⑭ #1342 상세 칸 우선순위·평가 근거·수정 위험",
+          "<th>우선순위</th>" in det and "<th>평가 근거</th>" in det and "<th>수정 위험</th>" in det)
+    check("⑭ #1342 상세 P0 · 평가 축 · 수정 위험", '<span class="pri p0">P0</span>' in det
+          and "실측 · 치명적 · 일반 · 코어" in det and "<td>제한적</td>" in det, det[-4000:])
+    check("⑭ #1342 [중요] 판단 근거 이스케이프", "<script>x</script>" not in det and "&lt;script&gt;" in det)
+    check("⑭ #1342 평가 누락 행은 검증 대기 + 오류 사유", '<span class="pri wait">검증 대기</span>' in det
+          and "평가 오류:" in det)
+    check("⑭ #1342 상세 상단 미결 우선순위", "<span>미결 우선순위</span>" in det)
+    st, old = fixes_page.render_detail("R1", "NS", registry=reg)
+    check("⑭ #1342 옛 리뷰 상세는 미평가 안내", "미평가 — 평가 열 없는 옛 리뷰" in old
+          and '<span class="pri none">미평가</span>' in old)
+
+    doc = next(d for d in FX.list_docs(root)["docs"] if d["serial"] == new)
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        FF.cmd_list(Path.cwd(), api=lambda m, p, b=None: {"ok": True, "docs": [doc]})
+    check("⑥ #1342 list 가 미결 우선순위를 찍는다", "미결 우선순위 {'P0': 1, '검증 대기': 1}" in buf.getvalue(),
+          buf.getvalue())
+    shutil.rmtree(root)
+
+
 if __name__ == "__main__":
     for fn in (test_scope, test_public_prefix_and_policy, test_nav_links_everywhere,
-               test_public_page_has_no_body, test_detail_page_and_copy,
+               test_public_page_has_no_body, test_detail_page_and_copy, test_web_priority_1342,
                test_review_module_cards,
                test_client_tools, test_flow_check_real_git,
                test_flow_prepare_inplace_is_the_default,

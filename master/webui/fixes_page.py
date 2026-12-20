@@ -66,6 +66,14 @@ table.fx td.wide{white-space:normal;min-width:16rem}
 .chip.failed{border-color:var(--warning);color:var(--warning)}
 .chip.accepted{color:var(--fg)}
 .missing{color:var(--dim);font-style:italic}
+.pri{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:0 .4rem;margin-right:.25rem;
+ font-size:.74rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pri.p0{border-color:var(--danger,#f85149);color:var(--danger,#f85149);font-weight:650}
+.pri.p1{border-color:var(--warning);color:var(--warning);font-weight:650}
+.pri.p2{color:var(--fg)}
+.pri.wait{border-style:dashed;color:var(--warning)}
+.pri.p3,.pri.info,.pri.none{color:var(--dim)}
+.pfilter a,.pfilter b{margin-right:.45rem}
 .empty{color:var(--dim);padding:.8rem}
 button.cp{font:inherit;font-size:.74rem;padding:.12rem .55rem;border-radius:6px;cursor:pointer;
  border:1px solid var(--line);background:transparent;color:var(--dim)}
@@ -162,6 +170,41 @@ def _unresolved(d: dict) -> dict:
             for k in ("high", "mid", "low")}
 
 
+# `#1342` — 우선순위 표시 순서와 칩 색. 값 목록은 `review_priority.PRIORITIES` 가 정본이다
+_PRI_CLASS = {"P0": "p0", "P1": "p1", "P2": "p2", "P3": "p3", "검증 대기": "wait", "정보": "info", "미평가": "none"}
+
+
+def _pri_chip(p: str, n: int | None = None) -> str:
+    cls = _PRI_CLASS.get(p, "none")
+    return f'<span class="pri {cls}">{html.escape(p)}{"" if n is None else " " + str(int(n))}</span>'
+
+
+def _open_priority(d: dict) -> dict:
+    """`#1342` — 미결(open+stale) 우선순위 건수. 집계가 없는 옛 응답은 빈 dict 다."""
+    pbs = d.get("priority_by_state")
+    if not isinstance(pbs, dict):
+        return {}
+    out: dict = {}
+    for st in ("open", "stale"):
+        for k, v in (pbs.get(st) or {}).items():
+            out[k] = out.get(k, 0) + int(v or 0)
+    return out
+
+
+def _priority_chips(d: dict) -> str:
+    from ..context_synth.review_priority import PRIORITIES
+    got = _open_priority(d)
+    return "".join(_pri_chip(p, got[p]) for p in PRIORITIES if got.get(p)) or "<span class=zero>—</span>"
+
+
+def _priority_cell(d: dict) -> str:
+    from ..context_synth.review_priority import PRIORITIES
+    total = d.get("priority") or {}
+    title = " · ".join(f"{p} {int(total[p])}" for p in PRIORITIES if total.get(p))
+    return (f'<td title="{html.escape("전체 " + title, quote=True) if title else ""}">'
+            f'{_priority_chips(d)}</td>')
+
+
 def _serial_cell(d: dict, project: str) -> str:
     s = d["serial"]
     return (f'<td class="serial"><a href="{_detail_href(s, project)}">{html.escape(s)}</a></td>')
@@ -183,10 +226,11 @@ def _review_rows(docs: list, project: str, empty: str = "자동 리뷰가 아직
             + _sev(int(un.get("high") or 0), "sev-high", int(sev.get("high") or 0))
             + _sev(int(un.get("mid") or 0), "sev-mid", int(sev.get("mid") or 0))
             + _sev(int(un.get("low") or 0), "", int(sev.get("low") or 0))
+            + _priority_cell(d)
             + f'<td>{_chips(d.get("states"))}{miss}</td>'
             f'<td>{_copy_btn(ask_phrase(d["serial"]))}</td></tr>')
     if not rows:
-        return f'<tr><td colspan="11" class="empty">{html.escape(empty)}</td></tr>'
+        return f'<tr><td colspan="12" class="empty">{html.escape(empty)}</td></tr>'
     return "".join(rows)
 
 
@@ -248,9 +292,11 @@ def _page_no(raw, pages: int) -> int:
 
 
 def _review_nav(project: str, view_all: bool, page: int, pages: int, total: int,
-                n_unresolved: int, n_all: int) -> str:
-    """`#1276` — 표 위·아래 줄: 미결만/전체 전환 · 범위 · 이전/다음 100건. 링크는 project·view 를 유지한다."""
-    base = f"/reviews?project={quote(project)}"
+                n_unresolved: int, n_all: int, priority: str = "") -> str:
+    """`#1276` — 표 위·아래 줄: 미결만/전체 전환 · 범위 · 이전/다음 100건. 링크는 project·view 를 유지한다.
+
+    `#1342` — 우선순위 필터가 걸려 있으면 링크가 `priority` 도 유지한다."""
+    base = f"/reviews?project={quote(project)}" + (f"&priority={quote(priority)}" if priority else "")
     cur = base + ("&view=all" if view_all else "")
 
     def a(href: str, text: str) -> str:
@@ -270,8 +316,26 @@ def _review_nav(project: str, view_all: bool, page: int, pages: int, total: int,
     return '<div class="note">' + " · ".join(parts) + "</div>"
 
 
-def render(project: str = "", *, registry=None, list_docs=None, view: str = "", page="") -> tuple:
+def _priority_filter_nav(project: str, view_all: bool, priority: str) -> str:
+    """`#1342` — 우선순위 필터 줄. 미결만/전체 선택은 유지하고 page 는 처음으로 돌린다."""
+    from ..context_synth.review_priority import PRIORITIES
+    base = f"/reviews?project={quote(project)}" + ("&view=all" if view_all else "")
+
+    def link(value: str, text: str) -> str:
+        if value == priority:
+            return f"<b>{html.escape(text)}</b>"
+        href = base + (f"&priority={quote(value)}" if value else "")
+        return f'<a href="{html.escape(href, quote=True)}">{html.escape(text)}</a>'
+    return ('<div class="note pfilter">우선순위 · ' + link("", "전체")
+            + "".join(link(p, p) for p in PRIORITIES) + "</div>")
+
+
+def render(project: str = "", *, registry=None, list_docs=None, view: str = "", page="",
+           priority: str = "") -> tuple:
     """(상태코드, HTML). `registry`/`list_docs` 주입은 테스트 자리.
+
+    `#1342` — `priority` 가 우선순위 목록 값이면 그 우선순위 항목이 있는 리뷰만 보인다(미결만 보기는
+    미결 항목으로만 본다). 목록 밖 값은 거르지 않고 안내 줄만 낸다.
 
     `#1276` — 자동 리뷰 표는 기본이 미결(open·stale) 리뷰만이고 `view="all"` 이면 전체다. 한 화면
     `PAGE_SIZE` 건 · `page` 는 1부터(잘못된 값은 맞춘다). 상단 통계·주간 플랜 표는 전체 기준 그대로다.
@@ -318,12 +382,24 @@ def render(project: str = "", *, registry=None, list_docs=None, view: str = "", 
 
     from ..context_synth.fix_index import filter_docs
     view_all = str(view or "") == "all"
-    unresolved = filter_docs(paths.root, reviews, open_only=True)
-    listed = reviews if view_all else unresolved
+    priority = str(priority or "").strip()
+    bad_priority = ""
+    if priority:
+        try:
+            filter_docs(paths.root, [], priority=priority)
+        except ValueError:
+            bad_priority = ('<div class="note">우선순위 값을 알아보지 못했다 — 거르지 않고 보인다.</div>')
+            _log(f"[fix] 웹 목록 우선순위 거름 무시 ({paths.name}): {priority!r}")
+            priority = ""
+    unresolved = filter_docs(paths.root, reviews, open_only=True, priority=priority)
+    all_reviews = filter_docs(paths.root, reviews, priority=priority) if priority else reviews
+    listed = all_reviews if view_all else unresolved
     pages = max(1, -(-len(listed) // PAGE_SIZE))
     page_no = _page_no(page, pages)
     shown = listed[(page_no - 1) * PAGE_SIZE:page_no * PAGE_SIZE]
-    nav = _review_nav(paths.name, view_all, page_no, pages, len(listed), len(unresolved), len(reviews))
+    nav = _review_nav(paths.name, view_all, page_no, pages, len(listed), len(unresolved), len(all_reviews),
+                      priority)
+    pnav = _priority_filter_nav(paths.name, view_all, priority) + bad_priority
     empty = ("자동 리뷰가 아직 없다" if view_all or not reviews
              else "미결 항목이 있는 리뷰가 없다 — 전체 보기에서 결론 난 리뷰를 본다")
 
@@ -343,11 +419,13 @@ def render(project: str = "", *, registry=None, list_docs=None, view: str = "", 
 번호를 누르면 상세가 열린다. <b>[복사]</b>는 <code>R12 검토해볼까?</code>를 복사하며,
 .33 의 <code>ax-fix</code>는 새 리뷰를 만들지 않고 지금 main 기준의 적용 여부를 검토한다.</div>
 <h2>자동 리뷰</h2>
+{pnav}
 {nav}
 <div class="wrap"><table class="fx">
 <tr><th>번호</th><th>생성</th><th>작성자</th><th>커밋</th><th>파일</th><th>항목</th>
 <th title="미결(open·stale) 수 — 전체 수는 칸 제목">미결 high</th><th title="미결(open·stale) 수 — 전체 수는 칸 제목">mid</th>
-<th title="미결(open·stale) 수 — 전체 수는 칸 제목">low</th><th>결정</th><th></th></tr>
+<th title="미결(open·stale) 수 — 전체 수는 칸 제목">low</th>
+<th title="미결(open·stale) 우선순위 — 전체 수는 칸 제목 · 옛 리뷰는 미평가">미결 우선순위</th><th>결정</th><th></th></tr>
 {_review_rows(shown, paths.name, empty)}
 </table></div>
 {nav}
@@ -491,8 +569,8 @@ def page_candidates(project: str = "") -> tuple:
     return st, text.encode("utf-8")
 
 
-def page(project: str = "", view: str = "", page_no="") -> tuple:
-    st, text = render(project, view=view, page=page_no)
+def page(project: str = "", view: str = "", page_no="", priority: str = "") -> tuple:
+    st, text = render(project, view=view, page=page_no, priority=priority)
     return st, text.encode("utf-8")
 
 
@@ -651,19 +729,39 @@ def _decision(st: dict) -> str:
             + (f'<div class="decision">{extra}{note}</div>' if (extra or note) else ""))
 
 
+def _assessment_cell(it: dict) -> str:
+    """`#1342` — 평가 근거 칸: 근거·평가 심각도·가능성·영향 · 판단 근거 · 오류/불일치. 옛 리뷰는 미평가."""
+    a = it.get("assessment") or {}
+    if (it.get("priority") or "미평가") == "미평가":
+        return '<td class="wide"><span class="zero">미평가 — 평가 열 없는 옛 리뷰</span></td>'
+    axes = " · ".join(html.escape(a[k]) for k in ("basis", "severity", "likelihood", "impact") if a.get(k))
+    bits = [axes] if axes else []
+    if a.get("reason"):
+        bits.append(_inline(a["reason"]))
+    if a.get("error"):
+        bits.append(f'<span class="missing">평가 오류: {html.escape(a["error"])}</span>')
+    if a.get("mismatch"):
+        bits.append(f'<span class="missing">{html.escape(a["mismatch"])}</span>')
+    return '<td class="wide">' + "<br>".join(bits) + "</td>"
+
+
 def _item_rows(items: list) -> str:
     if not items:
-        return '<tr><td colspan="6" class="empty">수정 항목 없음 — 이 리뷰는 지적한 행이 없다</td></tr>'
+        return '<tr><td colspan="9" class="empty">수정 항목 없음 — 이 리뷰는 지적한 행이 없다</td></tr>'
     rows = []
     for it in items:
         sev = it.get("severity") or ""
+        a = it.get("assessment") or {}
         rows.append(
             f'<tr class="row"><td class="serial"><span class="mono">{html.escape(it["id"])}</span> '
             f'{_copy_btn(it["id"], "복사")}</td>'
+            f'<td>{_pri_chip(it.get("priority") or "미평가")}</td>'
             f'<td class="sev-{html.escape(sev)}">{html.escape(_SEV_LABEL.get(sev, sev))}</td>'
             f'<td class="mono">{html.escape(it.get("file") or "")}:{html.escape(str(it.get("line") or ""))}</td>'
             f'<td class="wide">{_inline(it.get("description") or "")}</td>'
             f'<td class="wide">{_inline(it.get("recommendation") or "") or "<span class=zero>—</span>"}</td>'
+            + _assessment_cell(it)
+            + f'<td>{html.escape(a.get("change_risk") or "") or "<span class=zero>—</span>"}</td>'
             f'<td>{_decision(it.get("status"))}</td></tr>')
     return "".join(rows)
 
@@ -707,10 +805,12 @@ def render_detail(serial: str, project: str = "", *, registry=None, get_doc=None
                  f'<span>중간 (미결 {int(un.get("mid") or 0)})</span></div>'
                  f'<div class="stat"><b>{int(sev.get("low") or 0)}</b>'
                  f'<span>낮음 (미결 {int(un.get("low") or 0)})</span></div>'
-                 f'<div class="stat"><span>결정</span><div>{_chips(d.get("states"))}</div></div></div>')
+                 f'<div class="stat"><span>결정</span><div>{_chips(d.get("states"))}</div></div>'
+                 f'<div class="stat"><span>미결 우선순위</span><div>{_priority_chips(d)}</div></div></div>')
         table = ('<h2>수정 항목</h2><div class="wrap"><table class="fx">'
-                 '<tr><th>항목</th><th>심각도</th><th>파일:라인</th><th>지적</th><th>권장 수정</th>'
-                 '<th>결정</th></tr>' + _item_rows(d.get("items_detail") or []) + "</table></div>")
+                 '<tr><th>항목</th><th>우선순위</th><th>심각도</th><th>파일:라인</th><th>지적</th><th>권장 수정</th>'
+                 '<th>평가 근거</th><th>수정 위험</th><th>결정</th></tr>'
+                 + _item_rows(d.get("items_detail") or []) + "</table></div>")
     else:
         heading = f"{s} — 주간 플랜"
         rid = str(d.get("redmine_issue_id") or "")

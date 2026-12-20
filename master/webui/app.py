@@ -387,8 +387,11 @@ class WebUI:
         """
         from . import fixes_page
         qs = parse_qs(req.query)
+        # #1342 — 우선순위 필터는 쿼리에 있을 때만 넘긴다(없으면 종전 호출 그대로)
+        prio = (qs.get("priority") or [""])[0]
         st, body = fixes_page.page((qs.get("project") or [""])[0], (qs.get("view") or [""])[0],
-                                   (qs.get("page") or [""])[0])   # #1276 — 해석·보정은 fixes_page
+                                   (qs.get("page") or [""])[0],   # #1276 — 해석·보정은 fixes_page
+                                   **({"priority": prio} if prio else {}))
         return await _send(send, st, body, HTML)
 
     async def _h_review_candidates(self, req, send):
