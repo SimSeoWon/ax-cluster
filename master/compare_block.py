@@ -16,6 +16,10 @@
 **이전 골 기준 절** — 대조 결과로 그 노드에서 새 인터뷰를 하게 되면, 옛 스펙·플랜·판정표 영역을 본문 끝의
 「## 이전 골 기준 (골 재지정 YYYY-MM-DD)」 절로 **글자 그대로** 옮긴다. 표지만 `ax:prev-<종류>` 로 바꿔 지금 영역
 파서가 읽지 않게 한다. 여러 번이면 절이 쌓인다. 옮긴 뒤 원문과 바이트 대조해 다르면 `CompareError` — 쓰지 않는다.
+
+🔴 `#1352` (사용자 2026-12-20 「이전 기획은 별도 파일로 레드마인에 기입」) — 재작업은 본문 절 대신 `detach` 로 옛
+영역을 **첨부 파일 내용**(표지 그대로)으로 떼고 본문에는 한 줄 `ATTACH_LINE` 만 남긴다. 첨부는 호출자가 올리고,
+올라간 것을 확인한 뒤에만 본문을 쓴다. 이미 본문 절로 옮겨진 것은 `detach_prev` 가 같은 모양으로 바꾼다.
 """
 from __future__ import annotations
 
@@ -31,6 +35,9 @@ SAME, DIFFERENT, UNNEEDED = "맞음", "다름", "필요 없음"
 VERDICTS = (SAME, DIFFERENT, UNNEEDED)
 HEADING = "## 이전 작업 대조 (골 재지정)"
 PREV_HEADING = "## 이전 골 기준 (골 재지정 {date})"
+# `#1352` — 첨부로 뗀 옛 기획을 가리키는 본문 한 줄과 그 파일 이름
+ATTACH_LINE = "이전 골 기준 (골 재지정 {date}): 첨부 {name}"
+ATTACH_NAME = "이전골-{date}{suffix}.md"
 # 옮길 영역 — (종류, 시작 표지 정규식, 끝 표지, 앞 제목 줄). 제목 줄은 표지 바로 앞에 있을 때만 함께 옮긴다.
 _KINDS = (
     ("spec", re.compile(r"<!-- ax:spec:begin v=\d+ -->"), "<!-- ax:spec:end -->", "## 확정 스펙 (착수 전 인터뷰)"),
@@ -242,7 +249,114 @@ def archive(body: str, *, date: str, kinds=("spec", "plan", "verdict")) -> str:
     return out
 
 
+_PREV_LINE_RE = re.compile(r"(?m)^(## 이전 골 기준 \(골 재지정 \d{4}-\d{2}-\d{2}\)"
+                           r"|이전 골 기준 \(골 재지정 \d{4}-\d{2}-\d{2}\): 첨부 [^\s|]+)\r?$")
+_PREV_HEAD_RE = re.compile(r"(?m)^## 이전 골 기준 \(골 재지정 (\d{4}-\d{2}-\d{2})\)\r?$")
+
+
 def prev_sections(body: str) -> list[str]:
-    """본문의 「이전 골 기준」 절 제목들(쌓인 순서)."""
+    """본문의 「이전 골 기준」 표시들(쌓인 순서) — 옛 절 제목과 `#1352` 첨부 한 줄 둘 다."""
     # 🔴 #1351 — Redmine 본문은 CRLF 다: 줄 끝 \r 을 허용하고 제목에는 싣지 않는다
-    return re.findall(r"(?m)^(## 이전 골 기준 \(골 재지정 \d{4}-\d{2}-\d{2}\))\r?$", body or "")
+    return _PREV_LINE_RE.findall(body or "")
+
+
+def attach_name(date: str, taken=()) -> str:
+    """그 날짜의 첨부 파일 이름 — 이미 쓰인 이름(`taken`)이면 `-2`·`-3` … 을 붙인다."""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date or ""):
+        raise CompareError(f"날짜는 YYYY-MM-DD 다: {date!r}")
+    used = set(taken or ())
+    n = 1
+    while True:
+        name = ATTACH_NAME.format(date=date, suffix="" if n == 1 else f"-{n}")
+        if name not in used:
+            return name
+        n += 1
+
+
+def attach_note(name: str, content: str, why: str) -> str:
+    """첨부할 때 남기는 노트 — `check` 가 첨부 내용을 대조할 sha256 을 싣는다."""
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return f"이전 골 기준 옛 기획 첨부 {name} sha256:{digest}\n{why}"
+
+
+def attach_digest(notes, name: str) -> str:
+    """노트 글들에서 그 첨부 이름의 sha256 — 없으면 ""(마지막 것)."""
+    found = ""
+    for text in notes or ():
+        for m in re.finditer(r"옛 기획 첨부 (\S+) sha256:([0-9a-f]{64})", text or ""):
+            if m.group(1) == name:
+                found = m.group(2)
+    return found
+
+
+def _replace_with_line(body: str, start: int, end: int, line: str) -> str:
+    """`body[start:end]` 를 빼고 그 자리(빈 줄 정리 뒤 끝)에 한 줄을 둔다 — 줄바꿈은 본문 것."""
+    nl = "\r\n" if "\r\n" in body else "\n"
+    kept = re.sub(r"(?:\r?\n){3,}", nl + nl, body[:start] + body[end:]).rstrip("\r\n")
+    return (kept + nl + nl if kept else "") + line + nl
+
+
+def detach(body: str, *, date: str, taken=(), kinds=("spec", "plan", "verdict")) -> tuple[str, str, str]:
+    """🔴 `#1352` — 옛 영역을 떼어 `(새 본문, 첨부 이름, 첨부 내용)` 을 돌려준다. 옮길 것이 없으면 `("", "", "")`.
+
+    첨부 내용은 영역 글 그대로(표지도 원래 `ax:spec` 등)를 빈 줄로 이은 것이다. 새 본문은 그 영역을 뺀 나머지 끝에
+    `ATTACH_LINE` 한 줄을 둔다. 바이트 대조 — 내용이 원문 조각과 다르거나 영역 표지가 남으면 `CompareError`.
+    """
+    body = body or ""
+    name = attach_name(date, taken)
+    regions = _regions(body, kinds)
+    if not regions:
+        return "", "", ""
+    if re.search(r"<!-- ax:prev-(spec|plan|verdict|compare):", "".join(body[s:e] for _, s, e in regions)):
+        raise CompareError("옮길 영역 안에 이미 이전 기준 표지가 있다 — 옮기지 않는다")
+    nl = "\r\n" if "\r\n" in body else "\n"
+    pieces = [body[s:e] for _, s, e in regions]
+    content = (nl + nl).join(pieces) + nl
+    rest, last = [], 0
+    for _, s, e in regions:
+        rest.append(body[last:s])
+        last = e
+    rest.append(body[last:])
+    line = ATTACH_LINE.format(date=date, name=name)
+    kept = re.sub(r"(?:\r?\n){3,}", nl + nl, "".join(rest)).rstrip("\r\n")
+    out = (kept + nl + nl if kept else "") + line + nl
+    if content[:-len(nl)] != (nl + nl).join(body[s:e] for _, s, e in regions):
+        raise CompareError("첨부 내용 바이트 대조 실패 — 쓰지 않는다")
+    if out[:len(out) - len(line + nl)].rstrip("\r\n") != kept:
+        raise CompareError("첨부 한 줄 밖 본문 대조 실패 — 쓰지 않는다")
+    for kind, begin_re, end_tag, _ in _KINDS:
+        if kind in kinds and (begin_re.search(out) or end_tag in out):
+            raise CompareError(f"뗀 뒤에도 {kind} 영역 표지가 남았다 — 쓰지 않는다")
+    return out, name, content
+
+
+def detach_prev(body: str, *, taken=()) -> tuple[str, str, str, str]:
+    """🔴 `#1352` — 본문에 이미 있는 「## 이전 골 기준」 절 하나(맨 앞)를 첨부 모양으로 바꾼다.
+
+    `(새 본문, 첨부 이름, 첨부 내용, 날짜)` — 절이 없으면 `("", "", "", "")`. 절의 범위는 제목 줄부터 그 뒤 마지막
+    `ax:prev-*:end` 표지까지다(다음 「이전 골 기준」 제목 전). 내용은 표지를 원래 이름으로 되돌린 글이고, 다시
+    `ax:prev-` 로 바꾸면 절 안 글과 바이트가 같아야 한다 — 아니면 `CompareError`.
+    """
+    body = body or ""
+    heads = list(_PREV_HEAD_RE.finditer(body))
+    if not heads:
+        return "", "", "", ""
+    h = heads[0]
+    date = h.group(1)
+    limit = heads[1].start() if len(heads) > 1 else len(body)
+    ends = list(re.finditer(r"<!-- ax:prev-(?:spec|plan|verdict|compare):end -->", body[h.end():limit]))
+    if not ends:
+        raise CompareError(f"「이전 골 기준 ({date})」 절에 옮긴 영역 표지가 없다 — 바꾸지 않는다")
+    end = h.end() + ends[-1].end()
+    inner = body[h.end():end].lstrip("\r\n")
+    if re.search(r"<!-- ax:(spec|plan|verdict|compare):", inner):
+        raise CompareError(f"「이전 골 기준 ({date})」 절 안에 지금 영역 표지가 있다 — 바꾸지 않는다")
+    nl = "\r\n" if "\r\n" in body else "\n"
+    content = _unprev(inner) + nl
+    if _prev(content[:-len(nl)]) != inner:
+        raise CompareError("이전 기준 절 바이트 대조 실패 — 바꾸지 않는다")
+    name = attach_name(date, taken)
+    out = _replace_with_line(body, h.start(), end, ATTACH_LINE.format(date=date, name=name))
+    if len(heads) == 1 and "<!-- ax:prev-" in out:
+        raise CompareError("바꾼 뒤에도 이전 기준 표지가 남았다 — 쓰지 않는다")
+    return out, name, content, date

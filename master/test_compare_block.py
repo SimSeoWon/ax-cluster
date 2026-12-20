@@ -113,8 +113,61 @@ def test_archive():
     check("종류 골라 옮기기", VB.parse(only) is None and SB.parse(only) is not None)
 
 
+def test_detach_1352():
+    """`#1352` — 옛 영역을 첨부 내용으로 떼고 본문에는 한 줄."""
+    for nl in ("\n", "\r\n"):
+        tag = "CRLF" if nl == "\r\n" else "LF"
+        body = _node_body(nl)
+        regions = [body[s:e] for _, s, e in CB._regions(body, ("spec", "plan", "verdict"))]
+        out, name, content = CB.detach(body, date=DATE)
+        line = CB.ATTACH_LINE.format(date=DATE, name=name)
+        check(f"{tag} 이름", name == f"이전골-{DATE}.md", name)
+        check(f"{tag} 첨부 내용 = 원문 조각 그대로(표지 원래 이름)",
+              content == (nl + nl).join(regions) + nl and "ax:prev-" not in content)
+        check(f"{tag} 본문 지금 영역 없음",
+              SB.parse(out) is None and PB._region(out) is None and VB.parse(out) is None, out)
+        check(f"{tag} 본문 끝 한 줄", out.endswith(line + nl) and out.count(line) == 1, out[-120:])
+        check(f"{tag} 본문에 prev 표지 0", "ax:prev-" not in out)
+        check(f"{tag} 줄바꿈 유지", nl == "\n" or "\n" not in out.replace("\r\n", ""))
+        check(f"{tag} 영역 밖 글 보존", out.startswith("노드 설명" + nl + nl + "<!-- ax:node v=1 root=7 type=작업 -->"))
+        check(f"{tag} prev_sections 가 한 줄을 읽는다", CB.prev_sections(out) == [line], CB.prev_sections(out))
+    check("옮길 것 없으면 빈 값", CB.detach("글만\n", date=DATE) == ("", "", ""))
+    check("이름 겹치면 -2", CB.detach(_node_body(), date=DATE, taken=[f"이전골-{DATE}.md"])[1]
+          == f"이전골-{DATE}-2.md")
+    check("날짜 형식", _raises(lambda: CB.detach(_node_body(), date="12/20"), "YYYY-MM-DD"))
+
+
+def test_detach_prev_1352():
+    """`#1352` — 본문에 이미 옮겨진 「이전 골 기준」 절을 첨부 모양으로 바꾼다(#1346 일회 적용)."""
+    for nl in ("\n", "\r\n"):
+        tag = "CRLF" if nl == "\r\n" else "LF"
+        body = _node_body(nl)
+        regions = [body[s:e] for _, s, e in CB._regions(body, ("spec", "plan", "verdict"))]
+        arch = CB.archive(body, date=DATE)
+        out, name, content, date = CB.detach_prev(arch)
+        line = CB.ATTACH_LINE.format(date=DATE, name=name)
+        check(f"{tag} 날짜", date == DATE)
+        check(f"{tag} 첨부 내용 = 옮기기 전 원문 조각", content == (nl + nl).join(regions) + nl,
+              repr(content[:200]))
+        check(f"{tag} 본문 prev 표지 0 · 옛 제목 0", "ax:prev-" not in out and "## 이전 골 기준" not in out)
+        check(f"{tag} 한 줄", out.count(line) == 1 and CB.prev_sections(out) == [line])
+        check(f"{tag} detach 와 같은 결과", (out, name, content) == CB.detach(body, date=DATE))
+        after = arch + nl + "## 새 스펙" + nl
+        out2, _, content2, _ = CB.detach_prev(after)
+        check(f"{tag} 절 뒤 글 보존", "## 새 스펙" in out2 and content2 == content)
+    check("절 없으면 빈 값", CB.detach_prev("글만\n") == ("", "", "", ""))
+    two = CB.archive(SB.put(CB.archive(_node_body(), date=DATE), "## 문제·맥락\n- 새 골"), date="2026-12-21")
+    first, n1, _, d1 = CB.detach_prev(two)
+    check("두 절이면 맨 앞부터", d1 == DATE and "## 이전 골 기준 (골 재지정 2026-12-21)" in first)
+    second, n2, _, d2 = CB.detach_prev(first, taken=[n1])
+    check("이어서 두 번째", d2 == "2026-12-21" and "ax:prev-" not in second and len(CB.prev_sections(second)) == 2,
+          CB.prev_sections(second))
+    broken = "## 이전 골 기준 (골 재지정 2026-12-20)\n\n글만\n"
+    check("표지 없는 절은 거절", _raises(lambda: CB.detach_prev(broken), "표지가 없다"))
+
+
 def main() -> int:
-    for fn in (test_rows, test_rejections, test_archive):
+    for fn in (test_rows, test_rejections, test_archive, test_detach_1352, test_detach_prev_1352):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_compare_block: {PASS}/{total} 통과")

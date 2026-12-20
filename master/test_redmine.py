@@ -935,6 +935,89 @@ def _test_api_key(*, reader=None) -> str:
     return "test-key"
 
 
+class AttachSender:
+    """`#1352` — 첨부 업로드·목록·내용을 흉내 내는 가짜 전송."""
+
+    def __init__(self, upload_fail=False, put_drops=False, token="tok1"):
+        self.calls: list = []
+        self.attachments: list = [{"id": 7, "filename": "old.md", "filesize": 3,
+                                   "content_url": "http://rm/attachments/download/7/old.md"}]
+        self.files = {"http://rm/attachments/download/7/old.md": b"old"}
+        self.pending: dict = {}
+        self.upload_fail, self.put_drops, self.token = upload_fail, put_drops, token
+
+    def __call__(self, method, url, payload=None):
+        self.calls.append((method, url, payload))
+        if "/uploads.json" in url:
+            if self.upload_fail:
+                raise OSError("업로드 끊김")
+            self.pending[self.token] = payload
+            return ('{"upload": {"token": "%s"}}' % self.token).encode()
+        if url.endswith("include=attachments"):
+            return {"issue": {"id": 5, "attachments": list(self.attachments)}}
+        if method == "PUT" and re.search(r"/issues/5\.json$", url):
+            if not self.put_drops:
+                for u in payload["issue"].get("uploads", []):
+                    data = self.pending[u["token"]]
+                    aid = 100 + len(self.attachments)
+                    cu = f"http://rm/attachments/download/{aid}/{u['filename']}"
+                    self.attachments.append({"id": aid, "filename": u["filename"],
+                                             "filesize": len(data), "content_url": cu})
+                    self.files[cu] = data
+            return {}
+        if url in self.files:
+            return self.files[url]
+        raise AssertionError(f"예상 밖 호출 {method} {url}")
+
+
+def test_attach_file_uploads_then_puts_and_verifies():
+    s = AttachSender()
+    out = RM.attach_file(5, "이전골-2026-12-20.md", "본문\r\n한글", notes="옛 기획", url="http://rm", sender=s)
+    check("첨부 ok", out.get("ok") is True, str(out))
+    methods = [(m, u.split("/")[-1]) for m, u, _ in s.calls]
+    up = [i for i, (m, u) in enumerate(methods) if u.startswith("uploads.json")]
+    put = [i for i, (m, u) in enumerate(methods) if m == "PUT"]
+    check("업로드가 PUT 보다 먼저", up and put and up[0] < put[0], str(methods))
+    body = s.calls[up[0]][2]
+    check("업로드 본문 = UTF-8 바이트 그대로(CRLF 유지)", body == "본문\r\n한글".encode("utf-8"))
+    check("업로드 파일 이름이 주소에 인코딩", "filename=%EC%9D%B4" in s.calls[up[0]][1])
+    issue = s.calls[put[0]][2]["issue"]
+    check("PUT uploads 토큰·이름", issue["uploads"][0]["token"] == "tok1"
+          and issue["uploads"][0]["filename"] == "이전골-2026-12-20.md")
+    check("PUT 노트", issue.get("notes") == "옛 기획")
+    check("크기 = 바이트 수", out.get("filesize") == len("본문\r\n한글".encode("utf-8")))
+    got = RM.read_attachment(out["content_url"], sender=s)
+    check("되읽기 = 원문", got.get("ok") and got["content"] == "본문\r\n한글".encode("utf-8"), str(got))
+
+
+def test_attach_file_upload_failure_puts_nothing():
+    s = AttachSender(upload_fail=True)
+    out = RM.attach_file(5, "a.md", "x", url="http://rm", sender=s)
+    check("업로드 실패는 ok False", out.get("ok") is False and out.get("step") == "업로드", str(out))
+    check("업로드 실패면 PUT 0", not any(m == "PUT" for m, _, _ in s.calls))
+
+
+def test_attach_file_put_not_reflected_is_failure():
+    s = AttachSender(put_drops=True)
+    out = RM.attach_file(5, "a.md", "x", url="http://rm", sender=s)
+    check("PUT 뒤 첨부가 안 보이면 실패", out.get("ok") is False and out.get("step") == "첨부 확인", str(out))
+
+
+def test_attach_file_bad_input_sends_nothing():
+    s = AttachSender()
+    for args in ((5, "", "x"), (5, "a/b.md", "x"), ("x", "a.md", "x")):
+        out = RM.attach_file(*args, url="http://rm", sender=s)
+        check(f"입력 거절 {args!r}", out.get("ok") is False and out.get("step") == "입력", str(out))
+    check("입력 거절은 호출 0", s.calls == [], str(s.calls))
+
+
+def test_list_and_read_attachments():
+    s = AttachSender()
+    lst = RM.list_attachments(5, url="http://rm", sender=s)
+    check("목록", lst.get("ok") and lst["attachments"][0]["filename"] == "old.md", str(lst))
+    check("주소 아닌 것은 읽지 않음", RM.read_attachment("/etc/passwd", sender=s).get("ok") is False)
+
+
 def main() -> int:
     RM.api_key = _test_api_key
     for fn in (test_updates_notes_only, test_status_name_resolved_dynamically,
@@ -986,7 +1069,12 @@ def main() -> int:
                test_list_relations_parses,
                test_list_relations_404_and_failures,
                test_delete_relation,
-               test_blocked_by_and_blocks_of):
+               test_blocked_by_and_blocks_of,
+               test_attach_file_uploads_then_puts_and_verifies,
+               test_attach_file_upload_failure_puts_nothing,
+               test_attach_file_put_not_reflected_is_failure,
+               test_attach_file_bad_input_sends_nothing,
+               test_list_and_read_attachments):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_redmine: {PASS}/{total} 통과")

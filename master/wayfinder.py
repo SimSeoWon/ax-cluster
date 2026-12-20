@@ -2407,14 +2407,37 @@ def mark_verified(root_id, node_id, evidence, *, rm=None, logf=None) -> dict:
 REWORK_STATUS = "진행"                               # `#1350` D1 — 재작업 노드 일감: 「진행」 · 완료율 0
 
 
+def _detach_to_attachment(rm, nid, body: str, reason: str, log) -> dict:
+    """🔴 `#1352` — 옛 spec·plan·verdict 를 첨부 파일로 올리고 `{body, name}`(새 본문·첨부 이름)을 돌려준다.
+
+    옮길 영역이 없으면 `{body: ""}`. 첨부가 올라간 것을 확인하지 못하면 거절(쓰기 0 — 본문은 그대로라 옛 기획이
+    사라지지 않는다). 본문 쓰기는 호출자가 한다."""
+    try:
+        listed = rm.list_attachments(nid)
+        if not listed.get("ok"):
+            return _refuse(log, f"{MB.label(nid)} 첨부 목록을 못 읽었다 — {listed.get('why')} · 쓰기 0건")
+        taken = [a.get("filename") for a in listed["attachments"]]
+        new_body, name, content = CB.detach(body, date=_today(), taken=taken)
+    except CB.CompareError as e:
+        return _refuse(log, f"{MB.label(nid)} 옛 기준 떼기 거절 — {e} · 쓰기 0건")
+    if not new_body:
+        return {"body": ""}
+    up = rm.attach_file(nid, name, content, notes=CB.attach_note(name, content, f"웨이파인더 재작업 — {reason}"))
+    if not up.get("ok"):
+        return _refuse(log, f"{MB.label(nid)} 옛 기획 첨부 실패({up.get('step')}) — {up.get('why')} · "
+                            "본문은 그대로다(옛 기획 유지)")
+    log(f"쓰기 — #{nid} 첨부 {name} ({up.get('filesize')}바이트)")
+    return {"body": new_body, "name": name}
+
+
 @_root_locked
 def rework(root_id, node_id, reason, *, owner, user_answer, rm=None, logf=None) -> dict:
     """🔴 `#1350` — 이전 노드가 새 골·현재 결과에 맞지 않으면 그 노드에서 다시 작업한다(롤백 포함).
 
     사람 게이트: `user_answer`(동의 원문)·`reason`(무엇이 틀렸나)·`owner` 필수.
     재시작 대상(일감 있는 노드)은 지금 차례여야 하고 지금 골 기준 대조에 **다름·필요 없음이 하나 이상** 있어야 한다.
-    그때 옛 스펙·플랜·판정표 영역을 노드 일감 본문 「## 이전 골 기준 (골 재지정 날짜)」 절로 글자 그대로 옮긴다
-    (표지만 `ax:prev-*`, 바이트 대조 — 그 노드는 새 인터뷰부터) · 일감이 「완료」면 「진행」·0% 로 연다(이미 열렸으면
+    그때 옛 스펙·플랜·판정표 영역을 첨부 파일 `이전골-<날짜>.md` 로 글자 그대로 올리고 본문에서 빼 한 줄만 남긴다
+    (`#1352` — 첨부 확인 뒤에만 본문을 쓴다, 바이트 대조 — 그 노드는 새 인터뷰부터) · 일감이 「완료」면 「진행」·0% 로 연다(이미 열렸으면
     상태 쓰기 없음) → Root 지도 작업중·담당. 재시작 밖 재검증 노드는 종전대로 일감만 다시 연다.
     롤백·수정은 그 노드 일감에서 ax-plan 으로 하고 issue_finish 마감이 다시 완료로 옮긴다(sync).
     """
@@ -2458,25 +2481,23 @@ def rework(root_id, node_id, reason, *, owner, user_answer, rm=None, logf=None) 
     kw: dict = {}
     moved = ""
     if old:
-        nbody = iss.get("description") or ""
-        try:
-            arch = CB.archive(nbody, date=_today())
-        except CB.CompareError as e:
-            return _refuse(log, f"{MB.label(nid)} 옛 기준 옮기기 거절 — {e} · 쓰기 0건")
-        if arch != nbody:
-            kw["description"] = arch
-            moved = CB.prev_sections(arch)[-1]
+        got = _detach_to_attachment(rm, nid, iss.get("description") or "", reason, log)
+        if got.get("refused"):
+            return got
+        if got["body"]:
+            kw["description"] = got["body"]
+            moved = got["name"]
     if iss.get("status") == DONE or not old:
         kw.update(status_name=REWORK_STATUS, done_ratio=0)
     out = rm.update_issue(nid, notes=f"웨이파인더 재작업 — 맵 Root #{rid}: {reason}\n"
-                                     + (f"옛 스펙·플랜·판정표를 「{moved[3:]}」 절로 옮겼다(글자 그대로) — 이 일감은 새 골 "
-                                        "기준 인터뷰부터 다시 한다\n" if moved else "")
+                                     + (f"옛 스펙·플랜·판정표를 첨부 「{moved}」 로 옮기고 본문에서 뺐다(글자 그대로) — "
+                                        "이 일감은 새 골 기준 인터뷰부터 다시 한다\n" if moved else "")
                                      + "롤백·수정은 이 일감에서 ax-plan 으로 하고 issue_finish 로 다시 마감한다\n"
                                      f"사용자 답: {user_answer}", **kw)
     if str(out).startswith("[주의]"):
         return _stopped(log, f"노드 다시 열기 #{nid}", str(out), [])
     log(f"쓰기 — #{nid} 재작업" + (f" · 「{REWORK_STATUS}」·0%" if "status_name" in kw else "")
-        + (" · 이전 골 기준 절로 옮김" if moved else ""))
+        + (f" · 옛 기획 첨부 {moved}" if moved else ""))
     n.state, n.owner = WORKING, owner
     new = compute_states(block)
     try:

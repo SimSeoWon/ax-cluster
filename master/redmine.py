@@ -708,6 +708,123 @@ def get_issue(issue_id, *, key: str = "", url: str = "", sender=None, include_pr
     return out
 
 
+# ─────────────────────────────────────────
+# 첨부 — `#1352` 웨이파인더 재작업이 옛 기획을 본문 대신 파일로 남긴다
+#
+# Redmine REST 첨부는 두 걸음이다: ① `POST /uploads.json`(본문 = 파일 바이트, octet-stream) → 토큰
+# ② `PUT /issues/<N>.json` 의 `uploads: [{token, filename, content_type}]`. 🔴 호출자는 이 함수가
+# `ok` 를 돌려줬을 때만 원본(본문 영역)을 지운다 — 그래서 PUT 뒤 다시 읽어 그 이름·크기가 실제로
+# 붙었는지 대조한다. 실패는 예외 대신 `ok: False` + `why` 다(이 모듈의 관례).
+# ─────────────────────────────────────────
+
+def _raw(method: str, url: str, key: str, data: bytes | None, *, sender=None,
+         content_type: str = "application/octet-stream"):
+    """JSON 이 아닌 본문을 보내거나 받는다. `sender` 대역은 `(method, url, data)` 를 받는다."""
+    if sender is not None:
+        return sender(method, url, data)
+    req = urllib.request.Request(url, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", content_type)
+    req.add_header("X-Redmine-API-Key", key)
+    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+        return r.read()
+
+
+def _as_bytes(got) -> bytes:
+    if isinstance(got, bytes):
+        return got
+    return str(got if got is not None else "").encode("utf-8")
+
+
+def list_attachments(issue_id, *, key: str = "", url: str = "", sender=None) -> dict:
+    """이슈의 첨부 목록 `{ok, attachments: [{id, filename, filesize, content_url}]}` (읽기)."""
+    base = (url or base_url()).rstrip("/")
+    k = key or api_key()
+    if sender is None and not k:
+        return {"ok": False, "why": "레드마인 API 키를 찾지 못했다 — 마스터 컨테이너 DB 확인"}
+    try:
+        got = _request("GET", f"{base}/issues/{int(issue_id)}.json?include=attachments", k,
+                       sender=sender)
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "why": f"레드마인 #{issue_id} 첨부 조회 실패 — HTTP {e.code}"}
+    except Exception as e:                                   # noqa: BLE001
+        return {"ok": False, "why": f"레드마인 #{issue_id} 첨부 조회 실패 — {type(e).__name__}: {e}"}
+    rows = ((got or {}).get("issue") or {}).get("attachments") or []
+    return {"ok": True, "attachments": [
+        {"id": a.get("id"), "filename": a.get("filename", ""), "filesize": a.get("filesize"),
+         "content_url": a.get("content_url", "")} for a in rows]}
+
+
+def read_attachment(content_url: str, *, key: str = "", sender=None) -> dict:
+    """첨부 내용 `{ok, content: bytes}` — `list_attachments` 의 `content_url` 을 받는다 (읽기)."""
+    k = key or api_key()
+    if sender is None and not k:
+        return {"ok": False, "why": "레드마인 API 키를 찾지 못했다 — 마스터 컨테이너 DB 확인"}
+    if not str(content_url or "").startswith(("http://", "https://")):
+        return {"ok": False, "why": f"첨부 주소가 아니다: {content_url!r}"}
+    try:
+        return {"ok": True, "content": _as_bytes(_raw("GET", content_url, k, None, sender=sender))}
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "why": f"첨부 읽기 실패 — HTTP {e.code}"}
+    except Exception as e:                                   # noqa: BLE001
+        return {"ok": False, "why": f"첨부 읽기 실패 — {type(e).__name__}: {e}"}
+
+
+def attach_file(issue_id, filename: str, content: str, *, notes: str = "",
+                content_type: str = "text/markdown", key: str = "", url: str = "",
+                sender=None) -> dict:
+    """이슈에 파일 하나를 붙인다 → `{ok, id, filename, filesize}` 또는 `{ok: False, why, step}`.
+
+    `content` 는 UTF-8 로 올린다. 업로드가 실패하면 PUT 하지 않는다. PUT 뒤 첨부 목록을 다시 읽어
+    같은 이름·같은 크기의 **새** 첨부가 있어야 `ok` 다 — 없으면 PUT 이 접수됐어도 실패로 돌려준다.
+    """
+    base = (url or base_url()).rstrip("/")
+    k = key or api_key()
+    try:
+        iid = int(issue_id)
+    except (TypeError, ValueError):
+        return {"ok": False, "step": "입력", "why": f"이슈 번호가 아니다: {issue_id!r}"}
+    name = str(filename or "").strip()
+    if not name or "/" in name or "\\" in name:
+        return {"ok": False, "step": "입력", "why": f"파일 이름이 아니다: {filename!r}"}
+    if sender is None and not k:
+        return {"ok": False, "step": "입력",
+                "why": "레드마인 API 키를 찾지 못했다 — 마스터 컨테이너 DB 확인"}
+    data = str(content if content is not None else "").encode("utf-8")
+    before = list_attachments(iid, key=k, url=base, sender=sender)
+    if not before.get("ok"):
+        return {"ok": False, "step": "첨부 목록", "why": before.get("why", "")}
+    seen = {a.get("id") for a in before["attachments"]}
+    try:
+        got = _raw("POST", f"{base}/uploads.json?filename={quote(name)}", k, data, sender=sender)
+        token = (json.loads(_as_bytes(got).decode("utf-8") or "{}").get("upload") or {}).get("token")
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "step": "업로드", "why": f"업로드 실패 — HTTP {e.code}"}
+    except Exception as e:                                   # noqa: BLE001
+        return {"ok": False, "step": "업로드", "why": f"업로드 실패 — {type(e).__name__}: {e}"}
+    if not token:
+        return {"ok": False, "step": "업로드", "why": "업로드 응답에 토큰이 없다"}
+    issue: dict = {"uploads": [{"token": token, "filename": name, "content_type": content_type}]}
+    if notes:
+        issue["notes"] = notes
+    try:
+        _request("PUT", f"{base}/issues/{iid}.json", k, {"issue": issue}, sender=sender)
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "step": "첨부", "why": f"레드마인 #{iid} 첨부 실패 — HTTP {e.code}"}
+    except Exception as e:                                   # noqa: BLE001
+        return {"ok": False, "step": "첨부", "why": f"레드마인 #{iid} 첨부 실패 — {type(e).__name__}: {e}"}
+    after = list_attachments(iid, key=k, url=base, sender=sender)
+    if not after.get("ok"):
+        return {"ok": False, "step": "첨부 확인", "why": after.get("why", "")}
+    new = [a for a in after["attachments"] if a.get("id") not in seen
+           and a.get("filename") == name and a.get("filesize") == len(data)]
+    if len(new) != 1:
+        return {"ok": False, "step": "첨부 확인",
+                "why": f"레드마인 #{iid} 에 「{name}」({len(data)}바이트) 새 첨부가 {len(new)}개 보인다"}
+    return {"ok": True, "id": new[0]["id"], "filename": name, "filesize": len(data),
+            "content_url": new[0].get("content_url", "")}
+
+
 # [중요] **실측값이다** (2026-09-20 `#652`) — 추측이 아니다. 255 는 통과하고 256 은
 #    `422 {"errors":["설명 은 너무 깁니다 (최대 255자 까지)"]}` 로 거절된다.
 DESCRIPTION_MAX = 255

@@ -20,7 +20,7 @@ from master import wayfinder as WF               # noqa: E402
 
 PASS = FAIL = 0
 ROOT = 500
-WRITES = ("update_issue", "create_issue", "create_relation", "delete_relation")
+WRITES = ("update_issue", "create_issue", "create_relation", "delete_relation", "attach_file")
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -96,6 +96,35 @@ class FakeRedmine:
                         + ", ".join(f"#{b}" for b in open_blockers))
             iss["status"] = status_name
         return f"#{issue_id} 갱신"
+
+    def list_attachments(self, issue_id, **_):
+        self.calls.append(("list_attachments", issue_id))
+        rows = self.issues[int(issue_id)].setdefault("attachments", [])
+        return {"ok": True, "attachments": [{k: a[k] for k in ("id", "filename", "filesize", "content_url")}
+                                            for a in rows]}
+
+    def attach_file(self, issue_id, filename, content, *, notes="", **_):
+        """`#1352` — 첨부 대역. `fail` 에 걸리면 업로드 실패처럼 ok False."""
+        self.calls.append(("attach_file", issue_id, filename, content))
+        if self._tick("attach_file"):
+            return {"ok": False, "step": "업로드", "why": "업로드 실패 — 대역"}
+        iss = self.issues[int(issue_id)]
+        rows = iss.setdefault("attachments", [])
+        aid = 9000 + len(rows)
+        data = content.encode("utf-8")
+        rows.append({"id": aid, "filename": filename, "filesize": len(data),
+                     "content_url": f"http://rm/attachments/download/{aid}/{filename}", "content": data})
+        if notes:
+            iss["journals"].append({"notes": notes})
+        return {"ok": True, "id": aid, "filename": filename, "filesize": len(data),
+                "content_url": rows[-1]["content_url"]}
+
+    def read_attachment(self, content_url, **_):
+        for iss in self.issues.values():
+            for a in iss.get("attachments", []):
+                if a["content_url"] == content_url:
+                    return {"ok": True, "content": a["content"]}
+        return {"ok": False, "why": "없음"}
 
     def create_issue(self, subject, description="", *, fixed_version="", parent_issue_id=None, **kw):
         self.calls.append(("create_issue", subject, {"description": description,
@@ -3123,6 +3152,16 @@ def test_restart_rework_1350():
     before = rm.issues[a1]["description"]
     real_today = WF._today
     WF._today = lambda: "2026-01-02"             # 롤백됨 줄이 오늘이 아니라 절 날짜를 쓰는지 가르려고
+    n0 = len(rm.writes())
+    rm.fail["attach_file"] = 1
+    try:
+        got = WF.rework(ROOT, a1, "실패 재현", owner="claude", user_answer="1", rm=rm, logf=lg)
+    finally:
+        rm.fail.pop("attach_file")
+        rm.counts.pop("attach_file", None)
+    check("#1352 첨부 실패면 재작업 거절 · 본문·상태·지도 쓰기 0(시도 1건뿐)",
+          got.get("refused") and "첨부 실패" in got["why"] and rm.issues[a1]["description"] == before
+          and [w[0] for w in rm.writes()[n0:]] == ["attach_file"], str(got))
     try:
         got = WF.rework(ROOT, a1, "체력 컴포넌트가 옛 골 기준 — 롤백 필요", owner="claude",
                         user_answer="1 재작업해", rm=rm, logf=lg)
@@ -3132,15 +3171,21 @@ def test_restart_rework_1350():
     after = rm.issues[a1]["description"]
     check("#1350 재작업 ok — 지도 작업중 · 재시작 대상 유지", got["ok"] and blk.node(a1).state == WF.WORKING
           and a1 in blk.restart and got["archived"], str(got))
-    check("#1350 재작업 — 옛 스펙을 이전 골 기준 절로(지금 스펙 없음 · 대조는 남음)",
-          SB.parse(after) is None and "ax:prev-spec:begin" in after and "옛 골 체력" in after
-          and CB.parse(after) is not None and len(CB.prev_sections(after)) == 1, after)
+    att = rm.issues[a1].get("attachments", [])
+    check("#1352 재작업 — 옛 스펙을 첨부로(본문에 지금 스펙·prev 표지 없음 · 대조는 남음 · 한 줄)",
+          SB.parse(after) is None and "ax:prev-" not in after and "옛 골 체력" not in after
+          and CB.parse(after) is not None
+          and CB.prev_sections(after) == ["이전 골 기준 (골 재지정 2026-01-02): 첨부 이전골-2026-01-02.md"], after)
+    check("#1352 첨부 1개 — 이름·내용(옛 스펙 원문 · 표지 원래 이름 · CRLF)",
+          len(att) == 1 and att[0]["filename"] == "이전골-2026-01-02.md"
+          and "옛 골 체력" in att[0]["content"].decode() and "<!-- ax:spec:begin" in att[0]["content"].decode()
+          and b"\r\n" in att[0]["content"], str(att))
     check("#1350 재작업 — 이미 열린 일감은 상태 쓰기 없음", rm.issues[a1]["status"] == "진행"
           and "재작업" in rm.issues[a1]["journals"][-1]["notes"])
-    check("#1351 CRLF 재작업 — 노트에 옮긴 절 제목(\\r 없음)",
-          "「이전 골 기준 (골 재지정 2026-01-02)」 절로 옮겼다" in rm.issues[a1]["journals"][-1]["notes"]
-          and CB.prev_sections(after) == ["## 이전 골 기준 (골 재지정 2026-01-02)"], rm.issues[a1]["journals"][-1]["notes"])
-    check("#1350 재작업 — 영역 밖 본문 보존", after.split("## 이전 골 기준")[0].strip() in before)
+    check("#1352 재작업 노트 — 첨부 이름(\\r 없음)",
+          "첨부 「이전골-2026-01-02.md」 로 옮기고" in rm.issues[a1]["journals"][-1]["notes"],
+          rm.issues[a1]["journals"][-1]["notes"])
+    check("#1350 재작업 — 영역 밖 본문 보존", after.split("이전 골 기준 (골 재지정")[0].strip() in before)
     _cmp(rm, c["A1a"])
     got = WF.mark_verified(ROOT, c["A1a"], "검사 OK", rm=rm, logf=lg)
     check("#1350 선행이 열려 있으면 확인 닫기 거절(쓰기 전)", got.get("refused") and "선행" in got["why"]
