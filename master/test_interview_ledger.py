@@ -339,21 +339,22 @@ def t_approves_1336(root):
     import pre_tool_guard as G
 
     start = L.record_prompt(root, "진행해", session="g")
+    SC = {"repo": "/srv/ledger-r", "branch": "issue/1336"}
     check("승인 대상 모르는 종류 거절", "승인 대상" in refused(
         L.ask, root, 1336, "decision", "커밋?", "Y", ["N"], 90, prompt_id=start["id"], approves=["deploy"]))
     check("승인 대상 빈 목록 거절", "승인 대상" in refused(
         L.ask, root, 1336, "decision", "커밋?", "Y", ["N"], 90, prompt_id=start["id"], approves=[]))
     check("Y/N 아닌 보기 거절", "객관식 Y/N" in refused(
-        L.ask, root, 1336, "decision", "커밋?", "진행", ["보류"], 90, prompt_id=start["id"], approves=["commit"]))
+        L.ask, root, 1336, "decision", "커밋?", "진행", ["보류"], 90, prompt_id=start["id"], approves=["commit"], scope=SC))
     check("대안 둘 거절", "객관식 Y/N" in refused(
-        L.ask, root, 1336, "decision", "커밋?", "Y", ["N", "나중"], 90, prompt_id=start["id"], approves=["commit"]))
+        L.ask, root, 1336, "decision", "커밋?", "Y", ["N", "나중"], 90, prompt_id=start["id"], approves=["commit"], scope=SC))
     check("decision 밖 단계 거절", "객관식 Y/N" in refused(
-        L.ask, root, 1336, "plan", "커밋?", "Y", ["N"], 90, prompt_id=start["id"], approves=["commit"]))
+        L.ask, root, 1336, "plan", "커밋?", "Y", ["N"], 90, prompt_id=start["id"], approves=["commit"], scope=SC))
     q = L.ask(root, 1336, "decision", "T2 커밋할까? 1. Y 2. N", "Y", ["N"], 90, prompt_id=start["id"],
-              approves=["commit", "commit"])
+              approves=["commit", "commit"], scope=SC)
     check("승인 질문 등록 · 칸 정리", q["ok"], str(q))
     led = str(Path(root) / L.STATE_NAME)
-    check("가드: 답 전에는 승인 없음", not G.chat_approved("g", "commit", led))
+    check("가드: 답 전에는 승인 없음", not G.chat_approved("g", "commit", led, scope=SC))
     side = L.record_prompt(root, "그거 말고 테스트 먼저 보여줘", session="g")
     why = refused(L.assess_answer, root, 1336, "decision", "그거 말고 테스트 먼저 보여줘", prompt_id=side["id"],
                   action=L.CONFIRM, divergence=L.REVISE, divergence_reason="상관없는 답을 승인으로", option=0)
@@ -361,21 +362,46 @@ def t_approves_1336(root):
     got = L.assess_answer(root, 1336, "decision", "그거 말고 테스트 먼저 보여줘", prompt_id=side["id"],
                           action=L.FOLLOWUP, divergence=L.REVISE, divergence_reason="Y/N 아님 — 다시 묻는다")
     check("상관없는 답 → followup(다시 묻기)", got["status"] == "followup_required", str(got))
-    check("가드: followup 은 승인 아님", not G.chat_approved("g", "commit", led))
-    L.ask(root, 1336, "decision", "T2 커밋할까? 1. Y 2. N", "Y", ["N"], 90, prompt_id=side["id"], approves=["commit"])
+    check("가드: followup 은 승인 아님", not G.chat_approved("g", "commit", led, scope=SC))
+    L.ask(root, 1336, "decision", "T2 커밋할까? 1. Y 2. N", "Y", ["N"], 90, prompt_id=side["id"], approves=["commit"], scope=SC)
     yes = L.record_prompt(root, "Y", session="g")
     why = refused(L.assess_answer, root, 1336, "decision", "Y", prompt_id=yes["id"], action=L.STOP,
                   divergence=L.FLIP, divergence_reason="잘못된 조합", option=1)
     check("1번(Y)+stop 조합 거절", "Y/N" in why, why)
     L.assess_answer(root, 1336, "decision", "Y", prompt_id=yes["id"], action=L.CONFIRM,
                     divergence=L.NONE, divergence_reason="Y", option=1)
-    check("[중요] 가드: Y 기록 → 커밋 승인", G.chat_approved("g", "commit", led))
-    check("가드: 커밋 Y 로 push 는 아님", not G.chat_approved("g", "push", led))
-    L.ask(root, 1336, "decision", "커밋 다시 할까? 1. Y 2. N", "Y", ["N"], 90, prompt_id=yes["id"], approves=["commit"])
+    check("[중요] 가드: Y 기록 → 커밋 승인", G.chat_approved("g", "commit", led, scope=SC))
+    check("가드: 커밋 Y 로 push 는 아님", not G.chat_approved("g", "push", led, scope=SC))
+    L.ask(root, 1336, "decision", "커밋 다시 할까? 1. Y 2. N", "Y", ["N"], 90, prompt_id=yes["id"], approves=["commit"], scope=SC)
     no = L.record_prompt(root, "N", session="g")
     L.assess_answer(root, 1336, "decision", "N", prompt_id=no["id"], action=L.STOP,
                     divergence=L.FLIP, divergence_reason="N", option=2)
-    check("[중요] 가드: 나중 N → 앞선 Y 무효", not G.chat_approved("g", "commit", led))
+    check("[중요] 가드: 나중 N → 앞선 Y 무효", not G.chat_approved("g", "commit", led, scope=SC))
+    # #1339 T5 — 범위 칸
+    check("git 승인 범위 없으면 거절", "scope" in refused(
+        L.ask, root, 1336, "decision", "커밋?", "Y", ["N"], 90, prompt_id=no["id"], approves=["commit"]))
+    check("범위 repo 상대 경로 거절", "절대 경로" in refused(
+        L.ask, root, 1336, "decision", "커밋?", "Y", ["N"], 90, prompt_id=no["id"], approves=["commit"],
+        scope={"repo": "r", "branch": "main"}))
+    check("승인 질문 아닌 곳의 범위 거절", "approves" in refused(
+        L.ask, root, 1336, "decision", "다음?", "A", ["B"], 90, prompt_id=no["id"], scope=SC))
+    check("unresolved 는 명령 원문 필수", "command" in refused(
+        L.ask, root, 1336, "decision", "실행?", "Y", ["N"], 90, prompt_id=no["id"], approves=["unresolved"], scope=SC))
+    check("unresolved 는 다른 대상과 함께 거절", "함께" in refused(
+        L.ask, root, 1336, "decision", "실행?", "Y", ["N"], 90, prompt_id=no["id"], approves=["unresolved", "commit"],
+        scope={"command": "rm $X"}))
+    q = L.ask(root, 1336, "decision", "실행할까?", "Y", ["N"], 90, prompt_id=no["id"], approves=["unresolved"],
+              scope={"command": "rm $X/a"})
+    check("unresolved 원문이 질문에 보인다", q["ok"] and "rm $X/a" in q.get("question", L._load(root)["questions"][-1]["question"]),
+          str(q))
+    o = L.ask(root, 1336, "decision", "다른 저장소 커밋?", "Y", ["N"], 90, prompt_id=no["id"], approves=["commit"],
+              scope={"repo": "/srv/other", "branch": "issue/1336"})
+    check("범위가 질문 끝에 보인다", "/srv/other" in L._load(root)["questions"][-1]["question"], str(o))
+    yes2 = L.record_prompt(root, "Y", session="g")
+    L.assess_answer(root, 1336, "decision", "Y", prompt_id=yes2["id"], action=L.CONFIRM,
+                    divergence=L.NONE, divergence_reason="Y", option=1)
+    check("[중요] R1091-1 다른 저장소 Y 로 이 저장소 커밋 안 풀림", not G.chat_approved("g", "commit", led, scope=SC))
+    check("그 저장소는 풀림", G.chat_approved("g", "commit", led, scope={"repo": "/srv/other", "branch": "issue/1336"}))
 
 
 def t_decision_gate_1057(root):

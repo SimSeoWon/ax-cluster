@@ -166,7 +166,7 @@ def interview_step_tool(issue_id: int, step: str, result: str, user_answer: str,
 def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: str, confidence: int,
                        alternatives: list[str] | None = None, gaps: str = "", prompt_id: str = "",
                        lightweight: dict | None = None, content: str = "",
-                       approves: list[str] | None = None) -> dict:
+                       approves: list[str] | None = None, scope: dict | None = None) -> dict:
     """사용자에게 묻기 **전에** 질문을 장부에 등록한다 (`#1040`).
 
     `stage`: classify · investigate · specify · reproduce · impact(인터뷰 단계) · spec(스펙 영역) · plan(플랜 등록) ·
@@ -184,6 +184,9 @@ def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: st
     에 싣는다 — 질문 끝에 붙어 보이고, `spec_cases_tool` 이 그 원문과 정확히 대조한다).
     답은 Y = option 1 + confirm, N = option 2 + stop, Y/N 이 아닌 답은 option 없이 followup(다시 묻는다).
     PreToolUse 가드는 이 칸과 최신 답(Y, 10분)으로만 승인을 판정한다.
+    `scope`(`#1339`): git 승인이면 {repo: 실제 저장소 절대 경로(worktree 면 그 경로), branch: 현재 브랜치} 필수 —
+    가드가 명령의 저장소·브랜치와 대조한다. 판정 불가로 막힌 명령은 approves=["unresolved"] ·
+    scope={command: 막힌 명령 원문 그대로}로 묻고, Y 뒤 같은 원문이 한 번만 통과한다.
     """
     from ... import interview
     from ... import interview_ledger as L
@@ -191,7 +194,8 @@ def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: st
         interview.ask_order(issue_id, stage)              # #1273 — 앞 단계 미기록이면 다음 질문을 받지 않는다
         return L.ask(L.default_root(), issue_id, stage, question, recommended, alternatives or [],
                      confidence, gaps, prompt_id=prompt_id, require_prompt=L.gate_enabled(),
-                     lightweight=lightweight, content=content, approves=approves)
+                     lightweight=lightweight, content=content, approves=approves,
+                     scope=scope)
     except Exception as e:                               # noqa: BLE001
         return {"ok": False, "error": str(e)}          # #1273 — 맨 위 ok (문자열 안 문자열 아님)
 

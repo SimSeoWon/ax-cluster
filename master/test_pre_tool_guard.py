@@ -41,7 +41,7 @@ def fake_dests(url):
 
 
 def b(cmd, cwd="/home/sim/ax-cluster", issue=None, key=False, ok=(), url=""):
-    return G.judge_bash(cmd, cwd, issue, staged_key=lambda *a: key, approved=lambda kind: kind in ok,
+    return G.judge_bash(cmd, cwd, issue, staged_key=lambda *a: key, approved=lambda kind, *a: kind in ok,
                         remote_url=fake_dests(url))[0]
 
 
@@ -132,7 +132,7 @@ check("짝 없는 따옴표는 옛 판정으로", b("git push github main '") ==
 
 # 판정 불가 (#1339 T1) — 확정 못 하는 실행 위치·쓰기 대상·저장소는 멈춘다. 사유까지 본다
 def r(cmd, cwd="/home/sim/ax-cluster", issue=None, key=False, ok=(), url=""):
-    return G.judge_bash(cmd, cwd, issue, staged_key=lambda *a: key, approved=lambda kind: kind in ok,
+    return G.judge_bash(cmd, cwd, issue, staged_key=lambda *a: key, approved=lambda kind, *a: kind in ok,
                         remote_url=fake_dests(url))
 
 
@@ -196,7 +196,7 @@ _sp.run(["git", "-C", _tmp, "config", "--add", "remote.both.pushurl", "git@githu
 
 
 def p(cmd, issue=77):
-    return G.judge_bash(cmd, _tmp, issue, staged_key=lambda *a: False, approved=lambda kind: False)
+    return G.judge_bash(cmd, _tmp, issue, staged_key=lambda *a: False, approved=lambda kind, *a: False)
 
 
 def tree77(where, issue):
@@ -316,29 +316,51 @@ NOW = datetime(2026, 12, 19, 14, 0, tzinfo=timezone.utc)
 AT = (NOW - timedelta(minutes=3)).isoformat()
 LATER = (NOW - timedelta(minutes=1)).isoformat()
 OLD = (NOW - timedelta(minutes=30)).isoformat()
+SC = {"repo": "/srv/guard-r", "branch": "main"}
 Q = {"session": "s1", "action": "confirm", "pick": 1, "answered_at": AT, "approves": ["commit"],
-     "question": "커밋할까요? 1. Y 2. N"}
-check("장부: 3분 전 커밋 Y → 통과", G.chat_approved("s1", "commit", ledger([Q]), NOW))
-check("장부: 다른 세션 → 거절", not G.chat_approved("s2", "commit", ledger([Q]), NOW))
-check("장부: 30분 전 → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "answered_at": OLD}]), NOW))
-check("장부: followup → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "action": "followup", "pick": 0}]), NOW))
-check("장부: N(stop) → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "action": "stop", "pick": 2}]), NOW))
+     "question": "커밋할까요? 1. Y 2. N", "scope": SC, "id": "q1"}
+check("장부: 3분 전 커밋 Y → 통과", G.chat_approved("s1", "commit", ledger([Q]), NOW, SC))
+check("장부: 다른 세션 → 거절", not G.chat_approved("s2", "commit", ledger([Q]), NOW, SC))
+check("장부: 30분 전 → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "answered_at": OLD}]), NOW, SC))
+check("장부: followup → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "action": "followup", "pick": 0}]), NOW, SC))
+check("장부: N(stop) → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "action": "stop", "pick": 2}]), NOW, SC))
 check("장부: 승인 대상 칸 없는 질문은 문장에 커밋이 있어도 거절",
-      not G.chat_approved("s1", "commit", ledger([{k: v for k, v in Q.items() if k != "approves"}]), NOW))
-check("장부: 커밋 Y 로 push 는 안 풀림", not G.chat_approved("s1", "push", ledger([Q]), NOW))
-check("장부: commit·push 함께 실은 Y 는 push 도", G.chat_approved("s1", "push", ledger([{**Q, "approves": ["commit", "push"]}]), NOW))
-check("장부: rebase Y 로 reset 안 풀림", not G.chat_approved("s1", "reset", ledger([{**Q, "approves": ["rebase"]}]), NOW))
+      not G.chat_approved("s1", "commit", ledger([{k: v for k, v in Q.items() if k != "approves"}]), NOW, SC))
+check("장부: 커밋 Y 로 push 는 안 풀림", not G.chat_approved("s1", "push", ledger([Q]), NOW, SC))
+check("장부: commit·push 함께 실은 Y 는 push 도", G.chat_approved("s1", "push", ledger([{**Q, "approves": ["commit", "push"]}]), NOW, SC))
+check("장부: rebase Y 로 reset 안 풀림", not G.chat_approved("s1", "reset", ledger([{**Q, "approves": ["rebase"]}]), NOW, SC))
 check("장부: 나중 N 이면 앞선 Y 무효",
-      not G.chat_approved("s1", "commit", ledger([Q, {**Q, "action": "stop", "pick": 2, "answered_at": LATER}]), NOW))
+      not G.chat_approved("s1", "commit", ledger([Q, {**Q, "action": "stop", "pick": 2, "answered_at": LATER}]), NOW, SC))
 check("장부: 다른 작업의 나중 답은 영향 없음",
       G.chat_approved("s1", "commit", ledger([Q, {**Q, "approves": ["push"], "action": "stop", "pick": 2,
-                                                 "answered_at": LATER}]), NOW))
-check("장부: 모르는 종류 → 거절", not G.chat_approved("s1", "destructive", ledger([Q]), NOW))
-check("장부: 세션 없음 → 거절", not G.chat_approved("", "commit", ledger([Q]), NOW))
+                                                 "answered_at": LATER}]), NOW, SC))
+check("장부: 모르는 종류 → 거절", not G.chat_approved("s1", "destructive", ledger([Q]), NOW, SC))
+check("장부: 세션 없음 → 거절", not G.chat_approved("", "commit", ledger([Q]), NOW, SC))
+# 승인 범위·형식 (#1339 T5)
+check("범위: 다른 저장소 → 거절", not G.chat_approved("s1", "commit", ledger([Q]), NOW, {**SC, "repo": "/srv/other"}))
+check("범위: 다른 브랜치 → 거절", not G.chat_approved("s1", "commit", ledger([Q]), NOW, {**SC, "branch": "x"}))
+check("범위: 실행 대상 못 풂 → 거절", not G.chat_approved("s1", "commit", ledger([Q]), NOW, None))
+check("범위: 칸 없는 옛 승인 → 거절",
+      not G.chat_approved("s1", "commit", ledger([{k: v for k, v in Q.items() if k != "scope"}]), NOW, SC))
+check("범위: 다른 저장소의 나중 N 은 영향 없음",
+      G.chat_approved("s1", "commit", ledger([Q, {**Q, "scope": {**SC, "repo": "/srv/o"}, "action": "stop", "pick": 2,
+                                                 "answered_at": LATER}]), NOW, SC))
+check("R1091-2 나중 N 의 시각 형식 오류 → 거절",
+      not G.chat_approved("s1", "commit", ledger([Q, {**Q, "action": "stop", "pick": 2, "answered_at": "어제"}]), NOW, SC))
+check("R1091-3 pick=true → 거절", not G.chat_approved("s1", "commit", ledger([{**Q, "pick": True}]), NOW, SC))
+check("R1091-3 approves 원소 형식 오류 → 거절",
+      not G.chat_approved("s1", "commit", ledger([{**Q, "approves": ["commit", 123]}]), NOW, SC))
+UQ = {**Q, "approves": ["unresolved"], "scope": {"command": "rm $X"}, "id": "u1"}
+check("unresolved: 같은 원문 → 승인", G.chat_approved("s1", "unresolved", ledger([UQ]), NOW, {"command": "rm $X"}))
+check("unresolved: 다른 원문 → 거절", not G.chat_approved("s1", "unresolved", ledger([UQ]), NOW, {"command": "rm $Y"}))
+_ul = ledger([UQ])
+check("unresolved: 소비 기록", G.consume(_ul, "u1") and json.loads(Path(_ul).read_text())["guard_consumed"] == ["u1"])
+check("unresolved: 소비 뒤 → 거절", not G.chat_approved("s1", "unresolved", _ul, NOW, {"command": "rm $X"}))
+check("unresolved 승인으로 commit 은 안 풀림", not G.chat_approved("s1", "commit", ledger([UQ]), NOW, SC))
 check("장부: 파일 없음 → 거절", not G.chat_approved("s1", "commit", "/nonexistent/x.json", NOW))
 # 형식 오류 내성 (R1080-2 · R1081-18 · R1083-3) — 예외 없이 「없음」으로
 check("장부: 최상위 리스트 → 거절(예외 없음)", not G.chat_approved("s1", "commit", ledger(None, raw="[1, 2]"), NOW))
-check("장부: questions 에 비객체 섞임 → 나머지로 판정", G.chat_approved("s1", "commit", ledger(["x", 3, Q]), NOW))
+check("장부: questions 에 비객체 섞임 → 나머지로 판정", G.chat_approved("s1", "commit", ledger(["x", 3, Q]), NOW, SC))
 check("장부: questions 가 문자열 → 거절", not G.chat_approved("s1", "commit", ledger(None, raw='{"questions": "x"}'), NOW))
 check("잠금: 최상위 리스트 → 활성 없음", G._active_issue(ledger(None, raw="[1]")) is None)
 check("잠금: active 가 문자열 → 활성 없음", G._active_issue(ledger(None, raw='{"active": "x"}')) is None)
@@ -382,16 +404,32 @@ r = run(json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd":
 check("CLI 통과는 출력 없음", r.returncode == 0 and not r.stdout.strip())
 with tempfile.TemporaryDirectory() as d:
     lg = Path(d) / "ledger.json"
-    lg.write_text(json.dumps({"questions": [{**Q, "session": "cli", "answered_at": datetime.now(timezone.utc).isoformat()}]}),
-                  encoding="utf-8")
     rr = Path(d) / "r"                              # 키 검사가 실제로 도는 깨끗한 저장소
     rr.mkdir()
-    subprocess.run(["git", "-C", str(rr), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(rr), "init", "-q", "-b", "main"], check=True)
+    lg.write_text(json.dumps({"questions": [{**Q, "session": "cli", "answered_at": datetime.now(timezone.utc).isoformat(),
+                                             "scope": {"repo": os.path.realpath(rr), "branch": "main"}}]}),
+                  encoding="utf-8")
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -m x"}, "cwd": str(rr),
                           "session_id": "cli"})
     r = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
                         "--lock", str(Path(d) / "none.json")], input=payload, capture_output=True, text=True)
-    check("CLI 장부 Y 승인 → 커밋 통과", r.returncode == 0 and not r.stdout.strip(), r.stdout + r.stderr)
+    check("CLI 장부 Y 승인 → 커밋 통과", r.returncode == 0 and not r.stdout.strip() and "판정 실패" not in r.stderr,
+          r.stdout + r.stderr)
+    subprocess.run(["git", "-C", str(rr), "symbolic-ref", "HEAD", "refs/heads/other"], check=True)
+    r = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
+                        "--lock", str(Path(d) / "none.json")], input=payload, capture_output=True, text=True)
+    check("CLI main 승인으로 다른 브랜치 커밋은 차단", "deny" in r.stdout, r.stdout + r.stderr)
+    subprocess.run(["git", "-C", str(rr), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+    uq = {**UQ, "session": "cli", "answered_at": datetime.now(timezone.utc).isoformat(), "scope": {"command": "rm $X/a"}}
+    lg.write_text(json.dumps({"questions": [uq]}), encoding="utf-8")
+    up = json.dumps({"tool_name": "Bash", "tool_input": {"command": "rm $X/a"}, "cwd": "/tmp", "session_id": "cli"})
+    r1 = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
+                         "--lock", str(Path(d) / "none.json")], input=up, capture_output=True, text=True)
+    r2 = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
+                         "--lock", str(Path(d) / "none.json")], input=up, capture_output=True, text=True)
+    check("CLI unresolved 승인 → 그 원문 한 번 통과", not r1.stdout.strip() and "한 번 통과" in r1.stderr, r1.stdout + r1.stderr)
+    check("CLI unresolved 두 번째는 판정 불가로 차단", "판정 불가" in r2.stdout, r2.stdout)
     payload = payload.replace("git commit -m x", "git push origin main")
     r = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
                         "--lock", str(Path(d) / "none.json")], input=payload, capture_output=True, text=True)

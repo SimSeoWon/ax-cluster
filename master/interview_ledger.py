@@ -49,7 +49,8 @@ CONFIRM, FOLLOWUP, STOP = "confirm", "followup", "stop"
 # #1337 D1 — post-e2e(재기동 뒤 E2E 정리) · spec-rewrite(완료 조건 다시 쓰기)도 같은 Y/N 승인 칸으로 받는다.
 # 가드(pre_tool_guard)의 목록은 git 작업 종류만 따로 들고 있다 — 이 둘은 각 명령(post_e2e·spec_rewrite)이 읽는다.
 APPROVE_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase",
-                 "post-e2e", "spec-rewrite")
+                 "post-e2e", "spec-rewrite", "unresolved")
+GIT_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase")   # #1339 — 저장소·브랜치 칸 필수
 YES, NO = "Y", "N"
 RAISE = 20                                  # 추천 선택·어긋남 없음
 
@@ -134,9 +135,31 @@ def _text(value, what: str) -> str:
     return value.strip()
 
 
+def _approve_scope(kinds: list, scope) -> dict:
+    """승인 범위 칸 검증 (`#1339` T5) — git 종류는 {repo, branch}, unresolved 는 {command} 하나."""
+    git = [k for k in kinds if k in GIT_KINDS]
+    if "unresolved" in kinds:
+        if len(kinds) != 1:
+            raise LedgerError("판정 불가 명령 승인(unresolved)은 다른 승인 대상과 함께 싣지 않는다")
+        if not isinstance(scope, dict) or set(scope) != {"command"} or not isinstance(scope["command"], str) \
+                or not scope["command"].strip():
+            raise LedgerError("unresolved 승인은 scope={command: 명령 원문} 이 필요하다 — 가드가 원문 그대로 대조한다")
+        return {"command": scope["command"]}
+    if not git:
+        if scope is not None:
+            raise LedgerError(f"범위(scope)는 git 승인·unresolved 에만 싣는다 — 받은 대상 {kinds}")
+        return {}
+    if not isinstance(scope, dict) or set(scope) != {"repo", "branch"}:
+        raise LedgerError("git 승인은 scope={repo: 저장소 절대 경로, branch: 브랜치} 가 필요하다 (#1339)")
+    repo, branch = scope["repo"], scope["branch"]
+    if not isinstance(repo, str) or not repo.startswith("/") or not isinstance(branch, str) or not branch.strip():
+        raise LedgerError("scope.repo 는 절대 경로, scope.branch 는 빈 값이 아닌 브랜치 이름이다")
+    return {"repo": os.path.realpath(repo), "branch": branch.strip()}
+
+
 def ask(root, issue_id, stage: str, question: str, recommended: str, alternatives=(), confidence=None,
         gaps: str = "", *, prompt_id: str = "", require_prompt: bool = False,
-        lightweight: dict | None = None, content: str = "", approves=None) -> dict:
+        lightweight: dict | None = None, content: str = "", approves=None, scope=None) -> dict:
     """질문 하나를 등록한다. 같은 일감·단계의 답 안 받은 앞 질문은 이 질문으로 대체된다.
 
     `#1336` — `approves`(승인 대상 작업 목록, `APPROVE_KINDS`)를 실은 질문은 decision 단계의 객관식 Y/N 이다:
@@ -144,6 +167,10 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
 
     `#1273` — 스펙(spec) 질문은 보일 스펙 본문(`content`)을 함께 받아 여섯 항목 제목을 등록 때 본다.
     승인을 받은 뒤에야 제목 누락으로 기록이 거절되는 일을 막는다.
+
+    `#1339` — git 승인(`GIT_KINDS`)은 `scope={repo, branch}`(실제 저장소 절대 경로·브랜치)가 필수다. 가드는 실행할
+    명령의 저장소·브랜치와 이 칸을 대조한다. `unresolved`(판정 불가 명령) 승인은 `scope={command}`(명령 원문 그대로)
+    하나만 담고, 가드가 같은 원문을 한 번 통과시킨 뒤 소비 기록을 남긴다. 범위는 질문 끝에 붙어 보인다.
     """
     n = int(issue_id)
     if stage not in STAGES:
@@ -172,6 +199,15 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
         if "spec-rewrite" in kinds:                    # #1337 — 승인 대상 완료 조건 원문을 칸으로 둔다(정확 대조)
             item["content"] = _text(content, "새 완료 조건 원문(content)").strip()
             item["question"] = f"{q}\n\n{item['content']}"
+        item["scope"] = _approve_scope(item["approves"], scope)
+        if item["scope"]:
+            shown = (f"명령 원문:\n{item['scope']['command']}" if "command" in item["scope"]
+                     else f"대상: 저장소 {item['scope']['repo']} · 브랜치 {item['scope']['branch']}")
+            item["question"] = f"{item['question']}\n\n{shown}"
+        else:
+            del item["scope"]
+    elif scope is not None:
+        raise LedgerError("범위(scope)는 승인 질문(approves)에만 싣는다")
     if stage == "spec" and lightweight is None:
         from master import spec_block as SB
         from master import spec_cases as SC

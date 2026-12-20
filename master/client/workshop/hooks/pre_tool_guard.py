@@ -34,7 +34,10 @@ LEDGER = REPO / "AXCluster" / "interview_ledger.json"
 APPROVAL_SEC = 600
 # 승인은 작업 종류별이다(`#1336`) — 커밋 승인으로 push 가, rebase 승인으로 reset 이 풀리지 않는다.
 # 종류는 질문 등록 때 실은 승인 대상 칸(`approves`)으로만 읽는다 — 질문 문장 낱말을 추측하지 않는다.
-APPROVE_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase")
+GIT_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase")
+APPROVE_KINDS = GIT_KINDS + ("unresolved",)            # 장부 interview_ledger.APPROVE_KINDS 의 부분집합
+LEDGER_KINDS = APPROVE_KINDS + ("post-e2e", "spec-rewrite")
+LEDGER_LOCK = ".interview_ledger.lock"                 # interview_ledger.LOCK_NAME — 같은 잠금으로 쓴다
 OLD_KIND = {"push --force/삭제": "force", "reset --hard": "reset", "브랜치 삭제": "branch-delete",
             "태그 삭제": "tag-delete", "rebase": "rebase"}
 
@@ -100,15 +103,26 @@ def _in_issue_tree(path: str, issue) -> bool:
         return False
 
 
-def chat_approved(session: str, kind: str, ledger=LEDGER, now=None) -> bool:
+def chat_approved(session: str, kind: str, ledger=LEDGER, now=None, scope=None) -> bool:
     """같은 세션에서 승인 대상(`approves`)에 그 작업이 든 Y/N 질문의 **최신 답**이 APPROVAL_SEC 안의 Y 인가.
 
-    Y = 1번 + confirm. 같은 작업을 물은 더 나중 질문의 답이 N·후속이면 앞선 Y 는 무효다.
+    Y = 1번 + confirm. 같은 작업·같은 범위를 물은 더 나중 질문의 답이 N·후속이면 앞선 Y 는 무효다.
+    `#1339` T5 — git 종류는 질문의 `scope`(저장소·브랜치)가 실행 대상 `scope` 와 같아야 하고, unresolved 는
+    명령 원문이 같고 아직 소비되지 않아야 한다. 범위가 같은 최신 답의 형식이 틀리면(시각·approves·pick) 거절한다.
     """
+    return bool(_approval(session, kind, ledger, now, scope))
+
+
+def _approval(session, kind, ledger, now, scope):
+    """승인한 질문 기록 — 없으면 None."""
     from datetime import datetime, timezone
-    qs = (_load(ledger) or {}).get("questions")
+    data = _load(ledger) or {}
+    qs = data.get("questions")
     if not session or kind not in APPROVE_KINDS or not isinstance(qs, list):
-        return False
+        return None
+    if kind in GIT_KINDS and not (isinstance(scope, dict) and scope.get("repo") and scope.get("branch")):
+        return None                                     # 실행 대상을 못 풀면 어떤 승인도 쓰지 않는다
+    used = data.get("guard_consumed") if isinstance(data.get("guard_consumed"), list) else []
     now = now or datetime.now(timezone.utc)
     for q in reversed(qs):
         if not isinstance(q, dict) or q.get("session") != session or not q.get("answered_at"):
@@ -116,12 +130,66 @@ def chat_approved(session: str, kind: str, ledger=LEDGER, now=None) -> bool:
         kinds = q.get("approves")
         if not isinstance(kinds, list) or kind not in kinds:
             continue
+        if not _scope_matches(kind, q.get("scope"), scope):
+            continue                                    # 다른 저장소·브랜치·명령의 답은 이 판정과 무관하다
+        if not all(isinstance(k, str) and k in LEDGER_KINDS for k in kinds):
+            return None                                 # 형식이 틀린 기록은 승인이 아니다(R1091-3)
         try:
-            age = (now - datetime.fromisoformat(str(q["answered_at"]))).total_seconds()
+            at = datetime.fromisoformat(str(q["answered_at"]))
+            age = (now - at).total_seconds()
         except (TypeError, ValueError):
-            continue
-        return q.get("action") == "confirm" and q.get("pick") == 1 and 0 <= age <= APPROVAL_SEC
-    return False
+            return None                                 # 최신 답의 시각을 못 읽으면 거절(R1091-2)
+        pick = q.get("pick")
+        ok = q.get("action") == "confirm" and type(pick) is int and pick == 1 and 0 <= age <= APPROVAL_SEC
+        if ok and kind == "unresolved" and q.get("id") in used:
+            return None                                 # 1회용 — 이미 통과시켰다
+        return q if ok else None
+    return None
+
+
+def _scope_matches(kind, mine, actual) -> bool:
+    if kind == "unresolved":
+        return isinstance(mine, dict) and isinstance(actual, dict) and mine.get("command") == actual.get("command")
+    if kind not in GIT_KINDS:
+        return True
+    return (isinstance(mine, dict) and isinstance(mine.get("repo"), str) and isinstance(mine.get("branch"), str)
+            and os.path.realpath(mine["repo"]) == actual["repo"] and mine["branch"] == actual["branch"])
+
+
+def git_scope(where):
+    """실행 대상 저장소(최상위 절대 경로)·브랜치 — 못 풀면 None. 승인 범위 대조용(R1091-1)."""
+    if not where:
+        return None
+    try:
+        top = subprocess.run(["git", "-C", where, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                             timeout=GIT_TIMEOUT)
+        br = subprocess.run(["git", "-C", where, "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True,
+                            text=True, timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return None
+    if top.returncode != 0 or not top.stdout.strip():
+        return None
+    return {"repo": os.path.realpath(top.stdout.strip()), "branch": br.stdout.strip() or "HEAD"}
+
+
+def consume(ledger, qid: str) -> bool:
+    """unresolved 승인을 썼다고 장부에 적는다 — 장부 잠금 아래 읽고 바꿔 쓴다. 못 쓰면 False(그러면 통과시키지 않는다)."""
+    import fcntl
+    p = Path(ledger)
+    try:
+        with open(p.parent / LEDGER_LOCK, "a+") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            data = _load(p)
+            if data is None:
+                return False
+            used = data.get("guard_consumed") if isinstance(data.get("guard_consumed"), list) else []
+            data["guard_consumed"] = (used + [qid])[-300:]
+            tmp = p.with_name(f"{p.name}.guard{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, p)
+            return True
+    except (OSError, ValueError, RecursionError):
+        return False
 
 
 GIT_TIMEOUT = 4                              # 조회 하나 — 둘을 합쳐도 훅 제한(10초)보다 짧게 (R1081-2)
@@ -187,7 +255,7 @@ def _key_verdict(res) -> str:
     return "key" if res is True else (res if res in KEY_REASON else "")
 
 
-def _judge_regex(cmd: str, cwd: str, issue=None, staged_key=_staged_has_key, approved=lambda kind: False):
+def _judge_regex(cmd: str, cwd: str, issue=None, staged_key=_staged_has_key, approved=lambda kind, *a: False):
     """옛 정규식 판정 — 셸 해석이 실패한 명령에만 쓴다(`#1336`)."""
     if AGENTTEST.search(cmd) and AT_WRITE.search(cmd):
         return "deny", "~/AgentTest 는 참조 전용 — 수정·push 금지"
@@ -864,11 +932,11 @@ def _rule_git(git, issue, staged_key, approved, remote_url, env=()) -> str:
     if (what or verb in ("commit", "push")) and (over or env):
         return _unsure(f"git {verb} 의 실제 저장소를 확정할 수 없다({', '.join(over + list(env))})")
     if what:
-        return "" if approved(kind) else (f"파괴적 git({what}) — 지울 목록을 보이고 채팅으로 승인을 받은 뒤 "
+        return "" if approved(kind, where) else (f"파괴적 git({what}) — 지울 목록을 보이고 채팅으로 승인을 받은 뒤 "
                                           "(질문 장부에 등록·답 기록) 다시 실행")
     if verb not in ("commit", "push"):
         return ""
-    if not _in_issue_tree(where, issue) and not approved(verb):
+    if not _in_issue_tree(where, issue) and not approved(verb, where):
         return (f"git {verb} — 활성 일감 worktree 밖이다. 채팅으로 승인을 받은 뒤"
                 "(질문 장부에 등록·답 기록) 다시 실행")
     key = _key_verdict(staged_key(where, gargs)) if verb == "commit" else ""
@@ -910,7 +978,7 @@ def _cd_effect(words: list, cwd):
     return [(t, "ok")] if os.path.isdir(t) else [(t, "ok"), (cwd, "fail")]
 
 
-def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda kind: False, remote_url=None):
+def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda kind, *a: False, remote_url=None):
     """(판정, 사유) — 판정은 "deny" · None(통과). approved(kind) 는 채팅 승인 여부.
 
     `#1339` T1 — 조각마다 실행될 수 있는 위치 집합을 따라간다(조건부 &&·|| · 파이프·백그라운드 · 서브셸 괄호 ·
@@ -991,7 +1059,7 @@ def _judge_unparsed(cmd, cwd, issue, staged_key, approved):
     return None, ""
 
 
-def judge(tool: str, inp: dict, cwd: str, issue=None, staged_key=None, approved=lambda kind: False):
+def judge(tool: str, inp: dict, cwd: str, issue=None, staged_key=None, approved=lambda kind, *a: False):
     if tool == "Bash":
         return judge_bash(str(inp.get("command") or ""), cwd, issue, staged_key, approved)
     if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
@@ -1013,9 +1081,17 @@ def main(argv=None) -> int:
     try:
         data = json.loads(sys.stdin.read() or "{}")
         session = str(data.get("session_id") or "")
-        decision, reason = judge(str(data.get("tool_name") or ""), data.get("tool_input") or {},
+        tool_input = data.get("tool_input") or {}
+        decision, reason = judge(str(data.get("tool_name") or ""), tool_input,
                                  str(data.get("cwd") or ""), _active_issue(lock),
-                                 approved=lambda kind: chat_approved(session, kind, ledger))
+                                 approved=lambda kind, where=None: chat_approved(session, kind, ledger,
+                                                                                 scope=git_scope(where)))
+        if decision and reason.startswith(UNSURE):      # 사용자가 이 원문 그대로를 승인했나(1회용, #1339 T5)
+            cmd = str(tool_input.get("command") or "") if isinstance(tool_input, dict) else ""
+            q = _approval(session, "unresolved", ledger, None, {"command": cmd}) if cmd else None
+            if q and consume(ledger, q.get("id")):
+                print(f"[pre_tool_guard] 판정 불가 명령 — 채팅 승인 {q.get('id')} 으로 한 번 통과", file=sys.stderr)
+                return 0
     except Exception as exc:                                    # fail-open
         print(f"[pre_tool_guard] 판정 실패 — 통과: {exc}", file=sys.stderr)
         return 0
