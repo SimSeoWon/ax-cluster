@@ -387,6 +387,55 @@ check("Edit 저장소 CLAUDE.md 는 통과", G.judge("Edit", {"file_path": "CLAU
 check("Write AgentTestX(다른 폴더) 통과", G.judge("Write", {"file_path": "/home/sim/AgentTestX/a"}, "")[0] is None)
 
 
+# 실패 처리·시간 예산 (#1339 T6)
+import io as _io
+_deep = ledger(None, raw="[" * 200000 + "]" * 200000)
+check("R1091-4 깊은 중첩 JSON → 데이터 없음(예외 없음)", G._load(_deep) is None)
+check("깊은 중첩 장부여도 AgentTest 규칙은 산다",
+      G.judge_bash("rm /home/sim/AgentTest/x", "/tmp", None, approved=lambda kind, *a: G.chat_approved("s", kind, _deep))[0]
+      == "deny")
+_bin = _tf.mkdtemp(prefix="guard_bin_")
+_sp.run(["git", "init", "-q", _bin], check=True)
+Path(_bin, "b.dat").write_bytes(b"\xff\xfe api_key=" + b"a" * 40 + b"\n")
+_sp.run(["git", "-C", _bin, "add", "b.dat"], check=True)
+try:
+    _got = G._staged_has_key(_bin, [])
+    check("R1092-5 비 UTF-8 diff 도 예외 없이 판정", isinstance(_got, str), repr(_got))
+except Exception as _e:                                 # noqa: BLE001
+    check("R1092-5 비 UTF-8 diff 도 예외 없이 판정", False, repr(_e))
+G.start_budget(0)
+try:
+    check("R1097-31 시간 예산 소진 → push 판정 불가", unsure(p("git push origin issue/77")))
+finally:
+    G._DEADLINE = None
+G.start_budget(5)
+check("예산 안에서는 조회 제한이 GIT_TIMEOUT 이하", 0 < G._timeout() <= G.GIT_TIMEOUT)
+G._DEADLINE = None
+_orig_rf = G._rule_files
+G._rule_files = lambda *a, **k: 1 / 0
+try:
+    _res = r("touch /tmp/x", cwd="/tmp")
+    check("규칙 안 예외 → 그 명령 판정 불가", unsure(_res) and "ZeroDivisionError" in _res[1], str(_res))
+finally:
+    G._rule_files = _orig_rf
+_fl = Path(_tf.mkdtemp(prefix="guard_fail_")) / "interview_ledger.json"
+_fl.write_text(json.dumps({"schema": 1, "questions": [], "prompts": []}), encoding="utf-8")
+_orig_judge, _orig_in_ = G.judge, sys.stdin
+G.judge = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+sys.stdin = _io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}, "session_id": "sx"}))
+_err = _io.StringIO()
+_orig_err, sys.stderr = sys.stderr, _err
+try:
+    _rc = G.main(["--ledger", str(_fl), "--lock", str(_fl.parent / "none.json")])
+finally:
+    G.judge, sys.stdin, sys.stderr = _orig_judge, _orig_in_, _orig_err
+_gf = json.loads(_fl.read_text(encoding="utf-8")).get("guard_failures") or []
+check("최상위 예외 → 통과(rc 0)·stderr", _rc == 0 and "판정 실패 — 통과" in _err.getvalue(), _err.getvalue())
+check("최상위 예외 → 장부 guard_failures 기록(failures 아님)",
+      len(_gf) == 1 and _gf[0]["session"] == "sx" and "RuntimeError" in _gf[0]["error"]
+      and "failures" not in json.loads(_fl.read_text(encoding="utf-8")), str(_gf))
+
+
 # CLI — Claude 출력 형식 · Codex 는 exit 2 · 깨진 입력은 통과(fail-open)
 def run(payload, source):
     return subprocess.run([sys.executable, str(Path(G.__file__)), "--source", source],

@@ -67,9 +67,13 @@ def main(argv=None, stdin=None) -> int:
             and not _session_touched(data, got.get("issue_id"))):
         print(f"[멈춤 판정] #{got.get('issue_id')} 을 다룬 기록이 이 세션에 없다 — 막지 않음", file=sys.stderr)
         return 0
+    notice = str(got.get("guard_notice") or "") if isinstance(got, dict) else ""
     if isinstance(got, dict) and got.get("block"):
         # ensure_ascii — 윈도우 콘솔(CP949)에서 한글 print 가 죽지 않게 \u 로 내보낸다(JSON 으로는 같다)
-        print(json.dumps({"decision": "block", "reason": str(got.get("reason") or "")}))
+        reason = str(got.get("reason") or "") + (f" · {notice}" if notice else "")
+        print(json.dumps({"decision": "block", "reason": reason}))
+    elif notice:                                        # #1339 ④ — 가드가 판정 실패로 통과시킨 사실을 사람에게 보인다
+        print(json.dumps({"systemMessage": notice}))
     return 0
 
 

@@ -81,7 +81,7 @@ def _load(path):
     """JSON 객체 하나 — 없거나 깨졌거나 객체가 아니면 None. 데이터 하나가 다른 규칙을 끄지 않게 한다(`#1336`)."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError, MemoryError):   # 깊은 중첩·디코딩 오류도 「데이터 없음」(R1091-4)
         return None
     return data if isinstance(data, dict) else None
 
@@ -162,9 +162,9 @@ def git_scope(where):
         return None
     try:
         top = subprocess.run(["git", "-C", where, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                             timeout=GIT_TIMEOUT)
+                             timeout=_timeout())
         br = subprocess.run(["git", "-C", where, "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True,
-                            text=True, timeout=GIT_TIMEOUT)
+                            text=True, timeout=_timeout())
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return None
     if top.returncode != 0 or not top.stdout.strip():
@@ -172,8 +172,8 @@ def git_scope(where):
     return {"repo": os.path.realpath(top.stdout.strip()), "branch": br.stdout.strip() or "HEAD"}
 
 
-def consume(ledger, qid: str) -> bool:
-    """unresolved 승인을 썼다고 장부에 적는다 — 장부 잠금 아래 읽고 바꿔 쓴다. 못 쓰면 False(그러면 통과시키지 않는다)."""
+def _ledger_update(ledger, change) -> bool:
+    """장부를 장부 잠금 아래 읽고 `change(data)` 뒤 바꿔 쓴다 — 못 쓰면 False."""
     import fcntl
     p = Path(ledger)
     try:
@@ -182,17 +182,60 @@ def consume(ledger, qid: str) -> bool:
             data = _load(p)
             if data is None:
                 return False
-            used = data.get("guard_consumed") if isinstance(data.get("guard_consumed"), list) else []
-            data["guard_consumed"] = (used + [qid])[-300:]
+            change(data)
             tmp = p.with_name(f"{p.name}.guard{os.getpid()}.tmp")
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(tmp, p)
             return True
-    except (OSError, ValueError, RecursionError):
+    except (OSError, ValueError, RecursionError, TypeError):
         return False
 
 
+def _append(data, key, item, cap=300):
+    old = data.get(key) if isinstance(data.get(key), list) else []
+    data[key] = (old + [item])[-cap:]
+
+
+def consume(ledger, qid: str) -> bool:
+    """unresolved 승인을 썼다고 장부 guard_consumed 에 적는다. 못 쓰면 False(그러면 통과시키지 않는다)."""
+    return _ledger_update(ledger, lambda d: _append(d, "guard_consumed", qid))
+
+
+def record_failure(ledger, session: str, tool: str, exc: BaseException) -> bool:
+    """최상위 예외로 통과시킨 사실을 장부 guard_failures 에 남긴다 — Stop 훅이 그 세션에 보인다(#1339 ④).
+
+    plan_start 의 실패 장부(`failures`)와는 다른 칸이다 — 가드 결함이지 일감 검사 실패가 아니다.
+    """
+    from datetime import datetime, timezone
+    item = {"at": datetime.now(timezone.utc).isoformat(), "session": str(session)[:80], "tool": str(tool)[:40],
+            "error": f"{type(exc).__name__}: {str(exc)[:200]}", "shown": False}
+    return _ledger_update(ledger, lambda d: _append(d, "guard_failures", item))
+
+
 GIT_TIMEOUT = 4                              # 조회 하나 — 둘을 합쳐도 훅 제한(10초)보다 짧게 (R1081-2)
+BUDGET_SEC = 7.0                             # 훅 전체 — 조회가 몇 번이든 합이 훅 제한(10초) 안 (R1097-31)
+_DEADLINE = None
+
+
+class BudgetSpent(subprocess.SubprocessError):
+    """훅 전체 시간 예산을 다 썼다 — 조회 실패와 같이 다룬다(그 명령은 판정 불가·키 검사 실패로 막힌다)."""
+
+
+def start_budget(sec: float = BUDGET_SEC) -> None:
+    global _DEADLINE
+    import time
+    _DEADLINE = time.monotonic() + sec
+
+
+def _timeout() -> float:
+    """다음 조회의 제한 시간 — 남은 예산과 GIT_TIMEOUT 중 작은 것. 예산이 없으면 BudgetSpent."""
+    if _DEADLINE is None:
+        return GIT_TIMEOUT
+    import time
+    left = _DEADLINE - time.monotonic()
+    if left < 0.2:
+        raise BudgetSpent("훅 시간 예산 소진")
+    return min(GIT_TIMEOUT, left)
 COMMIT_VALUE_OPTS = {"-m", "-F", "-C", "-c", "-t", "--author", "--date", "--fixup", "--squash", "--cleanup",
                      "--trailer", "--template", "--message", "--file", "--reuse-message", "--reedit-message"}
 
@@ -231,8 +274,8 @@ def commit_key_check(path: str, args=()) -> str:
     for d in diffs:
         cmd = ["git", "-C", path] + d + (["--"] + paths if paths else [])
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=GIT_TIMEOUT)
-        except (OSError, subprocess.SubprocessError):
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=_timeout())
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError):     # 비 UTF-8 diff 도 검사 실패(R1092-5)
             return "fail"
         if r.returncode != 0:
             return "fail"
@@ -711,7 +754,7 @@ def push_dests(where: str, gargs: list, cfg=()):
     pre = ["git"] + [x for kv in cfg for x in ("-c", kv)] + ["-C", where]
 
     def q(*a):
-        r = subprocess.run(pre + list(a), capture_output=True, text=True, timeout=GIT_TIMEOUT)
+        r = subprocess.run(pre + list(a), capture_output=True, text=True, timeout=_timeout())
         return r.returncode, r.stdout.strip()
 
     try:
@@ -990,7 +1033,7 @@ def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda 
         return "deny", REASON["redmine"]
     try:
         parsed = [(seg, *_tokens(seg["text"])) for seg in split_ops(cmd)]
-    except ValueError:                                          # 해석 실패 → 옛 정규식, 아니면 판정 불가
+    except (ValueError, RecursionError):                        # 해석 실패 → 옛 정규식, 아니면 판정 불가
         return _judge_unparsed(cmd, cwd, issue, staged_key, approved)
     states, stack, env_taint, i = [(cwd, "?")], [], [], 0
     while i < len(parsed):
@@ -1007,8 +1050,13 @@ def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda 
         for seg, words, redirs in group:
             assigns = []
             words, sudo_n = _unwrap(words, assigns)
-            why = _judge_piece(seg["text"], words, redirs, sudo_n, cwds, issue, staged_key, approved, remote_url,
-                               _git_env(assigns) or env_taint)
+            try:
+                why = _judge_piece(seg["text"], words, redirs, sudo_n, cwds, issue, staged_key, approved, remote_url,
+                                   _git_env(assigns) or env_taint)
+            except BudgetSpent:
+                why = _unsure("훅 시간 예산을 다 썼다(조회가 너무 많다) — 명령을 나눠 실행")
+            except Exception as exc:                    # noqa: BLE001 — 규칙 안 실패는 그 명령을 막는다(#1339 ④)
+                why = _unsure(f"판정 중 오류({type(exc).__name__})")
             if why:
                 return "deny", why
             name = os.path.basename(words[0]) if words else ""
@@ -1078,9 +1126,12 @@ def main(argv=None) -> int:
         return argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else default
     source = opt("--source", "claude")
     ledger, lock = opt("--ledger", LEDGER), opt("--lock", LOCK)     # 검사용 — 운영은 기본 경로
+    start_budget()
+    session, tool = "", ""
     try:
         data = json.loads(sys.stdin.read() or "{}")
         session = str(data.get("session_id") or "")
+        tool = str(data.get("tool_name") or "")
         tool_input = data.get("tool_input") or {}
         decision, reason = judge(str(data.get("tool_name") or ""), tool_input,
                                  str(data.get("cwd") or ""), _active_issue(lock),
@@ -1092,8 +1143,10 @@ def main(argv=None) -> int:
             if q and consume(ledger, q.get("id")):
                 print(f"[pre_tool_guard] 판정 불가 명령 — 채팅 승인 {q.get('id')} 으로 한 번 통과", file=sys.stderr)
                 return 0
-    except Exception as exc:                                    # fail-open
-        print(f"[pre_tool_guard] 판정 실패 — 통과: {exc}", file=sys.stderr)
+    except Exception as exc:                                    # noqa: BLE001 — 최상위만 fail-open, 장부에 남긴다
+        kept = record_failure(ledger, session, tool, exc) if session else False
+        print(f"[pre_tool_guard] 판정 실패 — 통과: {type(exc).__name__}: {exc}"
+              f"{' (장부 guard_failures 기록)' if kept else ''}", file=sys.stderr)
         return 0
     if not decision:
         return 0

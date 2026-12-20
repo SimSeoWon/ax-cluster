@@ -734,8 +734,16 @@ def test_master_hooks() -> None:
         sys.path.insert(0, str(ml.HOOKS_DIR))
         import pre_tool_guard as G
         hook_timeout = next(t for ev, s, t, _ in ml.MASTER_HOOKS if s == "pre_tool_guard.py")
-        check("#1336 가드 git 조회 둘 합 < 훅 제한 시간 (R1081-2)", 2 * G.GIT_TIMEOUT < hook_timeout,
-              f"{G.GIT_TIMEOUT}·{hook_timeout}")
+        check("#1339 가드 전체 시간 예산 < 훅 제한 시간 (R1097-31·44)",
+              G.GIT_TIMEOUT <= G.BUDGET_SEC and G.BUDGET_SEC + 1 < hook_timeout, f"{G.BUDGET_SEC}·{hook_timeout}")
+        import time as _time
+        _cmd = "; ".join(["git push origin x"] * 12)       # 조회가 많은 복합 명령도 예산 안에서 끝난다
+        G.start_budget()
+        _t0 = _time.monotonic()
+        G.judge_bash(_cmd, str(p))
+        G._DEADLINE = None
+        check("#1339 복합 git 명령 판정 시간 < 훅 제한", _time.monotonic() - _t0 < hook_timeout,
+              f"{_time.monotonic() - _t0:.1f}s")
         guard = [e for e in new["hooks"]["PreToolUse"] if "pre_tool_guard.py" in str(e)]
         check("#1331 PreToolUse 가드는 matcher 와 한 벌", len(guard) == 1 and "Bash" in guard[0].get("matcher", ""),
               str(guard))

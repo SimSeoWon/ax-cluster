@@ -404,6 +404,21 @@ def t_approves_1336(root):
     check("그 저장소는 풀림", G.chat_approved("g", "commit", led, scope={"repo": "/srv/other", "branch": "issue/1336"}))
 
 
+def t_guard_notice_1339(root):
+    """#1339 ④ — 가드가 판정 실패로 통과시킨 기록은 그 세션의 Stop 판정에 한 번 실린다."""
+    L.record_prompt(root, "x", session="gs")
+    data = L._load(root)
+    data["guard_failures"] = [{"at": "2026-12-20T00:00:00+00:00", "session": "gs", "tool": "Bash",
+                               "error": "RuntimeError: boom", "shown": False}]
+    L._save(root, data)
+    got = L.stop_check(root, active_issue=None, verdict=None, session="gs")
+    check("가드 실패 고지 실림", "RuntimeError" in got.get("guard_notice", ""), str(got))
+    again = L.stop_check(root, active_issue=None, verdict=None, session="gs")
+    check("가드 실패 고지는 한 번만", "guard_notice" not in again, str(again))
+    other = L.stop_check(root, active_issue=None, verdict=None, session="other")
+    check("다른 세션엔 안 실림", "guard_notice" not in other, str(other))
+
+
 def t_decision_gate_1057(root):
     """#1057 — decision 답을 받고 기록하지 않은 채 끝내면 막고, 기록하면 통과한다."""
     def decision(session):
@@ -565,7 +580,7 @@ def main() -> int:
                t_choices_and_confidence, t_open_questions, t_record_gate, t_set_plan_gate, t_failures,
                t_stop_check, t_prestart_stop, t_decision_gate_1057, t_hidden_answer_1273, t_spec_content_1273,
                t_lightweight_ask_1198,
-               t_runs_1198, t_approves_1336):
+               t_runs_1198, t_approves_1336, t_guard_notice_1339):
         with tempfile.TemporaryDirectory(prefix="ax-ledger-") as d:
             try:
                 fn(Path(d))

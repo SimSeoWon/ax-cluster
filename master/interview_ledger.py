@@ -93,8 +93,8 @@ def _load(root) -> dict:
 
 
 def _save(root, data: dict) -> None:
-    for key in ("questions", "prompts", "failures"):
-        if len(data[key]) > CAP:
+    for key in ("questions", "prompts", "failures", "guard_failures", "guard_consumed"):
+        if isinstance(data.get(key), list) and len(data[key]) > CAP:
             del data[key][:len(data[key]) - CAP]
     _trim_runs(data.setdefault("runs", []))
     p = _path(root)
@@ -569,7 +569,41 @@ MAX_BLOCKS = 3                                        # 같은 세션 연속 차
 
 
 def stop_check(root, *, active_issue, verdict: dict | None, session: str = "") -> dict:
-    """`{"block": bool, "reason": str, ...}`. 판정을 못 하면 막지 않는다(fail-open)."""
+    """`{"block": bool, "reason": str, ...}`. 판정을 못 하면 막지 않는다(fail-open).
+
+    `#1339` ④ — PreToolUse 가드가 최상위 예외로 통과시킨 기록(`guard_failures`) 중 이 세션 것이 아직 안 보였으면
+    `guard_notice` 로 싣고 보인 것으로 표시한다. 막는 판정과는 무관하다.
+    """
+    got = _stop_check(root, active_issue=active_issue, verdict=verdict, session=session)
+    try:
+        notice = _guard_notice(root, str(session or "")[:80])
+    except (LedgerError, OSError, ValueError):
+        notice = ""
+    if notice:
+        got["guard_notice"] = notice
+    return got
+
+
+def _guard_notice(root, session: str) -> str:
+    if not session:
+        return ""
+    with _locked(root):
+        data = _load(root)
+        rows = data.get("guard_failures")
+        fresh = [r for r in rows if isinstance(r, dict) and r.get("session") == session and not r.get("shown")] \
+            if isinstance(rows, list) else []
+        if not fresh:
+            return ""
+        for r in fresh:
+            r["shown"] = True
+        _save(root, data)
+    lines = [f"{r.get('at', '')} {r.get('tool', '')} — {r.get('error', '')}" for r in fresh[-3:]]
+    return (f"[AX 가드] PreToolUse 판정 실패로 통과시킨 도구 호출 {len(fresh)}건 — 장부 guard_failures: "
+            + " · ".join(lines))
+
+
+def _stop_check(root, *, active_issue, verdict: dict | None, session: str = "") -> dict:
+    """멈춤 판정 본체 — `stop_check` 가 가드 실패 고지를 덧붙인다."""
     n = int(active_issue) if active_issue else None
     v = (verdict or {}).get("verdict", "")
     tasks = (verdict or {}).get("tasks") or []
