@@ -9,8 +9,12 @@
     - 트윈 입력(config·issue_track·class_graph·context·ontology·analysis)은 복사, `repo` 는 미러 심볼릭 링크(읽기)
     - 범위 노트는 대역 noter(실 Redmine 노트 없음) · 인증 보류 파일은 임시 경로(`AX_REVIEW_AUTH_HOLD`)
     - 일감 문맥은 운영과 같은 `issue_context.collect`(Redmine 읽기만)
-생성물은 `~/.cache/ax-e2e/1342/<표본>/` 에 둔다 — 마감·마무리 관문이 다시 돌아도 상용 호출을 되풀이하지
-않는다. 다시 만들려면 `K5_REGEN=1`.
+생성물은 `~/.cache/ax-e2e/1342/<리뷰어>/<표본>/` 에 둔다 — 마감·마무리 관문이 다시 돌아도 상용 호출을
+되풀이하지 않는다. 다시 만들려면 `K5_REGEN=1`(전부) 또는 `K5_REGEN=<리뷰어>`.
+
+리뷰어(사용자 결정 2026-12-20 — 옛 리뷰와 같은 리뷰어끼리 비교): 기준은 `codex` 다. 옛 R1102·R1106 이 Antigravity
+쿼터 소진 뒤 Codex 대체로 쓰였으므로, 운영 대체 정책 그대로 Antigravity 를 이번 회차 막힌 것(`blocked={"agy"}`)으로
+넘겨 Codex 로 가게 한다. `agy` 는 참고 측정(첫 실측)이다.
 
 검사는 매번 새 임시 루트에 생성물과 옛 형식 리뷰 원문을 넣고 이 저장소 코드로 확인한다. 운영 조회(실
 8101 MCP · 실 8103 웹)는 운영 체크아웃에 T5 커밋이 들어간 뒤(= 마감 ff 뒤)에만 필수다 — 그 전은 운영
@@ -47,6 +51,8 @@ SAMPLES = {
 # 옛 형식(5열) 호환 확인용 — 색인은 커밋·범위당 번호 하나라 표본과 다른 커밋·범위의 옛 리뷰를 쓴다
 OLD_FORMAT = ("reviews/SimSeoWon/2026-12-20_0246_f20ad9e0.md",
               "reviews/_range/2026-12-20_1208_issue1339_a3ef4c2a-622d784c.md")
+VARIANTS = {"codex": {"agy"}, "agy": set()}    # 리뷰어 → 이번 회차 막힌 것으로 넘길 리뷰어(운영 대체 정책)
+PRIMARY = "codex"
 FAILS: list = []
 
 
@@ -88,7 +94,7 @@ def live_item(item_id: str) -> dict:
     raise SystemExit(f"[k5] 운영 큐에 표본 항목이 없다: {item_id}")
 
 
-def generate(name: str, spec: dict) -> None:
+def generate(name: str, spec: dict, variant: str) -> None:
     from master.context_search.paths import resolve
     from master.context_synth import issue_context
     from master.context_synth import review_queue as rq
@@ -102,13 +108,14 @@ def generate(name: str, spec: dict) -> None:
         notes: list = []
         t0 = time.monotonic()
         res = RR.run_once(paths, logf=log, context_collect=issue_context.collect,
-                          range_noter=lambda issue, notes_=None, **kw: notes.append(issue) or "대역")
+                          range_noter=lambda issue, notes_=None, **kw: notes.append(issue) or "대역",
+                          blocked=set(VARIANTS[variant]))
         elapsed = round(time.monotonic() - t0, 1)
         state = getattr(res, "state", "") if res else "none"
         log(f"{name} 생성 state={state} {elapsed}초 written={getattr(res, 'written', '')}")
         if not res or state != "done" or not res.written:
             raise SystemExit(f"[k5] {name} 생성 실패: {getattr(res, 'why', '') if res else '항목 없음'}")
-        out = CACHE / name
+        out = CACHE / variant / name
         if out.exists():
             shutil.rmtree(out)
         out.mkdir(parents=True)
@@ -116,14 +123,14 @@ def generate(name: str, spec: dict) -> None:
         rel = written.relative_to(twin)
         shutil.copy2(written, out / "review.md")
         (out / "meta.json").write_text(json.dumps(
-            {"sample": name, "item": spec["id"], "rel": str(rel), "elapsed_s": elapsed,
+            {"sample": name, "variant": variant, "item": spec["id"], "rel": str(rel), "elapsed_s": elapsed,
              "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
              "code_rev": subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"],
                                         capture_output=True, text=True).stdout.strip(),
              "range_notes_stubbed": notes}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def verify() -> None:
+def verify(variant: str) -> None:
     from master.context_search.paths import resolve
     from master.context_synth import fix_index as FX
     from master.context_synth.review_priority import PRIORITIES
@@ -135,10 +142,10 @@ def verify() -> None:
         twin = make_root(tmp)
         new_serials: dict = {}
         for name, spec in SAMPLES.items():
-            meta = json.loads((CACHE / name / "meta.json").read_text(encoding="utf-8"))
+            meta = json.loads((CACHE / variant / name / "meta.json").read_text(encoding="utf-8"))
             dst = twin / meta["rel"]
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(CACHE / name / "review.md", dst)
+            shutil.copy2(CACHE / variant / name / "review.md", dst)
         for rel in OLD_FORMAT:                         # 옛 형식 원문은 운영과 같은 자리(작성자·_range)
             (twin / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(TWIN / rel, twin / rel)
@@ -147,9 +154,9 @@ def verify() -> None:
         files = {s: str(v.get("file", "")) for s, v in (FX.load(twin).get("docs") or {}).items()}
         root = resolve("AXCluster").root
         for name, spec in SAMPLES.items():
-            meta = json.loads((CACHE / name / "meta.json").read_text(encoding="utf-8"))
+            meta = json.loads((CACHE / variant / name / "meta.json").read_text(encoding="utf-8"))
             serial = next((s for s in docs if files.get(s) == meta["rel"]), "")
-            check(f"{name} 새 리뷰가 색인에 번호를 받았다", bool(serial), str(list(docs)))
+            check(f"[{variant}] {name} 새 리뷰가 색인에 번호를 받았다", bool(serial), str(list(docs)))
             if not serial:
                 continue
             new_serials[name] = serial
@@ -195,7 +202,6 @@ def verify() -> None:
         j = c.get("/fixes", params={"project": "AXCluster", "priority": "미평가"}, headers=H).json()
         check("8101 priority=미평가 → 옛 리뷰만", j.get("ok") and sorted(d["serial"] for d in j["docs"]) ==
               sorted(d["serial"] for d in olds), str(j)[:300])
-    live_checks()
 
 
 def live_checks() -> None:
@@ -218,15 +224,17 @@ def live_checks() -> None:
 
 
 def main() -> int:
-    regen = os.environ.get("K5_REGEN") == "1"
-    for name, spec in SAMPLES.items():
-        if regen or not (CACHE / name / "meta.json").is_file():
-            log(f"{name} 생성 — 실리뷰어 호출")
-            generate(name, spec)
-        else:
-            meta = json.loads((CACHE / name / "meta.json").read_text(encoding="utf-8"))
-            log(f"{name} 기존 생성물 사용 — {meta['generated_at']} · 코드 {meta['code_rev'][:8]}")
-    verify()
+    regen = os.environ.get("K5_REGEN", "")
+    for variant in VARIANTS:
+        for name, spec in SAMPLES.items():
+            if regen in ("1", variant) or not (CACHE / variant / name / "meta.json").is_file():
+                log(f"[{variant}] {name} 생성 — 실리뷰어 호출")
+                generate(name, spec, variant)
+            else:
+                meta = json.loads((CACHE / variant / name / "meta.json").read_text(encoding="utf-8"))
+                log(f"[{variant}] {name} 기존 생성물 사용 — {meta['generated_at']} · 코드 {meta['code_rev'][:8]}")
+        verify(variant)
+    live_checks()
     if FAILS:
         log(f"실패 {len(FAILS)}건")
         return 1

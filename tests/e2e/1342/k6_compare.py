@@ -7,7 +7,8 @@
     - 우선순위·조건부/미확인 분포, 평가 오류 수, 리뷰 소요 시간(새 = K5 측정, 옛 = 기록된 값 또는 「기록 없음」).
     - 새 리뷰의 P0·P1 항목은 현재 코드와 대조한 실결함 여부 라벨(`k6_labels.json` `top`).
     - 유지율은 통과 기준이 아니라 기록이다(모델 비결정성). 통과 = 수치 산출 + 라벨 전수.
-라벨 키는 `<표본>#<행 번호>`(새 리뷰는 생성물 안의 행 순서, 옛 리뷰는 원래 R 번호의 행 번호)다.
+리뷰어별(`k5_review_priority.VARIANTS`)로 따로 산출한다 — 기준은 옛 리뷰와 같은 리뷰어(Codex 대체)인 `codex`,
+`agy` 는 참고. 라벨은 `k6_labels.json` 의 리뷰어 키 아래 둔다. 라벨 키는 `<표본>#<행 번호>`(새 리뷰는 생성물 안의 행 순서, 옛 리뷰는 원래 R 번호의 행 번호)다.
 결과는 `~/.cache/ax-e2e/1342/k6_result.json` 에 쓴다. 운영 트윈은 읽기만 한다.
 """
 from __future__ import annotations
@@ -23,7 +24,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from k5_review_priority import CACHE, SAMPLES, TWIN  # noqa: E402
+from k5_review_priority import CACHE, PRIMARY, SAMPLES, TWIN, VARIANTS  # noqa: E402
 
 LABELS = Path(__file__).resolve().parent / "k6_labels.json"
 OLD_ELAPSED = Path(__file__).resolve().parent / "k6_old_elapsed.json"
@@ -49,16 +50,35 @@ def near(a: dict, b: dict) -> bool:
 
 
 def main() -> int:
-    labels = json.loads(LABELS.read_text(encoding="utf-8")) if LABELS.is_file() else {"top": {}, "old": {}}
+    all_labels = json.loads(LABELS.read_text(encoding="utf-8")) if LABELS.is_file() else {}
     old_elapsed = json.loads(OLD_ELAPSED.read_text(encoding="utf-8")) if OLD_ELAPSED.is_file() else {}
-    result: dict = {"near_lines": NEAR, "samples": {}}
+    result: dict = {"near_lines": NEAR, "primary": PRIMARY, "variants": {}}
     missing: list = []
+    for variant in VARIANTS:
+        labels = all_labels.get(variant) or {"top": {}, "old": {}}
+        result["variants"][variant] = compare(variant, labels, old_elapsed, missing)
+    result["limits"] = all_labels.get("limits") or []
+    (CACHE / "k6_result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    if missing:
+        print(f"[k6] [실패] 라벨 없음 {len(missing)}건: {', '.join(missing)}", flush=True)
+        return 1
+    if not result["limits"]:
+        print("[k6] [실패] 한계 기록(limits)이 비었다", flush=True)
+        return 1
+    for line in result["limits"]:
+        print(f"[k6] 한계: {line}", flush=True)
+    print("REVIEW_PRIORITY_COMPARE_OK", flush=True)
+    return 0
+
+
+def compare(variant: str, labels: dict, old_elapsed: dict, missing: list) -> dict:
+    out: dict = {}
     for name, spec in SAMPLES.items():
-        meta = json.loads((CACHE / name / "meta.json").read_text(encoding="utf-8"))
+        meta = json.loads((CACHE / variant / name / "meta.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory(prefix="ax-e2e-1342-k6-") as td:
             root = Path(td)
             (root / meta["rel"]).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(CACHE / name / "review.md", root / meta["rel"])
+            shutil.copy2(CACHE / variant / name / "review.md", root / meta["rel"])
             new = items_of(root, meta["rel"], name)
         old = items_of(TWIN, spec["old"], name)
         auto, label_hit, unmatched = [], [], []
@@ -70,7 +90,7 @@ def main() -> int:
                 auto.append({"old": key, "new": hit})
                 continue
             if lab is None:
-                missing.append(f"old {key}")
+                missing.append(f"{variant} old {key}")
                 unmatched.append(key)
             elif lab.get("new"):
                 label_hit.append({"old": key, "new": lab["new"], "why": lab.get("why", "")})
@@ -85,14 +105,14 @@ def main() -> int:
             key = f"{name}#{n['no']}"
             lab = (labels.get("top") or {}).get(key)
             if lab is None:
-                missing.append(f"top {key}")
+                missing.append(f"{variant} top {key}")
             else:
                 verdicts[key] = lab
         real = sum(1 for v in verdicts.values() if v.get("verdict") == "실결함")
         old_sev = {k: sum(1 for o in old if o["severity"] == k) for k in ("high", "mid", "low")}
         new_sev = {k: sum(1 for n in new if n["severity"] == k) for k in ("high", "mid", "low")}
         kept = len(auto) + len(label_hit)
-        result["samples"][name] = {
+        out[name] = {
             "old_items": len(old), "new_items": len(new), "old_severity": old_sev, "new_severity": new_sev,
             "kept": kept, "kept_rate": round(kept / len(old), 3) if old else None,
             "kept_auto": auto, "kept_by_label": label_hit, "not_kept": unmatched,
@@ -104,24 +124,13 @@ def main() -> int:
             "elapsed_new_s": meta["elapsed_s"], "elapsed_old_s": old_elapsed.get(name, "기록 없음"),
             "generated_at": meta["generated_at"], "code_rev": meta["code_rev"],
         }
-        s = result["samples"][name]
-        print(f"[k6] {name}: 옛 {len(old)}건 {old_sev} → 새 {len(new)}건 {new_sev} · 유지 {kept}/{len(old)}"
+        s = out[name]
+        print(f"[k6] [{variant}{' 기준' if variant == PRIMARY else ' 참고'}] {name}: 옛 {len(old)}건 {old_sev} → 새 {len(new)}건 {new_sev} · 유지 {kept}/{len(old)}"
               f" (자동 {len(auto)} · 라벨 {len(label_hit)}) · 우선순위 {json.dumps(dist, ensure_ascii=False)}"
               f" · 조건부/미확인 {s['conditional_or_unknown']} · 평가 오류 {s['assessment_errors']}"
               f" · P0/P1 {len(top)}건 중 실결함 {real} · 소요 새 {meta['elapsed_s']}초 / 옛 {s['elapsed_old_s']}",
               flush=True)
-    result["limits"] = labels.get("limits") or []
-    (CACHE / "k6_result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    if missing:
-        print(f"[k6] [실패] 라벨 없음 {len(missing)}건: {', '.join(missing)}", flush=True)
-        return 1
-    if not result["limits"]:
-        print("[k6] [실패] 한계 기록(limits)이 비었다", flush=True)
-        return 1
-    for line in result["limits"]:
-        print(f"[k6] 한계: {line}", flush=True)
-    print("REVIEW_PRIORITY_COMPARE_OK", flush=True)
-    return 0
+    return out
 
 
 if __name__ == "__main__":
