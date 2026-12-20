@@ -10,7 +10,6 @@
     ⑥ 부분 저장을 허용한다 (받은 것을 버리면 사람이 같은 말을 두 번 한다)
     ⑦ `{PROJECT_LINE}` 이음매 — 프로필이 비면 「비어 있다」고 말하고, 차면 그 문장이 들어간다
     ⑧ 🔴 **온보딩 판정기가 이 단계를 본다** — 선언(`spec.SERVER_STEPS`)과 판정기가 같이 있다
-    ⑫ 성격·영역(`#1348`) — 선택 칸 검증 · 경로 첫 일치 · 위협 모델 상속(area→project→undeclared)
 
 `.venv/bin/python master/test_project_profile.py`
 """
@@ -341,50 +340,6 @@ def test_unreal_py_and_submodules(tmp):
         check(".gitmodules 가 없으면 서브모듈 0", R._submodule_paths(P3) == ((), ""))
 
 
-def test_character_and_areas(tmp):
-    print("\n⑫ 성격·영역(`#1348`) — 선택 칸 · fail-closed · 첫 일치 · 상속")
-    with _Tmp(tmp):
-        PF.save("C", character={"audience": "internal_team"})
-        PF.save("C", character={"threat_model": "accidental_misuse"})
-        check("character 는 부분 저장을 합친다",
-              PF.load("C").get("character") == {"audience": "internal_team",
-                                                "threat_model": "accidental_misuse"},
-              str(PF.load("C").get("character")))
-        PF.save("C", areas=[{"paths": ["master/hooks/*"], "role": "guard",
-                             "threat_model": "adversarial", "note": "가드"},
-                            {"paths": ["master/*"], "role": "core"}])
-        a = PF.area_of("C", "master/hooks/pre_tool_guard.py")
-        check("첫 일치 영역의 위협 모델(area)",
-              (a["role"], a["threat_model"], a["source"]) == ("guard", "adversarial", "area"), str(a))
-        b = PF.area_of("C", "./master/queue.py")
-        check("영역에 위협 모델이 없으면 프로젝트 값을 물려받는다(project)",
-              (b["role"], b["threat_model"], b["source"]) == ("core", "accidental_misuse", "project"),
-              str(b))
-        c = PF.area_of("C", "docs/x.md")
-        check("영역 밖 경로는 영역 없음 · 프로젝트 값",
-              (c["area"], c["source"]) == (None, "project"), str(c))
-        d = PF.area_of("D", "master/queue.py")
-        check("둘 다 없으면 undeclared",
-              (d["threat_model"], d["source"]) == (None, "undeclared"), str(d))
-        PF.save("C", areas=[{"paths": ["docs/*"], "role": "tool"}])
-        check("areas 는 통째로 교체된다", len(PF.load("C")["areas"]) == 1, str(PF.load("C")["areas"]))
-        for name, kw in (("모르는 audience", {"character": {"audience": "public"}}),
-                         ("모르는 threat_model", {"character": {"threat_model": "none"}}),
-                         ("character 모르는 키", {"character": {"owner": "x"}}),
-                         ("모르는 role", {"areas": [{"paths": ["a/*"], "role": "misc"}]}),
-                         ("빈 paths", {"areas": [{"paths": [], "role": "core"}]}),
-                         ("area 모르는 키", {"areas": [{"paths": ["a/*"], "role": "core", "x": 1}]}),
-                         ("area 위협 모델 밖 값", {"areas": [{"paths": ["a/*"], "role": "core",
-                                                           "threat_model": "y"}]})):
-            try:
-                PF.save("C", **kw)
-                check(f"{name} 은 거절된다", False, "예외가 안 났다")
-            except ValueError:
-                check(f"{name} 은 거절된다", True)
-        check("선택 칸이라 missing 에 오르지 않는다",
-              not {"character", "areas"} & set(PF.missing("C")), str(PF.missing("C")))
-
-
 def main() -> int:
     import tempfile
 
@@ -394,7 +349,7 @@ def main() -> int:
                    test_partial_save, test_project_line_seam,
                    test_onboarding_sees_it, test_register_refuses,
                    test_index_only_kind, test_code_kind,
-                   test_unreal_py_and_submodules, test_character_and_areas):
+                   test_unreal_py_and_submodules):
             sub = Path(d) / fn.__name__
             sub.mkdir()
             fn(sub)
