@@ -429,6 +429,8 @@ MANAGED_HOOKS = (
     #    막는다(그 일감을 다룬 세션만 · 관문 스위치가 켜진 프로젝트만 · 서버 판정 실패면 통과).
     ("UserPromptSubmit", "", ".claude/hooks/prompt_ledger.py", 8),
     ("Stop", "", ".claude/hooks/stop_gate.py", 20),
+    # `#1340` — 선택지 창(AskUserQuestion) 선택도 같은 입력 장부에(kind=choice). 같은 스크립트를 PostToolUse 에 건다.
+    ("PostToolUse", "AskUserQuestion", ".claude/hooks/prompt_ledger.py", 8),
 )
 
 # Claude's asyncRewake wakes an idle session on exit 2; ordinary async waits for another turn.

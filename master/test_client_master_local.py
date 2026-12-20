@@ -714,6 +714,13 @@ def test_master_hooks() -> None:
         cmds = [h["command"] for e in new["hooks"]["Stop"] for h in e["hooks"]]
         check("#1040 Stop 에 stop_gate · --root · --source claude", any("stop_gate.py" in c and f"--root {p.root}" in c
               and c.endswith("--source claude") for c in cmds), str(cmds))
+        post = new["hooks"].get("PostToolUse", [])
+        check("[중요] #1340 Claude 에 선택지 창 훅(PostToolUse·AskUserQuestion → prompt_ledger)",
+              [e.get("matcher") for e in post] == ["AskUserQuestion"]
+              and "prompt_ledger.py" in post[0]["hooks"][0]["command"], str(post))
+        cx = json.loads(ml.hooks_text("{}", p, "codex", "hooks.json"))
+        check("#1340 Codex 에는 선택지 창 훅 없음(범위 밖)", "PostToolUse" not in cx["hooks"]
+              and "UserPromptSubmit" in cx["hooks"], str(cx)[:300])
         again = ml.hooks_text(json.dumps(new), p, "claude", "settings.json")
         check("#1040 두 번 써도 한 벌(멱등)", json.loads(again) == new)
         ok, bad = ml.hooks_ok(again, p, "claude")

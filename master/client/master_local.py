@@ -477,9 +477,17 @@ def claude_permissions_text(existing: str) -> str:
 # [중요] marker 는 스크립트 경로 — 그 문자열이 든 항목만 우리 것으로 보고 교체한다(사람 것은 남는다).
 # [주의] Codex 는 새·바뀐 훅을 사람이 `/hooks` 에서 한 번 승인해야 돈다(공식 문서 hooks — 해시로 신뢰 기록).
 # `#1331` PreToolUse 가드 — 글로만 있던 금지 규칙(커밋 승인·파괴적 git·AgentTest 등)을 실행 전에 집행한다.
+# `#1340` 선택지 창(AskUserQuestion) 선택도 같은 입력 장부에 — Claude 전용(Codex 는 범위 밖, 사용자 결정).
 MASTER_HOOKS = (("UserPromptSubmit", "prompt_ledger.py", 8, None), ("Stop", "stop_gate.py", 20, None),
-                ("PreToolUse", "pre_tool_guard.py", 10, "Bash|Write|Edit|MultiEdit|NotebookEdit"))
+                ("PreToolUse", "pre_tool_guard.py", 10, "Bash|Write|Edit|MultiEdit|NotebookEdit"),
+                ("PostToolUse", "prompt_ledger.py", 8, "AskUserQuestion"))
+CLAUDE_ONLY_HOOKS = (("PostToolUse", "prompt_ledger.py"),)
 HOOKS_DIR = REPO / "master" / "client" / "workshop" / "hooks"
+
+
+def master_hooks(source: str) -> tuple:
+    """이 출처(claude·codex)에 등록할 관리 훅 — Claude 전용 훅은 Codex 에서 뺀다(#1340)."""
+    return tuple(h for h in MASTER_HOOKS if source == "claude" or (h[0], h[1]) not in CLAUDE_ONLY_HOOKS)
 
 
 def hook_command(p: "Paths", script: str, source: str) -> str:
@@ -495,7 +503,7 @@ def hooks_text(existing: str, p: "Paths", source: str, what: str) -> str:
     if not isinstance(data, dict) or not isinstance(data.get("hooks", {}), dict):
         raise MasterLocalError(f"{what} 및 hooks 는 객체여야 한다 — 덮지 않는다")
     hooks = data.setdefault("hooks", {})
-    for event, script, timeout, matcher in MASTER_HOOKS:
+    for event, script, timeout, matcher in master_hooks(source):
         entries = hooks.get(event, [])
         if not isinstance(entries, list):
             raise MasterLocalError(f"{what} 의 hooks.{event} 가 배열이 아니다 — 덮지 않는다")
@@ -529,7 +537,7 @@ def hooks_ok(text: str, p: "Paths", source: str) -> tuple:
     if not isinstance(hooks, dict):                          # R517-2 — 형식 오류도 중단 없이 사유로
         return False, ["형식 오류: 최상위·hooks 가 객체가 아님"]
     bad = []
-    for event, script, timeout, matcher in MASTER_HOOKS:
+    for event, script, timeout, matcher in master_hooks(source):
         want = hook_command(p, script, source)
         entries = hooks.get(event) or []
         if not isinstance(entries, list) or not all(

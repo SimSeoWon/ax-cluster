@@ -1228,7 +1228,13 @@ def test_hook_registration() -> None:
     # 빈 상태 → 관리 훅이 등록된다
     got = _json.loads(bundle.merge_settings_json("", r))
     ev = got["hooks"]["PostToolUse"]
-    check("[중요] 빈 settings 에 관리 훅이 등록된다", len(ev) == 2, str(got))
+    check("[중요] 빈 settings 에 관리 훅이 등록된다", len(ev) == 3, str(got))     # #1340 선택지 창 훅 추가
+    choice = [e for e in ev if e.get("matcher") == "AskUserQuestion"]
+    check("#1340 선택지 창(AskUserQuestion) 선택 → 입력 장부 훅", len(choice) == 1 and any(
+        "prompt_ledger.py" in h.get("command", "") for h in choice[0].get("hooks", [])), str(choice))
+    ups = got["hooks"]["UserPromptSubmit"]
+    check("#1340 같은 스크립트의 UserPromptSubmit 등록은 그대로", any(
+        "prompt_ledger.py" in h.get("command", "") for e in ups for h in e.get("hooks", [])), str(ups))
     completion = [e for e in ev if any("work_completion.py" in h.get("command", "")
                                       for h in e.get("hooks", []))]
     check("등록·개선요청 및 실패 후 감시 재개 훅이 세션을 깨운다",
