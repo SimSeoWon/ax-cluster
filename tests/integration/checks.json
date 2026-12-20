@@ -1425,6 +1425,11 @@
     "timeout": 120
   },
   {
+    "path": "master/test_review_threat_pass.py",
+    "count_pattern": "(?m)^OK test_review_threat_pass: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 120
+  },
+  {
     "path": "master/test_rounds.py",
     "count_pattern": "(?m)^OK test_rounds: (?P<count>\\d+)/(?P<total>\\d+) 통과 · 실패 (?P<failed>\\d+)건$",
     "timeout": 180

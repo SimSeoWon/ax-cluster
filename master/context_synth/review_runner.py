@@ -67,6 +67,7 @@ from pathlib import Path
 
 from . import review_gen as rg
 from . import review_queue as rq
+from . import review_threat_pass as tpass
 
 DRAFT_MODEL = "gemma4:e4b"      # 잠정 (`#640` 이 확정한다)
 DRAFT_NUM_CTX = 8192            # 합성과 같은 값 — 다르면 모델을 통째로 다시 올린다(61.6초 실측)
@@ -462,6 +463,17 @@ def _skip_blocked(paths, item, res, authors, blocked, review_call, fallback_call
     return True
 
 
+def threat_pass(reviewed, ask, issue_section: str, log) -> None:
+    """`#1357` 저장된 리뷰에 위협 모델 2차 판정 공정을 돌린다 — 실패는 1차 결과 유지(리뷰는 성공)."""
+    if reviewed.error or not reviewed.written or not reviewed.format_ok:
+        return
+    try:
+        tpass.apply(reviewed.written, chat=ask, issue_context=issue_section,
+                    logf=lambda m: log(f"[리뷰큐] {m}"))
+    except Exception as e:                          # noqa: BLE001 — 2차 공정이 리뷰를 실패로 만들지 않는다
+        log(f"[리뷰큐] [위협 2차] 공정 오류, 1차 결과 유지: {type(e).__name__}: {e}")
+
+
 def auth_fallback(primary, reviewer: str, authors, make_ask, *, root, provenance: dict, log, blocked=None):
     """리뷰 호출을 감싼다 — 인증 만료면 대체 리뷰어로 한 번 바꾸고, 그 뒤 호출(형식 재시도)도 대체로 한다.
 
@@ -855,6 +867,7 @@ def run_once(paths, *, draft_call=None, logf=None, model: str = DRAFT_MODEL,
                 diff_max_chars=None, message=message, issue_context=issue_section,
                 issue_tasks=issue_tasks, homonyms=homonym_map,
                 logf=lambda _kind, msg: log(f"[리뷰큐] {_REVIEWERS[used['used']][0]} {msg}"))  # #1322 실제 리뷰어
+            threat_pass(reviewed, ask, issue_section, log)          # `#1357` 같은 리뷰어 · 같은 사용 기록
     if reviewed.error or not reviewed.written or not reviewed.format_ok:
         if reviewed.written and not reviewed.format_ok:
             # 파서가 일부 행만 읽는 일을 막되, 실패 산출물은 조사할 수 있게 보존한다.
@@ -1281,6 +1294,7 @@ def run_range(paths, item: dict, res: RunnerResult, *, logf=None,
                 issue_round=rnum, findings=findings, uncovered=uncovered,
                 issue_context=issue_section, issue_tasks=issue_tasks, homonyms=homonym_map,
                 logf=lambda _kind, msg: log(f"[리뷰큐] {_REVIEWERS[used['used']][0]} {msg}"))  # #1322 실제 리뷰어
+            threat_pass(reviewed, ask, issue_section, log)          # `#1357` 같은 리뷰어 · 같은 사용 기록
     if reviewed.error or not reviewed.written or not reviewed.format_ok:
         if reviewed.written and not reviewed.format_ok:
             bad = Path(paths.root) / rg.REVIEWS_DIRNAME / "_rejected"
