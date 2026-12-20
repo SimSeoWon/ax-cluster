@@ -1910,33 +1910,10 @@ def apply_edit(root_id, proposal, *, user_answer, rm=None, logf=None, lock_root=
     if op == DESTINATION:                          # 🔴 #1096 — 골이 바뀌면 골 기준으로 만든 완료물을 판정 대기에
         queued = _goal_candidates(new, rm)
         _add_pending(new, queued, log)
-    if op == DESTINATION_RESET:                    # 🔴 #1350 — 잠금(작업·보류·분산 배정) 중인 이전 노드가 있으면 거절
-        held = sorted(set(_locked_nodes(rid, rm, lock_root)) & set(plan["extra"]["restart"]), key=MB.id_key)
-        if held:
-            return _refuse(log, "일감 잠금 중인 이전 노드가 있다 — 보류(issue_pause)·마감부터 한다: "
-                           + ", ".join(MB.label(x) for x in held), locked=held)
-    reopen: list = []
-    if op == RESTART_REOPEN:                       # 🔴 #1350 보정 — 지금 Redmine 으로 다시 계산한다
-        reopen = _reopen_targets(rm, plan["block"])
-        if not reopen:
-            return _refuse(log, f"Root #{rid} {label} 거절 — 「완료」로 남은 재시작 대상 일감이 없다 · 쓰기 0건")
-        held = sorted(set(_locked_nodes(rid, rm, lock_root)) & set(reopen), key=MB.id_key)
-        if held:
-            return _refuse(log, "일감 잠금 중인 노드가 있다 — 보류·마감부터 한다: "
-                           + ", ".join(MB.label(x) for x in held), locked=held)
-    notes = (f"Wayfinder 맵 편집 — {label}\n"
-             f"전: {_fmt_sections(plan['before'])}\n"
-             f"후: {_fmt_sections(plan['after'])}\n"
-             f"근거: {plan['reason'] or '없음'}\n"
-             + (f"선행 해제: {' · '.join(plan['unlinks'])}\n" if plan["unlinks"] else "")
-             + ("영향 판정 대기: " + " / ".join(MB.pending_text(p) for p in queued) + "\n" if queued else "")
-             + (f"재시작 ③ 대상(이전 노드): {' · '.join(MB.label(x) for x in plan['extra']['restart']) or '없음'}"
-                f" · 완료 → 재검증: {' · '.join(MB.label(x) for x in plan['extra']['reverify']) or '없음'}"
-                + (" · 목적지 문장 그대로 — 재시작만" if plan["extra"]["same_text"] else "") + "\n"
-                if op == DESTINATION_RESET else "")
-             + (f"다시 열 일감(「{REWORK_STATUS}」·0%): {' · '.join(MB.label(x) for x in reopen)}\n"
-                if op == RESTART_REOPEN else "")
-             + f"사용자 답: {user_answer}")
+    reopen, refusal = _restart_edit_gate(op, rid, rm, lock_root, plan, label, log)
+    if refusal is not None:
+        return refusal
+    notes = _edit_notes(op, label, plan, queued, reopen, user_answer)
     log(f"편집 적용 Root #{rid} {label} — 사용자 답: {user_answer}")
     if op == NODE_OUT:
         return _apply_node_out(rm, rid, body, new, plan, notes, log)
@@ -1946,20 +1923,65 @@ def apply_edit(root_id, proposal, *, user_answer, rm=None, logf=None, lock_root=
         return _stopped(log, "Root 본문", str(e), [])
     out = {"ok": True, "op": op, "before": plan["before"], "after": plan["after"],
            "pending": [MB.pending_text(p) for p in queued], "next": next_action(new), "log": log.lines}
+    _restart_edit_issues(op, rm, rid, plan, reopen, user_answer, out, log)
+    return out
+
+
+def _restart_edit_gate(op, rid: int, rm, lock_root, plan: dict, label: str, log: _Log) -> tuple[list, dict | None]:
+    """`#1350` 골 재지정·보정의 쓰기 전 관문 → (보정으로 열 일감, 거절 dict|None). 다른 op 는 ([], None)."""
+    if op == DESTINATION_RESET:                    # 🔴 잠금(작업·보류·분산 배정) 중인 이전 노드가 있으면 거절
+        held = sorted(set(_locked_nodes(rid, rm, lock_root)) & set(plan["extra"]["restart"]), key=MB.id_key)
+        if held:
+            return [], _refuse(log, "일감 잠금 중인 이전 노드가 있다 — 보류(issue_pause)·마감부터 한다: "
+                               + ", ".join(MB.label(x) for x in held), locked=held)
+        return [], None
+    if op != RESTART_REOPEN:
+        return [], None
+    reopen = _reopen_targets(rm, plan["block"])    # 🔴 보정 — 지금 Redmine 으로 다시 계산한다
+    if not reopen:
+        return [], _refuse(log, f"Root #{rid} {label} 거절 — 「완료」로 남은 재시작 대상 일감이 없다 · 쓰기 0건")
+    held = sorted(set(_locked_nodes(rid, rm, lock_root)) & set(reopen), key=MB.id_key)
+    if held:
+        return [], _refuse(log, "일감 잠금 중인 노드가 있다 — 보류·마감부터 한다: "
+                           + ", ".join(MB.label(x) for x in held), locked=held)
+    return reopen, None
+
+
+def _edit_notes(op, label: str, plan: dict, queued: list, reopen: list, user_answer) -> str:
+    """편집 적용의 Root 노트 — 편집 이름 · 전 → 후 · 근거 · op 별 줄 · 사용자 답."""
+    lines = [f"Wayfinder 맵 편집 — {label}", f"전: {_fmt_sections(plan['before'])}",
+             f"후: {_fmt_sections(plan['after'])}", f"근거: {plan['reason'] or '없음'}"]
+    if plan["unlinks"]:
+        lines.append(f"선행 해제: {' · '.join(plan['unlinks'])}")
+    if queued:
+        lines.append("영향 판정 대기: " + " / ".join(MB.pending_text(p) for p in queued))
+    if op == DESTINATION_RESET:
+        ex = plan["extra"]
+        lines.append(f"재시작 ③ 대상(이전 노드): {' · '.join(MB.label(x) for x in ex['restart']) or '없음'}"
+                     f" · 완료 → 재검증: {' · '.join(MB.label(x) for x in ex['reverify']) or '없음'}"
+                     + (" · 목적지 문장 그대로 — 재시작만" if ex["same_text"] else ""))
+    if op == RESTART_REOPEN:
+        lines.append(f"다시 열 일감(「{REWORK_STATUS}」·0%): {' · '.join(MB.label(x) for x in reopen)}")
+    lines.append(f"사용자 답: {user_answer}")
+    return "\n".join(lines)
+
+
+def _restart_edit_issues(op, rm, rid: int, plan: dict, reopen: list, user_answer, out: dict, log: _Log) -> None:
+    """`#1350` Root 를 쓴 뒤 노드 일감 쓰기 — 골 재지정(완료였던 일감 열기·노트) · 보정(일감만 연다). 결과는 `out` 에."""
     if op == DESTINATION_RESET:                    # 🔴 완료였던 이전 노드 일감은 다시 연다 — 명세·히스토리는 그대로
         out.update(restart=plan["extra"]["restart"], reverify=plan["extra"]["reverify"],
                    **_reset_issues(rm, rid, plan, log))
-    if op == RESTART_REOPEN:                       # 지도는 그대로 — 일감만 연다(명세·플랜·노트는 그대로)
-        done, failed = [], []
-        for nid in reopen:
-            err = _reopen_issue(rm, nid, rid, f"웨이파인더 재시작 보정 — 맵 Root #{rid} 골 재지정 뒤 「완료」로 남아 "
-                                f"있던 이전 노드 일감을 다시 연다. 이전 작업을 새 골과 대조한 뒤 확인 닫기 또는 재작업한다\n"
-                                f"사용자 답: {user_answer}", log)
-            (failed if err else done).append(nid)
-        out.update(reopened=done, reopen_failed=failed)
-        if failed:
-            out.update(ok=False, step="일감 다시 열기", map_written=True)
-    return out
+    if op != RESTART_REOPEN:
+        return
+    done, failed = [], []                          # 지도는 그대로 — 일감만 연다(명세·플랜·노트는 그대로)
+    for nid in reopen:
+        err = _reopen_issue(rm, nid, rid, f"웨이파인더 재시작 보정 — 맵 Root #{rid} 골 재지정 뒤 「완료」로 남아 "
+                            f"있던 이전 노드 일감을 다시 연다. 이전 작업을 새 골과 대조한 뒤 확인 닫기 또는 재작업한다\n"
+                            f"사용자 답: {user_answer}", log)
+        (failed if err else done).append(nid)
+    out.update(reopened=done, reopen_failed=failed)
+    if failed:
+        out.update(ok=False, step="일감 다시 열기", map_written=True)
 
 
 def _reopen_issue(rm, nid, rid: int, note: str, log: _Log) -> str:
