@@ -112,6 +112,56 @@ check("heredoc 본문은 명령이 아니다", b("git commit -F - <<'EOF'\nrm ~/
 check("$( ) 안 cd 는 바깥 위치를 안 바꾼다", b("x=$(cd /tmp && pwd); git status") is None)
 check("짝 없는 따옴표는 옛 판정으로", b("git push github main '") == "deny")
 
+# 판정 불가 (#1339 T1) — 확정 못 하는 실행 위치·쓰기 대상·저장소는 멈춘다. 사유까지 본다
+def r(cmd, cwd="/home/sim/ax-cluster", issue=None, key=False, ok=(), url=""):
+    return G.judge_bash(cmd, cwd, issue, staged_key=lambda *a: key, approved=lambda kind: kind in ok,
+                        remote_url=lambda where, name: url)
+
+
+def unsure(res):
+    return res[0] == "deny" and res[1].startswith(G.UNSURE)
+
+
+check("K3 실행 안 되는 cd 뒤 ; 커밋은 판정 불가", unsure(r(f"false && cd {ISSUE_TREE}; git commit -m x", cwd="/tmp", issue=77)))
+check("|| cd 뒤 && 커밋은 판정 불가", unsure(r(f"true || cd {ISSUE_TREE} && git commit -m x", cwd="/tmp", issue=77)))
+check("없는 폴더 cd ; 커밋은 판정 불가", unsure(r(f"cd {ISSUE_TREE}/nope; git commit -m x", cwd="/tmp", issue=77)))
+check("있는 폴더 cd ; 은 확정", r("cd /tmp; git commit -m x", cwd=ISSUE_TREE, issue=77)[1].startswith("git commit"))
+check("파이프 안 cd 는 뒤에 안 남는다", r(f"cd {ISSUE_TREE} | cat; git commit -m x", cwd="/tmp", issue=77)[1].startswith("git commit"))
+check("백그라운드 cd 는 뒤에 안 남는다", r(f"cd {ISSUE_TREE} & git commit -m x", cwd="/tmp", issue=77)[1].startswith("git commit"))
+check("서브셸 cd 는 괄호 밖에 안 남는다", r(f"(cd {ISSUE_TREE}); git commit -m x", cwd="/tmp", issue=77)[1].startswith("git commit"))
+check("서브셸 안 커밋은 그 위치로", r(f"(cd {ISSUE_TREE} && git commit -m x)", cwd="/tmp", issue=77)[0] is None)
+check("popd 뒤 커밋은 판정 불가", unsure(r("pushd /tmp; popd; git commit -m x", cwd=ISSUE_TREE, issue=77)))
+check("cd - 뒤 커밋은 판정 불가", unsure(r("cd - && git commit -m x", cwd=ISSUE_TREE, issue=77)))
+check("cd $X 뒤 상대 rm 은 판정 불가", unsure(r("cd $X && rm a.txt", cwd="/tmp")))
+check("위치 몰라도 git status 는 통과", r("cd - && git status", cwd="/tmp")[0] is None)
+check("K4 글롭이 AgentTest 쪽이면 판정 불가", unsure(r("rm /home/sim/AgentT*/README.md", cwd="/tmp")))
+check("홈 글롭 쓰기도 판정 불가", unsure(r("rm -f /home/sim/*.md", cwd="/tmp")))
+check("/tmp 글롭 쓰기는 통과", r("rm -f /tmp/*.log", cwd="/tmp")[0] is None)
+check("변수 쓰기 대상은 판정 불가", unsure(r("echo x > $OUT", cwd="/tmp")))
+check("$$ 임시 파일은 통과", r("echo x > /tmp/out_$$.txt", cwd="/tmp")[0] is None)
+check("$HOME/AgentTest 는 확정 차단", r("touch $HOME/AgentTest/x")[1] == G.REASON["agenttest"])
+check("중괄호 확장 AgentTest 쪽은 판정 불가", unsure(r("rm /home/sim/{AgentTest,x}/a", cwd="/tmp")))
+check("K7 cd 의 리다이렉트도 검사", r("cd /tmp > /home/sim/CLAUDE.md")[1] == G.REASON["claude_md"])
+check("K8 명령 치환 안 쓰기는 판정 불가", unsure(r("echo $(touch /home/sim/AgentTest/x.py)", cwd="/tmp")))
+check("백틱 치환 안 쓰기도 판정 불가", unsure(r("echo `rm -f /tmp/x`", cwd="/tmp")))
+check("큰따옴표 안 치환도 본다", unsure(r('echo "$(git push origin main)"', cwd="/tmp")))
+check("작은따옴표 안은 치환이 아니다", r("echo '$(touch /home/sim/AgentTest/x)'", cwd="/tmp")[0] is None)
+check("읽기 치환은 통과", r("echo $(git rev-parse HEAD) $(date)", cwd="/tmp")[0] is None)
+check("커밋 메시지 heredoc 치환은 통과", r("git commit -m \"$(cat <<'EOF'\nfix: x\nEOF\n)\"", cwd=ISSUE_TREE, issue=77)[0] is None)
+check("GIT_DIR= 커밋은 판정 불가", unsure(r("GIT_DIR=/home/sim/ax-cluster/.git git commit -m x", cwd=ISSUE_TREE, issue=77)))
+check("env GIT_WORK_TREE= 커밋은 판정 불가", unsure(r("env GIT_WORK_TREE=/x git commit -m x", cwd=ISSUE_TREE, issue=77)))
+check("export GIT_DIR 뒤 커밋은 판정 불가", unsure(r("export GIT_DIR=/x; git commit -m x", cwd=ISSUE_TREE, issue=77)))
+check("--git-dir·--work-tree 커밋은 판정 불가",
+      unsure(r(f"git --git-dir=/home/sim/ax-cluster/.git --work-tree={ISSUE_TREE} commit -m x", cwd=ISSUE_TREE, issue=77)))
+check("-c core.worktree 커밋은 판정 불가", unsure(r("git -c core.worktree=/x commit -m x", cwd=ISSUE_TREE, issue=77)))
+check("--git-dir 뒤 reset --hard 는 판정 불가 사유", unsure(r("git --git-dir=/x/.git reset --hard HEAD", cwd=ISSUE_TREE, issue=77)))
+check("GIT_DIR 있어도 git log 는 통과", r("GIT_DIR=/x git log -1")[0] is None)
+check("<< 의 들여쓴 종료 문자열은 본문", r("cat <<EOF\n  EOF\nrm ~/AgentTest/x\nEOF", cwd="/tmp")[0] is None)
+check("<<- 는 탭을 떼고 끝난다", r("cat <<-EOF\n\tEOF\nrm ~/AgentTest/x", cwd="/tmp")[1] == G.REASON["agenttest"])
+check("해석 실패 + 쓰기 명령은 판정 불가", unsure(r("echo 'x; rm a", cwd="/tmp")))
+check("해석 실패 + 읽기는 통과", r("ls 'x", cwd="/tmp")[0] is None)
+check("split_ops 연산자", [s["op"] for s in G.split_ops("a; b && c || d | e & f")] == [None, ";", "&&", "||", "|", "&"])
+
 # API 키 검사 (#1336 T3) — 실제 임시 git 저장소로: -am · 경로 커밋 · 삭제 키 · 조회 실패
 def git(repo, *args):
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)

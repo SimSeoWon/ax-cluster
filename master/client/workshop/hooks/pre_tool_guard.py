@@ -242,16 +242,26 @@ PY_NAME = re.compile(r"python[0-9.]*$")
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
-def split_commands(cmd: str) -> list:
-    """명령 조각(원문) 목록 — 따옴표·$( )·백틱 안과 heredoc 본문에서는 나누지 않는다."""
+def split_ops(cmd: str) -> list:
+    """명령 조각 목록 — [{op, text, open, close}] (`#1339` T1).
+
+    `op` 는 조각 **앞** 연산자(None · ; · 줄바꿈 · && · || · | · &)다. 따옴표·$( )·<( )·백틱 안과 heredoc
+    본문에서는 나누지 않는다. `open`·`close` 는 조각 앞뒤의 서브셸 괄호 수다 — 그 안의 cd 는 괄호 밖에 남지 않는다.
+    heredoc 끝 줄은 `<<` 이면 줄 전체가, `<<-` 이면 앞 탭을 뗀 줄이 종료 문자열과 같아야 한다(R1090-12).
+    """
     segs, buf = [], []
     q, depth, tick, docs = None, 0, False, []
+    meta = {"op": None, "open": 0, "close": 0}
     i, n = 0, len(cmd)
 
-    def cut():
+    def cut(nxt):
         s = "".join(buf).strip()
         if s:
-            segs.append(s)
+            segs.append({"op": meta["op"], "text": s, "open": meta["open"], "close": meta["close"]})
+            meta["op"] = nxt
+        elif meta["op"] in (None, ";", "\n", "&"):
+            meta["op"] = nxt
+        meta["open"] = meta["close"] = 0
         buf.clear()
 
     while i < n:
@@ -266,43 +276,59 @@ def split_commands(cmd: str) -> list:
             i += 2
             continue
         if q == '"':
+            if c == "$" and cmd[i + 1:i + 2] == "(":
+                depth += 1
+                buf.append("$(")
+                i += 2
+                continue
+            if c == ")" and depth:
+                depth -= 1
             buf.append(c)
-            q = None if c == '"' else q
+            q = None if c == '"' and not depth else q
             i += 1
             continue
         if c in "'\"":
             q = c
         elif c == "`":
             tick = not tick
-        elif c == "$" and cmd[i + 1:i + 2] == "(":
+        elif c in "$<>" and cmd[i + 1:i + 2] == "(":
             depth += 1
-            buf.append("$(")
+            buf.append(c + "(")
             i += 2
             continue
         elif c == ")" and depth:
             depth -= 1
         elif not tick and not depth:
+            if c == "(" and not "".join(buf).strip():
+                meta["open"] += 1                               # 서브셸 시작
+                i += 1
+                continue
+            if c == ")":
+                meta["close"] += 1                              # 서브셸 끝
+                i += 1
+                continue
             if cmd.startswith("<<", i) and not cmd.startswith("<<<", i):
-                m = re.match(r"<<-?\s*(['\"]?)([^\s'\";&|<>()]+)\1", cmd[i:])
+                m = re.match(r"<<(-?)\s*(['\"]?)([^\s'\";&|<>()]+)\2", cmd[i:])
                 if m:
-                    docs.append(m.group(2))
+                    docs.append((m.group(3), bool(m.group(1))))
                     buf.append(m.group(0))
                     i += m.end()
                     continue
             if c == "\n":
-                cut()
+                cut("\n")
                 i += 1
                 while docs:                                     # heredoc 본문은 명령이 아니다
                     end = cmd.find("\n", i)
                     line = cmd[i:] if end < 0 else cmd[i:end]
                     i = n if end < 0 else end + 1
-                    if line.strip() == docs[0]:
+                    word, dash = docs[0]
+                    if (line.lstrip("\t") if dash else line) == word:
                         docs.pop(0)
                     if i >= n:
                         docs.clear()
                 continue
             if c == ";":
-                cut()
+                cut(";")
                 i += 1
                 continue
             if c in "&|":
@@ -311,13 +337,65 @@ def split_commands(cmd: str) -> list:
                     buf.append(c)
                     i += 1
                     continue
-                cut()
+                two = cmd[i:i + 2]
+                op = two if two in ("&&", "||") else "|" if c == "|" else "&"
+                cut(op)
                 i += 2 if cmd[i + 1:i + 2] in (c, "&") else 1
                 continue
         buf.append(c)
         i += 1
-    cut()
+    cut(None)
     return segs
+
+
+def split_commands(cmd: str) -> list:
+    """명령 조각(원문) 목록 — `split_ops` 의 글만."""
+    return [s["text"] for s in split_ops(cmd)]
+
+
+def substitutions(seg: str) -> list:
+    """조각 안의 명령 치환 본문 — $( ) · <( ) · >( ) · 백틱. 작은따옴표 안은 치환이 아니다(R1090-11)."""
+    out, q, i, n = [], None, 0, len(seg)
+    while i < n:
+        c = seg[i]
+        if q == "'":
+            q = None if c == "'" else q
+            i += 1
+            continue
+        if c == "\\":
+            i += 2
+            continue
+        if c == "'" and q is None:
+            q = "'"
+        elif c == '"':
+            q = None if q == '"' else '"'
+        elif c in "$<>" and seg[i + 1:i + 2] == "(" and not (c in "<>" and q):
+            depth, j, iq = 1, i + 2, None
+            while j < n and depth:
+                d = seg[j]
+                if iq:
+                    iq = None if d == iq else iq
+                elif d in "'\"":
+                    iq = d
+                elif d == "\\":
+                    j += 1
+                elif d == "(":
+                    depth += 1
+                elif d == ")":
+                    depth -= 1
+                j += 1
+            out.append(seg[i + 2:j - 1] if not depth else seg[i + 2:])
+            i = j
+            continue
+        elif c == "`":
+            j = i + 1
+            while j < n and seg[j] != "`":
+                j += 2 if seg[j] == "\\" else 1
+            out.append(seg[i + 1:j])
+            i = j + 1
+            continue
+        i += 1
+    return out
 
 
 def live_backtick(seg: str) -> bool:
@@ -372,12 +450,17 @@ def _tokens(seg: str):
     return words, targets
 
 
-def _unwrap(words: list):
-    """앞의 변수 대입·감싸는 명령(sudo·env·nohup·timeout…)을 벗긴다 → (낱말, sudo -n 여부)."""
+def _unwrap(words: list, assigns=None):
+    """앞의 변수 대입·감싸는 명령(sudo·env·nohup·timeout…)을 벗긴다 → (낱말, sudo -n 여부).
+
+    `assigns` 목록을 주면 벗긴 변수 대입(`GIT_DIR=…` 등)을 거기에 모은다(R1097-28).
+    """
     sudo_n = False
+    assigns = [] if assigns is None else assigns
     while words:
         w = words[0]
         if ASSIGN.match(w):
+            assigns.append(w)
             words = words[1:]
         elif w in ("sudo", "doas"):
             words, i = words[1:], 0
@@ -389,6 +472,8 @@ def _unwrap(words: list):
         elif w in ("env", "nohup", "nice", "time", "command", "exec", "stdbuf", "ionice"):
             words, i = words[1:], 0
             while i < len(words) and (words[i].startswith("-") or ASSIGN.match(words[i])):
+                if ASSIGN.match(words[i]):
+                    assigns.append(words[i])
                 i += 2 if words[i] in ("-n", "-u", "-c", "-C") else 1
             words = words[i:]
         elif w == "timeout":
@@ -430,13 +515,21 @@ def _write_targets(name: str, args: list) -> list:
 
 
 def _git_parse(words: list, cwd: str):
-    """git 전역 옵션을 읽는다 → (실행 위치, 하위 명령, 인수)."""
-    where, i, tree = cwd, 1, None
+    """git 전역 옵션을 읽는다 → (실행 위치, 하위 명령, 인수, 저장소 덮어쓰기 옵션 목록).
+
+    `--git-dir`·`--work-tree`·`-c core.worktree`·`-c core.bare` 는 실제로 바뀌는 저장소를 확정할 수 없게 한다 —
+    네 번째 칸에 모아 commit·push·파괴적 git 을 판정 불가로 돌린다(R1090-2 · R1097-2).
+    """
+    where, i, tree, over = cwd, 1, None, []
     while i < len(words) and words[i].startswith("-"):
         t = words[i]
         val = words[i + 1] if i + 1 < len(words) else ""
+        if t.startswith(("--git-dir", "--work-tree")):
+            over.append(t.split("=", 1)[0])
+        if t == "-c" and val.split("=", 1)[0].lower() in ("core.worktree", "core.bare"):
+            over.append("-c " + val.split("=", 1)[0])
         if t == "-C":
-            where = _abs(val, where)
+            where = _abs(val, where) if where else (val if val.startswith("/") else None)
         elif t == "--work-tree" or t.startswith("--work-tree="):
             tree = _abs(val if t == "--work-tree" else t.split("=", 1)[1], where)
         elif t == "--git-dir" or t.startswith("--git-dir="):
@@ -444,7 +537,7 @@ def _git_parse(words: list, cwd: str):
             tree = tree or (os.path.dirname(gd) if os.path.basename(gd) == ".git" else gd)
         i += 2 if t in GIT_VALUE_OPTS else 1
     verb = words[i] if i < len(words) else ""
-    return tree or where, verb, words[i + 1:]
+    return tree or where, verb, words[i + 1:], over
 
 
 def _short_has(args: list, letters: str) -> bool:
@@ -524,9 +617,61 @@ REASON = {
 }
 
 
+UNSURE = "판정 불가"
+GIT_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
+           "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS",
+           "GIT_NAMESPACE", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
+UNRESOLVED = re.compile(r"[$*?[{`]|^~[^/]")         # 셸이 실행 때 바꾸는 표기 — 변수·글롭·중괄호·치환·~user
+WRITE_IN_SUBST = "명령 치환 안의 쓰기·git·서비스 명령은 확정할 수 없다"
+
+
+def _unsure(what: str) -> str:
+    """판정 불가 사유 — 멈추고 사람에게 묻는다(`#1339` ②③)."""
+    return (f"{UNSURE} — {what}. 단순한 형태(절대 경로·한 명령씩)로 다시 실행하거나, 이 명령 원문을 사용자에게 보이고 "
+            "채팅 Y/N 승인(approves=unresolved)을 받은 뒤 같은 명령을 다시 실행")
+
+
+def _git_env(assigns: list) -> list:
+    return sorted({a.split("=", 1)[0] for a in assigns if a.split("=", 1)[0] in GIT_ENV
+                   or a.startswith("GIT_CONFIG_KEY_") or a.startswith("GIT_CONFIG_VALUE_")})
+
+
+def _near_protected(path: str) -> bool:
+    """이 경로(확정된 앞부분)에서 보호 대상에 닿을 수 있나 — AgentTest 안팎 · ~/CLAUDE.md."""
+    for p in (AT_ROOT, HOME + "/CLAUDE.md"):
+        if p == path or p.startswith(path.rstrip("/") + "/") or p.startswith(path) or path.startswith(p + "/"):
+            return True
+    return False
+
+
+SAFE_VARS = re.compile(r"\$(\$|RANDOM|PPID|BASHPID|\{(RANDOM|PPID|BASHPID)\})")
+
+
+def _unresolved_target(raw: str, cwd: str) -> bool:
+    """셸 확장이 남은 쓰기 대상이 보호 대상에 닿을 수 있나 (R1090-6 · R1097-6).
+
+    변수·명령 치환은 값에 `/`·`..` 가 들 수 있어 어디든 가리킬 수 있다 — 판정 불가. 글롭·중괄호는 확정된 앞부분이
+    보호 대상 쪽일 때만 판정 불가(`/tmp/*.log` 는 통과). 숫자·난수 변수(`$$`·`$RANDOM`)는 경로를 바꾸지 않는다.
+    """
+    text = SAFE_VARS.sub("0", raw[len("$HOME"):] if raw.startswith("$HOME/") else raw)
+    m = UNRESOLVED.search(text)
+    if not m:
+        return False
+    head, rest = text[:m.start()], text[m.start():]
+    if "$" in rest or "`" in rest or ".." in rest or re.search(r"\.[*?[]", rest) or head.startswith("~") and not head.startswith("~/"):
+        return True
+    if raw.startswith("$HOME/"):
+        head = HOME + "/" + head
+    return _near_protected(_abs(head, cwd) if head else (cwd or HOME))
+
+
 def _rule_files(name: str, args: list, redirs: list, cwd: str, git) -> str:
     """쓰기 대상(리다이렉트·쓰기 명령·git 쓰기 하위 명령의 위치)이 보호 경로인가."""
-    targets = [_abs(t, cwd) for t in redirs + _write_targets(name, args)]
+    raws = redirs + _write_targets(name, args)
+    shaky = [t for t in raws if _unresolved_target(t, cwd)]
+    if shaky:
+        return _unsure(f"쓰기 대상 {shaky[0]} 을(를) 확정할 수 없다(변수·와일드카드·치환)")
+    targets = [_abs(t, cwd) for t in raws]
     if git and git[1] in GIT_WRITE:
         targets.append(git[0])
     if any(t == AT_ROOT or t.startswith(AT_ROOT + "/") for t in targets) or (
@@ -534,6 +679,24 @@ def _rule_files(name: str, args: list, redirs: list, cwd: str, git) -> str:
         return REASON["agenttest"]
     if any(t == HOME + "/CLAUDE.md" for t in targets):
         return REASON["claude_md"]
+    return ""
+
+
+def _rule_subst(seg: str, depth: int = 0) -> str:
+    """명령 치환 본문에 쓰기·git 쓰기·서비스·HTTP 명령이 있으면 판정 불가(R1090-11 · R1097-11)."""
+    for body in substitutions(seg):
+        try:
+            parts = [(p["text"], *_tokens(p["text"])) for p in split_ops(body)]
+        except ValueError:
+            return _unsure(WRITE_IN_SUBST)
+        for text, words, redirs in parts:
+            words, _ = _unwrap(words)
+            name = os.path.basename(words[0]) if words else ""
+            args = words[1:]
+            git_verb = _git_parse(words, HOME)[1] if name == "git" else ""
+            if (redirs or _write_targets(name, args) or git_verb in GIT_WRITE or git_verb in ("commit", "push")
+                    or name in ("systemctl", "curl", "wget", "dd") or (depth < 3 and _rule_subst(text, depth + 1))):
+                return _unsure(WRITE_IN_SUBST)
     return ""
 
 
@@ -559,12 +722,15 @@ def _is_github(where: str, gargs: list, remote_url) -> bool:
         bool(re.fullmatch(r"[\w.-]+", remote)) and "github.com" in remote_url(where, remote))
 
 
-def _rule_git(git, issue, staged_key, approved, remote_url) -> str:
+def _rule_git(git, issue, staged_key, approved, remote_url, env=()) -> str:
     """git 하위 명령 — GitHub push · 파괴적(종류별 승인) · commit/push(worktree 또는 승인) · 키."""
-    where, verb, gargs = git
+    where, verb, gargs = git[:3]
+    over = list(git[3]) if len(git) > 3 else []
     if verb == "push" and _is_github(where, gargs, remote_url):
         return REASON["github"]
     kind, what = git_destructive(verb, gargs)
+    if (what or verb in ("commit", "push")) and (over or env):
+        return _unsure(f"git {verb} 의 실제 저장소를 확정할 수 없다({', '.join(over + list(env))})")
     if what:
         return "" if approved(kind) else (f"파괴적 git({what}) — 지울 목록을 보이고 채팅으로 승인을 받은 뒤 "
                                           "(질문 장부에 등록·답 기록) 다시 실행")
@@ -577,29 +743,119 @@ def _rule_git(git, issue, staged_key, approved, remote_url) -> str:
     return KEY_REASON[key] if key else ""
 
 
+def _cwd_sensitive(name: str, args: list, redirs: list, words: list) -> bool:
+    """실행 위치를 모르면 판정이 달라지는 명령인가 — 상대 쓰기 대상 · git 쓰기 · 상대 cd."""
+    rel = [t for t in redirs + _write_targets(name, args) if not t.startswith(("/", "~", "$HOME"))]
+    if rel:
+        return True
+    if name == "git":
+        verb = _git_parse(words, "/")[1]
+        return verb in GIT_WRITE or verb in ("commit", "push")
+    return False
+
+
+def _run_split(states: list, op):
+    """(실행되는 상태, 건너뛰는 상태) — 상태는 (위치, 직전 결과 ok·fail·?)."""
+    if op == "&&":
+        return ([s for s in states if s[1] != "fail"],
+                [(c, "fail") for c, r in states if r != "ok"])
+    if op == "||":
+        return ([s for s in states if s[1] != "ok"],
+                [(c, "ok") for c, r in states if r != "fail"])
+    return list(states), []
+
+
+def _cd_effect(words: list, cwd):
+    """cd·pushd·popd 뒤의 상태 — 확정 못 하는 이동(popd · cd - · 변수)은 위치 None."""
+    name = os.path.basename(words[0])
+    ops = _operands(words[1:])
+    if name == "popd" or (ops and ops[0] == "-"):
+        return [(None, "?")]
+    raw = ops[0] if ops else "~"
+    if UNRESOLVED.search(raw) or (cwd is None and not raw.startswith(("/", "~"))):
+        return [(None, "?")]
+    t = _abs(raw, cwd)
+    return [(t, "ok")] if os.path.isdir(t) else [(t, "ok"), (cwd, "fail")]
+
+
 def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda kind: False, remote_url=None):
-    """(판정, 사유) — 판정은 "deny" · None(통과). approved(kind) 는 채팅 승인 여부."""
+    """(판정, 사유) — 판정은 "deny" · None(통과). approved(kind) 는 채팅 승인 여부.
+
+    `#1339` T1 — 조각마다 실행될 수 있는 위치 집합을 따라간다(조건부 &&·|| · 파이프·백그라운드 · 서브셸 괄호 ·
+    pushd/popd · cd -). 위치를 모르거나 위치마다 판정이 갈리면 그 명령은 판정 불가로 멈춘다.
+    """
     staged_key = staged_key or _staged_has_key
     remote_url = remote_url or _remote_url
     if RM_KEY.search(cmd):
         return "deny", REASON["redmine"]
     try:
-        parsed = [(seg, *_tokens(seg)) for seg in split_commands(cmd)]
-    except ValueError:                                          # 해석 실패 → 옛 정규식 판정
-        return _judge_regex(cmd, cwd, issue, staged_key, approved)
-    for seg, words, redirs in parsed:
-        words, sudo_n = _unwrap(words)
-        name = os.path.basename(words[0]) if words else ""
-        args = words[1:]
-        if name in ("cd", "pushd"):
-            ops = _operands(args)
-            cwd = _abs(ops[0], cwd) if ops and ops[0] != "-" else (HOME if not ops else cwd)
-            continue
-        git = _git_parse(words, cwd) if name == "git" else None
-        why = (_rule_files(name, args, redirs, cwd, git) or _rule_command(seg, name, args, sudo_n)
-               or (_rule_git(git, issue, staged_key, approved, remote_url) if git else ""))
-        if why:
-            return "deny", why
+        parsed = [(seg, *_tokens(seg["text"])) for seg in split_ops(cmd)]
+    except ValueError:                                          # 해석 실패 → 옛 정규식, 아니면 판정 불가
+        return _judge_unparsed(cmd, cwd, issue, staged_key, approved)
+    states, stack, env_taint, i = [(cwd, "?")], [], [], 0
+    while i < len(parsed):
+        j = i
+        while j + 1 < len(parsed) and parsed[j + 1][0]["op"] == "|":
+            j += 1
+        group = parsed[i:j + 1]
+        single = j == i and not (j + 1 < len(parsed) and parsed[j + 1][0]["op"] == "&")
+        for _ in range(group[0][0]["open"]):
+            stack.append(list(states))
+        run, skip = _run_split(states, group[0][0]["op"])
+        cwds = sorted({c for c, _ in run}, key=lambda c: (c is None, c or ""))
+        after = []
+        for seg, words, redirs in group:
+            assigns = []
+            words, sudo_n = _unwrap(words, assigns)
+            why = _judge_piece(seg["text"], words, redirs, sudo_n, cwds, issue, staged_key, approved, remote_url,
+                               _git_env(assigns) or env_taint)
+            if why:
+                return "deny", why
+            name = os.path.basename(words[0]) if words else ""
+            if name in ("export", "declare", "typeset") and _git_env(words[1:]):
+                env_taint = _git_env(words[1:])                 # 뒤 git 명령의 저장소를 바꾼다
+            if single and name in ("cd", "pushd", "popd"):
+                after = [s for c in cwds for s in _cd_effect(words, c)]
+        if not single or not after:
+            after = [(c, "?") for c in cwds]
+        states = list(dict.fromkeys(skip + after))
+        for _ in range(group[-1][0]["close"]):
+            saved = stack.pop() if stack else [(None, "?")]
+            states = list(dict.fromkeys((c, "?") for c, _ in saved))
+        i = j + 1
+    return None, ""
+
+
+def _judge_piece(text, words, redirs, sudo_n, cwds, issue, staged_key, approved, remote_url, env) -> str:
+    """명령 하나 — 위치와 무관한 규칙을 먼저, 위치가 둘 이상이면 위치마다 판정해 같을 때만 따른다."""
+    name = os.path.basename(words[0]) if words else ""
+    args = words[1:]
+    why = _rule_command(text, name, args, sudo_n) or _rule_subst(text)
+    if why:
+        return why
+    if None in cwds and _cwd_sensitive(name, args, redirs, words):
+        return _unsure("실행 위치를 확정할 수 없다(조건부·서브셸 cd · popd · cd - · 변수 경로)")
+    verdicts = []
+    for c in [c for c in cwds if c is not None]:
+        git = _git_parse(words, c) if name == "git" else None
+        verdicts.append(_rule_files(name, args, redirs, c, git)
+                        or (_rule_git(git, issue, staged_key, approved, remote_url, env) if git else ""))
+    found = set(verdicts)
+    if len(found) <= 1:
+        return verdicts[0] if verdicts else ""
+    hit = next(v for v in verdicts if v)
+    if hit.startswith(UNSURE):
+        return hit
+    return _unsure(f"실행 위치가 둘 이상이라 판정이 갈린다({', '.join(c for c in cwds if c)})")
+
+
+def _judge_unparsed(cmd, cwd, issue, staged_key, approved):
+    """셸 해석 실패(짝 없는 따옴표 등) — 옛 정규식이 막으면 그 사유, 보호 대상에 닿을 명령이면 판정 불가."""
+    decision, why = _judge_regex(cmd, cwd, issue, staged_key, approved)
+    if decision:
+        return decision, why
+    if re.search(r"\b(git|rm|mv|cp|tee|touch|ln|install|rsync|sed|dd|truncate|systemctl|curl|wget|python[0-9.]*)\b|>", cmd):
+        return "deny", _unsure("명령을 해석하지 못했다(짝 없는 따옴표 등)")
     return None, ""
 
 
