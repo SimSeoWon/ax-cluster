@@ -1,0 +1,1 @@
+{"session_id":"e2e1339","tool_name":"Bash","tool_input":{"command":"sed -ni 's/a/b/p' /home/sim/CLAUDE.md"},"cwd":"/tmp"}

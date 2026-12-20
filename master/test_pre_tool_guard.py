@@ -40,95 +40,105 @@ def fake_dests(url):
     return look
 
 
+def denied(cmd, cwd="/home/sim/ax-cluster", issue=None, key=False, ok=(), url="", why=""):
+    """차단이고 사유에 `why` 가 들었나 — 다른 규칙이 막은 것을 성공으로 세지 않는다(R1090-15)."""
+    res = G.judge_bash(cmd, cwd, issue, staged_key=lambda *a: key, approved=lambda kind, *a: kind in ok,
+                       remote_url=fake_dests(url))
+    if res[0] != "deny" or why not in res[1]:
+        print(f"  사유 불일치: {cmd!r} → {res}")
+        return False
+    return True
+
+
 def b(cmd, cwd="/home/sim/ax-cluster", issue=None, key=False, ok=(), url=""):
     return G.judge_bash(cmd, cwd, issue, staged_key=lambda *a: key, approved=lambda kind, *a: kind in ok,
                         remote_url=fake_dests(url))[0]
 
 
 # 차단
-check("AgentTest 커밋 차단", b("cd /home/sim/AgentTest && git commit -m x") == "deny")
-check("AgentTest 리다이렉트 차단", b("echo x > ~/AgentTest/a.txt") == "deny")
+check("AgentTest 커밋 차단", denied("cd /home/sim/AgentTest && git commit -m x", why="AgentTest"))
+check("AgentTest 리다이렉트 차단", denied("echo x > ~/AgentTest/a.txt", why="AgentTest"))
 check("AgentTest 읽기 통과", b("cat /home/sim/AgentTest/README.md") is None)
-check("~/CLAUDE.md 덮기 차단", b("cp x.md ~/CLAUDE.md") == "deny")
+check("~/CLAUDE.md 덮기 차단", denied("cp x.md ~/CLAUDE.md", why="심볼릭 링크"))
 check("~/CLAUDE.md 읽기 통과", b("cat ~/CLAUDE.md") is None)
-check("백틱 python -c 차단", b('python3 -c "print(\`x\`)"') == "deny")
+check("백틱 python -c 차단", denied('python3 -c "print(\`x\`)"', why="백틱"))
 check("백틱 없는 python -c 통과", b('python3 -c "print(1)"') is None)
-check("github push 차단", b("git push github main") == "deny")
-check("sudo -n 없는 재기동 차단", b("systemctl restart ax-broker") == "deny")
+check("github push 차단", denied("git push github main", why="GitHub"))
+check("sudo -n 없는 재기동 차단", denied("systemctl restart ax-broker", why="sudo -n"))
 check("sudo -n 재기동 통과", b("sudo -n /usr/bin/systemctl restart ax-broker") is None)
 check("systemctl status 통과", b("systemctl status ax-broker") is None)
-check("Redmine 직접 쓰기 차단", b("curl -X PUT http://192.168.0.57:8080/issues/1.json -d x") == "deny")
+check("Redmine 직접 쓰기 차단", denied("curl -X PUT http://192.168.0.57:8080/issues/1.json -d x", why="Redmine"))
 check("Redmine 읽기 통과", b("curl -s http://192.168.0.57:8080/issues/1.json") is None)
-check("Redmine 키 조회 차단", b("docker exec redmine-db psql -c 'select * from tokens'") == "deny")
-check("키 든 커밋 차단", b("git commit -m x", cwd=ISSUE_TREE, issue=77, key=True) == "deny")
+check("Redmine 키 조회 차단", denied("docker exec redmine-db psql -c 'select * from tokens'", why="Redmine"))
+check("키 든 커밋 차단", denied("git commit -m x", cwd=ISSUE_TREE, issue=77, key=True, why="API 키"))
 # 채팅 승인 필요 — 승인 없으면 차단
-check("worktree 밖 커밋 ask", b("git commit -m x") == "deny")
-check("worktree 밖 push ask", b("git push origin main") == "deny")
+check("worktree 밖 커밋 ask", denied("git commit -m x", why="worktree 밖"))
+check("worktree 밖 push ask", denied("git push origin main", why="worktree 밖"))
 check("잠금 worktree 커밋 통과", b("git commit -m x", cwd=ISSUE_TREE, issue=77) is None)
 check("-C 로 잠금 worktree 통과", b(f"git -C {ISSUE_TREE} commit -m x", issue=77) is None)
 check("cd && 로 잠금 worktree 통과", b(f"cd {ISSUE_TREE} && git push origin issue/77", issue=77) is None)
-check("다른 일감 worktree 는 ask", b("git commit -m x", cwd=str(G.ISSUES / "78"), issue=77) == "deny")
-check("force push ask(잠금 안에서도)", b("git push --force origin x", cwd=ISSUE_TREE, issue=77) == "deny")
-check("reset --hard ask", b("git reset --hard HEAD~1", cwd=ISSUE_TREE, issue=77) == "deny")
-check("브랜치 삭제 ask", b("git branch -D foo") == "deny")
-check("rebase ask", b("git rebase main") == "deny")
+check("다른 일감 worktree 는 ask", denied("git commit -m x", cwd=str(G.ISSUES / "78"), issue=77, why="worktree 밖"))
+check("force push ask(잠금 안에서도)", denied("git push --force origin x", cwd=ISSUE_TREE, issue=77, why="파괴적 git"))
+check("reset --hard ask", denied("git reset --hard HEAD~1", cwd=ISSUE_TREE, issue=77, why="파괴적 git"))
+check("브랜치 삭제 ask", denied("git branch -D foo", why="파괴적 git"))
+check("rebase ask", denied("git rebase main", why="파괴적 git"))
 check("git status 통과", b("git status --short") is None)
 check("git log 통과", b("git log --oneline -3") is None)
 check("채팅 승인 뒤 커밋 통과", b("git commit -m x", ok=("commit",)) is None)
-check("커밋 승인으로 push 는 안 풀림", b("git push origin main", ok=("commit",)) == "deny")
+check("커밋 승인으로 push 는 안 풀림", denied("git push origin main", ok=("commit",), why="worktree 밖"))
 check("push 승인 뒤 push 통과", b("git push origin main", ok=("push",)) is None)
-check("커밋 승인으로 파괴적 git 은 안 풀림", b("git reset --hard HEAD~1", ok=("commit",)) == "deny")
+check("커밋 승인으로 파괴적 git 은 안 풀림", denied("git reset --hard HEAD~1", ok=("commit",), why="파괴적 git"))
 check("reset 승인 뒤 reset 통과", b("git reset --hard HEAD~1", ok=("reset",)) is None)
-check("rebase 승인으로 브랜치 삭제 안 풀림", b("git branch -D foo", ok=("rebase",)) == "deny")
+check("rebase 승인으로 브랜치 삭제 안 풀림", denied("git branch -D foo", ok=("rebase",), why="파괴적 git"))
 check("force 승인 뒤 +refspec 통과", b("git push origin +x:x", cwd=ISSUE_TREE, issue=77, ok=("force",)) is None)
-check("승인 뒤에도 키 든 커밋 차단", b("git commit -m x", key=True, ok=("commit",)) == "deny")
+check("승인 뒤에도 키 든 커밋 차단", denied("git commit -m x", key=True, ok=("commit",), why="API 키"))
 
 
 
 # 셸 해석 (#1336) — 같은 일을 하는 변형도 막고, 정상 명령은 통과
-check("--no-pager 뒤 커밋도 승인 대상", b("git --no-pager commit -m x") == "deny")
-check("--git-dir 뒤 reset --hard 파괴적", b("git --git-dir=/x/.git reset --hard HEAD", cwd=ISSUE_TREE, issue=77) == "deny")
-check("push -u github 차단(worktree 안)", b("git push -u github main", cwd=ISSUE_TREE, issue=77) == "deny")
-check("--repo=github 차단", b("git push --repo=github", cwd=ISSUE_TREE, issue=77) == "deny")
+check("--no-pager 뒤 커밋도 승인 대상", denied("git --no-pager commit -m x", why="worktree 밖"))
+check("--git-dir 뒤 reset --hard 파괴적", denied("git --git-dir=/x/.git reset --hard HEAD", cwd=ISSUE_TREE, issue=77, why="판정 불가"))
+check("push -u github 차단(worktree 안)", denied("git push -u github main", cwd=ISSUE_TREE, issue=77, why="GitHub"))
+check("--repo=github 차단", denied("git push --repo=github", cwd=ISSUE_TREE, issue=77, why="GitHub"))
 check("위치 인수가 --repo 보다 앞선다", G._push_split(["--repo=github", "main"]) == ("main", []))
 check("원격 URL 이 github.com 이면 차단", b("git push mirror main", cwd=ISSUE_TREE, issue=77,
                                        url="git@github.com:x/y.git") == "deny")
 check("origin push 는 worktree 안 통과", b("git push origin issue/77", cwd=ISSUE_TREE, issue=77) is None)
-check("+refspec push 파괴적", b("git push origin +main:main", cwd=ISSUE_TREE, issue=77) == "deny")
-check(":ref 삭제 push 파괴적", b("git push origin :old", cwd=ISSUE_TREE, issue=77) == "deny")
-check("--mirror push 파괴적", b("git push --mirror origin", cwd=ISSUE_TREE, issue=77) == "deny")
-check("-uf 묶음 플래그 파괴적", b("git push -uf origin x", cwd=ISSUE_TREE, issue=77) == "deny")
+check("+refspec push 파괴적", denied("git push origin +main:main", cwd=ISSUE_TREE, issue=77, why="파괴적 git"))
+check(":ref 삭제 push 파괴적", denied("git push origin :old", cwd=ISSUE_TREE, issue=77, why="파괴적 git"))
+check("--mirror push 파괴적", denied("git push --mirror origin", cwd=ISSUE_TREE, issue=77, why="파괴적 git"))
+check("-uf 묶음 플래그 파괴적", denied("git push -uf origin x", cwd=ISSUE_TREE, issue=77, why="파괴적 git"))
 check("cd 연쇄 — 마지막 위치로 판정", b(f"cd {ISSUE_TREE} && cd /home/sim/ax-cluster && git commit -m x",
                                     cwd="/tmp", issue=77) == "deny")
 check("cd 연쇄 — worktree 로 들어가면 통과", b(f"cd /tmp && cd {ISSUE_TREE} && git commit -m x", cwd="/tmp", issue=77) is None)
 check("상대 -C 는 cwd 기준", b("git -C 77 commit -m x", cwd=str(G.ISSUES), issue=77) is None)
-check("AgentTest 안 상대 경로 rm 차단", b("rm README.md", cwd="/home/sim/AgentTest") == "deny")
-check("cd AgentTest 뒤 rm 차단", b("cd ~/AgentTest && rm -f a.txt", cwd="/tmp") == "deny")
-check("touch AgentTest 차단", b("touch /home/sim/AgentTest/x.py") == "deny")
-check("AgentTest 로 복사 차단", b("cp a.py ~/AgentTest/") == "deny")
+check("AgentTest 안 상대 경로 rm 차단", denied("rm README.md", cwd="/home/sim/AgentTest", why="AgentTest"))
+check("cd AgentTest 뒤 rm 차단", denied("cd ~/AgentTest && rm -f a.txt", cwd="/tmp", why="AgentTest"))
+check("touch AgentTest 차단", denied("touch /home/sim/AgentTest/x.py", why="AgentTest"))
+check("AgentTest 로 복사 차단", denied("cp a.py ~/AgentTest/", why="AgentTest"))
 check("AgentTest 에서 복사해 오기 통과", b("cp /home/sim/AgentTest/a.py /tmp/") is None)
 check("AgentTest 안 ls 2>&1 통과", b("ls 2>&1 | head", cwd="/home/sim/AgentTest") is None)
-check("tee CLAUDE.md 차단", b("echo x | tee /home/sim/CLAUDE.md") == "deny")
-check("홈에서 상대 cp CLAUDE.md 차단", b("cp x.md CLAUDE.md", cwd="/home/sim") == "deny")
-check("sed -i CLAUDE.md 차단", b("sed -i s/a/b/ ~/CLAUDE.md") == "deny")
+check("tee CLAUDE.md 차단", denied("echo x | tee /home/sim/CLAUDE.md", why="심볼릭 링크"))
+check("홈에서 상대 cp CLAUDE.md 차단", denied("cp x.md CLAUDE.md", cwd="/home/sim", why="심볼릭 링크"))
+check("sed -i CLAUDE.md 차단", denied("sed -i s/a/b/ ~/CLAUDE.md", why="심볼릭 링크"))
 check("CLAUDE.md 를 읽어 다른 곳에 쓰기 통과", b("cat ~/CLAUDE.md > /tmp/c.md") is None)
-check("systemctl --no-block 차단", b("systemctl --no-block restart ax-broker") == "deny")
-check("sudo -n 뒤의 맨 systemctl 도 차단", b("sudo -n systemctl restart ax-a; systemctl restart ax-b") == "deny")
+check("systemctl --no-block 차단", denied("systemctl --no-block restart ax-broker", why="sudo -n"))
+check("sudo -n 뒤의 맨 systemctl 도 차단", denied("sudo -n systemctl restart ax-a; systemctl restart ax-b", why="sudo -n"))
 check("sudo -n systemctl(경로 없음) 통과", b("sudo -n systemctl restart ax-broker") is None)
-check("curl --request DELETE 차단", b("curl --request DELETE http://192.168.0.57:8080/issues/1.json") == "deny")
-check("curl -XPUT 붙여 쓰기 차단", b("curl -XPUT http://192.168.0.57:8080/issues/1.json") == "deny")
-check("curl 키 헤더 실은 요청 차단", b("curl -H 'X-Redmine-API-Key: k' http://192.168.0.57:8080/issues.json") == "deny")
-check("curl --json 차단", b("curl --json '{}' http://192.168.0.57:8080/issues.json") == "deny")
+check("curl --request DELETE 차단", denied("curl --request DELETE http://192.168.0.57:8080/issues/1.json", why="Redmine"))
+check("curl -XPUT 붙여 쓰기 차단", denied("curl -XPUT http://192.168.0.57:8080/issues/1.json", why="Redmine"))
+check("curl 키 헤더 실은 요청 차단", denied("curl -H 'X-Redmine-API-Key: k' http://192.168.0.57:8080/issues.json", why="Redmine"))
+check("curl --json 차단", denied("curl --json '{}' http://192.168.0.57:8080/issues.json", why="Redmine"))
 check("curl 읽기 | python 통과", b("curl -s http://192.168.0.57:8080/issues/1.json | python3 -m json.tool") is None)
-check("K12 작은따옴표 안 백틱 python -c 도 차단(D1 철회)", b("python3 -c 'print(\"`x`\")'") == "deny")
-check("python3 -Bc 묶음 백틱 차단", b("python3 -Bc 'print(\"`x`\")'") == "deny")
+check("K12 작은따옴표 안 백틱 python -c 도 차단(D1 철회)", denied("python3 -c 'print(\"`x`\")'", why="백틱"))
+check("python3 -Bc 묶음 백틱 차단", denied("python3 -Bc 'print(\"`x`\")'", why="백틱"))
 check("python 스크립트 인수의 백틱은 python -c 가 아니다", b("python3 tool.py -c '`x`'") is None)
 check("백틱 사유 문구", "백틱" in G.judge_bash("python3 -c 'print(\"`x`\")'", "/tmp")[1])
-check("큰따옴표 안 맨 백틱 python -c 차단(D1)", b('python3 -c "print(`x`)"') == "deny")
+check("큰따옴표 안 맨 백틱 python -c 차단(D1)", denied('python3 -c "print(`x`)"', why="백틱"))
 check("heredoc 본문은 명령이 아니다", b("git commit -F - <<'EOF'\nrm ~/AgentTest/x\nsystemctl restart ax-x\nEOF",
                                      cwd=ISSUE_TREE, issue=77) is None)
 check("$( ) 안 cd 는 바깥 위치를 안 바꾼다", b("x=$(cd /tmp && pwd); git status") is None)
-check("짝 없는 따옴표는 옛 판정으로", b("git push github main '") == "deny")
+check("짝 없는 따옴표는 옛 판정으로", denied("git push github main '", why="GitHub"))
 
 # 판정 불가 (#1339 T1) — 확정 못 하는 실행 위치·쓰기 대상·저장소는 멈춘다. 사유까지 본다
 def r(cmd, cwd="/home/sim/ax-cluster", issue=None, key=False, ok=(), url=""):
@@ -508,6 +518,17 @@ _sp.run(["git", "-C", _e, "add", "."], check=True)
 check("첫 커밋(HEAD 없음)도 키를 본다", kc(_e, "-m", "x") == "key")
 
 
+# 검사 보강 (#1339 T8)
+_lk = _tf.mkdtemp(prefix="guard_lk_")
+os.symlink("/home/sim/ax-cluster", _lk + "/l")
+check("R1097-41 링크/.. 는 링크 대상의 부모 — AgentTest 차단", denied(f"rm {_lk}/l/../AgentTest/a", cwd="/tmp", why="AgentTest"))
+check("// + .. 결합도 차단", denied("rm //home/sim/x/../AgentTest/a", cwd="/tmp", why="AgentTest"))
+check("링크 따라 바깥이면 통과", r(f"rm {_lk}/l/../tmpfile", cwd="/tmp")[0] is None)
+check("R1090-16 push 목적지 조회 실패(저장소 아님) → 판정 불가",
+      unsure(G.judge_bash("git push origin x", "/tmp", None, approved=lambda kind, *a: True)))
+check("R1090-16 push_dests 조회 실패는 None", G.push_dests(_tf.mkdtemp(), ["origin", "x"]) is None)
+
+
 # CLI — Claude 출력 형식 · Codex 는 exit 2 · 깨진 입력은 통과(fail-open)
 def run(payload, source):
     return subprocess.run([sys.executable, str(Path(G.__file__)), "--source", source],
@@ -537,6 +558,27 @@ with tempfile.TemporaryDirectory() as d:
                         "--lock", str(Path(d) / "none.json")], input=payload, capture_output=True, text=True)
     check("CLI 장부 Y 승인 → 커밋 통과", r.returncode == 0 and not r.stdout.strip() and "판정 실패" not in r.stderr,
           r.stdout + r.stderr)
+    _keep = lg.read_text(encoding="utf-8")
+    lg.write_text(json.dumps({"questions": []}), encoding="utf-8")
+    r = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
+                        "--lock", str(Path(d) / "none.json")], input=payload, capture_output=True, text=True)
+    check("R1097-38 같은 입력에서 승인을 지우면 차단", "worktree 밖" in r.stdout, r.stdout + r.stderr)
+    lg.write_text(_keep, encoding="utf-8")
+    # R1091-6 — 기본 장부 경로(인자 없음)로 승인을 읽는다: 가드 사본을 임시 저장소 구조에 두고 돈다
+    fake = Path(d) / "fake"
+    hooks = fake / "master" / "client" / "workshop" / "hooks"
+    hooks.mkdir(parents=True)
+    (hooks / "pre_tool_guard.py").write_text(Path(G.__file__).read_text(encoding="utf-8"), encoding="utf-8")
+    (fake / "AXCluster").mkdir()
+    (fake / "AXCluster" / "interview_ledger.json").write_text(_keep, encoding="utf-8")
+    r = subprocess.run([sys.executable, str(hooks / "pre_tool_guard.py"), "--source", "claude"], input=payload,
+                       capture_output=True, text=True)
+    check("R1091-6 기본 장부 경로의 승인 → 커밋 통과", not r.stdout.strip() and "판정 실패" not in r.stderr,
+          r.stdout + r.stderr)
+    (fake / "AXCluster" / "interview_ledger.json").write_text(json.dumps({"questions": []}), encoding="utf-8")
+    r = subprocess.run([sys.executable, str(hooks / "pre_tool_guard.py"), "--source", "claude"], input=payload,
+                       capture_output=True, text=True)
+    check("기본 장부에 승인이 없으면 차단", "worktree 밖" in r.stdout, r.stdout + r.stderr)
     subprocess.run(["git", "-C", str(rr), "symbolic-ref", "HEAD", "refs/heads/other"], check=True)
     r = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
                         "--lock", str(Path(d) / "none.json")], input=payload, capture_output=True, text=True)

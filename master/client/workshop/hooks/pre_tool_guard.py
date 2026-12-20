@@ -948,6 +948,15 @@ def _unresolved_target(raw: str, cwd: str) -> bool:
     return _near_protected(_abs(head, cwd) if head else (cwd or HOME))
 
 
+def _phys(raw: str, cwd: str) -> str:
+    """커널이 푸는 대로의 실제 경로 — 글자 정리(normpath)보다 먼저 링크를 따라간다(`link/..` 는 링크 대상의 부모)."""
+    if raw == "~" or raw.startswith("~/"):
+        raw = HOME + raw[1:]
+    elif raw.startswith("$HOME"):
+        raw = HOME + raw[5:]
+    return os.path.realpath(os.path.join(cwd or HOME, raw))
+
+
 def _rule_files(name: str, args: list, redirs: list, cwd: str, git) -> str:
     """쓰기 대상(리다이렉트·쓰기 명령·git 쓰기 하위 명령의 위치)이 보호 경로인가."""
     raws = redirs + _write_targets(name, args)
@@ -958,6 +967,7 @@ def _rule_files(name: str, args: list, redirs: list, cwd: str, git) -> str:
     if git and git[1] in GIT_WRITE:
         targets.append(git[0])
     targets += [os.path.realpath(t) for t in targets if not t.startswith(HOME + "/CLAUDE.md")]   # 링크 너머(R1090-13)
+    targets += [_phys(t, cwd) for t in raws]            # 링크/.. 는 글자 정리 전에 실제 경로로(R1097-41)
     if any(t == AT_ROOT or t.startswith(AT_ROOT + "/") for t in targets) or (
             cwd.startswith(AT_ROOT) and targets and git):
         return REASON["agenttest"]
