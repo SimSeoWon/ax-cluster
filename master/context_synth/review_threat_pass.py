@@ -6,26 +6,30 @@ P3 로 내린다. 그 태그는 리뷰어가 리뷰를 쓰는 중에 붙여야 �
 
 1. 머리 표지(`<!-- ax:threat-model 값 -->`)가 없으면 아무것도 하지 않는다(호출 0 · 파일 불변).
 2. 결정표가 P0/P1 로 매기는 행만 뽑는다. 없으면 호출 0.
-3. 그 행들을 한 번에 묻는다 — 위협 모델·작업 성격에 비춰 기준 안인가 밖인가, 밖이면 이유 한 줄.
-4. 「밖」으로 답한 행만 판단 근거 칸을 `기준 밖: 이유` 로 바꿔 같은 파일에 원자적으로 다시 쓴다.
+3. 그 행들을 한 번에 묻는다 — 지적이 일어나려면 무엇이 필요한가를 정해진 항목(`ITEMS`) 중 하나로(`#1358`).
+4. 코드가 항목으로 안/밖을 정한다 — `INSIDE` 는 그대로, `OUTSIDE` 면 판단 근거 칸을 `기준 밖: 항목 — 근거` 로
+   바꿔 같은 파일에 원자적으로 다시 쓴다.
 
 호출 실패·답 형식 위반이면 파일을 바꾸지 않는다 — 리뷰 자체는 성공이다(1차 결과 그대로).
-판정 기준(어느 지적이 밖인가)은 LLM 답이고, 행 선택·반영·형식 검증은 이 코드가 한다.
+LLM 은 사실 항목 하나만 고른다. 안/밖 판정·행 선택·반영·형식 검증은 이 코드가 한다(#1358 — #1357 의 「안/밖」
+직접 판단은 회차마다 갈렸다).
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from . import review_gen as RG
 from . import review_priority as RP
 
 _MARKER = re.compile(r"^<!-- ax:threat-model (.+?) -->$", re.MULTILINE)
 _NATURE_LINE = re.compile(r"^\s*[-*]?\s*작업 성격:\s*(.+?)\s*$", re.MULTILINE)
-_ANSWER = re.compile(r"^\s*(\d+)\s*\|\s*(안|밖)\s*\|\s*(.*?)\s*$")
+_ANSWER = re.compile(r"^\s*(\d+)\s*\|\s*([^|]+?)\s*\|\s*(.*?)\s*$")
+# `#1358` — 리뷰어는 「이 문제가 생기려면 무엇이 필요한가」만 고르고, 안/밖은 이 표가 정한다
+INSIDE = "흔한 사용"
+OUTSIDE = ("드문 철자·연산자 일부러", "환경에 없는 전제", "조작한 입력")
+ITEMS = (INSIDE,) + OUTSIDE
+_DESC_HEADERS = ("설명", "위반 내용")
 _REASON_INDEX = 5 + len(RP.ASSESSMENT_HEADERS) - 1      # 앞 5칸 지적 + 평가 6칸 중 마지막
-# 「실수 방지」 기준 밖의 정의는 리뷰 규칙(review_gen.THREAT_RULE)과 한 문장을 공유한다
-_DEFINITION = RG.THREAT_RULE[RG.THREAT_RULE.index("「실수 방지」"):].split("\n")[0]
 
 
 def _cells(line: str) -> list[str]:
@@ -59,26 +63,40 @@ def _where(cells: list[str], header: list[str]) -> str:
     return f"{cells[0]}:{cells[k] if k < len(cells) else ''}"
 
 
+def _desc(cells: list[str], header: list[str]) -> str:
+    """지적 설명 칸 — 안전성 표는 「설명」, 컨벤션 표는 「위반 내용」."""
+    for h in _DESC_HEADERS:
+        if h in header and header.index(h) < len(cells):
+            return cells[header.index(h)]
+    return cells[2] if len(cells) > 2 else ""
+
+
 def build_prompt(threat: str, nature: str, rows: list[tuple[list[str], list[str]]]) -> str:
-    """P0/P1 행 묶음(칸, 머리)에 기준 안/밖 한 가지만 묻는 프롬프트."""
+    """P0/P1 행 묶음(칸, 머리)에 「발생에 필요한 조건」 한 항목만 묻는 프롬프트.
+
+    `#1358` — 안/밖 판정은 묻지 않는다(코드가 항목으로 정한다). 1차 판단 근거는 싣지 않는다 — 판단을 끌지 않게
+    파일·라인·설명만 보낸다.
+    """
     items = "\n".join(
-        f"{n}. " + " · ".join(f"{h}: {v}" for h, v in zip(head[:5], c[:5]))
-        + f" · 1차 판단 근거: {c[_REASON_INDEX]}"
+        f"{n}. 파일: {c[0]} · 라인: {_where(c, head).split(':', 1)[1]} · 설명: {_desc(c, head)}"
         for n, (c, head) in enumerate(rows, 1))
     return (
-        "아래는 자동 코드 리뷰가 높은 우선순위로 매긴 지적들이다. 각 지적이 이 변경의 위협 모델 "
-        "기준 안인지 밖인지만 판정한다.\n\n"
+        "아래는 자동 코드 리뷰가 높은 우선순위로 매긴 지적들이다. 각 지적이 실제로 일어나려면 무엇이 필요한지를 "
+        "아래 항목 중 정확히 하나로 고른다. 안전한지·고칠지는 판정하지 않는다.\n\n"
         f"- 위협 모델: {threat}\n"
         + (f"- 작업 성격: {nature}\n" if nature else "")
-        + f"- 기준: {_DEFINITION}\n\n"
+        + "\n항목:\n"
+        f"- {INSIDE}: 사람이 평소 쓰는 명령·입력 형태에서 실수로도 일어난다\n"
+        f"- {OUTSIDE[0]}: 거의 쓰지 않는 철자·연산자·옵션 조합을 일부러 골라야 일어난다\n"
+        f"- {OUTSIDE[1]}: 지금 환경에 없는 파일·링크·권한·설정이 먼저 있어야 일어난다\n"
+        f"- {OUTSIDE[2]}: 보호를 피하려고 일부러 꾸민 입력이 있어야 일어난다\n\n"
         f"지적 목록:\n{items}\n\n"
         "답 형식 — 지적마다 정확히 한 줄, 다른 글은 쓰지 않는다:\n"
-        "<번호> | 안 | -\n"
-        "<번호> | 밖 | <기준 밖인 이유 한 줄>\n")
+        "<번호> | <항목 이름 그대로> | <그 항목을 고른 근거 한 줄>\n")
 
 
 def parse_answer(answer: str, count: int) -> dict[int, str] | None:
-    """답을 {번호: 밖 이유} 로 읽는다. 번호가 빠지거나 겹치거나 밖 이유가 비면 None(형식 위반)."""
+    """답을 {번호: 「항목 — 근거」} 로 읽는다(밖 항목만). 번호 누락·중복·모르는 항목·빈 근거면 None(형식 위반)."""
     seen: dict[int, tuple[str, str]] = {}
     for ln in (answer or "").splitlines():
         m = _ANSWER.match(ln)
@@ -87,16 +105,18 @@ def parse_answer(answer: str, count: int) -> dict[int, str] | None:
         n = int(m.group(1))
         if n in seen or not 1 <= n <= count:
             return None
-        seen[n] = (m.group(2), m.group(3))
+        seen[n] = (m.group(2).strip().strip("*`「」 ").strip(), m.group(3))
     if sorted(seen) != list(range(1, count + 1)):
         return None
     out = {}
-    for n, (verdict, why) in seen.items():
-        if verdict == "밖":
+    for n, (item, why) in seen.items():
+        if item not in ITEMS:
+            return None
+        if item in OUTSIDE:
             why = why.replace("|", "/").strip()
             if not why or why == "-":
                 return None
-            out[n] = why
+            out[n] = f"{item} — {why}"
     return out
 
 

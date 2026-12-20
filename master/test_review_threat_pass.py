@@ -85,19 +85,23 @@ def test_fixture() -> None:
 def test_marked_out() -> None:
     """표지 + P0/P1 → 한 번 묻고 밖 행만 「기준 밖:」 → 수집기 P3."""
     p = write(body())
-    chat = Chat("설명 한 줄\n1 | 안 | -\n2 | 밖 | 환경에 없는 링크를 일부러 만들어야 되는 우회\n")
+    chat = Chat("설명 한 줄\n1 | 흔한 사용 | 여러 줄 서브셸은 평소에 쓴다\n2 | 환경에 없는 전제 | 링크를 먼저 만들어야 된다\n")
     logs = []
     r = TP.apply(p, chat=chat, issue_context=ISSUE, logf=logs.append)
     check("호출 1회", len(chat.prompts) == 1, str(len(chat.prompts)))
     check("상태 done · 2행 판정 · 밖 1", r == {"state": "done", "why": "", "asked": 2, "out": 1}, str(r))
     text = p.read_text(encoding="utf-8")
-    check("b 행 판단 근거가 「기준 밖:」", f"| {RP.OUT_OF_SCOPE_PREFIX} 환경에 없는 링크" in text)
+    check("b 행 판단 근거가 「기준 밖: 항목 — 근거」", f"| {RP.OUT_OF_SCOPE_PREFIX} 환경에 없는 전제 — 링크를 먼저 만들어야 된다 |" in text)
     check("a 행 판단 근거는 그대로", "| 흔한 여러 줄 서브셸에서 보호가 샌다 |" in text)
     pr = priorities(p)
     check("수집기: b → P3 · a 는 그대로 P0/P1", pr.get("b.py") == "P3" and pr.get("a.py") in ("P0", "P1"), str(pr))
     check("프롬프트에 위협 모델·작업 성격·두 행", "위협 모델: 실수 방지" in chat.prompts[0]
           and "작업 성격: 실수 방지 가드" in chat.prompts[0] and "a.py" in chat.prompts[0]
           and "b.py" in chat.prompts[0] and "c.py" not in chat.prompts[0])
+    check("#1358 프롬프트에 1차 판단 근거가 없다", "보호가 샌다" not in chat.prompts[0]
+          and "링크 경유 쓰기가 통과한다" not in chat.prompts[0] and "판단 근거" not in chat.prompts[0])
+    check("#1358 프롬프트에 항목 넷과 설명", all(x in chat.prompts[0] for x in TP.ITEMS)
+          and "서브셸 괄호 수 유실" in chat.prompts[0] and "라인: 10-12" in chat.prompts[0])
     check("로그에 반영 행이 남는다", any("b.py:20 기준 밖" in m for m in logs), str(logs))
 
 
@@ -105,7 +109,7 @@ def test_no_marker() -> None:
     """표지 없음 → 호출 0 · 파일 불변."""
     text = body(marker="")
     p = write(text)
-    chat = Chat("1 | 밖 | x\n2 | 밖 | y\n")
+    chat = Chat("1 | 조작한 입력 | x\n2 | 조작한 입력 | y\n")
     r = TP.apply(p, chat=chat, issue_context=ISSUE)
     check("표지 없음: 호출 0 · 불변", not chat.prompts and r["state"] == "skip"
           and p.read_text(encoding="utf-8") == text, str(r))
@@ -125,9 +129,11 @@ def test_failures_keep_file() -> None:
     """호출 실패 · 형식 위반이면 파일 불변."""
     cases = {
         "호출 실패": Chat(error=RuntimeError("한도")),
-        "번호 누락": Chat("2 | 밖 | 이유\n"),
-        "밖 이유 없음": Chat("1 | 안 | -\n2 | 밖 | -\n"),
-        "번호 중복": Chat("1 | 안 | -\n1 | 밖 | x\n2 | 안 | -\n"),
+        "번호 누락": Chat("2 | 조작한 입력 | 이유\n"),
+        "밖 근거 없음": Chat("1 | 흔한 사용 | -\n2 | 환경에 없는 전제 | -\n"),
+        "번호 중복": Chat("1 | 흔한 사용 | -\n1 | 조작한 입력 | x\n2 | 흔한 사용 | -\n"),
+        "모르는 항목": Chat("1 | 흔한 사용 | a\n2 | 아마 드묾 | b\n"),
+        "옛 안/밖 형식": Chat("1 | 안 | -\n2 | 밖 | 이유\n"),
         "엉뚱한 답": Chat("모두 기준 안입니다"),
     }
     for name, chat in cases.items():
@@ -139,11 +145,11 @@ def test_failures_keep_file() -> None:
 
 
 def test_all_inside() -> None:
-    """전부 안 → 파일 불변 · done."""
+    """전부 흔한 사용 → 파일 불변 · done."""
     text = body()
     p = write(text)
-    r = TP.apply(p, chat=Chat("1 | 안 | -\n2 | 안 | -\n"), issue_context=ISSUE)
-    check("전부 안: done · 불변", r["state"] == "done" and r["out"] == 0
+    r = TP.apply(p, chat=Chat("1 | 흔한 사용 | a\n2 | **흔한 사용** | b\n"), issue_context=ISSUE)
+    check("전부 흔한 사용(장식 포함): done · 불변", r["state"] == "done" and r["out"] == 0
           and p.read_text(encoding="utf-8") == text, str(r))
 
 
