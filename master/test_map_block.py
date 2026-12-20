@@ -363,10 +363,34 @@ def test_pending_line_sep_1306():
     check("#1306 E 정상 줄은 그대로", (ok.trigger, ok.why) == ("계기", "까닭"), str(ok))
 
 
+def test_halt_restart_1350():
+    """`#1350` — 정지·재시작 선택 절: 왕복 · 절 없으면 바이트 불변 · 형식 거절."""
+    nodes = [MB.MapNode(1, "a", "프리필", None, "재검증"), MB.MapNode(2, "b", "작업", 1, "재검증", [1])]
+    plain = MB.MapBlock("목적", "", nodes, [], [])
+    text = MB.render(plain)
+    check("#1350 절 없으면 정지·재시작 제목 없음", "## 정지" not in text and "## 재시작" not in text, text)
+    full = MB.MapBlock("목적", "", nodes, [], [], pending=[MB.Pending(1, "목적지 변경", "골")],
+                       halt="골이 틀렸다", restart=[1, 2])
+    t2 = MB.render(full)
+    check("#1350 정지·재시작·대기 왕복", MB.parse(t2) == full, t2)
+    check("#1350 절 순서 정지 → 재시작 → 대기",
+          t2.index("## 정지") < t2.index("## 재시작") < t2.index("## " + MB.PENDING), t2)
+    only = MB.MapBlock("목적", "", nodes, [], [], restart=[2])
+    check("#1350 재시작만 왕복", MB.parse(MB.render(only)) == only)
+    swapped = t2.replace("## 정지", "## TMP").replace("## 재시작", "## 정지").replace("## TMP", "## 재시작")
+    check("#1350 절 순서가 다르면 거절", _raises(lambda: MB.parse(swapped), "절 제목"))
+    two = t2.replace("- 골이 틀렸다", "- 골이 틀렸다\n- 둘째")
+    check("#1350 정지 사유 두 줄 거절", _raises(lambda: MB.parse(two), "사유 한 줄"))
+    ghost = MB.MapBlock("목적", "", nodes, [], [], restart=[9])
+    check("#1350 표에 없는 재시작 노드 렌더 거절", _raises(lambda: MB.render(ghost), "표에 없는"))
+    dup = MB.MapBlock("목적", "", nodes, [], [], restart=[1, 1])
+    check("#1350 재시작 중복 거절", _raises(lambda: MB.render(dup), "겹친다"))
+
+
 def main() -> int:
     for fn in (test_pending_line_sep_1306, test_fog_keys_goal_1091, test_roundtrip, test_examples_parse, test_put, test_tag_rejections, test_section_rejections,
                test_table_rejections, test_render_rejections, test_node_marker, test_quoted_marker_1027,
-               test_planned_keys_1036, test_pending_empty_1301):
+               test_planned_keys_1036, test_pending_empty_1301, test_halt_restart_1350):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_map_block: {PASS}/{total} 통과")

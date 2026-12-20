@@ -185,6 +185,9 @@ def wayfinder_edit_propose_tool(root_id: int, op: str, target: str = "", text: s
 
     `op`: fog_add(text) · fog_resolve(target, reason=결정 근거 — Root 노트에만 남는다) · fog_to_out(target, reason) ·
     destination(text) · out_edit(target, text) · out_to_fog(target, text 선택) · node_out(target=노드 번호 또는 P<n>, reason).
+    🔴 `#1350` 골 오류: halt(reason=무엇이 틀렸나 — 지도를 멈춘다, 선점·발주·노드 등록·Root 마감 거절) ·
+    destination_reset(text=새 목적지 — 정지 중에만. 이전 노드는 지우거나 닫지 않고 완료 노드를 재검증으로, 전부를
+    재시작 ③ 대상으로 적는다. 잠금 중인 이전 노드가 있으면 거절). 그 뒤 순서: ①골 프리필 → ②상태 프리필 → ③이전 노드 확인.
     `target` 은 줄 글 그대로 또는 1부터 센 번호(node_out 은 노드 번호·예정 키). 응답의 `before`·`after` 를 사용자에게 보이고,
     동의를 받으면 `proposal` 로 `wayfinder_edit_apply_tool` 을 부른다. node_out 은 파생 자식이 있으면 자식 목록과 함께
     거절된다(`refused`).
@@ -253,10 +256,29 @@ def wayfinder_verified_tool(root_id: int, node_id: int, evidence: str) -> str:
     """재검증 노드를 근거와 함께 완료로 되돌린다 (`#982`).
 
     `evidence` 는 다시 돌린 검사·확인 결과(필수, 비면 거절). 재검증 상태가 아닌 노드는 거절한다.
+    `#1350` 재시작 ③ 대상(이전 골의 노드)은 ①골·②상태 프리필이 끝난 뒤에만 받고, 완료 전이던 이전 노드는 새 골에
+    맞으면 상태 그대로 「유지」(`kept`)로 대상에서 뺀다.
     """
     from ... import wayfinder
     try:
         return json.dumps(wayfinder.mark_verified(root_id, node_id, evidence), ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
+def wayfinder_rework_tool(root_id: int, node_id: int, reason: str, owner: str, user_answer: str) -> str:
+    """재검증 노드를 다시 작업한다 (`#1350`) — 사람 게이트. 새 골·현재 결과에 맞지 않을 때 그 노드에서 롤백·수정한다.
+
+    `reason` 은 무엇이 맞지 않는지, `owner` 는 지도 담당, `user_answer` 는 사용자 동의 원문(셋 다 필수). 재검증 노드만
+    받는다. 재시작 ③ 대상이면 ①골·②상태 프리필이 끝난 뒤에만. 노드 일감을 「진행」·완료율 0 으로 다시 열고(노트만,
+    본문·히스토리 그대로) 지도를 작업중으로 옮긴다. 롤백·수정은 그 노드 일감에서 ax-plan 으로 하고 issue_finish 마감이
+    다시 완료로 옮긴다.
+    """
+    from ... import wayfinder
+    try:
+        return json.dumps(wayfinder.rework(root_id, node_id, reason, owner=owner, user_answer=user_answer),
+                          ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 

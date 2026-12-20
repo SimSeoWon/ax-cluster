@@ -56,6 +56,9 @@ SECTIONS = ("목적지", "다이어그램", "노드", "안개", "범위 밖")
 # 🔴 `#1096` — 영향 판정 대기. 노드 마감·목적지 변경 뒤 「다시 볼지」 판정을 기다리는 완료 노드 줄이다.
 #    대기가 있을 때만 쓰는 맨 끝 선택 절이라 대기가 없는 지도는 종전과 바이트가 같다.
 PENDING = "영향 판정 대기"
+HALT = "정지"                     # `#1350` 골 오류 — 지도를 멈춘 사유 한 줄(선택 절)
+RESTART = "재시작"                # `#1350` 골 재지정 뒤 새 골에 다시 대조할 이전 노드 목록(선택 절)
+OPTIONAL = (HALT, RESTART, PENDING)   # 필수 절 뒤 이 순서로만 온다 — 없으면 쓰지 않는다
 PENDING_ARROW = " ← "
 PENDING_SEP = " — "
 COLUMNS = ("노드", "제목", "타입", "부모", "상태", "선행", "담당", "요약")
@@ -182,6 +185,8 @@ class MapBlock:
     fog: list[str] = field(default_factory=list)
     out_of_scope: list[str] = field(default_factory=list)
     pending: list[Pending] = field(default_factory=list)
+    halt: str = ""                                            # `#1350` 정지 사유("" = 진행 중)
+    restart: list[int | str] = field(default_factory=list)    # `#1350` 재시작 ③ 대상 이전 노드
 
     def node(self, node_id) -> MapNode | None:
         return next((n for n in self.nodes if n.id == node_id), None)
@@ -316,8 +321,10 @@ def _sections(inner: str) -> dict[str, list[str]]:
     if any(ln.strip() for ln in lines[:heads[0] if heads else len(lines)]):
         raise MapError("지도 영역에 첫 제목(## 목적지) 앞 글이 있다")
     names = [lines[i][3:].strip() for i in heads]
-    if tuple(names) not in (SECTIONS, (*SECTIONS, PENDING)):
-        raise MapError(f"지도 절 제목이 다르다: {names} (필요 {list(SECTIONS)}, 끝에 선택 「{PENDING}」)")
+    extra = names[len(SECTIONS):]
+    if (tuple(names[:len(SECTIONS)]) != SECTIONS
+            or [x for x in OPTIONAL if x in extra] != extra):
+        raise MapError(f"지도 절 제목이 다르다: {names} (필요 {list(SECTIONS)}, 끝에 선택 {list(OPTIONAL)} 순서)")
     out: dict[str, list[str]] = {}
     for k, i in enumerate(heads):
         stop = heads[k + 1] if k + 1 < len(heads) else len(lines)
@@ -385,6 +392,13 @@ def parse(body: str) -> MapBlock | None:
     if PENDING in sec and not pending:
         raise MapError(f"{PENDING} 절이 비었다 — 대기가 없으면 절을 쓰지 않는다")
     _check_pending(nodes, pending)
+    halt = _bullets(sec.get(HALT, []), HALT)
+    if HALT in sec and len(halt) != 1:
+        raise MapError(f"{HALT} 절은 사유 한 줄이다 — 진행 중이면 절을 쓰지 않는다")
+    restart = [_node_id(x, RESTART) for x in _bullets(sec.get(RESTART, []), RESTART)]
+    if RESTART in sec and not restart:
+        raise MapError(f"{RESTART} 절이 비었다 — 대상이 없으면 절을 쓰지 않는다")
+    _check_restart(nodes, restart)
     return MapBlock(
         destination=destination,
         diagram="\n".join(sec["다이어그램"]),
@@ -392,7 +406,19 @@ def parse(body: str) -> MapBlock | None:
         fog=fog,
         out_of_scope=_bullets(sec["범위 밖"], "범위 밖"),
         pending=pending,
+        halt=halt[0] if halt else "",
+        restart=restart,
     )
+
+
+def _check_restart(nodes: list[MapNode], restart: list) -> None:
+    """`#1350` — 재시작 대상은 표 안 노드이고 한 번만."""
+    ids = {n.id for n in nodes}
+    if len(set(restart)) != len(restart):
+        raise MapError(f"{RESTART}: 같은 노드가 겹친다")
+    gone = [label(x) for x in restart if x not in ids]
+    if gone:
+        raise MapError(f"{RESTART}: 표에 없는 노드 " + ", ".join(gone))
 
 
 def _pending_line(item: str) -> Pending:
@@ -503,12 +529,16 @@ def render(block: MapBlock) -> str:
         if p.trigger != p.trigger.strip() or p.why != p.why.strip() or PENDING_SEP in p.why:
             raise MapError(f"{PENDING}: 계기·까닭은 앞뒤 공백·'{PENDING_SEP.strip()}' 없이 쓴다: {p}")
     pend = ["- " + _item(pending_text(p), PENDING) for p in block.pending]
+    halt = ["- " + _item(block.halt, HALT)] if block.halt else []
+    _check_restart(block.nodes, block.restart)
+    restart = ["- " + label(x) for x in block.restart]
 
     parts = [f"<!-- ax:map:begin v={FORMAT_VERSION} -->"]
     sections = [(SECTIONS[0], [dest]), (SECTIONS[1], [diagram] if diagram else []),
                 (SECTIONS[2], rows), (SECTIONS[3], fog), (SECTIONS[4], oos)]
-    if pend:
-        sections.append((PENDING, pend))
+    for name, body in ((HALT, halt), (RESTART, restart), (PENDING, pend)):
+        if body:
+            sections.append((name, body))
     for name, body in sections:
         if len(parts) > 1:
             parts.append("")

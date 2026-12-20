@@ -89,6 +89,9 @@ def candidates(root_id: int, node_ids, *, rm=None, lock_root=None, registered_wo
     if block.pending:                              # 🔴 #1096 — 영향 판정 전에는 발주하지 않는다
         return {"ok": False, "root_id": root_id, "why": wayfinder.pending_gate_why(block),
                 "pending": [map_block.pending_text(p) for p in block.pending]}
+    gate = wayfinder.restart_gate_why(block)      # 🔴 #1350 — 정지·재시작 중에는 발주하지 않는다
+    if gate:
+        return {"ok": False, "root_id": root_id, "why": gate}
 
     active, paused, assignments = issue_lock.snapshot(lock_root)
     cycle = issue_lock.wayfinder_cycle(lock_root, root_id)
