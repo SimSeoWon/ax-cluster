@@ -229,6 +229,8 @@ ax-cluster/
 │   ├── wayfinder.py            웨이파인더 맵 코어 (#982·#1000) — Root 지도·Frontier·노드 제안/등록·안개 편집·Root 마감
 │   ├── map_block.py            Root 본문 지도 영역(ax:map)·노드 표지(ax:node) 파서/렌더러. 일감 번호와 예정 키 지원 (#982·#1036)
 │   ├── map_diagram.py          노드 표의 선행 관계 깊이별 ASCII 박스 다이어그램(<pre>) 생성 (#982)
+│   ├── compare_block.py       골 재지정 뒤 이전 작업 대조 영역(ax:compare) 관리 (#1350)
+│   ├── wayfinder_prev.py      이전 골 기준의 옛 기획을 본문에서 첨부 파일로 이관·확인 (#1352)
 │   ├── wayfinder_dispatch.py   웨이파인더 분산 사이클에서 발주할 노드와 워커 선택
 │   ├── wayfinder_branches.py   웨이파인더 분산 사이클의 git 브랜치 — Root 원격 브랜치·사이클별 자식·시험 머지·Root 머지·main 반영 (#1068)
 │   ├── wayfinder_checks.py     웨이파인더 요청자 검수 검사 — 시험 머지 트리에서 프로젝트가 선언한 검수 검사 (#1068)
@@ -401,7 +403,7 @@ Root 지도에는 목적지와 첫 노드 하나 이상을 둔다. 첫 노드는
 후보로, 「모름」을 안개 후보로 보여 준다. 후보는 제안과 사용자 동의 뒤에 등록한다. `basis.material`이 완료된
 바닥 쪽 프리필 판정표의 대상이면 「맞음」 판정만 근거로 쓸 수 있다.
 
-노드 마감이나 목적지 변경으로 기존 결론을 다시 확인할 필요가 생기면 지도에 「영향 판정 대기」가 생긴다(`#1096`).
+노드 마감이나 일반 목적지 변경(`destination`)으로 기존 결론을 다시 확인할 필요가 생기면 지도에 「영향 판정 대기」가 생긴다(`#1096`).
 노드 마감 때는 완료된 선행·부모 사슬의 노드와 `basis` 자료를 판정한 완료 바닥 쪽 프리필이 후보다.
 목적지 변경 때는 골 쪽 완료 노드, 판정표가 있는 완료 바닥 쪽 프리필, 「맞음」 판정을 `basis`로 삼은 완료 작업 노드가 후보다.
 등록한 `basis`는 선점할 때 노드 일감 본문에 기록한다.
@@ -431,7 +433,24 @@ Redmine 일감과 선행 `blocks` 관계를 만들고, 지도에서 예정 키�
 없으면 `next.retro`에 선택 사항으로 회고를 추천한다(`#1189`). 사용자가 회고를 고르면 `Root` 아래에 회고 노드를
 제안하고 동의 뒤 등록한다. 회고에서는 변경 범위의 중복·가독성·구조 대안을 점검해 노트에 남긴다.
 
-Root 마감은 모든 노드가 완료되고 안개가 모두 해소된 뒤 사용자 동의로 진행한다.
+### 골 오류와 재시작
+
+목적지 자체가 잘못된 경우에는 정지 → 골 재지정 → 재시작 흐름을 사용한다(`#1350`).
+
+- `wayfinder_edit_propose_tool`에 `op="halt"`와 정지 사유 `reason`을 전달하고 사용자 동의 뒤 `wayfinder_edit_apply_tool`로 적용한다. 정지 중에는 선점·분산 발주·노드 등록·Root 마감이 거절된다.
+- 새 목적지를 사용자와 확정한 뒤 `op="destination_reset"`과 새 목적지 `text`로 제안하고 동의 뒤 적용한다. 기존 노드를 재시작 대상으로 기록하고, 완료됐던 노드는 지도에서 `재검증`으로 전환하며 Redmine 일감을 「진행」·0%로 다시 연다. 일감 잠금이 남은 이전 노드가 있으면 골 재지정을 거절한다.
+- 재시작은 ① 골 쪽 프리필 → ② 바닥 쪽 프리필 → ③ 나머지 이전 노드 순으로 진행한다. 이 기간에는 새 노드 등록·선점·분산 발주가 거절된다.
+- `wayfinder_compare_tool(root_id, node_id)`로 이전 명세·플랜·체크리스트·판정표·마감 커밋과 변경 파일을 조회한다. 항목마다 사용자와 「맞음」·「다름」·「필요 없음」을 판정하고 `rows`와 `user_answer`로 기록한다.
+- 전부 맞음이면 `wayfinder_verified_tool`에 근거를 전달한다. 완료됐던 노드는 지도와 Redmine에서 다시 완료 처리하고, 미완료 노드는 기존 상태를 유지하며 재시작 대상에서 제외한다. 완료되지 않은 선행이 있으면 확인 닫기가 거절된다.
+- 다름·필요 없음이 있으면 사용자 동의 원문과 사유·담당을 담아 `wayfinder_rework_tool`로 재작업한다. 옛 스펙·플랜·판정표는 `이전골-<날짜>.md` 첨부 파일로 보존하고, 첨부 확인 뒤 본문에서 제거한다(`#1352`). 해당 노드 일감에서 새 인터뷰부터 시작해 롤백·수정하고 마감한다. 「필요 없음」 판정이 있었던 재시작 노드를 마감하면 지도에 「롤백됨」 기록이 남는다.
+- 예정 노드는 근거를 들어 `wayfinder_verified_tool`로 재시작 대상에서 제외하거나, 필요 없으면 사용자 동의 뒤 `node_out`으로 범위 밖에 옮긴다. 대상 처리가 끝나면 일반 진행 흐름으로 돌아온다.
+
+상태 조회에서 `next.kind`는 정지 중 `halted`, 재시작 중 `restart`이며, 재시작 단계는 `next.stage`,
+다음 대조 대상은 `next.compare`로 확인한다. 재시작 중 Redmine에 완료 상태로 남은 재검증 노드는
+`restart_reopen` 편집을 제안하고 동의 뒤 적용해 다시 열 수 있다.
+운영 저장소에서는 `AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.wayfinder status <Root>`로 지도 상태를 읽기 전용 JSON으로 조회할 수 있다.
+
+Root 마감은 정지 상태가 해소되고 모든 노드가 완료되고 안개가 모두 해소된 뒤 사용자 동의로 진행한다.
 
 ## 운영 문서 최신화
 
@@ -476,6 +495,7 @@ LLM 사용량을 기록하며, `--out`에는 이미 존재하는 디렉터리 �
 | `wayfinder_create` · `wayfinder_status` · `wayfinder_sync` · `wayfinder_propose` · `wayfinder_register` · `wayfinder_edit_propose` · `wayfinder_edit_apply` · `wayfinder_claim` · `wayfinder_verified` · `wayfinder_close` | 탐색형 큰 일감의 웨이파인더 맵(`ax-wayfinder`, `#982`·`#1000`) — Root 지도·Frontier·새 노드 제안/등록(안개 졸업·형제 중복)·안개/범위 밖/목적지 편집·Root 마감 사람 게이트 |
 | `wayfinder_impact_tool` | 영향 판정 대기 기록 및 선택한 노드의 재검증 전환(`#1096`) |
 | `wayfinder_verdict_tool` | 바닥 쪽 프리필 일감 본문의 판정표 기록·교체(`#1174`) |
+| `wayfinder_compare_tool` · `wayfinder_rework_tool` | 골 재지정 뒤 이전 작업 대조·사용자 동의에 따른 재작업(`#1350`·`#1352`) |
 | `wayfinder_dispatch_preview` · `wayfinder_dispatch` | 웨이파인더 분산 사이클의 발주 미리보기와 사용자 승인 발주 |
 | `wayfinder_review` · `wayfinder_cycle` | 분산 노드의 요청자 검수·Root 반영 및 다음 사이클·main 반영 판정 |
 | `rag_label` · `rag_labels` | RAG 검색 유용성 평가 라벨 기록·조회(`#855`·`#980`) |
