@@ -100,6 +100,12 @@ def test_archive():
     check("옮길 것 없으면 그대로", CB.archive("글만\n", date=DATE) == "글만\n")
     crlf = CB.archive(_node_body("\r\n"), date=DATE)
     check("CRLF 유지", "\n" not in crlf.replace("\r\n", "") and SB.parse(crlf) is None)
+    check("#1351 CRLF 본문도 절 제목을 읽는다(\\r 없이)", CB.prev_sections(crlf) == [CB.PREV_HEADING.format(date=DATE)],
+          CB.prev_sections(crlf))
+    crlf2 = CB.archive(SB.put(crlf, "## 문제·맥락\r\n- 새 골"), date="2026-12-21")
+    check("#1351 CRLF 두 번이면 절이 쌓임", CB.prev_sections(crlf2) == [CB.PREV_HEADING.format(date=DATE),
+                                                              CB.PREV_HEADING.format(date="2026-12-21")],
+          CB.prev_sections(crlf2))
     check("날짜 형식", _raises(lambda: CB.archive(body, date="12/20"), "YYYY-MM-DD"))
     bad = body + "\n<!-- ax:spec:end -->\n"
     check("표지 한 쌍 아니면 옮기지 않는다", _raises(lambda: CB.archive(bad, date=DATE), "한 쌍"))

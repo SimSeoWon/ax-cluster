@@ -3118,9 +3118,16 @@ def test_restart_rework_1350():
                   {"target": "체력 로그", "verdict": "필요 없음", "evidence": "새 골에 없다"}])
     got = WF.mark_verified(ROOT, a1, "검사 OK", rm=rm, logf=lg)
     check("#1350 다름이 있으면 확인 닫기 거절", got.get("refused") and "rework" in got["why"], str(got))
+    # 🔴 #1351 — 운영 Redmine 본문은 CRLF 다(LF 만 재던 검사가 rework IndexError 를 놓쳤다)
+    rm.issues[a1]["description"] = rm.issues[a1]["description"].replace("\r\n", "\n").replace("\n", "\r\n")
     before = rm.issues[a1]["description"]
-    got = WF.rework(ROOT, a1, "체력 컴포넌트가 옛 골 기준 — 롤백 필요", owner="claude",
-                    user_answer="1 재작업해", rm=rm, logf=lg)
+    real_today = WF._today
+    WF._today = lambda: "2026-01-02"             # 롤백됨 줄이 오늘이 아니라 절 날짜를 쓰는지 가르려고
+    try:
+        got = WF.rework(ROOT, a1, "체력 컴포넌트가 옛 골 기준 — 롤백 필요", owner="claude",
+                        user_answer="1 재작업해", rm=rm, logf=lg)
+    finally:
+        WF._today = real_today
     blk = MB.parse(rm.issues[ROOT]["description"])
     after = rm.issues[a1]["description"]
     check("#1350 재작업 ok — 지도 작업중 · 재시작 대상 유지", got["ok"] and blk.node(a1).state == WF.WORKING
@@ -3130,6 +3137,9 @@ def test_restart_rework_1350():
           and CB.parse(after) is not None and len(CB.prev_sections(after)) == 1, after)
     check("#1350 재작업 — 이미 열린 일감은 상태 쓰기 없음", rm.issues[a1]["status"] == "진행"
           and "재작업" in rm.issues[a1]["journals"][-1]["notes"])
+    check("#1351 CRLF 재작업 — 노트에 옮긴 절 제목(\\r 없음)",
+          "「이전 골 기준 (골 재지정 2026-01-02)」 절로 옮겼다" in rm.issues[a1]["journals"][-1]["notes"]
+          and CB.prev_sections(after) == ["## 이전 골 기준 (골 재지정 2026-01-02)"], rm.issues[a1]["journals"][-1]["notes"])
     check("#1350 재작업 — 영역 밖 본문 보존", after.split("## 이전 골 기준")[0].strip() in before)
     _cmp(rm, c["A1a"])
     got = WF.mark_verified(ROOT, c["A1a"], "검사 OK", rm=rm, logf=lg)
@@ -3143,6 +3153,8 @@ def test_restart_rework_1350():
     check("#1350 필요 없음이 있던 노드 마감 → 롤백됨 절(상태는 완료)", blk.node(c["A1"]).state == WF.DONE
           and len(blk.rollback) == 1 and blk.rollback[0].startswith(f"#{c['A1']} — ")
           and "필요 없음: 체력 로그" in blk.rollback[0] and "## 롤백됨" in rm.issues[ROOT]["description"], str(blk.rollback))
+    check("#1351 롤백됨 줄 날짜 = 이전 골 기준 절 날짜(CRLF 본문 · 오늘 아님)",
+          blk.rollback[0].startswith(f"#{c['A1']} — 2026-01-02 · "), str(blk.rollback))
     assert WF.judge_impact(ROOT, WF.NO_IMPACT, "롤백은 체력 컴포넌트 안 — 전투 조사 결론 그대로", rm=rm, logf=lg)["ok"]
     nxt = WF.next_action(MB.parse(rm.issues[ROOT]["description"]))
     check("#1350 판정 뒤 남은 이전 노드는 재시작", nxt["kind"] == "restart" and nxt["compare"]["id"] == c["A1a"], str(nxt))

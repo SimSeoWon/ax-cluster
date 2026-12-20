@@ -244,4 +244,5 @@ def archive(body: str, *, date: str, kinds=("spec", "plan", "verdict")) -> str:
 
 def prev_sections(body: str) -> list[str]:
     """본문의 「이전 골 기준」 절 제목들(쌓인 순서)."""
-    return re.findall(r"(?m)^## 이전 골 기준 \(골 재지정 \d{4}-\d{2}-\d{2}\)$", body or "")
+    # 🔴 #1351 — Redmine 본문은 CRLF 다: 줄 끝 \r 을 허용하고 제목에는 싣지 않는다
+    return re.findall(r"(?m)^(## 이전 골 기준 \(골 재지정 \d{4}-\d{2}-\d{2}\))\r?$", body or "")
