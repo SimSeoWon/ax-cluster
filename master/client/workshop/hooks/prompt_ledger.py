@@ -129,7 +129,7 @@ def main(argv=None, stdin=None) -> int:
         client.HTTP_TIMEOUT = HTTP_TIMEOUT_SEC
         got = client.queue_api(root)("POST", "/api/v1/interview/prompt", {
             "text": text, "session": str(data.get("session_id") or ""),
-            "source": opts.get("source") or "claude", "kind": "choice" if choice else "input"})
+            "source": opts.get("source") or "claude", **({"kind": "choice"} if choice else {})})
         if isinstance(got, dict) and got.get("ok"):
             prompt_id = got.get("id")
             if isinstance(prompt_id, str) and prompt_id and data.get("session_id"):

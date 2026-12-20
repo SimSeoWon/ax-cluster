@@ -176,7 +176,8 @@ def t_choice_1340(root: Path) -> None:
     p, call = run(root, sample, mode="raise")
     check("[중요] #1340 선택 기록 실패 → rc 0(fail-open)", p.returncode == 0 and "[입력 장부]" in p.stderr, p.stderr)
     p, call = run(root, {"prompt": "평소 입력", "session_id": "s-2"})
-    check("#1340 채팅 입력은 kind=input", call.get("payload", {}).get("kind") == "input", str(call))
+    check("[중요] #1340 채팅 입력은 kind 를 싣지 않는다(옛 8101 과 호환 — 재기동 전 422 방지)",
+          "kind" not in call.get("payload", {}) and call.get("payload", {}).get("text") == "평소 입력", str(call))
 
 
 def main() -> int:
