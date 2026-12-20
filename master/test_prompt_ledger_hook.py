@@ -149,6 +149,36 @@ def t_auth_notice_1072(root: Path) -> None:
     check("#1072 대기 없음 + 장부 실패 → stdout 0", p.stdout.strip() == "", p.stdout)
 
 
+def t_choice_1340(root: Path) -> None:
+    """#1340 — PostToolUse AskUserQuestion 선택을 kind=choice 로 같은 장부에 · 다른 도구·빈 답은 조용히."""
+    sample = json.loads((REPO_ROOT / "tests" / "e2e" / "1340" / "k4_choice.json").read_text(encoding="utf-8"))
+    sample["cwd"] = str(root)
+    p, call = run(root, sample)
+    pay = call.get("payload", {})
+    check("[중요] #1340 선택 → 고른 보기 글 · kind=choice", pay.get("text") == "보기 A" and pay.get("kind") == "choice"
+          and pay.get("session") == "e2e1340", str(call))
+    check("#1340 선택 → PostToolUse 컨텍스트에 입력 ID만", p.returncode == 0 and json.loads(p.stdout) == {
+        "hookSpecificOutput": {"hookEventName": "PostToolUse",
+                               "additionalContext": "AX interview prompt_id for this choice: test-prompt"}},
+          p.stdout + p.stderr)
+    multi = {**sample, "tool_response": {"answers": {"Q1": "A", "Q2": "X, Y"}}}
+    p, call = run(root, multi)
+    check("#1340 질문 둘 → 「질문 → 답」 줄", call.get("payload", {}).get("text") == "Q1 → A\nQ2 → X, Y", str(call))
+    only_input = {**sample, "tool_response": "text only", "tool_input": {"answers": {"Q": "B"}}}
+    p, call = run(root, only_input)
+    check("#1340 응답에 answers 없으면 tool_input 의 answers", call.get("payload", {}).get("text") == "B", str(call))
+    p, call = run(root, {**sample, "tool_name": "Bash"})
+    check("#1340 다른 도구 → 보내지 않음 · stdout 0", p.returncode == 0 and not call and p.stdout == "", str(call))
+    p, call = run(root, {**sample, "tool_response": {"answers": {}}})
+    check("#1340 빈 답 → 보내지 않음", p.returncode == 0 and not call, str(call))
+    p, call = run(root, {**sample, "tool_response": {"answers": {"Q": "  "}}})
+    check("#1340 공백 답 → 보내지 않음", p.returncode == 0 and not call, str(call))
+    p, call = run(root, sample, mode="raise")
+    check("[중요] #1340 선택 기록 실패 → rc 0(fail-open)", p.returncode == 0 and "[입력 장부]" in p.stderr, p.stderr)
+    p, call = run(root, {"prompt": "평소 입력", "session_id": "s-2"})
+    check("#1340 채팅 입력은 kind=input", call.get("payload", {}).get("kind") == "input", str(call))
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="ax-hook-") as d:
         root = Path(d)
@@ -221,6 +251,7 @@ def main() -> int:
               and "클라가 없다" not in p.stderr, p.stderr)
         t_repo_client_path(root)
         t_auth_notice_1072(root)
+        t_choice_1340(root)
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_prompt_ledger_hook: {PASS}/{total} 통과")
     return 1 if FAIL else 0

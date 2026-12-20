@@ -8,6 +8,9 @@
 
 ## 계약
 
+- `#1340` — 같은 스크립트를 PostToolUse(matcher AskUserQuestion)에도 건다. 선택지 창에서 고른 글을
+  `kind: choice` 로 같은 장부에 적고 입력 ID 를 넘긴다(모델이 쓰지 않는 기록 — #1037 과 같은 등급).
+
 - 입력: Claude Code·Codex 공통 `UserPromptSubmit` JSON — `prompt`·`session_id`·`cwd`(Codex 0.172.0 스키마
   `user-prompt-submit.command.input` 실측).
 - 경로: 배달된 클라(`client_mcp.queue_api`) → 8101 `POST /api/v1/interview/prompt`(프로젝트 태그는 클라가 붙인다).
@@ -81,13 +84,37 @@ def _load_client(root: Path):
     raise RuntimeError(f"클라가 없다 ({lib} · {REPO_CLIENT})")
 
 
+def choice_text(data: dict) -> str:
+    """선택지 창(AskUserQuestion) PostToolUse 입력에서 사람이 고른 글을 꺼낸다(#1340).
+
+    실측(2026-12-20): tool_response.answers = {질문 글: 고른 보기 글}, 복수 선택은 "A, B" 한 글이다.
+    질문이 하나면 그 답 글, 둘 이상이면 "질문 → 답" 줄을 잇는다. 다른 도구·답 없음은 빈 문자열.
+    """
+    if data.get("tool_name") != "AskUserQuestion":
+        return ""
+    answers = None
+    for part in ("tool_response", "tool_input"):
+        got = data.get(part)
+        if isinstance(got, dict) and isinstance(got.get("answers"), dict):
+            answers = got["answers"]
+            break
+    if not answers:
+        return ""
+    rows = [(str(q), a) for q, a in answers.items() if isinstance(a, str) and a.strip()]
+    if len(rows) == 1:
+        return rows[0][1]
+    return "\n".join(f"{q} → {a}" for q, a in rows)
+
+
 def main(argv=None, stdin=None) -> int:
     opts = _args(sys.argv[1:] if argv is None else argv)
     try:
         data = json.load(stdin or sys.stdin)
     except ValueError:
         return 0
-    text = data.get("prompt")
+    event = data.get("hook_event_name") if isinstance(data, dict) else None
+    choice = event == "PostToolUse"
+    text = choice_text(data) if choice else data.get("prompt")
     if not isinstance(text, str) or not text.strip():
         return 0
     if opts.get("root"):
@@ -102,23 +129,23 @@ def main(argv=None, stdin=None) -> int:
         client.HTTP_TIMEOUT = HTTP_TIMEOUT_SEC
         got = client.queue_api(root)("POST", "/api/v1/interview/prompt", {
             "text": text, "session": str(data.get("session_id") or ""),
-            "source": opts.get("source") or "claude"})
+            "source": opts.get("source") or "claude", "kind": "choice" if choice else "input"})
         if isinstance(got, dict) and got.get("ok"):
             prompt_id = got.get("id")
             if isinstance(prompt_id, str) and prompt_id and data.get("session_id"):
-                lines.append(f"AX interview prompt_id for this user turn: {prompt_id}")
+                lines.append(f"AX interview prompt_id for this {'choice' if choice else 'user turn'}: {prompt_id}")
         else:
             why = got.get("why") or got.get("status") if isinstance(got, dict) else got
             print(f"[입력 장부] 기록 안 됨 — {str(why)[:160]}", file=sys.stderr)
     except Exception as e:                              # noqa: BLE001 — fail-open
         print(f"[입력 장부] 건너뜀 — {str(e).splitlines()[0][:160] if str(e) else type(e).__name__}",
               file=sys.stderr)
-    notice = auth_notice()
+    notice = "" if choice else auth_notice()
     if notice:
         lines.append(notice)
     if lines:
         print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "UserPromptSubmit",
+            "hookEventName": "PostToolUse" if choice else "UserPromptSubmit",
             "additionalContext": "\n".join(lines),
         }}))
     return 0
