@@ -201,6 +201,10 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
   `approves`=[commit · push · force · reset · branch-delete · tag-delete · rebase 중 대상])로 묻는다. 답은 Y = option 1 +
   confirm, N = option 2 + stop, Y/N 이 아닌 답은 option 없이 followup 으로 적고 다시 묻는다. PreToolUse 가드는 이 칸과
   최신 답만 본다 — 칸 없는 질문의 승인으로는 커밋·push·파괴적 git 이 풀리지 않는다.
+  🔴 `#1339` — git 승인은 `scope={repo: 실행할 저장소 절대 경로(worktree 면 그 경로), branch: 현재 브랜치}` 도 싣는다.
+  가드는 명령의 실제 저장소·브랜치와 대조하고, 범위가 없거나 다르면 풀리지 않는다. 가드가 「판정 불가」로 막은 명령은
+  단순한 형태로 다시 쓰거나, 막힌 원문을 보이고 `approves=["unresolved"]`·`scope={command: 원문 그대로}` 로 물어
+  Y 뒤 같은 원문을 한 번 실행한다.
 - 🔴 `#1169` — 자동 리뷰 지적(R 항목)을 고친 커밋은 메시지 끝 트레일러에 행 번호까지 적는다:
   `Fixes-Review: R660-1, R662-4`. 마감(`ax-projects:issue_finish_tool`, `confirm=True`) 때 범위 커밋의 이 줄만 읽어 그 항목을
   `applied` + 그 커밋으로 기록한다 — 본문·제목의 R 번호 언급은 읽지 않는다. `dismissed`·다른 커밋 `applied` 는

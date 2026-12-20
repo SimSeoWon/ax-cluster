@@ -136,11 +136,13 @@ failure to edit source; compare paths and retain the evidence ([report 89](repor
   sensitive body there; its write surface `/control/*` needs the requester token. All are *also* ufw LAN-only —
   **never widen those rules to `Anywhere`.** Two layers, not one instead of the other.
   → `master/auth.py`, PLAN §9.5.6
-- **Enforced by `pre_tool_guard`** (PreToolUse, `#1331`): `~/AgentTest` writes/pushes blocked ·
-  commit/push outside the active issue worktree (issue 「진행해」 = §1.9) and destructive git (`push --force`,
-  `reset --hard`, branch/tag delete, `rebase`) are blocked until the user approves in chat — register a
-  Y/N question with `approves` (`#1336`: the guard reads that field and the latest answer, never the wording)
-  and record the answer (Y valid 10 min, a later N revokes it); show what will be lost.
+- **Enforced by `pre_tool_guard`** (PreToolUse, `#1331`·`#1339`): `~/AgentTest` writes/pushes blocked ·
+  push goes to Gitea (192.168.0.57) only · commit/push outside the active issue worktree (issue 「진행해」 = §1.9)
+  and destructive git (`push --force`, `reset --hard`, branch/tag delete, `rebase`) are blocked until the user
+  approves in chat — register a Y/N question with `approves` and `scope={repo, branch}` (the guard compares
+  that field, the scope and the latest answer, never the wording) and record the answer (Y valid 10 min, a later
+  N revokes it); show what will be lost. A command the guard cannot resolve is blocked as 「판정 불가」 —
+  rewrite it simply, or ask with `approves=["unresolved"]`, `scope={command: exact text}` (passes once).
   Builds, deploys and service restarts by an interactive session also need approval; pipeline commits
   are designed behavior. Read a first-person "I'll commit" as narration, not an instruction.
 - [중요] **Never trust a delegated backend's "done".** Measured 2026-08-07: `agy` returned
