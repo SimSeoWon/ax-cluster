@@ -26,9 +26,22 @@ def check(name, ok, detail=""):
         print(f"FAIL {name} {detail}")
 
 
+def fake_dests(url):
+    """대역 push 목적지 — url 이 None 이면 확인 불가, 빈 값이면 원격 이름으로(github → GitHub, 나머지 → Gitea)."""
+    def look(where, gargs, cfg=()):
+        if url is None:
+            return None
+        if url:
+            return [url]
+        remote = G._push_split(gargs)[0] or "origin"
+        return ["git@github.com:SimSeoWon/ax-cluster.git" if "github" in remote
+                else "gitea@192.168.0.57:Sim/ax-cluster.git"]
+    return look
+
+
 def b(cmd, cwd="/home/sim/ax-cluster", issue=None, key=False, ok=(), url=""):
     return G.judge_bash(cmd, cwd, issue, staged_key=lambda *a: key, approved=lambda kind: kind in ok,
-                        remote_url=lambda where, name: url)[0]
+                        remote_url=fake_dests(url))[0]
 
 
 # 차단
@@ -75,7 +88,8 @@ check("승인 뒤에도 키 든 커밋 차단", b("git commit -m x", key=True, o
 check("--no-pager 뒤 커밋도 승인 대상", b("git --no-pager commit -m x") == "deny")
 check("--git-dir 뒤 reset --hard 파괴적", b("git --git-dir=/x/.git reset --hard HEAD", cwd=ISSUE_TREE, issue=77) == "deny")
 check("push -u github 차단(worktree 안)", b("git push -u github main", cwd=ISSUE_TREE, issue=77) == "deny")
-check("--repo=github 차단", b("git push --repo=github main", cwd=ISSUE_TREE, issue=77) == "deny")
+check("--repo=github 차단", b("git push --repo=github", cwd=ISSUE_TREE, issue=77) == "deny")
+check("위치 인수가 --repo 보다 앞선다", G._push_split(["--repo=github", "main"]) == ("main", []))
 check("원격 URL 이 github.com 이면 차단", b("git push mirror main", cwd=ISSUE_TREE, issue=77,
                                        url="git@github.com:x/y.git") == "deny")
 check("origin push 는 worktree 안 통과", b("git push origin issue/77", cwd=ISSUE_TREE, issue=77) is None)
@@ -115,7 +129,7 @@ check("짝 없는 따옴표는 옛 판정으로", b("git push github main '") ==
 # 판정 불가 (#1339 T1) — 확정 못 하는 실행 위치·쓰기 대상·저장소는 멈춘다. 사유까지 본다
 def r(cmd, cwd="/home/sim/ax-cluster", issue=None, key=False, ok=(), url=""):
     return G.judge_bash(cmd, cwd, issue, staged_key=lambda *a: key, approved=lambda kind: kind in ok,
-                        remote_url=lambda where, name: url)
+                        remote_url=fake_dests(url))
 
 
 def unsure(res):
@@ -161,6 +175,62 @@ check("<<- 는 탭을 떼고 끝난다", r("cat <<-EOF\n\tEOF\nrm ~/AgentTest/x"
 check("해석 실패 + 쓰기 명령은 판정 불가", unsure(r("echo 'x; rm a", cwd="/tmp")))
 check("해석 실패 + 읽기는 통과", r("ls 'x", cwd="/tmp")[0] is None)
 check("split_ops 연산자", [s["op"] for s in G.split_ops("a; b && c || d | e & f")] == [None, ";", "&&", "||", "|", "&"])
+
+# push 허용 목록 (#1339 T2) — 실제 git 저장소에서 목적지를 푼다. Gitea(192.168.0.57)만 통과
+import subprocess as _sp
+import tempfile as _tf
+_tmp = _tf.mkdtemp(prefix="guard_push_")
+_sp.run(["git", "init", "-q", "-b", "issue/77", _tmp], check=True)
+for _k, _v in (("remote.origin.url", "gitea@192.168.0.57:Sim/ax-cluster.git"),
+               ("remote.github.url", "https://github.com/SimSeoWon/ax-cluster.git"),
+               ("remote.github.pushurl", "DISABLED-github-is-a-gitea-push-mirror"),
+               ("remote.node.url", "sim@192.168.0.43:ax-cluster"),
+               ("remote.both.url", "gitea@192.168.0.57:Sim/x.git")):
+    _sp.run(["git", "-C", _tmp, "config", _k, _v], check=True)
+_sp.run(["git", "-C", _tmp, "config", "--add", "remote.both.pushurl", "gitea@192.168.0.57:Sim/x.git"], check=True)
+_sp.run(["git", "-C", _tmp, "config", "--add", "remote.both.pushurl", "git@github.com:x/y.git"], check=True)
+
+
+def p(cmd, issue=77):
+    return G.judge_bash(cmd, _tmp, issue, staged_key=lambda *a: False, approved=lambda kind: False)
+
+
+def tree77(where, issue):
+    return True
+
+
+_orig_in = G._in_issue_tree
+G._in_issue_tree = tree77
+try:
+    check("push_dests origin = Gitea", G.push_dests(_tmp, ["origin", "x"]) == ["gitea@192.168.0.57:Sim/ax-cluster.git"])
+    check("origin push 통과(실제 저장소)", p("git push origin issue/77")[0] is None)
+    check("K1 -c pushurl GitHub 덮어쓰기 차단",
+          "Gitea" in p("git -c remote.origin.pushurl=git@github.com:x/y.git push origin issue/77")[1])
+    check("K2 node(.43) push 차단", "Gitea" in p("git push node issue/77")[1])
+    check("pushurl 이 막힌 github 도 차단", "Gitea" in p("git push github issue/77")[1])
+    check("pushurl 여럿 중 하나라도 밖이면 차단", "Gitea" in p("git push both issue/77")[1])
+    check("URL 직접 push 차단", "Gitea" in p("git push https://github.com/x/y.git issue/77")[1])
+    check("URL 직접 Gitea 통과", p("git push gitea@192.168.0.57:Sim/ax-cluster.git issue/77")[0] is None)
+    check("기본 원격(origin) push 통과", p("git push")[0] is None)
+    _sp.run(["git", "-C", _tmp, "config", "remote.pushDefault", "node"], check=True)
+    check("remote.pushDefault=node 기본 push 차단", "Gitea" in p("git push")[1])
+    _sp.run(["git", "-C", _tmp, "config", "branch.issue/77.pushRemote", "origin"], check=True)
+    check("branch.pushRemote 가 pushDefault 보다 앞선다", p("git push")[0] is None)
+    check("-c remote.pushDefault 도 반영", "Gitea" in p("git -c branch.issue/77.pushRemote=node push")[1])
+    check("없는 원격은 판정 불가", unsure(p("git push nowhere issue/77")))
+    check("--repo=node 차단", "Gitea" in p("git push --repo=node")[1])
+    _sp.run(["git", "-C", _tmp, "config", "url.git@github.com:.pushInsteadOf", "gitea@192.168.0.57:"], check=True)
+    check("pushInsteadOf 반영(원격 이름)", "Gitea" in p("git push origin issue/77")[1])
+    check("pushInsteadOf 있으면 URL 인수는 판정 불가",
+          unsure(p("git push gitea@192.168.0.57:Sim/ax-cluster.git issue/77")))
+finally:
+    G._in_issue_tree = _orig_in
+check("worktree 사본도 운영 저장소를 가리킨다", G.REPO.name != "1339" and G.ISSUES.name == ".ax-issues"
+      and G.REPO.parent.name != ".ax-issues")
+check("url_host scp·ssh·https", [G.url_host(u) for u in ("gitea@192.168.0.57:a/b.git", "ssh://gitea@192.168.0.57:22/a",
+                                                         "https://u:p@github.com/x", "/srv/repo.git")]
+      == ["192.168.0.57", "192.168.0.57", "github.com", ""])
+check("사유에 자격증명을 싣지 않는다", "p@" not in G._redact("https://u:p@github.com/x"))
 
 # API 키 검사 (#1336 T3) — 실제 임시 git 저장소로: -am · 경로 커밋 · 삭제 키 · 조회 실패
 def git(repo, *args):
@@ -237,6 +307,8 @@ check("잠금: active 가 문자열 → 활성 없음", G._active_issue(ledger(N
 check("잠금: 정상 → 일감 번호", G._active_issue(ledger(None, raw='{"active": {"issue_id": 77, "state": "active"}}')) == 77)
 # 실경로 — 주입 없이 저장소 루트의 장부·잠금·worktree 루트를 가리키는가 (#1331 C2 실측 실패)
 ROOT = Path(__file__).resolve().parents[1]
+if ROOT.parent.name == ".ax-issues":                    # 일감 worktree 에서 돌면 운영 저장소가 기준(#1339)
+    ROOT = ROOT.parent.parent
 check("실경로: REPO = 저장소 루트", G.REPO == ROOT, str(G.REPO))
 check("실경로: 장부 = AXCluster/interview_ledger.json", G.LEDGER == ROOT / "AXCluster" / "interview_ledger.json", str(G.LEDGER))
 check("실경로: 잠금 = AXCluster/issue_lock.json", G.LOCK == ROOT / "AXCluster" / "issue_lock.json", str(G.LOCK))

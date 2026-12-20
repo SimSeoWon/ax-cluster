@@ -26,6 +26,8 @@ from pathlib import Path
 HOME = "/home/sim"
 AT_ROOT = HOME + "/AgentTest"
 REPO = Path(__file__).resolve().parents[4]
+if REPO.parent.name == ".ax-issues":                    # 일감 worktree 사본도 운영 저장소의 잠금·장부를 본다(#1339 K3)
+    REPO = REPO.parent.parent
 LOCK = REPO / "AXCluster" / "issue_lock.json"
 ISSUES = REPO / ".ax-issues"
 LEDGER = REPO / "AXCluster" / "interview_ledger.json"
@@ -515,12 +517,12 @@ def _write_targets(name: str, args: list) -> list:
 
 
 def _git_parse(words: list, cwd: str):
-    """git 전역 옵션을 읽는다 → (실행 위치, 하위 명령, 인수, 저장소 덮어쓰기 옵션 목록).
+    """git 전역 옵션을 읽는다 → (실행 위치, 하위 명령, 인수, 저장소 덮어쓰기 옵션 목록, -c 설정 목록).
 
     `--git-dir`·`--work-tree`·`-c core.worktree`·`-c core.bare` 는 실제로 바뀌는 저장소를 확정할 수 없게 한다 —
     네 번째 칸에 모아 commit·push·파괴적 git 을 판정 불가로 돌린다(R1090-2 · R1097-2).
     """
-    where, i, tree, over = cwd, 1, None, []
+    where, i, tree, over, cfg = cwd, 1, None, [], []
     while i < len(words) and words[i].startswith("-"):
         t = words[i]
         val = words[i + 1] if i + 1 < len(words) else ""
@@ -528,6 +530,10 @@ def _git_parse(words: list, cwd: str):
             over.append(t.split("=", 1)[0])
         if t == "-c" and val.split("=", 1)[0].lower() in ("core.worktree", "core.bare"):
             over.append("-c " + val.split("=", 1)[0])
+        if t == "-c":
+            cfg.append(val)
+        elif t.startswith("-c") and len(t) > 2:
+            cfg.append(t[2:])
         if t == "-C":
             where = _abs(val, where) if where else (val if val.startswith("/") else None)
         elif t == "--work-tree" or t.startswith("--work-tree="):
@@ -537,7 +543,7 @@ def _git_parse(words: list, cwd: str):
             tree = tree or (os.path.dirname(gd) if os.path.basename(gd) == ".git" else gd)
         i += 2 if t in GIT_VALUE_OPTS else 1
     verb = words[i] if i < len(words) else ""
-    return tree or where, verb, words[i + 1:], over
+    return tree or where, verb, words[i + 1:], over, cfg
 
 
 def _short_has(args: list, letters: str) -> bool:
@@ -550,7 +556,7 @@ def git_destructive(verb: str, args: list):
         if (_short_has(args, "fd") or any(a in ("--force", "--delete", "--mirror", "--prune") or
                                           a.startswith("--force-with-lease") for a in args)):
             return "force", "push --force/삭제/미러"
-        if any(o.startswith(("+", ":")) for o in _push_operands(args)[1:]):
+        if any(o.startswith(("+", ":")) for o in _push_split(args)[1]):
             return "force", "push 강제 refspec(+)·원격 참조 삭제(:)"
     if verb == "reset" and "--hard" in args:
         return "reset", "reset --hard"
@@ -563,30 +569,88 @@ def git_destructive(verb: str, args: list):
     return "", ""
 
 
-def _push_operands(args: list) -> list:
-    """push 의 [원격, refspec…] — 값을 받는 옵션의 값은 뺀다. --repo= 는 원격이다."""
-    out, i = [], 0
+PUSH_VALUE_OPTS = {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
+GITEA_HOST = "192.168.0.57"
+
+
+def _push_split(args: list):
+    """push 의 (저장소, refspec 목록) — 위치 인수 첫째가 저장소이고 없으면 --repo, 그것도 없으면 None(기본 원격).
+
+    git 은 위치 인수가 있으면 --repo 보다 그것을 쓴다(R1097-34). 값을 받는 옵션의 값은 refspec 이 아니다.
+    """
+    pos, repo, i, raw = [], None, 0, False
     while i < len(args):
         a = args[i]
-        if a.startswith("--repo="):
-            out.insert(0, a.split("=", 1)[1])
-        elif a in ("-o", "--push-option", "--receive-pack", "--exec", "--repo"):
+        if raw or not a.startswith("-") or a == "-":
+            pos.append(a)
+        elif a == "--":
+            raw = True
+        elif a.startswith("--repo="):
+            repo = a.split("=", 1)[1]
+        elif a in PUSH_VALUE_OPTS:
             if a == "--repo" and i + 1 < len(args):
-                out.insert(0, args[i + 1])
+                repo = args[i + 1]
             i += 1
-        elif not a.startswith("-"):
-            out.append(a)
         i += 1
-    return out
+    return (pos[0], pos[1:]) if pos else (repo, [])
 
 
-def _remote_url(where: str, name: str) -> str:
+def _push_operands(args: list) -> list:
+    """push 의 [원격, refspec…] — 옛 호출용."""
+    remote, refs = _push_split(args)
+    return ([remote] if remote else []) + refs
+
+
+def push_dests(where: str, gargs: list, cfg=()):
+    """git 이 실제로 쓸 push URL 목록 — 확인할 수 없으면 None (R1090-3·4·5 · R1097-3·4·5·29).
+
+    원격을 생략하면 branch.<b>.pushRemote → remote.pushDefault → branch.<b>.remote → origin 순으로 고른다.
+    이름이면 `remote get-url --push --all`(pushurl·insteadOf 반영), URL·경로면 `ls-remote --get-url`(insteadOf 반영)이고
+    pushInsteadOf 규칙이 하나라도 있으면 URL 인수는 확인 불가다. 명령의 -c 설정을 같은 조회에 싣는다.
+    """
+    remote, _ = _push_split(gargs)
+    pre = ["git"] + [x for kv in cfg for x in ("-c", kv)] + ["-C", where]
+
+    def q(*a):
+        r = subprocess.run(pre + list(a), capture_output=True, text=True, timeout=GIT_TIMEOUT)
+        return r.returncode, r.stdout.strip()
+
     try:
-        r = subprocess.run(["git", "-C", where, "config", "--get", f"remote.{name}.url"],
-                           capture_output=True, text=True, timeout=3)
-        return r.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
+        if not remote:
+            rc, br = q("symbolic-ref", "--short", "-q", "HEAD")
+            keys = ([f"branch.{br}.pushRemote"] if rc == 0 and br else []) + ["remote.pushDefault"] + (
+                [f"branch.{br}.remote"] if rc == 0 and br else [])
+            for k in keys:
+                rc, v = q("config", "--get", k)
+                if rc == 0 and v:
+                    remote = v
+                    break
+                if rc not in (0, 1):
+                    return None
+            remote = remote or "origin"
+        if remote == ".":
+            return ["."]                                    # 같은 저장소의 로컬 참조 — 원격 push 가 아니다
+        if "/" in remote or ":" in remote:
+            rc, url = q("ls-remote", "--get-url", remote)
+            rc2, _ = q("config", "--get-regexp", r"^url\..*\.pushinsteadof$")
+            return [url] if rc == 0 and url and rc2 == 1 else None
+        rc, out = q("remote", "get-url", "--push", "--all", remote)
+        return out.splitlines() if rc == 0 and out else None
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return None
+
+
+def url_host(url: str) -> str:
+    """URL·scp 형식(user@host:path)의 호스트 — 로컬 경로면 빈 문자열."""
+    m = re.match(r"^[a-z][a-z0-9+.-]*://(?:[^@/]*@)?(\[[^\]]+\]|[^:/]+)", url, re.I)
+    if m:
+        return "" if url.lower().startswith("file:") else m.group(1).lower()
+    m = re.match(r"^(?:[^@/:]+@)?([^:/]+):", url)
+    return m.group(1).lower() if m and not url.startswith("/") else ""
+
+
+def _redact(url: str) -> str:
+    return re.sub(r"//[^@/]*@", "//***@", url)
 
 
 def _curl_writes(args: list) -> bool:
@@ -614,6 +678,7 @@ REASON = {
     "systemctl": "AX 서비스는 sudo -n /usr/bin/systemctl 로 다룬다(polkit 멈춤 회피)",
     "redmine": "Redmine 쓰기는 ax-client MCP 로만 — 직접 API 호출·키 조회 금지",
     "github": "GitHub 는 Gitea 푸시 미러 — origin(Gitea)에만 push 한다",
+    "gitea": "push 는 Gitea(192.168.0.57)로만 — 목적지 {} 는 Gitea 가 아니다(GitHub 는 Gitea 푸시 미러)",
 }
 
 
@@ -713,21 +778,18 @@ def _rule_command(seg: str, name: str, args: list, sudo_n: bool) -> str:
     return ""
 
 
-def _is_github(where: str, gargs: list, remote_url) -> bool:
-    ops = _push_operands(gargs)
-    remote = ops[0] if ops else ""
-    if not remote:
-        return False
-    return remote == "github" or "github.com" in remote or (
-        bool(re.fullmatch(r"[\w.-]+", remote)) and "github.com" in remote_url(where, remote))
-
-
 def _rule_git(git, issue, staged_key, approved, remote_url, env=()) -> str:
     """git 하위 명령 — GitHub push · 파괴적(종류별 승인) · commit/push(worktree 또는 승인) · 키."""
     where, verb, gargs = git[:3]
     over = list(git[3]) if len(git) > 3 else []
-    if verb == "push" and _is_github(where, gargs, remote_url):
-        return REASON["github"]
+    cfg = list(git[4]) if len(git) > 4 else []
+    if verb == "push" and not (over or env):
+        dests = remote_url(where, gargs, cfg)
+        if dests is None:
+            return _unsure("push 목적지를 확인할 수 없다(원격 조회 실패·없는 원격·pushInsteadOf)")
+        bad = [u for u in dests if u != "." and url_host(u) != GITEA_HOST]
+        if bad:
+            return REASON["gitea"].format(_redact(bad[0]))
     kind, what = git_destructive(verb, gargs)
     if (what or verb in ("commit", "push")) and (over or env):
         return _unsure(f"git {verb} 의 실제 저장소를 확정할 수 없다({', '.join(over + list(env))})")
@@ -785,7 +847,7 @@ def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda 
     pushd/popd · cd -). 위치를 모르거나 위치마다 판정이 갈리면 그 명령은 판정 불가로 멈춘다.
     """
     staged_key = staged_key or _staged_has_key
-    remote_url = remote_url or _remote_url
+    remote_url = remote_url or push_dests
     if RM_KEY.search(cmd):
         return "deny", REASON["redmine"]
     try:
