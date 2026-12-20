@@ -451,6 +451,16 @@ def test_client_tools():
     spec = next(t for t in M.TOOLS if t["name"] == "list_fixes")
     check("④ #1270 스키마 stale_only(boolean)",
           spec["inputSchema"]["properties"].get("stale_only", {}).get("type") == "boolean", str(spec["inputSchema"]))
+    M.dispatch_tool("list_fixes", {"priority": "P0,검증 대기"}, api=api)
+    check("④ #1342 list_fixes priority → 쿼리(한글·공백 인코딩)",
+          calls[-1] == ("GET", "/fixes?priority=P0%2C%EA%B2%80%EC%A6%9D%20%EB%8C%80%EA%B8%B0", None), str(calls[-1]))
+    M.dispatch_tool("list_fixes", {"priority": "  "}, api=api)
+    check("④ #1342 빈 priority 는 싣지 않는다", calls[-1] == ("GET", "/fixes", None), str(calls[-1]))
+    check("④ #1342 스키마 priority(string) · 설명에 우선순위 값",
+          spec["inputSchema"]["properties"].get("priority", {}).get("type") == "string"
+          and "검증 대기" in spec["description"] and "미평가" in spec["description"], str(spec["inputSchema"]))
+    gspec = next(t for t in M.TOOLS if t["name"] == "get_fix")
+    check("④ #1342 get_fix 설명에 우선순위·평가", "우선순위" in gspec["description"] and "판단 근거" in gspec["description"])
     for bad in ({"issue": "abc"}, {"open_only": "yes"}, {"stale_only": "yes"}):
         n = len(calls)
         try:
@@ -1118,6 +1128,14 @@ def test_flow_config_root():
             pass
         check("⑥ #1270 CLI list --stale-only 가 도구로 간다",
               any(isinstance(x, tuple) and x[1].get("stale_only") is True for x in seen[n1:]), str(seen[n1:]))
+        n2 = len(seen)
+        try:
+            with redirect_stdout(io.StringIO()):
+                FF.main(["--config-root", str(tmp), "list", "--priority", "P0,검증 대기"])
+        except SystemExit:
+            pass
+        check("⑥ #1342 CLI list --priority 가 도구로 간다",
+              any(isinstance(x, tuple) and x[1].get("priority") == "P0,검증 대기" for x in seen[n2:]), str(seen[n2:]))
         check("⑥ #1180 큐 호출은 설정 루트로", seen and seen[0] == tmp, str(seen))
         check("⑥ #1180 list 필터가 도구로 간다", seen[1] == ("list", {"issue": "1177", "open_only": True}), str(seen))
         for name, fn in (("prepare", lambda: FF.cmd_prepare(Path.cwd(), "R1")),
@@ -1206,6 +1224,32 @@ def test_fixes_filter_live():
         j = c.get("/fixes", params={"project": "AXCluster", "open_only": "true"}, headers=H).json()
         check("⑪ #1270 open_only — stale 남은 R1 은 미결", j.get("ok") and [d["serial"] for d in j["docs"]] == ["R1"],
               str(j)[:200])
+        # `#1342` — 우선순위 필터·요약·상세(옛 5열 리뷰는 미평가)
+        j = c.get("/fixes", params={"project": "AXCluster", "priority": " P0 , 미평가 "}, headers=H).json()
+        check("⑪ #1342 priority 필터 회신(쉼표 정리) · 옛 리뷰는 미평가로 통과",
+              j.get("ok") and j.get("filter", {}).get("priority") == "P0,미평가"
+              and [d["serial"] for d in j["docs"]] == ["R1"] and j["docs"][0].get("priority") == {"미평가": 3},
+              str(j)[:300])
+        j = c.get("/fixes", params={"project": "AXCluster", "priority": "P0"}, headers=H).json()
+        check("⑪ #1342 P0 없음 → 빈 목록", j.get("ok") and j["docs"] == [], str(j)[:200])
+        j = c.get("/fixes", params={"project": "AXCluster", "priority": "미평가", "open_only": "true"}, headers=H).json()
+        check("⑪ #1342 미결만 + 미평가 → stale 남은 R1", j.get("ok") and [d["serial"] for d in j["docs"]] == ["R1"],
+              str(j)[:200])
+        for bad in ("P9", "높음"):
+            resp = c.get("/fixes", params={"project": "AXCluster", "priority": bad}, headers=H)
+            j = resp.json() if resp.status_code == 200 else {}
+            check(f"⑪ #1342 잘못된 priority {bad!r} → 200 + bad_filter",
+                  resp.status_code == 200 and j.get("ok") is False and j.get("status") == "bad_filter",
+                  f"{resp.status_code} {resp.text[:200]}")
+        j = c.get("/fixes", params={"project": "AXCluster", "priority": " , "}, headers=H).json()
+        check("⑪ #1342 구분자만 든 priority → 필터 없음", j.get("ok") and "filter" not in j, str(j)[:200])
+        j = c.get("/fixes/R1", params={"project": "AXCluster"}, headers=H).json()
+        items = j.get("items_detail") or []
+        check("⑪ #1342 상세 항목에 우선순위·평가 키(옛 리뷰 미평가)",
+              j.get("ok") and items and all(i.get("priority") == "미평가" for i in items)
+              and set(items[0].get("assessment") or {}) >= {"basis", "severity", "likelihood", "impact",
+                                                             "change_risk", "reason", "error", "mismatch"},
+              str(items[:1])[:300])
     finally:
         if old is None:
             os.environ.pop("AX_PROJECTS_ROOT", None)

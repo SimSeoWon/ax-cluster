@@ -162,8 +162,16 @@ def cmd_list(root: Path, *, api=None, filters: dict | None = None) -> dict:
         if isinstance(sbs, dict):   # `#1271` — 미결(open+stale) 심각도를 전체 옆에 둔다
             un = " 미결 " + str({k: sum(int((sbs.get(s) or {}).get(k) or 0) for s in ("open", "stale"))
                                 for k in ("high", "mid", "low")})
+        pr = ""
+        pbs = d.get("priority_by_state")
+        if isinstance(pbs, dict):   # `#1342` — 미결(open+stale) 우선순위 건수
+            open_p = {}
+            for s in ("open", "stale"):
+                for k, v in (pbs.get(s) or {}).items():
+                    open_p[k] = open_p.get(k, 0) + int(v or 0)
+            pr = " 미결 우선순위 " + str(open_p)
         print(f"{d['serial']:>5} {d.get('kind', ''):<6} {when:<16} {d.get('author', ''):<12} "
-              f"항목 {d.get('items', 0):>3} {d.get('severity')}{un} {d.get('states')}")
+              f"항목 {d.get('items', 0):>3} {d.get('severity')}{un}{pr} {d.get('states')}")
     if got.get("health_error"):
         print(f"[fix] 건강도 목록: {got['health_error']}")
     return got
@@ -645,6 +653,7 @@ def main(argv=None) -> int:
     sp.add_argument("--open-only", action="store_true")
     sp.add_argument("--author", default="", help="작성자 쉼표 목록 (예: SimSeoWon,Simkung) — #1181")
     sp.add_argument("--stale-only", action="store_true", help="대조 대기(stale) 항목이 있는 리뷰만 — #1270")
+    sp.add_argument("--priority", default="", help="우선순위 쉼표 목록 (예: P0,P1 · 검증 대기) — #1342")
     for name in ("fetch", "check", "diff"):
         sp = sub.add_parser(name)
         sp.add_argument("serial")
@@ -679,7 +688,8 @@ def main(argv=None) -> int:
         if args.cmd == "list":
             cmd_list(root, filters={"issue": args.issue, "serial": args.serial, "since": args.since,
                                     "until": args.until, "open_only": args.open_only,
-                                    "author": args.author, "stale_only": args.stale_only})
+                                    "author": args.author, "stale_only": args.stale_only,
+                                    "priority": args.priority})
         elif args.cmd == "fetch":
             cmd_fetch(root, args.serial)
         elif args.cmd == "check":

@@ -781,7 +781,8 @@ def tool_log_usage(api, args: dict) -> dict:
 FIX_STATES = ("open", "accepted", "dismissed", "stale", "applied", "failed")
 
 
-FIX_FILTERS = ("issue", "serial", "since", "until", "open_only", "author", "stale_only")   # author: #1181 · stale_only: #1270
+FIX_FILTERS = ("issue", "serial", "since", "until", "open_only", "author", "stale_only",
+               "priority")   # author: #1181 · stale_only: #1270 · priority: #1342
 
 
 def tool_list_fixes(api, args: dict | None = None) -> dict:
@@ -1785,7 +1786,10 @@ TOOLS = [
                     "필터(`#1180`, 모두 선택): issue(그 일감의 커밋·범위 리뷰) · serial(R12, R13) · "
                     "since/until(YYYY-MM-DD, 리뷰 생성일) · open_only(미결 항목이 있는 것만 — 리뷰는 open 과 "
                     "stale(대조 대기)을 미결로 센다) · stale_only(대조 대기 항목이 있는 리뷰만, #1270) · "
-                    "author(작성자 쉼표 목록, 대소문자 무시 완전 일치 — 「내 리뷰」는 SimSeoWon,Simkung). 없으면 전체다. "
+                    "author(작성자 쉼표 목록, 대소문자 무시 완전 일치 — 「내 리뷰」는 SimSeoWon,Simkung) · "
+                    "priority(우선순위 쉼표 목록 — P0 · P1 · P2 · P3 · 검증 대기 · 정보 · 미평가, #1342. 그 우선순위 "
+                    "항목이 있는 리뷰만 · open_only 와 함께면 미결 항목으로만). 없으면 전체다. "
+                    "리뷰 요약의 priority·priority_by_state 가 우선순위 건수다(옛 리뷰는 미평가). "
                     "[중요] 적용 여부는 사람이 정한다 — 리뷰·플랜은 제안이지 지시가 아니다(원전 원칙). "
                     "레드마인 `#N` 과 다른 번호다.",
      "inputSchema": {"type": "object", "properties": {
@@ -1796,10 +1800,13 @@ TOOLS = [
          "open_only": {"type": "boolean", "description": "미결 항목이 있는 문서만"},
          "author": {"type": "string", "description": "작성자 쉼표 목록 — 예: SimSeoWon,Simkung"},
          "stale_only": {"type": "boolean",
-                        "description": "stale(대조 대기) 항목이 있는 리뷰만 — main 대조 뒤 applied·dismissed 로 옮길 대상"}}}},
+                        "description": "stale(대조 대기) 항목이 있는 리뷰만 — main 대조 뒤 applied·dismissed 로 옮길 대상"},
+         "priority": {"type": "string",
+                      "description": "우선순위 쉼표 목록 — 예: P0,P1 · 검증 대기 · 미평가"}}}},
     {"name": "get_fix",
      "description": "번호 하나(R12 · P3 · H12)의 **본문과 항목 전체**를 받는다 — 리뷰는 파일·라인·설명·권장 수정과 "
-                    "항목 번호(R12-3), 플랜은 대상 파일과 개선안, 건강도는 클래스·이유·상태를 받는다. "
+                    "항목 번호(R12-3)와 우선순위·평가(발생 근거·평가 심각도·발생 가능성·영향 범위·수정 위험·"
+                    "판단 근거, #1342 — 옛 리뷰는 미평가), 플랜은 대상 파일과 개선안, 건강도는 클래스·이유·상태를 받는다. "
                     "지금 main 에 그대로 맞는지는 `ax-fix` 스킬의 "
                     "대조 단계(`fix_flow.py check`)가 확인한다.",
      "inputSchema": {"type": "object", "required": ["serial"], "properties": {

@@ -44,7 +44,7 @@ def _flag(name: str, raw: str) -> bool:
     raise ValueError(f"{name} 는 true/false 다 (받은 값 {raw!r})")
 
 
-def _list_filters(issue, serial, since, until, open_only, author, stale_only) -> dict:
+def _list_filters(issue, serial, since, until, open_only, author, stale_only, priority="") -> dict:
     """`GET /fixes` 쿼리 문자열 → `filter_docs` 인자 (R701-3·R701-4, `#1307`). 형식 오류는 `ValueError`.
 
     공백만 든 값은 없는 것으로 본다. `serial` 은 구분자를 걷고 번호가 하나도 없으면 필터에서 뺀다 —
@@ -54,7 +54,9 @@ def _list_filters(issue, serial, since, until, open_only, author, stale_only) ->
     if raw_issue and not raw_issue.isdigit():
         raise ValueError(f"issue 는 일감 번호(정수)다 (받은 값 {issue!r})")
     tokens = [t for t in re.split(r"[,\s]+", serial or "") if t]
-    return {"issue": int(raw_issue) if raw_issue else 0, "serial": ", ".join(tokens),
+    # `#1342` — 우선순위는 「검증 대기」처럼 공백을 품으므로 쉼표로만 가른다. 값 검증은 filter_docs 가 한다
+    prios = [t.strip() for t in str(priority or "").split(",") if t.strip()]
+    return {"priority": ",".join(prios),"issue": int(raw_issue) if raw_issue else 0, "serial": ", ".join(tokens),
             "since": (since or "").strip(), "until": (until or "").strip(),
             "open_only": _flag("open_only", open_only), "author": (author or "").strip(),
             "stale_only": _flag("stale_only", stale_only)}
@@ -116,10 +118,11 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
     @app.get("/fixes")
     def fixes_list_ep(project: str = "", issue: str = "", serial: str = "", since: str = "",
                       until: str = "", open_only: str = "", author: str = "",
-                      stale_only: str = ""):
+                      stale_only: str = "", priority: str = ""):
         """번호 붙은 리뷰·플랜과 건강도 요약을 돌려준다.
 
-        `#1180` — 쿼리 필터(일감·번호·기간·미결만 · `#1181` 작성자 · `#1270` 대조 대기만)는 `fix_index.filter_docs` 하나가 건다. 없으면 전체다.
+        `#1180` — 쿼리 필터(일감·번호·기간·미결만 · `#1181` 작성자 · `#1270` 대조 대기만 · `#1342` 우선순위)는
+        `fix_index.filter_docs` 하나가 건다. 없으면 전체다.
         """
         from .. import health_marks
         from ..context_synth import fix_index as FX
@@ -131,7 +134,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             return {"ok": False, "status": "not_mounted", "reason": str(e), "project": project}
         try:
             # R701-3 — 쿼리는 문자열로 받아 여기서 해석한다: 형식 오류도 422 가 아니라 200 + bad_filter
-            parsed = _list_filters(issue, serial, since, until, open_only, author, stale_only)
+            parsed = _list_filters(issue, serial, since, until, open_only, author, stale_only, priority)
         except ValueError as e:
             _tq_log(f"[fix] 목록 필터 거부 — {e} ({paths.name})", root)
             return {"ok": False, "status": "bad_filter", "reason": str(e), "project": paths.name}
