@@ -241,8 +241,11 @@ COMMIT_VALUE_OPTS = {"-m", "-F", "-C", "-c", "-t", "--author", "--date", "--fixu
 
 
 def _commit_scope(args: list):
-    """(작업 트리 포함 여부, 경로 목록) — commit -a/--all 이나 경로를 주면 스테이징 밖 변경도 커밋된다."""
-    paths, i, raw, every = [], 0, False, False
+    """커밋 모드 → (모드, 경로 목록, pathspec 파일, NUL 구분 여부).
+
+    모드: index(스테이징만) · all(-a) · include(-i 경로 + 스테이징) · only(경로만, 기본) · interactive(-p·--interactive)
+    """
+    paths, i, raw, mode, spec, nul = [], 0, False, "index", None, False
     while i < len(args):
         a = args[i]
         if raw or not a.startswith("-") or a == "-":
@@ -250,39 +253,95 @@ def _commit_scope(args: list):
         elif a == "--":
             raw = True
         elif a.startswith("--"):
-            every = every or a in ("--all", "--include", "--only")
-            i += 1 if a in COMMIT_VALUE_OPTS else 0
+            key, eq, val = a.partition("=")
+            if key in ("--interactive", "--patch"):
+                mode = "interactive"
+            elif key == "--all" and mode != "interactive":
+                mode = "all"
+            elif key == "--include" and mode != "interactive":
+                mode = "include"
+            elif key == "--only" and mode != "interactive":
+                mode = "only"
+            elif key == "--pathspec-from-file":
+                spec = val if eq else (args[i + 1] if i + 1 < len(args) else "")
+                i += 0 if eq else 1
+            elif key == "--pathspec-file-nul":
+                nul = True
+            elif a in COMMIT_VALUE_OPTS:
+                i += 1
         else:                                           # 짧은 옵션 묶음 — -am x · -aFfile
             for j, ch in enumerate(a[1:], 1):
-                every = every or ch in "aio"
+                if ch == "p":
+                    mode = "interactive"
+                elif mode != "interactive" and ch in "aio":
+                    mode = {"a": "all", "i": "include", "o": "only"}[ch]
                 if ch in "mFCct":
                     i += 0 if a[j + 1:] else 1         # 값이 붙어 있지 않으면 다음 인수가 값이다
                     break
         i += 1
-    return every or bool(paths), paths
+    return mode, paths, spec, nul
+
+
+def _added_lines(diff: bytes) -> str:
+    """diff 의 hunk 안 추가 줄만 — 파일 머리(+++)와 hunk 안 「++…」 내용 줄을 구조로 가른다(R1092-6)."""
+    out, hunk = [], False
+    for line in diff.split(b"\n"):
+        if line.startswith(b"diff --git "):
+            hunk = False
+        elif line.startswith(b"@@"):
+            hunk = True
+        elif hunk and line.startswith(b"+"):
+            out.append(line[1:].decode("utf-8", errors="replace"))
+    return "\n".join(out)
 
 
 def commit_key_check(path: str, args=()) -> str:
-    """커밋에 실제로 들어갈 **추가 줄**에 API 키가 있나 — "key" · "fail"(조회 실패) · "" (#1336).
+    """커밋에 실제로 들어갈 **추가 줄**에 API 키가 있나 — "key" · "fail"(조회 실패) · "unsure" · "" (#1336 · #1339 T7).
 
-    스테이징 diff 에 더해 commit -a·경로 커밋이면 스테이징 밖 변경(추적 파일)도 본다. 삭제 줄은 보지 않는다 —
-    유출된 키를 지우는 커밋은 막지 않는다. git 실패·시간 초과는 「키 없음」이 아니라 조회 실패다.
+    실제 커밋 결과를 임시 인덱스로 만든다(진짜 인덱스는 건드리지 않는다): 기본은 지금 인덱스, -a 는 추적 파일 전부를
+    더한 인덱스, -i 는 인덱스 + 지정 경로, 경로·-o 는 HEAD + 지정 경로. 그 임시 인덱스와 HEAD 의 차이를
+    `--text --no-textconv --no-ext-diff` 바이트로 읽어 hunk 안 추가 줄만 본다 — 키를 지우는 커밋은 막지 않는다.
+    -p·--interactive 는 무엇이 들어갈지 확정할 수 없어 "unsure". git 실패·시간 초과는 "fail".
     """
-    worktree, paths = _commit_scope(list(args))
-    diffs = [["diff", "--cached"]] + ([["diff"]] if worktree else [])
-    out = []
-    for d in diffs:
-        cmd = ["git", "-C", path] + d + (["--"] + paths if paths else [])
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=_timeout())
-        except (OSError, subprocess.SubprocessError, UnicodeDecodeError):     # 비 UTF-8 diff 도 검사 실패(R1092-5)
-            return "fail"
+    import shutil
+    import tempfile
+    mode, paths, spec, nul = _commit_scope(list(args))
+    if mode == "interactive" or spec == "-":
+        return "unsure"
+
+    def git(*a, env=None, text=False):
+        r = subprocess.run(["git", "-C", path] + list(a), capture_output=True, timeout=_timeout(),
+                           env=env, text=text)
         if r.returncode != 0:
-            return "fail"
-        out.append(r.stdout)
-    added = "\n".join(line[1:] for text in out for line in text.splitlines()
-                      if line.startswith("+") and not line.startswith("+++"))
-    return "key" if KEY_IN_DIFF.search(added) else ""
+            raise subprocess.SubprocessError(r.stderr)
+        return r.stdout
+
+    try:
+        if spec is not None:                            # R1092-3 — 경로 목록 파일
+            raw = Path(spec if spec.startswith("/") else os.path.join(path, spec)).read_bytes()
+            paths += [p.decode("utf-8") for p in raw.split(b"\0" if nul else b"\n") if p.strip()]
+            mode = "only" if mode == "index" else mode
+        if mode == "index" and paths:
+            mode = "only"
+        with tempfile.TemporaryDirectory(prefix="guard_idx_") as d:
+            idx = os.path.join(d, "index")
+            env = {**os.environ, "GIT_INDEX_FILE": idx}
+            real = git("rev-parse", "--path-format=absolute", "--git-path", "index", text=True).strip()
+            has_head = subprocess.run(["git", "-C", path, "rev-parse", "-q", "--verify", "HEAD"],
+                                      capture_output=True, timeout=_timeout()).returncode == 0
+            if mode == "only":
+                if has_head:
+                    git("read-tree", "HEAD", env=env)
+            elif os.path.exists(real):
+                shutil.copyfile(real, idx)
+            if mode == "all":
+                git("add", "-u", env=env)
+            elif mode in ("include", "only") and paths:
+                git("add", "-A", "--", *paths, env=env)
+            diff = git("diff", "--cached", "--text", "--no-textconv", "--no-ext-diff", "--no-color", "-U0", env=env)
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError, ValueError):
+        return "fail"
+    return "key" if KEY_IN_DIFF.search(_added_lines(diff)) else ""
 
 
 def _staged_has_key(path: str, args=()) -> str:
@@ -290,7 +349,9 @@ def _staged_has_key(path: str, args=()) -> str:
 
 
 KEY_REASON = {"key": "커밋에 들어갈 변경에 API 키로 보이는 값이 있다 — 키는 문서·커밋에 쓰지 않는다",
-              "fail": "API 키 검사를 하지 못했다(git diff 실패·시간 초과) — 확인할 수 없는 커밋은 막는다"}
+              "fail": "API 키 검사를 하지 못했다(git diff 실패·시간 초과) — 확인할 수 없는 커밋은 막는다",
+              "unsure": ("판정 불가 — 대화형 커밋(-p·--interactive·경로 목록 stdin)은 들어갈 변경을 확정할 수 없다. "
+                         "스테이징을 끝내고 git commit 으로 다시 실행")}
 
 
 def _key_verdict(res) -> str:

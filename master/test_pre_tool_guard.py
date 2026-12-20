@@ -436,6 +436,78 @@ check("최상위 예외 → 장부 guard_failures 기록(failures 아님)",
       and "failures" not in json.loads(_fl.read_text(encoding="utf-8")), str(_gf))
 
 
+# API 키 검사 — 실제 커밋 결과 기준 (#1339 T7)
+KEY = "api_key = " + "a" * 40 + "\n"
+
+
+def krepo():
+    d = _tf.mkdtemp(prefix="guard_key_")
+    for c in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+        _sp.run(["git", "-C", d] + c, check=True)
+    for n in ("a.txt", "b.txt"):
+        Path(d, n).write_text("x\n", encoding="utf-8")
+    _sp.run(["git", "-C", d, "add", "."], check=True)
+    _sp.run(["git", "-C", d, "commit", "-qm", "init"], check=True)
+    return d
+
+
+def kc(d, *args):
+    return G.commit_key_check(d, list(args))
+
+
+_k = krepo()
+Path(_k, "b.txt").write_text(KEY, encoding="utf-8")
+_sp.run(["git", "-C", _k, "add", "b.txt"], check=True)
+Path(_k, "a.txt").write_text("y\n", encoding="utf-8")
+check("R1092-1 --include 는 기존 스테이징의 키도 본다", kc(_k, "--include", "a.txt", "-m", "x") == "key")
+check("-i 짧은 옵션도 같다", kc(_k, "-i", "-m", "x", "a.txt") == "key")
+check("경로 커밋(--only)은 다른 파일 스테이징을 안 넣는다", kc(_k, "-m", "x", "a.txt") == "")
+_k = krepo()
+Path(_k, "b.txt").write_text(KEY, encoding="utf-8")
+_sp.run(["git", "-C", _k, "add", "b.txt"], check=True)
+Path(_k, "b.txt").write_text("x\n", encoding="utf-8")
+check("R1092-2 스테이징 뒤 작업 트리에서 지운 키 — commit -am 은 통과", kc(_k, "-am", "x") == "")
+check("같은 상태 그냥 commit 은 키", kc(_k, "-m", "x") == "key")
+_k = krepo()
+Path(_k, "a.txt").write_text(KEY, encoding="utf-8")
+check("스테이징 안 한 키는 일반 커밋에 안 들어간다", kc(_k, "-m", "x") == "")
+check("-a 면 들어간다", kc(_k, "-a", "-m", "x") == "key")
+Path(_k, "paths.txt").write_text("a.txt\n", encoding="utf-8")
+check("R1092-3 --pathspec-from-file 경로의 키", kc(_k, "--pathspec-from-file=paths.txt", "-m", "x") == "key")
+Path(_k, "paths0").write_bytes(b"a.txt\0")
+check("--pathspec-file-nul 도", kc(_k, "--pathspec-from-file", "paths0", "--pathspec-file-nul", "-m", "x") == "key")
+check("--pathspec-from-file=- 는 판정 불가", kc(_k, "--pathspec-from-file=-", "-m", "x") == "unsure")
+check("R1092-4 -p 는 판정 불가", kc(_k, "-p", "-m", "x") == "unsure")
+check("--interactive 는 판정 불가", kc(_k, "--interactive") == "unsure")
+check("-p 커밋은 판정 불가 사유로 막힌다",
+      G._rule_git((_k, "commit", ["-p"]), None, G.commit_key_check, lambda kind, *a: True, None).startswith(G.UNSURE))
+_k = krepo()
+Path(_k, "a.txt").write_text("+" + KEY, encoding="utf-8")
+_sp.run(["git", "-C", _k, "add", "a.txt"], check=True)
+check("R1092-6 「++」로 시작하는 추가 줄의 키", kc(_k, "-m", "x") == "key")
+_k = krepo()
+Path(_k, ".gitattributes").write_text("*.dat -diff\n", encoding="utf-8")
+Path(_k, "k.dat").write_text(KEY, encoding="utf-8")
+_sp.run(["git", "-C", _k, "add", "."], check=True)
+check("R1097-30 -diff 속성 파일의 키도 본다", kc(_k, "-m", "x") == "key")
+_k = krepo()
+Path(_k, "u.bin").write_bytes(b"\xff\xfe\x00 binary\n")
+_sp.run(["git", "-C", _k, "add", "."], check=True)
+check("비 UTF-8 내용은 검사 실패가 아니다(바이트)", kc(_k, "-m", "x") == "")
+_k = krepo()
+Path(_k, "b.txt").write_text(KEY, encoding="utf-8")
+_sp.run(["git", "-C", _k, "add", "b.txt"], check=True)
+_before = _sp.run(["git", "-C", _k, "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout
+kc(_k, "-am", "x")
+check("검사는 진짜 인덱스를 바꾸지 않는다",
+      _sp.run(["git", "-C", _k, "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout == _before)
+_e = _tf.mkdtemp(prefix="guard_key0_")
+_sp.run(["git", "init", "-q", _e], check=True)
+Path(_e, "k.txt").write_text(KEY, encoding="utf-8")
+_sp.run(["git", "-C", _e, "add", "."], check=True)
+check("첫 커밋(HEAD 없음)도 키를 본다", kc(_e, "-m", "x") == "key")
+
+
 # CLI — Claude 출력 형식 · Codex 는 exit 2 · 깨진 입력은 통과(fail-open)
 def run(payload, source):
     return subprocess.run([sys.executable, str(Path(G.__file__)), "--source", source],
