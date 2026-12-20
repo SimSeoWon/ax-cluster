@@ -81,6 +81,9 @@ def parse_review_reports(author_reviews_dir: Path, since_date: str, *,
             continue
 
         hash_m = re.search(r'커밋:\s*`([a-f0-9]+)`', content)
+        # `#1353` — 머리 표지가 있는 리뷰만 그 일감 위협 모델을 결정표에 넘긴다
+        threat_m = re.search(r'^<!-- ax:threat-model (.+?) -->$', content, re.MULTILINE)
+        threat = threat_m.group(1).strip() if threat_m else ""
         commit_hash = hash_m.group(1) if hash_m else ""
 
         # 모듈 섹션 분리 (### 헤더 기준)
@@ -117,6 +120,7 @@ def parse_review_reports(author_reviews_dir: Path, since_date: str, *,
                 _parse_table_rows(
                     block[conv_start:conv_end], "convention",
                     module_name, date_part, commit_hash, rf.name, issues,
+                    threat=threat,
                 )
 
             if safety_start is not None:
@@ -126,6 +130,7 @@ def parse_review_reports(author_reviews_dir: Path, since_date: str, *,
                 _parse_table_rows(
                     block[safety_start:safety_end], "safety",
                     module_name, date_part, commit_hash, rf.name, issues,
+                    threat=threat,
                 )
 
             if include_intent and intent_start is not None:
@@ -134,6 +139,7 @@ def parse_review_reports(author_reviews_dir: Path, since_date: str, *,
                 _parse_table_rows(
                     block[intent_start:min(ends) if ends else len(block)], "intent",
                     module_name, date_part, commit_hash, rf.name, issues,
+                    threat=threat,
                 )
 
     return issues
@@ -146,7 +152,7 @@ _ROW = re.compile(
 
 def _parse_table_rows(text: str, category: str, module: str,
                       date: str, commit: str, source_file: str,
-                      out_list: list) -> None:
+                      out_list: list, *, threat: str = "") -> None:
     """마크다운 테이블 행을 파싱하여 ReviewIssue로 변환한다.
 
     `#1342` — 줄 머리에서 한 번만 읽는다. 평가 6열이 붙은 11칸 행의 뒤 칸이
@@ -167,7 +173,8 @@ def _parse_table_rows(text: str, category: str, module: str,
             continue
         # 새 표의 행은 평가 칸이 비거나 틀려도 지적을 버리지 않는다 — 검증 대기로 읽는다
         legacy = vals[1] if category == "safety" else vals[4] if category == "convention" else ""
-        assessment = RP.assess(cells[5:], legacy) if assessed or len(cells) > 5 else RP.assess(None)
+        assessment = (RP.assess(cells[5:], legacy, threat=threat)
+                      if assessed or len(cells) > 5 else RP.assess(None))
 
         if category == "convention":
             # | 파일 | 항목 | 위반 내용 | 라인 | 심각도 |

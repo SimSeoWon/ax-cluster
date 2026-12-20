@@ -616,6 +616,30 @@ ASSESS_RULES = (
 )
 
 
+# `#1353` — 일감 스펙 「범위·비범위」의 선택 줄 `위협 모델: 실수 방지 | 적대적`(#1346 계약 ①).
+# 줄이 있을 때만 규칙 한 줄과 리뷰 MD 머리 표지를 더한다 — 없으면 프롬프트·머리는 종전과 같다.
+_THREAT_LINE = re.compile(r"^\s*[-*]?\s*위협 모델:\s*(.+?)\s*$", re.MULTILINE)
+THREAT_RULE = (
+    "- 기준: 일감 절의 `위협 모델:` 줄이 이 변경의 위협 모델이다(`작업 성격:` 줄은 판단 맥락). "
+    "그 기준 밖 지적도 지우지 않고 적되, 판단 근거를 `" + RP.OUT_OF_SCOPE_PREFIX + " 이유` 로 시작한다. "
+    "「실수 방지」의 기준 밖은 흔한 형태는 막혔는데 드문 철자·환경에 없는 전제·일부러 조작한 입력이 "
+    "있어야 되는 우회와, 보호 경계를 넘지 않는 보안 주장이다.\n"
+)
+
+
+def threat_model_of(issue_context: str) -> str:
+    """일감 절에서 위협 모델 값을 읽는다. 허용 값(`THREAT_MODELS`)이 아니거나 없으면 빈 문자열."""
+    m = _THREAT_LINE.search(issue_context or "")
+    value = m.group(1).strip().strip("`").strip() if m else ""
+    return value if value in RP.THREAT_MODELS else ""
+
+
+def threat_marker(issue_context: str) -> str:
+    """리뷰 MD 머리 표지 한 줄(끝 줄바꿈 포함). 위협 모델이 없으면 빈 문자열."""
+    value = threat_model_of(issue_context)
+    return f"<!-- ax:threat-model {value} -->\n" if value else ""
+
+
 def build_prompt(*, diff: str, files: list, commit: str, domains: str = "",
                  grounding: str = "", kind: str = "unreal", intent: bool = False,
                  subject: str = "", history: str = "", collected: str = "",
@@ -678,6 +702,7 @@ def build_prompt(*, diff: str, files: list, commit: str, domains: str = "",
                if issue_tasks else ""))
            if issue_context else "")
         + ASSESS_RULES
+        + (THREAT_RULE if threat_model_of(issue_context) else "")
         +
         "- [중요] 출력은 반드시 `### ` 로 시작한다. 표 밖의 산문은 ## 3 절에만 쓴다.\n"
         "- 출력 예시 (이 골격 그대로):\n"
@@ -947,6 +972,9 @@ def review_commit(paths, commit: str, files: list, *,
             f"- 파일: {len(src_files)}개\n- 생성: {ts.strftime('%Y-%m-%d %H:%M')}\n\n")
     if trace:
         head = head.rstrip() + "\n" + trace + "\n"
+    marker = threat_marker(issue_context)
+    if marker:
+        head = head.rstrip() + "\n" + marker + "\n"
     path = out_dir / fname
     # 같은 디렉토리의 임시 파일을 원자적으로 교체한다. 중간 종료 때 반쪽 리뷰가 게시판과
     # 주말 플랜에 보이는 일을 막는다.
@@ -1190,7 +1218,7 @@ def review_range(paths, issue_id, base: str, end: str, files: list, *,
             f"- 커밋 수: {commits}\n- 작성자: {r.author}\n"
             f"- 파일: {len(src_files)}개\n- 생성: {ts.strftime('%Y-%m-%d %H:%M')}\n" + trace
             + (track_marker(issue_id, issue_round) + f"\n- 해시 리뷰 지적: {len(findings or [])}건\n"
-               if issue_round else "") + "\n")
+               if issue_round else "") + threat_marker(issue_context) + "\n")
     tmp = path.with_name("_writing_" + path.name)
     tmp.write_text(head + body.strip() + "\n", encoding="utf-8")
     tmp.replace(path)
