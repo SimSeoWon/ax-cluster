@@ -165,7 +165,9 @@ def set_project_profile_tool(name: str = "", kind: str = "", engine_decided: boo
                              language: str = "", purpose: str = "",
                              genre: str = "", overview: str = "",
                              notes: str = "", work_exts: list[str] | None = None,
-                             test_start_dir: str = "", test_pattern: str = "") -> str:
+                             test_start_dir: str = "", test_pattern: str = "",
+                             character: dict | None = None,
+                             areas: list[dict] | None = None) -> str:
     """사람이 답한 프로필을 적립한다. **부분 저장을 허용**하고, 미완은 미완이라고 계속 말한다.
 
     🔴 [중요] **사람이 말한 문장만 싣는다.** 이 도구를 모델의 추론으로 채우면 이 단계가
@@ -177,6 +179,11 @@ def set_project_profile_tool(name: str = "", kind: str = "", engine_decided: boo
     `work_exts` 로 적는다(지금은 `.py` 만). 엔진 세 칸은 unreal 일 때만 필수다.
     `purpose` 는 game / tool / rnd / demo 중 하나이고, `game` 이면 `genre` 도 필수다.
     `overview` 는 **왜 존재하는가**를 한 문단으로 적는다 (핵심 시스템·설계 의도).
+    `character`(선택, `#1348`)는 `{audience, threat_model}` — audience 는 personal /
+    internal_team / shipping_users, threat_model 은 accidental_misuse / adversarial 이고 한 키만
+    줘도 합쳐 저장한다. `areas`(선택)는 `[{paths, role, threat_model?, note?}]` 목록을 통째로
+    바꾼다 — paths 는 저장소 루트 기준 glob, role 은 core / ux_surface / tool / guard / prototype,
+    순서대로 보아 첫 일치가 이긴다. 두 칸 모두 사람이 답한 값만 싣는다.
     """
     from .. import profile as PF
 
@@ -187,7 +194,8 @@ def set_project_profile_tool(name: str = "", kind: str = "", engine_decided: boo
             ("engine_version", engine_version), ("language", language),
             ("purpose", purpose), ("genre", genre), ("overview", overview),
             ("notes", notes), ("work_exts", work_exts),
-            ("test_start_dir", test_start_dir), ("test_pattern", test_pattern)) if v not in ("", None)}
+            ("test_start_dir", test_start_dir), ("test_pattern", test_pattern),
+            ("character", character), ("areas", areas)) if v not in ("", None)}
         if not fields:
             return json.dumps({"ok": False, "error": "적립할 값이 없다 — 사람의 답을 실어라",
                                "questions": PF.questions(n)}, ensure_ascii=False)

@@ -34,6 +34,7 @@
 """
 from __future__ import annotations
 
+import fnmatch
 from pathlib import Path
 
 import yaml
@@ -67,6 +68,17 @@ REQUIRED = ("kind", "engine_decided", "engine", "engine_version", "language", "p
 ENGINE_FIELDS = ("engine_decided", "engine", "engine_version")
 
 OVERVIEW_MIN = 40          # 한 문단. [주의] 길이는 품질이 아니지만 **한 단어 회피**는 막는다
+
+# 🔴 [중요] **성격·위협 모델 축** (`#1348`, 계약 `#1346` T1 — 사용자 승인 2026-12-20).
+#    선택 칸이다 — `REQUIRED` 에 넣지 않으므로 등재를 막지 않는다. 사람이 답한 값만 싣는다(`#649`).
+#    character   {audience, threat_model}  프로젝트 전체의 기본값
+#    areas       [{paths, role, threat_model?, note?}]  경로 영역 — **첫 일치가 이긴다**(D1)
+#    영역에 threat_model 이 없으면 프로젝트 값을 물려받고, 둘 다 없으면 미선언이다(D2).
+AUDIENCES = ("personal", "internal_team", "shipping_users")
+THREAT_MODELS = ("accidental_misuse", "adversarial")
+AREA_ROLES = ("core", "ux_surface", "tool", "guard", "prototype")
+CHARACTER_KEYS = ("audience", "threat_model")
+AREA_KEYS = ("paths", "role", "threat_model", "note")
 
 
 def profile_dir() -> Path:
@@ -267,6 +279,83 @@ def questions(project: str) -> list:
     return [ev] + [f"- ({k}) {q}" for k, q in ask if k in miss or not miss]
 
 
+def _check_character(value, current: dict) -> dict:
+    """`character` 를 검증하고 적립된 값과 합친다 — 부분 저장 원칙(한 키만 줘도 된다)."""
+    if not isinstance(value, dict) or not value:
+        raise ValueError(f"character 는 {CHARACTER_KEYS} 를 키로 하는 dict 다 — 받은 값: {value!r}")
+    bad = sorted(set(value) - set(CHARACTER_KEYS))
+    if bad:
+        raise ValueError(f"character 의 모르는 키: {', '.join(bad)} (가능: {', '.join(CHARACTER_KEYS)})")
+    if "audience" in value and value["audience"] not in AUDIENCES:
+        raise ValueError(f"character.audience 는 {AUDIENCES} 중 하나다 — 받은 값: {value['audience']!r}")
+    if "threat_model" in value and value["threat_model"] not in THREAT_MODELS:
+        raise ValueError(f"character.threat_model 은 {THREAT_MODELS} 중 하나다 — "
+                         f"받은 값: {value['threat_model']!r}")
+    old = current.get("character")
+    merged = dict(old) if isinstance(old, dict) else {}
+    merged.update(value)
+    return merged
+
+
+def _check_areas(value) -> list:
+    """`areas` 를 검증한다 — 목록을 **통째로 교체**하므로 순서(첫 일치)를 사람이 정한다."""
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"areas 는 영역 목록이다 — 받은 값: {value!r}")
+    out = []
+    for i, area in enumerate(value, 1):
+        if not isinstance(area, dict):
+            raise ValueError(f"areas[{i}] 는 dict 다 — 받은 값: {area!r}")
+        bad = sorted(set(area) - set(AREA_KEYS))
+        if bad:
+            raise ValueError(f"areas[{i}] 의 모르는 키: {', '.join(bad)} (가능: {', '.join(AREA_KEYS)})")
+        paths = area.get("paths")
+        if (not isinstance(paths, (list, tuple)) or not paths
+                or any(not isinstance(p, str) or not p.strip() for p in paths)):
+            raise ValueError(f"areas[{i}].paths 는 비지 않은 문자열 목록이다 — 받은 값: {paths!r}")
+        if area.get("role") not in AREA_ROLES:
+            raise ValueError(f"areas[{i}].role 은 {AREA_ROLES} 중 하나다 — 받은 값: {area.get('role')!r}")
+        if "threat_model" in area and area["threat_model"] not in THREAT_MODELS:
+            raise ValueError(f"areas[{i}].threat_model 은 {THREAT_MODELS} 중 하나다 — "
+                             f"받은 값: {area['threat_model']!r}")
+        if "note" in area and not isinstance(area["note"], str):
+            raise ValueError(f"areas[{i}].note 는 문자열이다 — 받은 값: {area['note']!r}")
+        item = {"paths": [p.strip() for p in paths], "role": area["role"]}
+        for k in ("threat_model", "note"):
+            if k in area:
+                item[k] = area[k]
+        out.append(item)
+    return out
+
+
+def area_of(project: str, path: str) -> dict:
+    """경로가 속한 영역과 그 위협 모델 (`#1346` D1·D2).
+
+    `paths` 는 저장소 루트 기준 `fnmatch` 패턴이다(`*` 가 `/` 도 넘는다). 목록 순서대로 보고
+    **첫 일치**가 이긴다. 위협 모델은 영역 값(`source: area`) → 프로젝트 `character` 값
+    (`project`) → 없음(`undeclared`) 순으로 정한다.
+    """
+    got = load(project)
+    rel = str(path or "").replace("\\", "/")
+    while rel.startswith("./"):
+        rel = rel[2:]
+    hit = None
+    for area in got.get("areas") or []:
+        if not isinstance(area, dict):
+            continue
+        if any(fnmatch.fnmatchcase(rel, str(p)) for p in area.get("paths") or []):
+            hit = area
+            break
+    char = got.get("character") if isinstance(got.get("character"), dict) else {}
+    if hit is not None and hit.get("threat_model"):
+        threat, source = hit["threat_model"], "area"
+    elif char.get("threat_model"):
+        threat, source = char["threat_model"], "project"
+    else:
+        threat, source = None, "undeclared"
+    return {"area": hit, "role": hit.get("role") if hit else None,
+            "threat_model": threat, "source": source}
+
+
 def save(project: str, **fields) -> dict:
     """사람의 답을 적립한다. 돌려주는 것: `{"ok", "path", "missing", "blockers"}`.
 
@@ -275,7 +364,8 @@ def save(project: str, **fields) -> dict:
     [중요] 검증은 fail-closed 다 — 모르는 칸·모르는 용도는 **거절**한다. 조용히 무시하면
     사람은 적립됐다고 믿는다.
     """
-    known = set(REQUIRED) | {"genre", "notes", "work_exts", "test_start_dir", "test_pattern"}
+    known = set(REQUIRED) | {"genre", "notes", "work_exts", "test_start_dir", "test_pattern",
+                             "character", "areas"}
     bad = sorted(set(fields) - known)
     if bad:
         raise ValueError(f"모르는 칸: {', '.join(bad)} (가능: {', '.join(sorted(known))})")
@@ -297,6 +387,10 @@ def save(project: str, **fields) -> dict:
             raise ValueError(f"work_exts 는 {WORK_EXTS} 안에서만 고른다 — 게이트가 모르는 언어: "
                              f"{unknown} (`#695`: 새 언어는 게이트를 먼저 연다)")
         fields = {**fields, "work_exts": [str(e).strip().lower() for e in we]}
+    if "character" in fields:
+        fields = {**fields, "character": _check_character(fields["character"], load(project))}
+    if "areas" in fields:
+        fields = {**fields, "areas": _check_areas(fields["areas"])}
 
     got = load(project)
     got.update(fields)
