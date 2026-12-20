@@ -60,6 +60,13 @@ def test_prompt_rule() -> None:
     check("줄 없음 프롬프트 = 규칙 뺀 줄 있음 프롬프트 구조",
           with_line.replace(RG.THREAT_RULE, "", 1).replace(ISSUE_WITH, ISSUE_WITHOUT) == without)
     check("규칙이 접두를 말한다", RP.OUT_OF_SCOPE_PREFIX in RG.THREAT_RULE)
+    # `#1355` — 보호 우회 접두보다 기준 밖이 먼저다 · 글 안 한 줄 예 · 예시 표에는 행을 넣지 않는다
+    check("규칙이 보호 우회 접두와의 우선순위를 말한다",
+          all(p in RG.THREAT_RULE for p in RP.PROTECTION_PREFIXES) and "기준 밖이 먼저다" in RG.THREAT_RULE)
+    check("규칙 안에 판단 근거 예 한 줄", f"예: `{RP.OUT_OF_SCOPE_PREFIX}" in RG.THREAT_RULE)
+    check("예시 표에는 기준 밖 행이 없다",
+          RP.OUT_OF_SCOPE_PREFIX not in RG.format_example("code")
+          and with_line.count(RP.OUT_OF_SCOPE_PREFIX) == RG.THREAT_RULE.count(RP.OUT_OF_SCOPE_PREFIX))
 
 
 ROW = ("| a.py | 높음 | 3 | 드문 철자 우회 | 막는다 |"
