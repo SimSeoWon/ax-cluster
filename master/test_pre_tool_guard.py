@@ -16,6 +16,23 @@ import pre_tool_guard as G      # noqa: E402
 
 PASS, FAIL = 0, []
 ISSUE_TREE = str(G.ISSUES / "77")
+_TMPS = []                                              # R1121-50·51·64·65 — 검사가 만든 임시 폴더는 끝에 지운다
+
+
+def tmpdir(prefix="guard_"):
+    d = tempfile.mkdtemp(prefix=prefix)
+    _TMPS.append(d)
+    return d
+
+
+def _cleanup():
+    import shutil
+    for d in _TMPS:
+        shutil.rmtree(d, ignore_errors=True)            # 링크는 따라가지 않고 링크만 지운다
+
+
+import atexit                                           # noqa: E402
+atexit.register(_cleanup)
 
 
 def check(name, ok, detail=""):
@@ -193,7 +210,7 @@ check("split_ops 연산자", [s["op"] for s in G.split_ops("a; b && c || d | e &
 # push 허용 목록 (#1339 T2) — 실제 git 저장소에서 목적지를 푼다. Gitea(192.168.0.57)만 통과
 import subprocess as _sp
 import tempfile as _tf
-_tmp = _tf.mkdtemp(prefix="guard_push_")
+_tmp = tmpdir(prefix="guard_push_")
 _sp.run(["git", "init", "-q", "-b", "issue/77", _tmp], check=True)
 for _k, _v in (("remote.origin.url", "gitea@192.168.0.57:Sim/ax-cluster.git"),
                ("remote.github.url", "https://github.com/SimSeoWon/ax-cluster.git"),
@@ -260,7 +277,7 @@ check("sed -Ei.bak 차단", r("sed -Ei.bak 's/a/b/' /home/sim/CLAUDE.md", cwd="/
 check("sed -n 's/i/x/p' 읽기는 통과", r("sed -n 's/i/x/p' /home/sim/CLAUDE.md", cwd="/tmp")[0] is None)
 check("sed -e 의 i 는 옵션이 아니다", r("sed -es/i/x/ /home/sim/CLAUDE.md", cwd="/tmp")[0] is None)
 check("K9 //home 접두도 차단", r("rm //home/sim/AgentTest/x.py", cwd="/tmp")[1] == AT_REASON)
-_link = _tf.mkdtemp(prefix="guard_link_") + "/at"
+_link = tmpdir(prefix="guard_link_") + "/at"
 os.symlink("/home/sim/AgentTest", _link)
 check("링크 너머 AgentTest 차단", r(f"touch {_link}/x.py", cwd="/tmp")[1] == AT_REASON)
 os.unlink(_link)
@@ -326,7 +343,7 @@ NOW = datetime(2026, 12, 19, 14, 0, tzinfo=timezone.utc)
 AT = (NOW - timedelta(minutes=3)).isoformat()
 LATER = (NOW - timedelta(minutes=1)).isoformat()
 OLD = (NOW - timedelta(minutes=30)).isoformat()
-SC = {"repo": "/srv/guard-r", "branch": "main"}
+SC = {"repo": "/srv/guard-r", "branch": "main", "gitdir": "/srv/guard-r/.git"}
 Q = {"session": "s1", "action": "confirm", "pick": 1, "answered_at": AT, "approves": ["commit"],
      "question": "커밋할까요? 1. Y 2. N", "scope": SC, "id": "q1"}
 check("장부: 3분 전 커밋 Y → 통과", G.chat_approved("s1", "commit", ledger([Q]), NOW, SC))
@@ -364,9 +381,116 @@ UQ = {**Q, "approves": ["unresolved"], "scope": {"command": "rm $X"}, "id": "u1"
 check("unresolved: 같은 원문 → 승인", G.chat_approved("s1", "unresolved", ledger([UQ]), NOW, {"command": "rm $X"}))
 check("unresolved: 다른 원문 → 거절", not G.chat_approved("s1", "unresolved", ledger([UQ]), NOW, {"command": "rm $Y"}))
 _ul = ledger([UQ])
-check("unresolved: 소비 기록", G.consume(_ul, "u1") and json.loads(Path(_ul).read_text())["guard_consumed"] == ["u1"])
+check("unresolved: 소비 기록", G.consume(_ul, "u1")
+      and [u["id"] for u in json.loads(Path(_ul).read_text())["guard_consumed"]] == ["u1"])
 check("unresolved: 소비 뒤 → 거절", not G.chat_approved("s1", "unresolved", _ul, NOW, {"command": "rm $X"}))
 check("unresolved 승인으로 commit 은 안 풀림", not G.chat_approved("s1", "commit", ledger([UQ]), NOW, SC))
+# 승인 (#1343 T2) — R1121-24·25·26·27·28·44 · 검사 53·54·55
+_open = {k: v for k, v in Q.items() if k not in ("answered_at", "action", "pick")}
+check("R1121-24 답 흔적 있는 빈 시각의 나중 N → 거절",
+      not G.chat_approved("s1", "commit", ledger([Q, {**Q, "answered_at": "", "action": "stop", "pick": 2,
+                                                     "status": "answered"}]), NOW, SC))
+check("answered_at None 인 나중 기록도 거절",
+      not G.chat_approved("s1", "commit", ledger([Q, {**Q, "answered_at": None, "status": "stopped"}]), NOW, SC))
+check("아직 답 없는 나중 질문은 앞 Y 를 막지 않는다",
+      G.chat_approved("s1", "commit", ledger([Q, {**_open, "status": "open", "id": "q2"}]), NOW, SC))
+check("R1121-28 unresolved+commit 조합 기록 → unresolved 거절",
+      not G.chat_approved("s1", "unresolved", ledger([{**UQ, "approves": ["unresolved", "commit"]}]), NOW,
+                          {"command": "rm $X"}))
+check("R1121-27 등록 때 gitdir 와 다르면 거절",
+      not G.chat_approved("s1", "commit", ledger([Q]), NOW, {**SC, "gitdir": "/srv/other/.git"}))
+check("gitdir 없는 옛 기록은 거절",
+      not G.chat_approved("s1", "commit", ledger([{**Q, "scope": {"repo": "/srv/guard-r", "branch": "main"}}]), NOW, SC))
+BQ = {**Q, "approves": ["branch-delete"], "scope": {**SC, "refs": ["foo"]}}
+check("R1121-25 승인한 참조 삭제 → 통과", G.chat_approved("s1", "branch-delete", ledger([BQ]), NOW, {**SC, "refs": ["foo"]}))
+check("다른 참조 삭제 → 거절", not G.chat_approved("s1", "branch-delete", ledger([BQ]), NOW, {**SC, "refs": ["bar"]}))
+check("승인한 것보다 많이 지우면 거절",
+      not G.chat_approved("s1", "branch-delete", ledger([BQ]), NOW, {**SC, "refs": ["foo", "bar"]}))
+check("refs/heads/ 접두는 같은 참조", G.chat_approved("s1", "branch-delete", ledger([BQ]), NOW, {**SC, "refs": ["refs/heads/foo"]}))
+check("refs 없는 branch-delete 승인 → 거절",
+      not G.chat_approved("s1", "branch-delete", ledger([{**BQ, "scope": SC}]), NOW, {**SC, "refs": ["foo"]}))
+check("target_refs 표", [G.target_refs(v, a) for v, a in (
+    ("branch", ["-D", "foo", "bar"]), ("tag", ["-d", "v1"]), ("push", ["origin", "+main:dst"]), ("push", ["origin", ":old"]),
+    ("push", ["--force", "origin"]), ("push", ["--mirror", "origin"]), ("push", ["--force", "origin", "x"]))]
+      == [["foo", "bar"], ["v1"], ["dst"], ["old"], None, None, ["x"]])
+check("refspec 없는 강제 push 는 판정 불가", unsure(r("git push --force origin", cwd=ISSUE_TREE, issue=77, ok=("force",))))
+check("refspec 있는 강제 push 는 승인으로 통과", r("git push --force origin x", cwd=ISSUE_TREE, issue=77, ok=("force",))[0] is None)
+_seen = []
+G.judge_bash("git branch -D foo", ISSUE_TREE, 77, approved=lambda kind, *a: _seen.append((kind, a)) or False)
+check("branch-delete 판정은 대상 참조를 승인 조회에 싣는다", _seen and _seen[0][0] == "branch-delete" and _seen[0][1][-1] == ["foo"],
+      str(_seen))
+_g = tmpdir(prefix="guard_scope_")
+_sp.run(["git", "init", "-q", "-b", "main", _g], check=True)
+_gs = G.git_scope(_g)
+check("git_scope 에 gitdir", _gs == {"repo": os.path.realpath(_g), "gitdir": os.path.realpath(_g + "/.git"), "branch": "main"},
+      str(_gs))
+_orig_run = G.subprocess.run
+
+
+def _sym_fail(cmd, *a, **k):
+    if "symbolic-ref" in cmd:
+        return subprocess.CompletedProcess(cmd, 128, "", "fatal")
+    return _orig_run(cmd, *a, **k)
+
+
+G.subprocess.run = _sym_fail
+try:
+    check("R1121-26 브랜치 조회 실패 → 범위 없음(detached 와 다르다)", G.git_scope(_g) is None)
+finally:
+    G.subprocess.run = _orig_run
+Path(_g, "f").write_text("x", encoding="utf-8")
+for _c in (["add", "f"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"], ["checkout", "-q", "--detach"]):
+    _sp.run(["git", "-C", _g] + _c, check=True)
+check("detached HEAD 는 branch HEAD", (G.git_scope(_g) or {}).get("branch") == "HEAD")
+_now = datetime.now(timezone.utc)
+_cl = ledger([], raw=json.dumps({"questions": [], "guard_consumed": [{"id": "first", "at": _now.isoformat()}]}))
+for _i in range(301):
+    G.consume(_cl, f"x{_i}", now=_now)
+check("R1121-44 유효 시간 안의 소비 기록은 301건 뒤에도 남는다",
+      "first" in G._consumed_ids(json.loads(Path(_cl).read_text())))
+_old = (_now - timedelta(seconds=G.APPROVAL_SEC + 60)).isoformat()
+_cl = ledger([], raw=json.dumps({"questions": [], "guard_consumed": [{"id": "old", "at": _old}, "legacy"]}))
+G.consume(_cl, "new", now=_now)
+check("만료된 소비 기록만 지운다", G._consumed_ids(json.loads(Path(_cl).read_text())) == {"legacy", "new"})
+import threading as _th
+_uq = {**UQ, "answered_at": _now.isoformat(), "id": "race"}
+_rl = ledger([_uq])
+_bar, _won = _th.Barrier(8), []
+
+
+def _race():
+    _bar.wait()
+    if G.take_unresolved(_rl, "s1", "rm $X"):
+        _won.append(1)
+
+
+_ts = [_th.Thread(target=_race) for _ in range(8)]
+for _t in _ts:
+    _t.start()
+for _t in _ts:
+    _t.join()
+check("R1121-53 같은 승인을 동시에 8번 써도 한 번만 통과", len(_won) == 1, str(len(_won)))
+check("소비 뒤 take_unresolved 는 None", G.take_unresolved(_rl, "s1", "rm $X") is None)
+# 장부 쓰기 (#1343 T3) — R1121-30·31
+import fcntl as _fc
+import time as _tm
+_ll = ledger([])
+with open(Path(_ll).parent / G.LEDGER_LOCK, "a+") as _held:
+    _fc.flock(_held, _fc.LOCK_EX)
+    G.start_budget(1)
+    _t0 = _tm.monotonic()
+    try:
+        _ok = G.consume(_ll, "z")
+    finally:
+        G._DEADLINE = None
+    check("R1121-30 장부 잠금 경합 → 예산 안에 False", _ok is False and _tm.monotonic() - _t0 < 2.5,
+          f"{_ok} {_tm.monotonic() - _t0:.2f}s")
+_miss = Path(tmpdir(prefix="guard_miss_")) / "interview_ledger.json"
+check("R1121-31 장부가 없어도 실패 기록을 남긴다", G.record_failure(_miss, "s", "Bash", RuntimeError("x"))
+      and json.loads(_miss.read_text())["guard_failures"][0]["session"] == "s")
+_bad = ledger(None, raw="{broken")
+check("깨진 장부는 덮어쓰지 않는다", G.record_failure(_bad, "s", "Bash", RuntimeError("x")) is False
+      and Path(_bad).read_text() == "{broken")
 check("장부: 파일 없음 → 거절", not G.chat_approved("s1", "commit", "/nonexistent/x.json", NOW))
 # 형식 오류 내성 (R1080-2 · R1081-18 · R1083-3) — 예외 없이 「없음」으로
 check("장부: 최상위 리스트 → 거절(예외 없음)", not G.chat_approved("s1", "commit", ledger(None, raw="[1, 2]"), NOW))
@@ -404,13 +528,13 @@ check("R1091-4 깊은 중첩 JSON → 데이터 없음(예외 없음)", G._load(
 check("깊은 중첩 장부여도 AgentTest 규칙은 산다",
       G.judge_bash("rm /home/sim/AgentTest/x", "/tmp", None, approved=lambda kind, *a: G.chat_approved("s", kind, _deep))[0]
       == "deny")
-_bin = _tf.mkdtemp(prefix="guard_bin_")
+_bin = tmpdir(prefix="guard_bin_")
 _sp.run(["git", "init", "-q", _bin], check=True)
 Path(_bin, "b.dat").write_bytes(b"\xff\xfe api_key=" + b"a" * 40 + b"\n")
 _sp.run(["git", "-C", _bin, "add", "b.dat"], check=True)
 try:
     _got = G._staged_has_key(_bin, [])
-    check("R1092-5 비 UTF-8 diff 도 예외 없이 판정", isinstance(_got, str), repr(_got))
+    check("R1092-5 비 UTF-8 diff 도 예외 없이 판정 — 키를 잡는다(R1121-60)", _got == "key", repr(_got))
 except Exception as _e:                                 # noqa: BLE001
     check("R1092-5 비 UTF-8 diff 도 예외 없이 판정", False, repr(_e))
 G.start_budget(0)
@@ -428,7 +552,7 @@ try:
     check("규칙 안 예외 → 그 명령 판정 불가", unsure(_res) and "ZeroDivisionError" in _res[1], str(_res))
 finally:
     G._rule_files = _orig_rf
-_fl = Path(_tf.mkdtemp(prefix="guard_fail_")) / "interview_ledger.json"
+_fl = Path(tmpdir(prefix="guard_fail_")) / "interview_ledger.json"
 _fl.write_text(json.dumps({"schema": 1, "questions": [], "prompts": []}), encoding="utf-8")
 _orig_judge, _orig_in_ = G.judge, sys.stdin
 G.judge = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
@@ -439,6 +563,7 @@ try:
     _rc = G.main(["--ledger", str(_fl), "--lock", str(_fl.parent / "none.json")])
 finally:
     G.judge, sys.stdin, sys.stderr = _orig_judge, _orig_in_, _orig_err
+    G._DEADLINE = None                                  # R1121-66 — main 이 잡은 예산을 뒤 검사에 남기지 않는다
 _gf = json.loads(_fl.read_text(encoding="utf-8")).get("guard_failures") or []
 check("최상위 예외 → 통과(rc 0)·stderr", _rc == 0 and "판정 실패 — 통과" in _err.getvalue(), _err.getvalue())
 check("최상위 예외 → 장부 guard_failures 기록(failures 아님)",
@@ -451,7 +576,7 @@ KEY = "api_key = " + "a" * 40 + "\n"
 
 
 def krepo():
-    d = _tf.mkdtemp(prefix="guard_key_")
+    d = tmpdir(prefix="guard_key_")
     for c in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
         _sp.run(["git", "-C", d] + c, check=True)
     for n in ("a.txt", "b.txt"):
@@ -492,9 +617,9 @@ check("--interactive 는 판정 불가", kc(_k, "--interactive") == "unsure")
 check("-p 커밋은 판정 불가 사유로 막힌다",
       G._rule_git((_k, "commit", ["-p"]), None, G.commit_key_check, lambda kind, *a: True, None).startswith(G.UNSURE))
 _k = krepo()
-Path(_k, "a.txt").write_text("+" + KEY, encoding="utf-8")
+Path(_k, "a.txt").write_text("++" + KEY, encoding="utf-8")
 _sp.run(["git", "-C", _k, "add", "a.txt"], check=True)
-check("R1092-6 「++」로 시작하는 추가 줄의 키", kc(_k, "-m", "x") == "key")
+check("R1092-6 「+++」로 시작하는 추가 줄의 키(R1121-61 — 내용이 ++ 로 시작)", kc(_k, "-m", "x") == "key")
 _k = krepo()
 Path(_k, ".gitattributes").write_text("*.dat -diff\n", encoding="utf-8")
 Path(_k, "k.dat").write_text(KEY, encoding="utf-8")
@@ -507,11 +632,13 @@ check("비 UTF-8 내용은 검사 실패가 아니다(바이트)", kc(_k, "-m", 
 _k = krepo()
 Path(_k, "b.txt").write_text(KEY, encoding="utf-8")
 _sp.run(["git", "-C", _k, "add", "b.txt"], check=True)
-_before = _sp.run(["git", "-C", _k, "diff", "--cached", "--name-only", "-z"], capture_output=True, text=True).stdout
+Path(_k, "a.txt").write_text("changed\n", encoding="utf-8")   # -a 가 임시 인덱스에 더할 추적 변경
+_idx = Path(_k, ".git", "index")
+_before = (_idx.read_bytes(), _sp.run(["git", "-C", _k, "ls-files", "-s", "-z"], capture_output=True, text=True).stdout)
 kc(_k, "-am", "x")
-check("검사는 진짜 인덱스를 바꾸지 않는다",
-      _sp.run(["git", "-C", _k, "diff", "--cached", "--name-only", "-z"], capture_output=True, text=True).stdout == _before)
-_e = _tf.mkdtemp(prefix="guard_key0_")
+check("검사는 진짜 인덱스를 바꾸지 않는다(R1121-67 — 인덱스 바이트·객체 ID)",
+      (_idx.read_bytes(), _sp.run(["git", "-C", _k, "ls-files", "-s", "-z"], capture_output=True, text=True).stdout) == _before)
+_e = tmpdir(prefix="guard_key0_")
 _sp.run(["git", "init", "-q", _e], check=True)
 Path(_e, "k.txt").write_text(KEY, encoding="utf-8")
 _sp.run(["git", "-C", _e, "add", "."], check=True)
@@ -519,14 +646,59 @@ check("첫 커밋(HEAD 없음)도 키를 본다", kc(_e, "-m", "x") == "key")
 
 
 # 검사 보강 (#1339 T8)
-_lk = _tf.mkdtemp(prefix="guard_lk_")
+_lk = tmpdir(prefix="guard_lk_")
 os.symlink("/home/sim/ax-cluster", _lk + "/l")
 check("R1097-41 링크/.. 는 링크 대상의 부모 — AgentTest 차단", denied(f"rm {_lk}/l/../AgentTest/a", cwd="/tmp", why="AgentTest"))
 check("// + .. 결합도 차단", denied("rm //home/sim/x/../AgentTest/a", cwd="/tmp", why="AgentTest"))
 check("링크 따라 바깥이면 통과", r(f"rm {_lk}/l/../tmpfile", cwd="/tmp")[0] is None)
 check("R1090-16 push 목적지 조회 실패(저장소 아님) → 판정 불가",
       unsure(G.judge_bash("git push origin x", "/tmp", None, approved=lambda kind, *a: True)))
-check("R1090-16 push_dests 조회 실패는 None", G.push_dests(_tf.mkdtemp(), ["origin", "x"]) is None)
+check("R1090-16 push_dests 조회 실패는 None", G.push_dests(tmpdir(), ["origin", "x"]) is None)
+
+
+# 가드 판정 (#1343 T1) — R1121-1·7·14·20·21·36 과 그 검사 요구 46·47·49·52
+check("R1121-46 위치 몰라도(cd -) 절대 AgentTest rm 차단", r("cd -; rm /home/sim/AgentTest/x.py", cwd="/tmp")[1] == AT_REASON)
+check("popd 뒤 절대 CLAUDE.md 쓰기 차단", r("popd; echo x > /home/sim/CLAUDE.md", cwd="/tmp")[1] == CM_REASON)
+check("위치 몰라도 절대 /tmp 쓰기는 통과", r("cd -; rm /tmp/guard_x", cwd="/tmp")[0] is None)
+check("위치 몰라도 상대 쓰기는 판정 불가", unsure(r("cd -; rm a.txt", cwd="/tmp")))
+check("R1121-47 $RANDOM_PATH 는 안전 변수가 아니다", unsure(r("rm $RANDOM_PATH/a", cwd="/tmp")))
+check("$PPID_DIR 도 판정 불가", unsure(r("echo x > $PPID_DIR/a", cwd="/tmp")))
+check("$RANDOM·${RANDOM} 은 그대로 통과", r("echo x > /tmp/o_$RANDOM.txt; echo y > /tmp/o_${RANDOM}_b", cwd="/tmp")[0] is None)
+check("R1121-52 -W ignore -c 백틱 차단", denied("python3 -W ignore -c 'print(\"`x`\")'", why="백틱"))
+check("-X utf8 -c 백틱 차단", denied("python3 -X utf8 -c 'print(\"`x`\")'", why="백틱"))
+check("-Wignore -c 붙인 값 백틱 차단", denied("python3 -Wignore -c 'print(\"`x`\")'", why="백틱"))
+check("-uX dev -c 묶음 값 백틱 차단", denied("python3 -uX dev -c 'print(\"`x`\")'", why="백틱"))
+check("-mcompileall 은 -c 가 아니다", b("python3 -mcompileall '`x`'") is None)
+check("-m 모듈 뒤 -c 는 모듈 인수", b("python3 -m tool -c '`x`'") is None)
+check("_py_inline 표", [G._py_inline(a) for a in (["-c", "x"], ["-Bc", "x"], ["-W", "ignore", "-c", "x"],
+                                                  ["-mcompileall"], ["-Xdev", "x.py", "-c"], ["-m", "x", "-c"])]
+      == [True, True, True, False, False, False])
+_one = tmpdir(prefix="guard_one_")
+_sp.run(["git", "init", "-q", "-b", "issue/77", _one], check=True)
+_sp.run(["git", "-C", _one, "remote", "add", "gitea", "gitea@192.168.0.57:Sim/x.git"], check=True)
+check("R1121-49 원격 하나(origin 아님) → 그 원격", G.push_dests(_one, []) == ["gitea@192.168.0.57:Sim/x.git"])
+G._in_issue_tree = tree77
+try:
+    check("원격 하나 Gitea 기본 push 통과",
+          G.judge_bash("git push", _one, 77, staged_key=lambda *a: False, approved=lambda kind, *a: False)[0] is None)
+    _sp.run(["git", "-C", _one, "remote", "set-url", "gitea", "git@github.com:x/y.git"], check=True)
+    check("원격 하나 GitHub 기본 push 차단",
+          "Gitea" in G.judge_bash("git push", _one, 77, staged_key=lambda *a: False, approved=lambda kind, *a: False)[1])
+    _sp.run(["git", "-C", _one, "remote", "add", "other", "gitea@192.168.0.57:Sim/y.git"], check=True)
+    check("원격 둘·origin 없음 → 판정 불가",
+          unsure(G.judge_bash("git push", _one, 77, staged_key=lambda *a: False, approved=lambda kind, *a: False)))
+finally:
+    G._in_issue_tree = _orig_in
+_k = krepo()
+Path(_k, "a.txt").write_text("y\n", encoding="utf-8")
+Path(_k, "un.txt").write_text(KEY, encoding="utf-8")
+check("R1121-36 경로 커밋(-- .)에 미추적 파일 키는 안 든다", kc(_k, "-m", "x", "--", ".") == "")
+check("-i . 도 미추적 파일은 안 든다", kc(_k, "-i", "-m", "x", ".") == "")
+Path(_k, "b.txt").write_text(KEY, encoding="utf-8")
+check("추적 파일의 키는 경로 커밋(-- .)에서 잡힌다", kc(_k, "-m", "x", "--", ".") == "key")
+_sp.run(["git", "-C", _k, "add", "-N", "un.txt"], check=True)
+Path(_k, "b.txt").write_text("x\n", encoding="utf-8")
+check("인덱스에 올린(-N) 새 파일의 키는 잡힌다", kc(_k, "-m", "x", "--", ".") == "key")
 
 
 # CLI — Claude 출력 형식 · Codex 는 exit 2 · 깨진 입력은 통과(fail-open)
@@ -550,7 +722,8 @@ with tempfile.TemporaryDirectory() as d:
     rr.mkdir()
     subprocess.run(["git", "-C", str(rr), "init", "-q", "-b", "main"], check=True)
     lg.write_text(json.dumps({"questions": [{**Q, "session": "cli", "answered_at": datetime.now(timezone.utc).isoformat(),
-                                             "scope": {"repo": os.path.realpath(rr), "branch": "main"}}]}),
+                                             "scope": {"repo": os.path.realpath(rr), "branch": "main",
+                                                       "gitdir": os.path.realpath(rr / ".git")}}]}),
                   encoding="utf-8")
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -m x"}, "cwd": str(rr),
                           "session_id": "cli"})
@@ -573,7 +746,8 @@ with tempfile.TemporaryDirectory() as d:
     (fake / "AXCluster" / "interview_ledger.json").write_text(_keep, encoding="utf-8")
     r = subprocess.run([sys.executable, str(hooks / "pre_tool_guard.py"), "--source", "claude"], input=payload,
                        capture_output=True, text=True)
-    check("R1091-6 기본 장부 경로의 승인 → 커밋 통과", not r.stdout.strip() and "판정 실패" not in r.stderr,
+    check("R1091-6 기본 장부 경로의 승인 → 커밋 통과(R1121-63 rc 0)",
+          r.returncode == 0 and not r.stdout.strip() and "판정 실패" not in r.stderr,
           r.stdout + r.stderr)
     (fake / "AXCluster" / "interview_ledger.json").write_text(json.dumps({"questions": []}), encoding="utf-8")
     r = subprocess.run([sys.executable, str(hooks / "pre_tool_guard.py"), "--source", "claude"], input=payload,
@@ -593,6 +767,21 @@ with tempfile.TemporaryDirectory() as d:
                          "--lock", str(Path(d) / "none.json")], input=up, capture_output=True, text=True)
     check("CLI unresolved 승인 → 그 원문 한 번 통과", not r1.stdout.strip() and "한 번 통과" in r1.stderr, r1.stdout + r1.stderr)
     check("CLI unresolved 두 번째는 판정 불가로 차단", "판정 불가" in r2.stdout, r2.stdout)
+    # R1121-23·54 — 판정 불가 승인은 그 조각만 푼다. 뒤의 명시 금지는 그대로 막고 승인도 쓰지 않는다
+    for _cmd, _deny in (("rm $X/a; rm /home/sim/AgentTest/x.py", True), ("rm $X/a; ls /tmp", False)):
+        lg.write_text(json.dumps({"questions": [{**uq, "id": "c" + str(_deny), "scope": {"command": _cmd}}]}),
+                      encoding="utf-8")
+        _in = json.dumps({"tool_name": "Bash", "tool_input": {"command": _cmd}, "cwd": "/tmp", "session_id": "cli"})
+        rc = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
+                             "--lock", str(Path(d) / "none.json")], input=_in, capture_output=True, text=True)
+        _used = json.loads(lg.read_text(encoding="utf-8")).get("guard_consumed") or []
+        if _deny:
+            check("[중요] CLI 판정 불가 승인 + 뒤 AgentTest 삭제 → 차단·승인 안 씀",
+                  "AgentTest" in rc.stdout and "deny" in rc.stdout and not _used, rc.stdout + rc.stderr)
+        else:
+            check("CLI 판정 불가 승인 + 뒤 읽기 → 한 번 통과",
+                  not rc.stdout.strip() and "한 번 통과" in rc.stderr and len(_used) == 1, rc.stdout + rc.stderr)
+    lg.write_text(_keep, encoding="utf-8")             # R1121-55 — 커밋 Y 만 있는 장부로 따로 구성한다
     payload = payload.replace("git commit -m x", "git push origin main")
     r = subprocess.run([sys.executable, str(Path(G.__file__)), "--source", "claude", "--ledger", str(lg),
                         "--lock", str(Path(d) / "none.json")], input=payload, capture_output=True, text=True)

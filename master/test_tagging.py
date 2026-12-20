@@ -438,6 +438,20 @@ def test_ledger_routes_live() -> None:
         j = r.json()
         check("[중요] 멈춤 판정 — 관문 켬 + 잠금 없음 → block False", r.status_code == 200 and j.get("block") is False
               and "활성 일감 없음" in j.get("reason", ""), r.text[:200])
+        from master import interview_ledger as _IL
+        _lr = _IL.default_root("AXCluster")
+        with _IL._locked(_lr):
+            _d = _IL._load(_lr)
+            _d["guard_failures"] = [{"id": "g1", "at": "2026-12-20T00:00:00+00:00", "session": "s", "tool": "Bash",
+                                     "error": "RuntimeError: x", "shown": False}]
+            _IL._save(_lr, _d)
+        r = c.post("/api/v1/interview/stop", json={"project": "AXCluster", "session": "s"}, headers=H)
+        check("#1343 멈춤 판정 — 가드 실패 고지 ID 실림", r.json().get("guard_notice_ids") == ["g1"], r.text[:200])
+        r = c.post("/api/v1/interview/stop", json={"project": "AXCluster", "session": "s", "seen": ["g1"]}, headers=H)
+        check("[중요] #1343 R1121-56 표시 확인 seen → 1건 적음 · 판정 없음", r.status_code == 200
+              and r.json().get("seen") == 1 and r.json().get("block") is False, r.text[:200])
+        r = c.post("/api/v1/interview/stop", json={"project": "AXCluster", "session": "s"}, headers=H)
+        check("표시 확인 뒤 고지 안 실림", "guard_notice" not in r.json(), r.text[:200])
         prompt = {"project": "AXCluster", "session": "s", "text": "진행해"}
         opened = c.post("/api/v1/interview/prompt", json=prompt, headers=H).json()
         r = c.post("/api/v1/interview/ask", json={**ask, "prompt_id": opened.get("id", "")}, headers=H)

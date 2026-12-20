@@ -51,6 +51,7 @@ CONFIRM, FOLLOWUP, STOP = "confirm", "followup", "stop"
 APPROVE_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase",
                  "post-e2e", "spec-rewrite", "unresolved")
 GIT_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase")   # #1339 — 저장소·브랜치 칸 필수
+REF_KINDS = ("force", "branch-delete", "tag-delete")     # #1343 R1121-25 — 지우거나 덮을 참조(scope.refs)도 필수
 YES, NO = "Y", "N"
 RAISE = 20                                  # 추천 선택·어긋남 없음
 
@@ -92,10 +93,30 @@ def _load(root) -> dict:
     return data
 
 
+GUARD_KEEP_SEC = 600                        # 가드 승인 유효 시간(pre_tool_guard.APPROVAL_SEC) — 그 안의 소비 기록은 지우지 않는다
+
+
+def _trim_consumed(rows: list) -> list:
+    """가드 소비 기록 — {id, at} 는 승인 유효 시간 안이면 남기고, 옛 문자열 기록은 최근 CAP 건만 (#1343 R1121-44)."""
+    now = datetime.now().astimezone()
+    legacy = [r for r in rows if isinstance(r, str)][-CAP:]
+    keep = []
+    for r in rows:
+        if isinstance(r, dict):
+            try:
+                if (now - datetime.fromisoformat(str(r.get("at")))).total_seconds() <= GUARD_KEEP_SEC:
+                    keep.append(r)
+            except (TypeError, ValueError):
+                keep.append(r)
+    return legacy + keep
+
+
 def _save(root, data: dict) -> None:
-    for key in ("questions", "prompts", "failures", "guard_failures", "guard_consumed"):
+    for key in ("questions", "prompts", "failures", "guard_failures"):
         if isinstance(data.get(key), list) and len(data[key]) > CAP:
             del data[key][:len(data[key]) - CAP]
+    if isinstance(data.get("guard_consumed"), list):
+        data["guard_consumed"] = _trim_consumed(data["guard_consumed"])
     _trim_runs(data.setdefault("runs", []))
     p = _path(root)
     tmp = p.with_name(f"{STATE_NAME}.{os.getpid()}.tmp")
@@ -135,8 +156,33 @@ def _text(value, what: str) -> str:
     return value.strip()
 
 
+def _norm_ref(ref: str) -> str:
+    """참조 비교용 — refs/heads/·refs/tags/ 접두를 뗀다(가드 pre_tool_guard.norm_ref 와 같다)."""
+    for p in ("refs/heads/", "refs/tags/"):
+        if ref.startswith(p):
+            return ref[len(p):]
+    return ref
+
+
+def _git_dir(repo: str) -> str:
+    """저장소의 실제 git 디렉터리 — 못 풀면 LedgerError (#1343 R1121-27, 가드가 실행 대상과 대조한다)."""
+    import subprocess
+    try:
+        r = subprocess.run(["git", "-C", repo, "rev-parse", "--absolute-git-dir"], capture_output=True, text=True,
+                           timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise LedgerError(f"scope.repo 의 git 디렉터리를 조회하지 못했다 — {type(exc).__name__}") from exc
+    if r.returncode != 0 or not r.stdout.strip():
+        raise LedgerError(f"scope.repo 가 git 저장소가 아니다 — {repo}")
+    return os.path.realpath(r.stdout.strip())
+
+
 def _approve_scope(kinds: list, scope) -> dict:
-    """승인 범위 칸 검증 (`#1339` T5) — git 종류는 {repo, branch}, unresolved 는 {command} 하나."""
+    """승인 범위 칸 검증 (`#1339` T5) — git 종류는 {repo, branch}, unresolved 는 {command} 하나.
+
+    `#1343` — 등록 때 저장소의 git 디렉터리(gitdir)를 풀어 같이 적고, force·branch-delete·tag-delete 는
+    지우거나 덮을 참조 목록 refs 가 필수다(가드가 명령의 실제 대상과 대조한다).
+    """
     git = [k for k in kinds if k in GIT_KINDS]
     if "unresolved" in kinds:
         if len(kinds) != 1:
@@ -149,12 +195,24 @@ def _approve_scope(kinds: list, scope) -> dict:
         if scope is not None:
             raise LedgerError(f"범위(scope)는 git 승인·unresolved 에만 싣는다 — 받은 대상 {kinds}")
         return {}
-    if not isinstance(scope, dict) or set(scope) != {"repo", "branch"}:
+    need_refs = any(k in REF_KINDS for k in git)
+    keys = {"repo", "branch", "refs"} if need_refs else {"repo", "branch"}
+    if not isinstance(scope, dict) or set(scope) != keys:
+        if need_refs:
+            raise LedgerError("force·branch-delete·tag-delete 승인은 scope={repo, branch, refs: [지우거나 덮을 참조]} "
+                              "가 필요하다 (#1343)")
         raise LedgerError("git 승인은 scope={repo: 저장소 절대 경로, branch: 브랜치} 가 필요하다 (#1339)")
     repo, branch = scope["repo"], scope["branch"]
     if not isinstance(repo, str) or not repo.startswith("/") or not isinstance(branch, str) or not branch.strip():
         raise LedgerError("scope.repo 는 절대 경로, scope.branch 는 빈 값이 아닌 브랜치 이름이다")
-    return {"repo": os.path.realpath(repo), "branch": branch.strip()}
+    out = {"repo": os.path.realpath(repo), "branch": branch.strip()}
+    if need_refs:
+        refs = scope["refs"]
+        if not isinstance(refs, list) or not refs or not all(isinstance(r, str) and r.strip() for r in refs):
+            raise LedgerError("scope.refs 는 빈 값이 아닌 참조 이름 목록이다")
+        out["refs"] = sorted({_norm_ref(r.strip()) for r in refs})
+    out["gitdir"] = _git_dir(out["repo"])
+    return out
 
 
 def ask(root, issue_id, stage: str, question: str, recommended: str, alternatives=(), confidence=None,
@@ -169,7 +227,8 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
     승인을 받은 뒤에야 제목 누락으로 기록이 거절되는 일을 막는다.
 
     `#1339` — git 승인(`GIT_KINDS`)은 `scope={repo, branch}`(실제 저장소 절대 경로·브랜치)가 필수다. 가드는 실행할
-    명령의 저장소·브랜치와 이 칸을 대조한다. `unresolved`(판정 불가 명령) 승인은 `scope={command}`(명령 원문 그대로)
+    명령의 저장소·브랜치와 이 칸을 대조한다(`#1343` — 등록 때 git 디렉터리를 풀어 같이 적고, force·branch-delete·
+    tag-delete 는 지우거나 덮을 참조 목록 `refs` 도 필수다). `unresolved`(판정 불가 명령) 승인은 `scope={command}`(명령 원문 그대로)
     하나만 담고, 가드가 같은 원문을 한 번 통과시킨 뒤 소비 기록을 남긴다. 범위는 질문 끝에 붙어 보인다.
     """
     n = int(issue_id)
@@ -202,7 +261,8 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
         item["scope"] = _approve_scope(item["approves"], scope)
         if item["scope"]:
             shown = (f"명령 원문:\n{item['scope']['command']}" if "command" in item["scope"]
-                     else f"대상: 저장소 {item['scope']['repo']} · 브랜치 {item['scope']['branch']}")
+                     else f"대상: 저장소 {item['scope']['repo']} · 브랜치 {item['scope']['branch']}"
+                     + (f" · 참조 {', '.join(item['scope']['refs'])}" if item["scope"].get("refs") else ""))
             item["question"] = f"{item['question']}\n\n{shown}"
         else:
             del item["scope"]
@@ -585,34 +645,57 @@ def stop_check(root, *, active_issue, verdict: dict | None, session: str = "") -
     """`{"block": bool, "reason": str, ...}`. 판정을 못 하면 막지 않는다(fail-open).
 
     `#1339` ④ — PreToolUse 가드가 최상위 예외로 통과시킨 기록(`guard_failures`) 중 이 세션 것이 아직 안 보였으면
-    `guard_notice` 로 싣고 보인 것으로 표시한다. 막는 판정과는 무관하다.
+    `guard_notice`·`guard_notice_ids` 로 싣는다. 막는 판정과는 무관하다.
+    `#1343` R1121-56 — 실을 때는 표시하지 않는다. Stop 훅이 출력한 뒤 그 ID 를 `guard_seen` 으로 돌려줘야
+    보인 것으로 적힌다 — 못 돌려주면 다음 Stop 에 다시 실린다.
     """
     got = _stop_check(root, active_issue=active_issue, verdict=verdict, session=session)
     try:
-        notice = _guard_notice(root, str(session or "")[:80])
-    except (LedgerError, OSError, ValueError):
-        notice = ""
+        notice, ids = _guard_notice(root, str(session or "")[:80])
+    except Exception:                                   # noqa: BLE001 — 고지 실패가 계산한 판정을 지우지 않는다(R1121-57)
+        notice, ids = "", []
     if notice:
         got["guard_notice"] = notice
+        got["guard_notice_ids"] = ids
     return got
 
 
-def _guard_notice(root, session: str) -> str:
+def _guard_row_id(r: dict) -> str:
+    """가드 실패 기록의 ID — 옛 기록(id 없음)은 시각으로 대신한다."""
+    return str(r.get("id") or r.get("at") or "")
+
+
+def _guard_notice(root, session: str):
+    """(고지 문장, 실린 기록 ID 목록) — 아직 안 보인 이 세션 기록. 읽기만 한다."""
     if not session:
-        return ""
-    with _locked(root):
-        data = _load(root)
-        rows = data.get("guard_failures")
-        fresh = [r for r in rows if isinstance(r, dict) and r.get("session") == session and not r.get("shown")] \
-            if isinstance(rows, list) else []
-        if not fresh:
-            return ""
-        for r in fresh:
-            r["shown"] = True
-        _save(root, data)
+        return "", []
+    data = _load(root)
+    rows = data.get("guard_failures")
+    fresh = [r for r in rows if isinstance(r, dict) and r.get("session") == session and not r.get("shown")] \
+        if isinstance(rows, list) else []
+    if not fresh:
+        return "", []
     lines = [f"{r.get('at', '')} {r.get('tool', '')} — {r.get('error', '')}" for r in fresh[-3:]]
     return (f"[AX 가드] PreToolUse 판정 실패로 통과시킨 도구 호출 {len(fresh)}건 — 장부 guard_failures: "
-            + " · ".join(lines))
+            + " · ".join(lines)), [_guard_row_id(r) for r in fresh]
+
+
+def guard_seen(root, session: str, ids) -> int:
+    """Stop 훅이 출력한 가드 실패 고지를 보인 것으로 적는다 — 적은 건수 (`#1343` R1121-56)."""
+    session = str(session or "")[:80]
+    want = {str(i) for i in (ids or []) if str(i)}
+    if not session or not want:
+        return 0
+    with _locked(root):
+        data = _load(root)
+        rows = data.get("guard_failures") if isinstance(data.get("guard_failures"), list) else []
+        hit = [r for r in rows if isinstance(r, dict) and r.get("session") == session and not r.get("shown")
+               and _guard_row_id(r) in want]
+        for r in hit:
+            r["shown"] = True
+        if hit:
+            _save(root, data)
+    return len(hit)
 
 
 def _stop_check(root, *, active_issue, verdict: dict | None, session: str = "") -> dict:

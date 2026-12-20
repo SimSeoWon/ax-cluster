@@ -24,6 +24,11 @@ from pathlib import Path
 HTTP_TIMEOUT = 30
 def queue_api(root):
     def api(method, path, payload=None):
+        if isinstance(payload, dict) and "seen" in payload:     # 표시 확인 호출은 따로 남긴다(#1343)
+            Path(os.environ["CALLS"] + ".seen").write_text(json.dumps(payload, ensure_ascii=False))
+            if os.environ.get("FAKE_MODE") == "seen_fail":
+                raise RuntimeError("down")
+            return {"ok": True, "block": False, "seen": len(payload["seen"])}
         Path(os.environ["CALLS"]).write_text(json.dumps({"method": method, "path": path, "payload": payload,
                                                          "timeout": HTTP_TIMEOUT}, ensure_ascii=False))
         mode = os.environ.get("FAKE_MODE", "ok")
@@ -33,6 +38,11 @@ def queue_api(root):
             return {"ok": False, "status": "not_mounted"}
         if mode == "block":
             return {"ok": True, "block": True, "issue_id": 1039, "reason": "[AX 멈춤 판정] #1039 판정 resume"}
+        if mode == "block_notice":
+            return {"ok": True, "block": True, "issue_id": 1039, "reason": "#1039 판정 resume",
+                    "guard_notice": "[AX 가드] 판정 실패 1건", "guard_notice_ids": ["g1"]}
+        if mode in ("notice", "seen_fail"):
+            return {"ok": True, "block": False, "guard_notice": "[AX 가드] 판정 실패 1건", "guard_notice_ids": ["g1"]}
         if mode == "session_bound":
             return {"ok": True, "block": True, "issue_id": 1050, "session_bound": True,
                     "reason": "#1050 같은 세션의 미처리 답변"}
@@ -54,6 +64,7 @@ def run(root: Path, payload, mode: str = "ok", extra=(), hook: Path = HOOK,
         hold: Path | None = None) -> tuple[subprocess.CompletedProcess, dict]:
     calls = root / "calls.json"
     calls.unlink(missing_ok=True)
+    Path(str(calls) + ".seen").unlink(missing_ok=True)
     env = {"CALLS": str(calls), "FAKE_MODE": mode, "PATH": "/usr/bin:/bin", "PYTHONIOENCODING": "utf-8",
            # `#1072` 검사는 실제 홈의 인증 대기 파일을 읽지 않는다
            "AX_REVIEW_AUTH_HOLD": str(hold or (root / "no-auth-hold.json"))}
@@ -229,6 +240,23 @@ def main() -> int:
         p, _ = run(root, {**stop, "transcript_path": str(other)}, mode="block", hook=STOP)
         check("[중요] Stop — 그 일감을 다루지 않은 옆 세션은 막지 않는다(10390 ≠ 1039)", p.returncode == 0
               and p.stdout == "" and "다룬 기록" in p.stderr, p.stdout + p.stderr)
+        p, _ = run(root, {**stop, "transcript_path": str(other)}, mode="block_notice", hook=STOP)
+        check("[중요] R1121-45 옆 세션이라 막지 않아도 가드 실패 고지는 출력", p.returncode == 0
+              and json.loads(p.stdout or "{}").get("systemMessage") == "[AX 가드] 판정 실패 1건"
+              and "decision" not in p.stdout, p.stdout + p.stderr)
+        seen = root / "calls.json.seen"
+        check("R1121-56 출력한 고지 ID 를 서버에 돌려준다", seen.is_file()
+              and json.loads(seen.read_text(encoding="utf-8")) == {"session": "s-9", "seen": ["g1"]},
+              seen.read_text(encoding="utf-8") if seen.is_file() else "호출 없음")
+        p, _ = run(root, stop, mode="notice", hook=STOP)
+        check("고지만 있을 때도 출력 뒤 표시 확인", json.loads(p.stdout or "{}").get("systemMessage")
+              and seen.is_file(), p.stdout + p.stderr)
+        p, _ = run(root, stop, mode="seen_fail", hook=STOP)
+        check("표시 확인 실패 → rc 0 · 고지는 출력 · stderr 한 줄", p.returncode == 0
+              and json.loads(p.stdout or "{}").get("systemMessage") and "표시 확인 실패" in p.stderr,
+              p.stdout + p.stderr)
+        p, _ = run(root, stop, mode="block", hook=STOP)
+        check("고지 없으면 표시 확인 호출 없음", not seen.is_file())
         p, _ = run(root, {**stop, "transcript_path": str(root / "missing.jsonl")}, mode="block", hook=STOP)
         check("Stop — 대화 기록을 못 읽으면 막지 않는다", p.stdout == "", p.stdout)
         p, _ = run(root, {**stop, "transcript_path": ""}, mode="session_bound", hook=STOP)

@@ -37,6 +37,7 @@ APPROVAL_SEC = 600
 GIT_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase")
 APPROVE_KINDS = GIT_KINDS + ("unresolved",)            # 장부 interview_ledger.APPROVE_KINDS 의 부분집합
 LEDGER_KINDS = APPROVE_KINDS + ("post-e2e", "spec-rewrite")
+REF_KINDS = ("force", "branch-delete", "tag-delete")     # R1121-25 — 승인 범위에 실제 대상 참조(refs)가 필요한 종류
 LEDGER_LOCK = ".interview_ledger.lock"                 # interview_ledger.LOCK_NAME — 같은 잠금으로 쓴다
 OLD_KIND = {"push --force/삭제": "force", "reset --hard": "reset", "브랜치 삭제": "branch-delete",
             "태그 삭제": "tag-delete", "rebase": "rebase"}
@@ -115,25 +116,43 @@ def chat_approved(session: str, kind: str, ledger=LEDGER, now=None, scope=None) 
 
 def _approval(session, kind, ledger, now, scope):
     """승인한 질문 기록 — 없으면 None."""
+    return _approval_in(_load(ledger) or {}, session, kind, now, scope)
+
+
+def _consumed_ids(data) -> set:
+    """소비 기록의 질문 ID — 옛 형식(문자열)과 {id, at} 를 함께 읽는다 (R1121-44)."""
+    used = data.get("guard_consumed") if isinstance(data.get("guard_consumed"), list) else []
+    return {u if isinstance(u, str) else u.get("id") for u in used if isinstance(u, (str, dict))}
+
+
+def _approval_in(data, session, kind, now, scope):
+    """장부 데이터에서 승인한 질문 기록 — 없으면 None."""
     from datetime import datetime, timezone
-    data = _load(ledger) or {}
+    if not isinstance(data, dict):
+        return None
     qs = data.get("questions")
     if not session or kind not in APPROVE_KINDS or not isinstance(qs, list):
         return None
     if kind in GIT_KINDS and not (isinstance(scope, dict) and scope.get("repo") and scope.get("branch")):
         return None                                     # 실행 대상을 못 풀면 어떤 승인도 쓰지 않는다
-    used = data.get("guard_consumed") if isinstance(data.get("guard_consumed"), list) else []
+    used = _consumed_ids(data)
     now = now or datetime.now(timezone.utc)
     for q in reversed(qs):
-        if not isinstance(q, dict) or q.get("session") != session or not q.get("answered_at"):
+        if not isinstance(q, dict) or q.get("session") != session:
             continue
         kinds = q.get("approves")
         if not isinstance(kinds, list) or kind not in kinds:
             continue
         if not _scope_matches(kind, q.get("scope"), scope):
             continue                                    # 다른 저장소·브랜치·명령의 답은 이 판정과 무관하다
+        if not q.get("answered_at"):
+            if q.get("status", "open") == "open" and q.get("action") is None and q.get("pick") is None:
+                continue                                # 아직 답이 없는 질문 — 앞선 답을 본다
+            return None                                 # 답의 흔적은 있는데 시각이 없다 — 손상 기록(R1121-24)
         if not all(isinstance(k, str) and k in LEDGER_KINDS for k in kinds):
             return None                                 # 형식이 틀린 기록은 승인이 아니다(R1091-3)
+        if "unresolved" in kinds and len(kinds) != 1:
+            return None                                 # 장부 등록이 거절하는 조합(R1121-28)
         try:
             at = datetime.fromisoformat(str(q["answered_at"]))
             age = (now - at).total_seconds()
@@ -152,37 +171,88 @@ def _scope_matches(kind, mine, actual) -> bool:
         return isinstance(mine, dict) and isinstance(actual, dict) and mine.get("command") == actual.get("command")
     if kind not in GIT_KINDS:
         return True
-    return (isinstance(mine, dict) and isinstance(mine.get("repo"), str) and isinstance(mine.get("branch"), str)
-            and os.path.realpath(mine["repo"]) == actual["repo"] and mine["branch"] == actual["branch"])
+    if not (isinstance(mine, dict) and isinstance(mine.get("repo"), str) and isinstance(mine.get("branch"), str)
+            and isinstance(mine.get("gitdir"), str) and os.path.realpath(mine["repo"]) == actual["repo"]
+            and mine["branch"] == actual["branch"] and os.path.realpath(mine["gitdir"]) == actual.get("gitdir")):
+        return False                                    # R1121-27 — 등록 때 푼 git 디렉터리까지 같아야 한다
+    if kind not in REF_KINDS:
+        return True
+    refs, want = mine.get("refs"), actual.get("refs")   # R1121-25 — 지우거나 덮을 참조가 승인한 목록과 같아야 한다
+    return (isinstance(refs, list) and bool(refs) and all(isinstance(r, str) for r in refs) and bool(want)
+            and {norm_ref(r) for r in refs} == {norm_ref(r) for r in want})
+
+
+def norm_ref(ref: str) -> str:
+    """참조 비교용 — refs/heads/·refs/tags/ 접두를 뗀다(장부 interview_ledger._norm_ref 와 같다)."""
+    for p in ("refs/heads/", "refs/tags/"):
+        if ref.startswith(p):
+            return ref[len(p):]
+    return ref
 
 
 def git_scope(where):
-    """실행 대상 저장소(최상위 절대 경로)·브랜치 — 못 풀면 None. 승인 범위 대조용(R1091-1)."""
+    """실행 대상 저장소(최상위 절대 경로)·git 디렉터리·브랜치 — 못 풀면 None. 승인 범위 대조용(R1091-1).
+
+    브랜치 조회는 rc 0 = 브랜치, rc 1 = detached HEAD, 그 밖은 조회 실패(None, R1121-26)다.
+    """
     if not where:
         return None
     try:
-        top = subprocess.run(["git", "-C", where, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                             timeout=_timeout())
+        top = subprocess.run(["git", "-C", where, "rev-parse", "--show-toplevel", "--absolute-git-dir"],
+                             capture_output=True, text=True, timeout=_timeout())
         br = subprocess.run(["git", "-C", where, "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True,
                             text=True, timeout=_timeout())
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return None
-    if top.returncode != 0 or not top.stdout.strip():
+    lines = top.stdout.strip().splitlines() if top.returncode == 0 else []
+    if len(lines) != 2 or br.returncode not in (0, 1) or (br.returncode == 0 and not br.stdout.strip()):
         return None
-    return {"repo": os.path.realpath(top.stdout.strip()), "branch": br.stdout.strip() or "HEAD"}
+    return {"repo": os.path.realpath(lines[0]), "gitdir": os.path.realpath(lines[1]),
+            "branch": br.stdout.strip() if br.returncode == 0 else "HEAD"}
+
+
+def with_refs(scope, refs):
+    """승인 범위에 실제 대상 참조를 더한다 — 범위를 못 풀었으면 None 그대로."""
+    return {**scope, "refs": list(refs)} if isinstance(scope, dict) and refs else scope
+
+
+EMPTY_LEDGER = {"schema": 1, "questions": [], "prompts": [], "failures": [], "runs": []}   # interview_ledger 빈 장부
+
+
+def _lock_within(fh) -> bool:
+    """장부 잠금을 남은 시간 예산 안에서 잡는다 — 못 잡으면 False (R1121-30)."""
+    import fcntl
+    import time
+    try:
+        end = time.monotonic() + _timeout()
+    except BudgetSpent:
+        return False
+    while True:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.02)
 
 
 def _ledger_update(ledger, change) -> bool:
-    """장부를 장부 잠금 아래 읽고 `change(data)` 뒤 바꿔 쓴다 — 못 쓰면 False."""
-    import fcntl
+    """장부를 장부 잠금 아래 읽고 `change(data)` 뒤 바꿔 쓴다 — 못 쓰면 False.
+
+    잠금은 남은 시간 예산까지만 기다린다(R1121-30). 장부 파일이 아직 없으면 빈 장부로 시작한다(R1121-31) —
+    있는데 깨졌으면 덮어쓰지 않는다.
+    """
     p = Path(ledger)
     try:
         with open(p.parent / LEDGER_LOCK, "a+") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
-            data = _load(p)
+            if not _lock_within(fh):
+                return False
+            data = _load(p) if p.exists() else json.loads(json.dumps(EMPTY_LEDGER))
             if data is None:
                 return False
-            change(data)
+            if change(data) is False:
+                return True                             # 바꿀 것이 없다
             tmp = p.with_name(f"{p.name}.guard{os.getpid()}.tmp")
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(tmp, p)
@@ -196,9 +266,44 @@ def _append(data, key, item, cap=300):
     data[key] = (old + [item])[-cap:]
 
 
-def consume(ledger, qid: str) -> bool:
+def _mark_consumed(data, qid, now) -> None:
+    """소비 기록 — 승인 유효 시간이 지난 기록만 지운다(R1121-44). 옛 문자열 기록은 최근 300개만 둔다."""
+    from datetime import datetime
+    old = data.get("guard_consumed") if isinstance(data.get("guard_consumed"), list) else []
+    legacy = [u for u in old if isinstance(u, str)][-300:]
+    keep = []
+    for u in old:
+        if isinstance(u, dict):
+            try:
+                if (now - datetime.fromisoformat(str(u.get("at")))).total_seconds() <= APPROVAL_SEC:
+                    keep.append(u)
+            except (TypeError, ValueError):
+                keep.append(u)                          # 시각을 못 읽으면 지우지 않는다
+    data["guard_consumed"] = legacy + keep + [{"id": qid, "at": now.isoformat()}]
+
+
+def consume(ledger, qid: str, now=None) -> bool:
     """unresolved 승인을 썼다고 장부 guard_consumed 에 적는다. 못 쓰면 False(그러면 통과시키지 않는다)."""
-    return _ledger_update(ledger, lambda d: _append(d, "guard_consumed", qid))
+    from datetime import datetime, timezone
+    now = now or datetime.now(timezone.utc)
+    return _ledger_update(ledger, lambda d: _mark_consumed(d, qid, now))
+
+
+def take_unresolved(ledger, session: str, cmd: str, now=None):
+    """판정 불가 명령 승인을 장부 잠금 하나 안에서 확인하고 소비한다 — 쓴 질문 기록, 없거나 못 쓰면 None (R1121-22)."""
+    from datetime import datetime, timezone
+    now = now or datetime.now(timezone.utc)
+    got = []
+
+    def change(data):
+        q = _approval_in(data, session, "unresolved", now, {"command": cmd})
+        if not q:
+            return False
+        _mark_consumed(data, q.get("id"), now)
+        got.append(q)
+        return True
+
+    return got[0] if _ledger_update(ledger, change) and got else None
 
 
 def record_failure(ledger, session: str, tool: str, exc: BaseException) -> bool:
@@ -207,7 +312,9 @@ def record_failure(ledger, session: str, tool: str, exc: BaseException) -> bool:
     plan_start 의 실패 장부(`failures`)와는 다른 칸이다 — 가드 결함이지 일감 검사 실패가 아니다.
     """
     from datetime import datetime, timezone
-    item = {"at": datetime.now(timezone.utc).isoformat(), "session": str(session)[:80], "tool": str(tool)[:40],
+    from uuid import uuid4
+    item = {"id": uuid4().hex[:12], "at": datetime.now(timezone.utc).isoformat(), "session": str(session)[:80],
+            "tool": str(tool)[:40],
             "error": f"{type(exc).__name__}: {str(exc)[:200]}", "shown": False}
     return _ledger_update(ledger, lambda d: _append(d, "guard_failures", item))
 
@@ -337,7 +444,10 @@ def commit_key_check(path: str, args=()) -> str:
             if mode == "all":
                 git("add", "-u", env=env)
             elif mode in ("include", "only") and paths:
-                git("add", "-A", "--", *paths, env=env)
+                # R1121-36 — -o·-i 경로는 git 이 아는 파일(지금 인덱스)만 커밋에 든다 — 미추적 파일은 빼고 더한다
+                known = [p for p in git("ls-files", "-z", "--", *paths, text=True).split("\0") if p]
+                if known:
+                    git("add", "-A", "--", *known, env=env)
             diff = git("diff", "--cached", "--text", "--no-textconv", "--no-ext-diff", "--no-color", "-U0", env=env)
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError, ValueError):
         return "fail"
@@ -772,6 +882,27 @@ def git_destructive(verb: str, args: list):
     return "", ""
 
 
+def target_refs(verb: str, args: list):
+    """파괴적 git 이 지우거나 덮을 참조 — 확정할 수 없으면 None (R1121-25).
+
+    branch·tag 삭제는 피연산자, push 는 refspec 의 대상(+src:dst 의 dst · :ref · +ref)이다. refspec 이 없거나
+    --mirror·--prune·--all·--tags 처럼 대상이 설정·원격 상태로 정해지면 확정할 수 없다.
+    """
+    if verb in ("branch", "tag"):
+        ops = [a for a in args if not a.startswith("-")]
+        return ops or None
+    if verb != "push" or any(a in ("--mirror", "--prune", "--all", "--branches", "--tags") for a in args):
+        return None
+    out = []
+    for ref in _push_split(args)[1]:
+        ref = ref.lstrip("+")
+        dst = ref.split(":", 1)[1] if ":" in ref else ref
+        if not dst:
+            return None
+        out.append(dst)
+    return out or None
+
+
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
 GITEA_HOST = "192.168.0.57"
 
@@ -830,7 +961,12 @@ def push_dests(where: str, gargs: list, cfg=()):
                     break
                 if rc not in (0, 1):
                     return None
-            remote = remote or "origin"
+            if not remote:                              # R1121-14 — git 의 기본: 등록 원격이 하나면 그것, 아니면 origin
+                rc, names = q("remote")
+                if rc != 0:
+                    return None
+                names = names.split()
+                remote = names[0] if len(names) == 1 else "origin"
         if remote == ".":
             return ["."]                                    # 같은 저장소의 로컬 참조 — 원격 push 가 아니다
         if "/" in remote or ":" in remote:
@@ -927,7 +1063,7 @@ def _near_protected(path: str) -> bool:
     return False
 
 
-SAFE_VARS = re.compile(r"\$(\$|RANDOM|PPID|BASHPID|\{(RANDOM|PPID|BASHPID)\})")
+SAFE_VARS = re.compile(r"\$(\$|(RANDOM|PPID|BASHPID)(?![A-Za-z0-9_])|\{(RANDOM|PPID|BASHPID)\})")  # R1121-7 이름 전체
 
 
 def _unresolved_target(raw: str, cwd: str) -> bool:
@@ -994,13 +1130,34 @@ def _rule_subst(seg: str, depth: int = 0) -> str:
     return ""
 
 
+PY_VALUE_OPTS = "WX"                                    # 값을 받는 짧은 옵션 — -W ignore · -Wignore · -X utf8
+PY_VALUE_LONG = ("--check-hash-based-pycs",)
+
+
 def _py_inline(args: list) -> bool:
-    """python 이 -c 로 코드를 받나 — -c · -Bc 같은 묶음(스크립트 이름 뒤 인수는 그 스크립트의 것)."""
-    for a in args:
+    """python 이 -c 로 코드를 받나 — -c · -Bc 묶음 · -W/-X 값 뒤의 -c (R1121-20).
+
+    -m 은 모듈 실행이라 그 뒤 글자는 모듈 이름이다(-mcompileall 의 c 는 -c 가 아니다, R1121-21).
+    스크립트 이름 뒤 인수는 그 스크립트의 것이다.
+    """
+    i = 0
+    while i < len(args):
+        a = args[i]
         if not a.startswith("-") or a in ("-", "--"):
             return False
-        if not a.startswith("--") and "c" in a[1:]:
-            return True
+        if a.startswith("--"):
+            i += 2 if a in PY_VALUE_LONG else 1
+            continue
+        for k, ch in enumerate(a[1:], 1):
+            if ch == "c":
+                return True
+            if ch == "m":
+                return False
+            if ch in PY_VALUE_OPTS:
+                if k == len(a) - 1:
+                    i += 1                              # 값이 다음 인수
+                break
+        i += 1
     return False
 
 
@@ -1046,8 +1203,12 @@ def _rule_git(git, issue, staged_key, approved, remote_url, env=()) -> str:
     if (what or verb in ("commit", "push")) and (over or env):
         return _unsure(f"git {verb} 의 실제 저장소를 확정할 수 없다({', '.join(over + list(env))})")
     if what:
-        return "" if approved(kind, where) else (f"파괴적 git({what}) — 지울 목록을 보이고 채팅으로 승인을 받은 뒤 "
-                                          "(질문 장부에 등록·답 기록) 다시 실행")
+        refs = target_refs(verb, gargs) if kind in REF_KINDS else None
+        if kind in REF_KINDS and not refs:
+            return _unsure(f"파괴적 git({what}) 의 대상 참조를 확정할 수 없다 — 대상 참조를 명령에 적어 다시 실행")
+        ok = approved(kind, where, refs) if refs else approved(kind, where)
+        return "" if ok else (f"파괴적 git({what}) — 지울 목록을 보이고 채팅으로 승인을 받은 뒤 "
+                              "(질문 장부에 등록·답 기록, 대상 참조는 scope.refs) 다시 실행")
     if verb not in ("commit", "push"):
         return ""
     if not _in_issue_tree(where, issue) and not approved(verb, where):
@@ -1092,11 +1253,13 @@ def _cd_effect(words: list, cwd):
     return [(t, "ok")] if os.path.isdir(t) else [(t, "ok"), (cwd, "fail")]
 
 
-def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda kind, *a: False, remote_url=None):
+def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda kind, *a: False, remote_url=None,
+               allow_unsure=False):
     """(판정, 사유) — 판정은 "deny" · None(통과). approved(kind) 는 채팅 승인 여부.
 
     `#1339` T1 — 조각마다 실행될 수 있는 위치 집합을 따라간다(조건부 &&·|| · 파이프·백그라운드 · 서브셸 괄호 ·
     pushd/popd · cd -). 위치를 모르거나 위치마다 판정이 갈리면 그 명령은 판정 불가로 멈춘다.
+    allow_unsure — 판정 불가 승인을 쓸 때: 판정 불가 조각은 넘기고 나머지 규칙은 그대로 본다(R1121-23).
     """
     staged_key = staged_key or _staged_has_key
     remote_url = remote_url or push_dests
@@ -1105,7 +1268,8 @@ def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda 
     try:
         parsed = [(seg, *_tokens(seg["text"])) for seg in split_ops(cmd)]
     except (ValueError, RecursionError):                        # 해석 실패 → 옛 정규식, 아니면 판정 불가
-        return _judge_unparsed(cmd, cwd, issue, staged_key, approved)
+        decision, why = _judge_unparsed(cmd, cwd, issue, staged_key, approved)
+        return (None, "") if allow_unsure and why.startswith(UNSURE) else (decision, why)
     states, stack, env_taint, i = [(cwd, "?")], [], [], 0
     while i < len(parsed):
         j = i
@@ -1128,7 +1292,7 @@ def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda 
                 why = _unsure("훅 시간 예산을 다 썼다(조회가 너무 많다) — 명령을 나눠 실행")
             except Exception as exc:                    # noqa: BLE001 — 규칙 안 실패는 그 명령을 막는다(#1339 ④)
                 why = _unsure(f"판정 중 오류({type(exc).__name__})")
-            if why:
+            if why and not (allow_unsure and why.startswith(UNSURE)):
                 return "deny", why
             name = os.path.basename(words[0]) if words else ""
             if name in ("export", "declare", "typeset") and _git_env(words[1:]):
@@ -1159,6 +1323,9 @@ def _judge_piece(text, words, redirs, sudo_n, cwds, issue, staged_key, approved,
         git = _git_parse(words, c) if name == "git" else None
         verdicts.append(_rule_files(name, args, redirs, c, git)
                         or (_rule_git(git, issue, staged_key, approved, remote_url, env) if git else ""))
+    if not verdicts and None in cwds:
+        # R1121-1 — 위치를 몰라도 쓰기 대상은 모두 절대 경로다(상대면 위에서 판정 불가) — 어느 위치에서든 같은 판정
+        verdicts.append(_rule_files(name, args, redirs, "/", None))
     found = set(verdicts)
     if len(found) <= 1:
         return verdicts[0] if verdicts else ""
@@ -1178,9 +1345,10 @@ def _judge_unparsed(cmd, cwd, issue, staged_key, approved):
     return None, ""
 
 
-def judge(tool: str, inp: dict, cwd: str, issue=None, staged_key=None, approved=lambda kind, *a: False):
+def judge(tool: str, inp: dict, cwd: str, issue=None, staged_key=None, approved=lambda kind, *a: False,
+          allow_unsure=False):
     if tool == "Bash":
-        return judge_bash(str(inp.get("command") or ""), cwd, issue, staged_key, approved)
+        return judge_bash(str(inp.get("command") or ""), cwd, issue, staged_key, approved, allow_unsure=allow_unsure)
     if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         raw = str(inp.get("file_path") or inp.get("notebook_path") or "")
         path = _abs(raw, cwd) if raw else ""            # D2(#1336) — ~ · 상대 · . · .. 를 풀어 비교한다
@@ -1204,16 +1372,22 @@ def main(argv=None) -> int:
         session = str(data.get("session_id") or "")
         tool = str(data.get("tool_name") or "")
         tool_input = data.get("tool_input") or {}
-        decision, reason = judge(str(data.get("tool_name") or ""), tool_input,
-                                 str(data.get("cwd") or ""), _active_issue(lock),
-                                 approved=lambda kind, where=None: chat_approved(session, kind, ledger,
-                                                                                 scope=git_scope(where)))
+        def approved(kind, where=None, refs=None):
+            return chat_approved(session, kind, ledger, scope=with_refs(git_scope(where), refs))
+
+        args = (str(data.get("tool_name") or ""), tool_input, str(data.get("cwd") or ""), _active_issue(lock))
+        decision, reason = judge(*args, approved=approved)
         if decision and reason.startswith(UNSURE):      # 사용자가 이 원문 그대로를 승인했나(1회용, #1339 T5)
             cmd = str(tool_input.get("command") or "") if isinstance(tool_input, dict) else ""
-            q = _approval(session, "unresolved", ledger, None, {"command": cmd}) if cmd else None
-            if q and consume(ledger, q.get("id")):
-                print(f"[pre_tool_guard] 판정 불가 명령 — 채팅 승인 {q.get('id')} 으로 한 번 통과", file=sys.stderr)
-                return 0
+            if cmd and _approval(session, "unresolved", ledger, None, {"command": cmd}):
+                # R1121-23 — 승인은 판정 불가 조각만 푼다. 명령 나머지의 명시 금지는 그대로 막는다
+                decision, reason = judge(*args, approved=approved, allow_unsure=True)
+                q = None if decision else take_unresolved(ledger, session, cmd)     # R1121-22 확인·소비 한 잠금
+                if q:
+                    print(f"[pre_tool_guard] 판정 불가 명령 — 채팅 승인 {q.get('id')} 으로 한 번 통과", file=sys.stderr)
+                    return 0
+                if not decision:
+                    decision, reason = "deny", _unsure("판정 불가 명령 승인을 쓰지 못했다(이미 썼거나 장부 쓰기 실패)")
     except Exception as exc:                                    # noqa: BLE001 — 최상위만 fail-open, 장부에 남긴다
         kept = record_failure(ledger, session, tool, exc) if session else False
         print(f"[pre_tool_guard] 판정 실패 — 통과: {type(exc).__name__}: {exc}"

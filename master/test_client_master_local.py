@@ -743,14 +743,34 @@ def test_master_hooks() -> None:
         hook_timeout = next(t for ev, s, t, _ in ml.MASTER_HOOKS if s == "pre_tool_guard.py")
         check("#1339 가드 전체 시간 예산 < 훅 제한 시간 (R1097-31·44)",
               G.GIT_TIMEOUT <= G.BUDGET_SEC and G.BUDGET_SEC + 1 < hook_timeout, f"{G.BUDGET_SEC}·{hook_timeout}")
+        import subprocess as _sp
+        import tempfile as _tf
         import time as _time
         _cmd = "; ".join(["git push origin x"] * 12)       # 조회가 많은 복합 명령도 예산 안에서 끝난다
-        G.start_budget()
-        _t0 = _time.monotonic()
-        G.judge_bash(_cmd, str(p))
-        G._DEADLINE = None
-        check("#1339 복합 git 명령 판정 시간 < 훅 제한", _time.monotonic() - _t0 < hook_timeout,
-              f"{_time.monotonic() - _t0:.1f}s")
+        _orig_run, _calls = G.subprocess.run, []
+
+        def _counted(*a, **k):
+            _calls.append(a[0] if a else k.get("args"))
+            return _orig_run(*a, **k)
+
+        with _tf.TemporaryDirectory(prefix="guard_budget_") as _r:
+            _sp.run(["git", "init", "-q", "-b", "x", _r], check=True)
+            _sp.run(["git", "-C", _r, "remote", "add", "origin", "gitea@192.168.0.57:Sim/x.git"], check=True)
+            G.subprocess.run = _counted
+            try:
+                G.start_budget()
+                _t0 = _time.monotonic()
+                _got = G.judge_bash(_cmd, _r, approved=lambda kind, *a: True)
+                _took = _time.monotonic() - _t0
+                G.start_budget(0)                           # 예산을 다 쓴 상태 — 그 명령은 판정 불가로 막힌다
+                _spent = G.judge_bash(_cmd, _r, approved=lambda kind, *a: True)
+            finally:
+                G.subprocess.run = _orig_run
+                G._DEADLINE = None
+        check("#1339 복합 git 명령 판정 시간 < 훅 제한", _took < hook_timeout, f"{_took:.1f}s")
+        check("R1121-58 12개 push 모두 조회했다(첫 명령에서 멈추지 않음) · 통과", _got == (None, "")
+              and sum("remote" in str(c) for c in _calls) >= 12, f"{_got} · 조회 {len(_calls)}")
+        check("R1121-58 예산 소진 → 판정 불가 차단 사유", _spent[0] == "deny" and _spent[1].startswith(G.UNSURE), str(_spent))
         guard = [e for e in new["hooks"]["PreToolUse"] if "pre_tool_guard.py" in str(e)]
         check("#1331 PreToolUse 가드는 matcher 와 한 벌", len(guard) == 1 and "Bash" in guard[0].get("matcher", ""),
               str(guard))

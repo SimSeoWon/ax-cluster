@@ -332,6 +332,21 @@ def t_prestart_stop(root):
     check("명시적 중단 뒤 정상 종료", not got["block"] and "멈춤 지시" in got["reason"], str(got))
 
 
+def git_repo(root, name):
+    """승인 범위용 실제 임시 git 저장소 — 장부가 등록 때 git 디렉터리를 푼다(#1343)."""
+    import os
+    import subprocess
+    p = root / name
+    subprocess.run(["git", "init", "-q", str(p)], check=True)
+    return os.path.realpath(p)
+
+
+def act(sc):
+    """가드가 실행 대상에서 푸는 범위 — 저장소·브랜치 + git 디렉터리."""
+    import os
+    return {**sc, "gitdir": os.path.realpath(os.path.join(sc["repo"], ".git"))}
+
+
 def t_approves_1336(root):
     """#1336 — 승인 질문은 승인 대상 칸 + 객관식 Y/N, 답은 Y=1+confirm · N=2+stop · 상관없음=followup."""
     import sys as _sys
@@ -339,7 +354,8 @@ def t_approves_1336(root):
     import pre_tool_guard as G
 
     start = L.record_prompt(root, "진행해", session="g")
-    SC = {"repo": "/srv/ledger-r", "branch": "issue/1336"}
+    SC = {"repo": git_repo(root, "ledger-r"), "branch": "issue/1336"}
+    OTHER = {"repo": git_repo(root, "other"), "branch": "issue/1336"}
     check("승인 대상 모르는 종류 거절", "승인 대상" in refused(
         L.ask, root, 1336, "decision", "커밋?", "Y", ["N"], 90, prompt_id=start["id"], approves=["deploy"]))
     check("승인 대상 빈 목록 거절", "승인 대상" in refused(
@@ -354,7 +370,7 @@ def t_approves_1336(root):
               approves=["commit", "commit"], scope=SC)
     check("승인 질문 등록 · 칸 정리", q["ok"], str(q))
     led = str(Path(root) / L.STATE_NAME)
-    check("가드: 답 전에는 승인 없음", not G.chat_approved("g", "commit", led, scope=SC))
+    check("가드: 답 전에는 승인 없음", not G.chat_approved("g", "commit", led, scope=act(SC)))
     side = L.record_prompt(root, "그거 말고 테스트 먼저 보여줘", session="g")
     why = refused(L.assess_answer, root, 1336, "decision", "그거 말고 테스트 먼저 보여줘", prompt_id=side["id"],
                   action=L.CONFIRM, divergence=L.REVISE, divergence_reason="상관없는 답을 승인으로", option=0)
@@ -362,7 +378,7 @@ def t_approves_1336(root):
     got = L.assess_answer(root, 1336, "decision", "그거 말고 테스트 먼저 보여줘", prompt_id=side["id"],
                           action=L.FOLLOWUP, divergence=L.REVISE, divergence_reason="Y/N 아님 — 다시 묻는다")
     check("상관없는 답 → followup(다시 묻기)", got["status"] == "followup_required", str(got))
-    check("가드: followup 은 승인 아님", not G.chat_approved("g", "commit", led, scope=SC))
+    check("가드: followup 은 승인 아님", not G.chat_approved("g", "commit", led, scope=act(SC)))
     L.ask(root, 1336, "decision", "T2 커밋할까? 1. Y 2. N", "Y", ["N"], 90, prompt_id=side["id"], approves=["commit"], scope=SC)
     yes = L.record_prompt(root, "Y", session="g")
     why = refused(L.assess_answer, root, 1336, "decision", "Y", prompt_id=yes["id"], action=L.STOP,
@@ -370,13 +386,13 @@ def t_approves_1336(root):
     check("1번(Y)+stop 조합 거절", "Y/N" in why, why)
     L.assess_answer(root, 1336, "decision", "Y", prompt_id=yes["id"], action=L.CONFIRM,
                     divergence=L.NONE, divergence_reason="Y", option=1)
-    check("[중요] 가드: Y 기록 → 커밋 승인", G.chat_approved("g", "commit", led, scope=SC))
-    check("가드: 커밋 Y 로 push 는 아님", not G.chat_approved("g", "push", led, scope=SC))
+    check("[중요] 가드: Y 기록 → 커밋 승인", G.chat_approved("g", "commit", led, scope=act(SC)))
+    check("가드: 커밋 Y 로 push 는 아님", not G.chat_approved("g", "push", led, scope=act(SC)))
     L.ask(root, 1336, "decision", "커밋 다시 할까? 1. Y 2. N", "Y", ["N"], 90, prompt_id=yes["id"], approves=["commit"], scope=SC)
     no = L.record_prompt(root, "N", session="g")
     L.assess_answer(root, 1336, "decision", "N", prompt_id=no["id"], action=L.STOP,
                     divergence=L.FLIP, divergence_reason="N", option=2)
-    check("[중요] 가드: 나중 N → 앞선 Y 무효", not G.chat_approved("g", "commit", led, scope=SC))
+    check("[중요] 가드: 나중 N → 앞선 Y 무효", not G.chat_approved("g", "commit", led, scope=act(SC)))
     # #1339 T5 — 범위 칸
     check("git 승인 범위 없으면 거절", "scope" in refused(
         L.ask, root, 1336, "decision", "커밋?", "Y", ["N"], 90, prompt_id=no["id"], approves=["commit"]))
@@ -395,28 +411,90 @@ def t_approves_1336(root):
     check("unresolved 원문이 질문에 보인다", q["ok"] and "rm $X/a" in q.get("question", L._load(root)["questions"][-1]["question"]),
           str(q))
     o = L.ask(root, 1336, "decision", "다른 저장소 커밋?", "Y", ["N"], 90, prompt_id=no["id"], approves=["commit"],
-              scope={"repo": "/srv/other", "branch": "issue/1336"})
-    check("범위가 질문 끝에 보인다", "/srv/other" in L._load(root)["questions"][-1]["question"], str(o))
+              scope=OTHER)
+    check("범위가 질문 끝에 보인다", OTHER["repo"] in L._load(root)["questions"][-1]["question"], str(o))
     yes2 = L.record_prompt(root, "Y", session="g")
     L.assess_answer(root, 1336, "decision", "Y", prompt_id=yes2["id"], action=L.CONFIRM,
                     divergence=L.NONE, divergence_reason="Y", option=1)
-    check("[중요] R1091-1 다른 저장소 Y 로 이 저장소 커밋 안 풀림", not G.chat_approved("g", "commit", led, scope=SC))
-    check("그 저장소는 풀림", G.chat_approved("g", "commit", led, scope={"repo": "/srv/other", "branch": "issue/1336"}))
+    check("[중요] R1091-1 다른 저장소 Y 로 이 저장소 커밋 안 풀림", not G.chat_approved("g", "commit", led, scope=act(SC)))
+    check("그 저장소는 풀림", G.chat_approved("g", "commit", led, scope=act(OTHER)))
+
+
+def t_scope_1343(root):
+    """#1343 — 등록 때 git 디렉터리를 푼다(R1121-27) · force·branch-delete·tag-delete 는 refs 필수(R1121-25)."""
+    start = L.record_prompt(root, "진행해", session="s")
+    repo = git_repo(root, "r")
+    q = L.ask(root, 1343, "decision", "커밋?", "Y", ["N"], 90, prompt_id=start["id"], approves=["commit"],
+              scope={"repo": repo, "branch": "main"})
+    got = L._load(root)["questions"][-1]["scope"]
+    check("[중요] R1121-27 등록 때 gitdir 를 적는다", q["ok"] and got.get("gitdir") == act({"repo": repo})["gitdir"], str(got))
+    check("git 저장소가 아니면 거절", "git 저장소가 아니다" in refused(
+        L.ask, root, 1343, "decision", "커밋?", "Y", ["N"], 90, prompt_id=start["id"], approves=["commit"],
+        scope={"repo": str(root), "branch": "main"}))
+    check("[중요] R1121-25 branch-delete 는 refs 없으면 거절", "refs" in refused(
+        L.ask, root, 1343, "decision", "지울까?", "Y", ["N"], 90, prompt_id=start["id"], approves=["branch-delete"],
+        scope={"repo": repo, "branch": "main"}))
+    check("refs 빈 목록 거절", "refs" in refused(
+        L.ask, root, 1343, "decision", "지울까?", "Y", ["N"], 90, prompt_id=start["id"], approves=["force"],
+        scope={"repo": repo, "branch": "main", "refs": []}))
+    check("commit 에 refs 를 실으면 거절", "scope" in refused(
+        L.ask, root, 1343, "decision", "커밋?", "Y", ["N"], 90, prompt_id=start["id"], approves=["commit"],
+        scope={"repo": repo, "branch": "main", "refs": ["x"]}))
+    L.ask(root, 1343, "decision", "지울까?", "Y", ["N"], 90, prompt_id=start["id"], approves=["branch-delete"],
+          scope={"repo": repo, "branch": "main", "refs": ["refs/heads/foo", "bar"]})
+    last = L._load(root)["questions"][-1]
+    check("refs 는 접두를 떼고 정렬해 적고 질문 끝에 보인다",
+          last["scope"].get("refs") == ["bar", "foo"] and "참조 bar, foo" in last["question"], str(last))
 
 
 def t_guard_notice_1339(root):
     """#1339 ④ — 가드가 판정 실패로 통과시킨 기록은 그 세션의 Stop 판정에 한 번 실린다."""
     L.record_prompt(root, "x", session="gs")
     data = L._load(root)
-    data["guard_failures"] = [{"at": "2026-12-20T00:00:00+00:00", "session": "gs", "tool": "Bash",
-                               "error": "RuntimeError: boom", "shown": False}]
+    data["guard_failures"] = [{"id": "g1", "at": "2026-12-20T00:00:00+00:00", "session": "gs", "tool": "Bash",
+                               "error": "RuntimeError: boom", "shown": False},
+                              {"at": "2026-12-20T00:00:01+00:00", "session": "gs", "tool": "Write",
+                               "error": "OSError: old", "shown": False}]
     L._save(root, data)
-    got = L.stop_check(root, active_issue=None, verdict=None, session="gs")
-    check("가드 실패 고지 실림", "RuntimeError" in got.get("guard_notice", ""), str(got))
-    again = L.stop_check(root, active_issue=None, verdict=None, session="gs")
-    check("가드 실패 고지는 한 번만", "guard_notice" not in again, str(again))
     other = L.stop_check(root, active_issue=None, verdict=None, session="other")
-    check("다른 세션엔 안 실림", "guard_notice" not in other, str(other))
+    check("R1121-59 다른 세션엔 안 실림(대상 고지가 아직 안 보인 상태에서)", "guard_notice" not in other, str(other))
+    check("다른 세션 조회는 대상 고지를 소비하지 않는다", not L._load(root)["guard_failures"][0].get("shown"))
+    got = L.stop_check(root, active_issue=None, verdict=None, session="gs")
+    check("가드 실패 고지 실림 · 기록 ID(옛 기록은 시각)",
+          "RuntimeError" in got.get("guard_notice", "") and got.get("guard_notice_ids") == ["g1", "2026-12-20T00:00:01+00:00"],
+          str(got))
+    again = L.stop_check(root, active_issue=None, verdict=None, session="gs")
+    check("[중요] R1121-56 표시 확인 전에는 다음 Stop 에 다시 실린다", "RuntimeError" in again.get("guard_notice", ""),
+          str(again))
+    check("다른 세션 ID 로는 표시 안 함", L.guard_seen(root, "other", ["g1"]) == 0)
+    check("표시 확인 — 실린 ID 만 적는다", L.guard_seen(root, "gs", got["guard_notice_ids"]) == 2)
+    again = L.stop_check(root, active_issue=None, verdict=None, session="gs")
+    check("가드 실패 고지는 표시 확인 뒤 다시 안 실린다", "guard_notice" not in again, str(again))
+    orig = L._guard_notice
+    for exc in (RecursionError, TypeError, KeyError):
+        L._guard_notice = lambda *a, e=exc: (_ for _ in ()).throw(e("x"))
+        try:
+            got = L.stop_check(root, active_issue=None, verdict=None, session="gs")
+            check(f"R1121-57 고지 처리 {exc.__name__} → 판정은 그대로", got.get("block") is False and "reason" in got, str(got))
+        except Exception as e:                          # noqa: BLE001
+            check(f"R1121-57 고지 처리 {exc.__name__} → 판정은 그대로", False, repr(e))
+        finally:
+            L._guard_notice = orig
+
+
+def t_consumed_keep_1343(root):
+    """#1343 R1121-44 — 장부 저장이 유효 시간 안의 가드 소비 기록을 개수로 자르지 않는다."""
+    from datetime import datetime, timedelta
+    now = datetime.now().astimezone()
+    data = L._load(root)
+    old = (now - timedelta(seconds=L.GUARD_KEEP_SEC + 60)).isoformat()
+    data["guard_consumed"] = ([{"id": "old", "at": old}] + [{"id": f"c{i}", "at": now.isoformat()} for i in range(L.CAP + 50)]
+                              + ["legacy"])
+    L._save(root, data)
+    kept = L._load(root)["guard_consumed"]
+    ids = {r if isinstance(r, str) else r["id"] for r in kept}
+    check("[중요] 유효 시간 안 소비 기록은 CAP 넘어도 전부 남는다", "c0" in ids and f"c{L.CAP + 49}" in ids, str(len(kept)))
+    check("만료 기록은 지운다 · 옛 문자열은 남긴다", "old" not in ids and "legacy" in ids)
 
 
 def t_decision_gate_1057(root):
@@ -588,7 +666,7 @@ def t_choice_1340(root):
     got = L.assess_answer(root, 1340, "decision", "A안", prompt_id=pick["id"], action=L.CONFIRM,
                           divergence=L.NONE, divergence_reason="선택지 창 1번", option=1)
     check("[중요] #1340 선택 기록으로 결정 답 통과", got["status"] == "answered", str(got))
-    SC = {"repo": "/srv/r", "branch": "issue/1340"}
+    SC = {"repo": git_repo(root, "r"), "branch": "issue/1340"}
     q = L.ask(root, 1340, "decision", "커밋할까?", "Y", ["N"], 90, prompt_id=pick["id"], approves=["commit"], scope=SC)
     yes = L.record_prompt(root, "Y", session="c", kind="choice")
     why = refused(L.assess_answer, root, 1340, "decision", "Y", prompt_id=yes["id"], action=L.CONFIRM,
@@ -606,7 +684,7 @@ def main() -> int:
                t_choices_and_confidence, t_open_questions, t_record_gate, t_set_plan_gate, t_failures,
                t_stop_check, t_prestart_stop, t_decision_gate_1057, t_hidden_answer_1273, t_spec_content_1273,
                t_lightweight_ask_1198,
-               t_runs_1198, t_approves_1336, t_guard_notice_1339, t_choice_1340):
+               t_runs_1198, t_approves_1336, t_scope_1343, t_guard_notice_1339, t_consumed_keep_1343, t_choice_1340):
         with tempfile.TemporaryDirectory(prefix="ax-ledger-") as d:
             try:
                 fn(Path(d))

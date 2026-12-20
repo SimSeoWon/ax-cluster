@@ -43,6 +43,18 @@ def _session_touched(data: dict, issue_id) -> bool:
     return re.search(r'\\?"issue_id\\?"\s*:\s*' + str(int(issue_id)) + r"\b", text) is not None
 
 
+def _ack(client, root, data: dict, got) -> None:
+    """출력한 가드 실패 고지를 서버에 「보였다」로 돌려준다 — 실패하면 다음 Stop 에 다시 실린다 (R1121-56)."""
+    ids = got.get("guard_notice_ids") if isinstance(got, dict) else None
+    if not isinstance(ids, list) or not ids:
+        return
+    try:
+        client.queue_api(root)("POST", "/api/v1/interview/stop", {
+            "session": str(data.get("session_id") or ""), "seen": [str(i) for i in ids]})
+    except Exception as e:                              # noqa: BLE001 — fail-open
+        print(f"[멈춤 판정] 고지 표시 확인 실패 — 다음 Stop 에 다시 보인다: {type(e).__name__}", file=sys.stderr)
+
+
 def main(argv=None, stdin=None) -> int:
     opts = _args(sys.argv[1:] if argv is None else argv)
     try:
@@ -63,17 +75,22 @@ def main(argv=None, stdin=None) -> int:
         print(f"[멈춤 판정] 건너뜀 — {str(e).splitlines()[0][:160] if str(e) else type(e).__name__}",
               file=sys.stderr)
         return 0
+    notice = str(got.get("guard_notice") or "") if isinstance(got, dict) else ""
     if (isinstance(got, dict) and got.get("block") and got.get("session_bound") is not True
             and not _session_touched(data, got.get("issue_id"))):
         print(f"[멈춤 판정] #{got.get('issue_id')} 을 다룬 기록이 이 세션에 없다 — 막지 않음", file=sys.stderr)
+        if notice:                                      # R1121-45 — 막지 않아도 가드 실패 고지는 보인다
+            print(json.dumps({"systemMessage": notice}), flush=True)
+            _ack(client, root, data, got)
         return 0
-    notice = str(got.get("guard_notice") or "") if isinstance(got, dict) else ""
     if isinstance(got, dict) and got.get("block"):
         # ensure_ascii — 윈도우 콘솔(CP949)에서 한글 print 가 죽지 않게 \u 로 내보낸다(JSON 으로는 같다)
         reason = str(got.get("reason") or "") + (f" · {notice}" if notice else "")
-        print(json.dumps({"decision": "block", "reason": reason}))
+        print(json.dumps({"decision": "block", "reason": reason}), flush=True)
     elif notice:                                        # #1339 ④ — 가드가 판정 실패로 통과시킨 사실을 사람에게 보인다
-        print(json.dumps({"systemMessage": notice}))
+        print(json.dumps({"systemMessage": notice}), flush=True)
+    if notice:
+        _ack(client, root, data, got)
     return 0
 
 

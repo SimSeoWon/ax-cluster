@@ -124,6 +124,7 @@ class InterviewStopReq(BaseModel):
     project: str = ""
     session: str = ""
     stop_hook_active: bool = False
+    seen: list[str] = []                    # #1343 R1121-56 — Stop 훅이 출력한 가드 실패 고지 ID(표시 확인)
 
 
 class InterviewAnswerReq(_IssueReq):
@@ -281,6 +282,13 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         if bad:
             return {**bad, "block": False}
         p = project or req.project.strip()
+        if req.seen:                                         # 표시 확인 — 판정 없이 보인 것으로만 적는다
+            try:
+                n_seen = interview_ledger.guard_seen(interview_ledger.default_root(p), req.session, req.seen)
+            except Exception as e:                           # noqa: BLE001 — 못 적으면 다음 Stop 에 다시 실린다
+                return {"ok": False, "block": False, "why": f"{type(e).__name__}: {e}"[:200]}
+            _tq_log(f"[ledger] guard seen project={p} session={req.session[:12] or '-'} → {n_seen}", root)
+            return {"ok": True, "block": False, "seen": n_seen}
         if not interview_ledger.gate_enabled(p):
             return {"ok": True, "block": False, "reason": f"{p} 관문 꺼짐(interview_gate)"}
         try:
