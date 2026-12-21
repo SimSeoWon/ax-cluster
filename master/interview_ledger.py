@@ -47,7 +47,7 @@ CONFIRM, FOLLOWUP, STOP = "confirm", "followup", "stop"
 # 승인 질문(`#1336`, 사용자 2026-12-20) — 승인 대상 작업을 칸으로 싣고 객관식 Y/N 으로만 묻는다.
 # 가드(`pre_tool_guard`)는 질문 문장 낱말이 아니라 이 칸과 최신 답(Y=1번 확정)만 본다.
 # #1337 D1 — post-e2e(재기동 뒤 E2E 정리) · spec-rewrite(완료 조건 다시 쓰기)도 같은 Y/N 승인 칸으로 받는다.
-# 가드(pre_tool_guard)의 목록은 git 작업 종류만 따로 들고 있다 — 이 둘은 각 명령(post_e2e·spec_rewrite)이 읽는다.
+# 가드(guard_ledger.GIT_KINDS)의 목록은 git 작업 종류만 따로 들고 있다 — 이 둘은 각 명령(post_e2e·spec_rewrite)이 읽는다.
 APPROVE_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase",
                  "post-e2e", "spec-rewrite", "unresolved")
 GIT_KINDS = ("commit", "push", "force", "reset", "branch-delete", "tag-delete", "rebase")   # #1339 — 저장소·브랜치 칸 필수
@@ -93,7 +93,7 @@ def _load(root) -> dict:
     return data
 
 
-GUARD_KEEP_SEC = 600                        # 가드 승인 유효 시간(pre_tool_guard.APPROVAL_SEC) — 그 안의 소비 기록은 지우지 않는다
+GUARD_KEEP_SEC = 600                        # 가드 승인 유효 시간(guard_ledger.APPROVAL_SEC — 가드 승인 장부, #1341) — 그 안의 소비 기록은 지우지 않는다
 
 
 def _trim_consumed(rows: list) -> list:
@@ -157,7 +157,7 @@ def _text(value, what: str) -> str:
 
 
 def _norm_ref(ref: str) -> str:
-    """참조 비교용 — refs/heads/·refs/tags/ 접두를 뗀다(가드 pre_tool_guard.norm_ref 와 같다)."""
+    """참조 비교용 — refs/heads/·refs/tags/ 접두를 뗀다(가드 guard_ledger.norm_ref 와 같다)."""
     for p in ("refs/heads/", "refs/tags/"):
         if ref.startswith(p):
             return ref[len(p):]

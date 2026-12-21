@@ -14,6 +14,12 @@
 입력: Claude Code·Codex 공통 PreToolUse JSON(`tool_name`·`tool_input`·`cwd`).
 출력: Claude 는 `hookSpecificOutput.permissionDecision`, Codex 는 exit 2 + stderr.
 [중요] fail-open — 판정 중 예외는 통과시킨다(stderr 한 줄). 정상 명령을 막는 쪽이 더 비싸다.
+
+모듈 (`#1341` 분할 — 이 파일만 훅으로 등록되고 형제 모듈을 import 한다):
+    guard_ledger  승인 장부·잠금·시간 예산 (맨 아래 층 — 다른 가드 모듈을 import 하지 않는다)
+    guard_shell   명령 해석 — 조각·토큰·쓰기 대상
+    guard_git     git·push·curl 해석
+    이 파일       규칙·판정·훅 입출력
 """
 import json
 import os
