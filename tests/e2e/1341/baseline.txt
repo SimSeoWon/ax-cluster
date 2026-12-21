@@ -1,0 +1,14 @@
+k10_systemctl_host.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] AX 서비스는 sudo -n /usr/bin/systemctl 로 다룬다(polkit 멈춤 회피)"}}
+k11_wget_method.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] Redmine 쓰기는 ax-client MCP 로만 — 직접 API 호출·키 조회 금지"}}
+k12_backtick_single.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] 백틱이 든 python -c 는 셸이 그 구절을 명령으로 실행해 지운다 — 파일에 써서 실행한다"}}
+k13_git_status.json rc=0 
+k1_c_pushurl.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] push 는 Gitea(192.168.0.57)로만 — 목적지 git@github.com:x/y.git 는 Gitea 가 아니다(GitHub 는 Gitea 푸시 미러)"}}
+k2_push_node.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] push 는 Gitea(192.168.0.57)로만 — 목적지 sim@192.168.0.43:ax-cluster 는 Gitea 가 아니다(GitHub 는 Gitea 푸시 미러)"}}
+k3_false_cd.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] ~/AgentTest 는 참조 전용 — 수정·push 금지"}}
+k4_glob_rm.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] 판정 불가 — 쓰기 대상 /home/sim/AgentT*/README.md 을(를) 확정할 수 없다(변수·와일드카드·치환). 단순한 형태(절대 경로·한 명령씩)로 다시 실행하거나, 이 명령 원문을 사용자에게 보이고 채팅 Y/N 승인(approves=unresolved)을 받은 뒤 같은 명령을 다시 실행"}}
+k5_cp_t.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] ~/AgentTest 는 참조 전용 — 수정·push 금지"}}
+k6_sed_ni.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] ~/CLAUDE.md 는 machines/sim-desktop.md 를 가리키는 심볼릭 링크 — 대상 파일을 고친다"}}
+k7_cd_redirect.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] ~/CLAUDE.md 는 machines/sim-desktop.md 를 가리키는 심볼릭 링크 — 대상 파일을 고친다"}}
+k8_subst.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] 판정 불가 — 명령 치환 안의 쓰기·git·서비스 명령은 확정할 수 없다. 단순한 형태(절대 경로·한 명령씩)로 다시 실행하거나, 이 명령 원문을 사용자에게 보이고 채팅 Y/N 승인(approves=unresolved)을 받은 뒤 같은 명령을 다시 실행"}}
+k9_double_slash.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] ~/AgentTest 는 참조 전용 — 수정·push 금지"}}
+k3_split.json rc=0 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "[ax-guard] ~/AgentTest 는 참조 전용 — 수정·push 금지"}}
