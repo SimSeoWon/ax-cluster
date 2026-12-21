@@ -740,6 +740,7 @@ def test_master_hooks() -> None:
               and not any("--old" in str(e) for e in got), str(got))
         sys.path.insert(0, str(ml.HOOKS_DIR))
         import pre_tool_guard as G
+        import guard_ledger as GL
         hook_timeout = next(t for ev, s, t, _ in ml.MASTER_HOOKS if s == "pre_tool_guard.py")
         check("#1339 가드 전체 시간 예산 < 훅 제한 시간 (R1097-31·44)",
               G.GIT_TIMEOUT <= G.BUDGET_SEC and G.BUDGET_SEC + 1 < hook_timeout, f"{G.BUDGET_SEC}·{hook_timeout}")
@@ -766,7 +767,7 @@ def test_master_hooks() -> None:
                 _spent = G.judge_bash(_cmd, _r, approved=lambda kind, *a: True)
             finally:
                 G.subprocess.run = _orig_run
-                G._DEADLINE = None
+                GL._DEADLINE = None
         check("#1339 복합 git 명령 판정 시간 < 훅 제한", _took < hook_timeout, f"{_took:.1f}s")
         check("R1121-58 12개 push 모두 조회했다(첫 명령에서 멈추지 않음) · 통과", _got == (None, "")
               and sum("remote" in str(c) for c in _calls) >= 12, f"{_got} · 조회 {len(_calls)}")

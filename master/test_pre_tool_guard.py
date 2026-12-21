@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "master" / "client" / "workshop" / "hooks"))
 import pre_tool_guard as G      # noqa: E402
+import guard_ledger as GL       # noqa: E402 — 시간 예산 상태(_DEADLINE)는 이 모듈에 있다(#1341)
 
 PASS, FAIL = 0, []
 ISSUE_TREE = str(G.ISSUES / "77")
@@ -485,7 +486,7 @@ with open(Path(_ll).parent / G.LEDGER_LOCK, "a+") as _held:
     try:
         _ok = G.consume(_ll, "z")
     finally:
-        G._DEADLINE = None
+        GL._DEADLINE = None
     check("R1121-30 장부 잠금 경합 → 예산 안에 False", _ok is False and _tm.monotonic() - _t0 < 2.5,
           f"{_ok} {_tm.monotonic() - _t0:.2f}s")
 _miss = Path(tmpdir(prefix="guard_miss_")) / "interview_ledger.json"
@@ -544,10 +545,10 @@ G.start_budget(0)
 try:
     check("R1097-31 시간 예산 소진 → push 판정 불가", unsure(p("git push origin issue/77")))
 finally:
-    G._DEADLINE = None
+    GL._DEADLINE = None
 G.start_budget(5)
 check("예산 안에서는 조회 제한이 GIT_TIMEOUT 이하", 0 < G._timeout() <= G.GIT_TIMEOUT)
-G._DEADLINE = None
+GL._DEADLINE = None
 _orig_rf = G._rule_files
 G._rule_files = lambda *a, **k: 1 / 0
 try:
@@ -566,7 +567,7 @@ try:
     _rc = G.main(["--ledger", str(_fl), "--lock", str(_fl.parent / "none.json")])
 finally:
     G.judge, sys.stdin, sys.stderr = _orig_judge, _orig_in_, _orig_err
-    G._DEADLINE = None                                  # R1121-66 — main 이 잡은 예산을 뒤 검사에 남기지 않는다
+    GL._DEADLINE = None                                  # R1121-66 — main 이 잡은 예산을 뒤 검사에 남기지 않는다
 _gf = json.loads(_fl.read_text(encoding="utf-8")).get("guard_failures") or []
 check("최상위 예외 → 통과(rc 0)·stderr", _rc == 0 and "판정 실패 — 통과" in _err.getvalue(), _err.getvalue())
 check("최상위 예외 → 장부 guard_failures 기록(failures 아님)",
@@ -744,7 +745,8 @@ with tempfile.TemporaryDirectory() as d:
     fake = Path(d) / "fake"
     hooks = fake / "master" / "client" / "workshop" / "hooks"
     hooks.mkdir(parents=True)
-    (hooks / "pre_tool_guard.py").write_text(Path(G.__file__).read_text(encoding="utf-8"), encoding="utf-8")
+    for _src in Path(G.__file__).parent.glob("*guard*.py"):   # #1341 — 가드는 형제 모듈(guard_*.py)과 함께 돈다
+        (hooks / _src.name).write_text(_src.read_text(encoding="utf-8"), encoding="utf-8")
     (fake / "AXCluster").mkdir()
     (fake / "AXCluster" / "interview_ledger.json").write_text(_keep, encoding="utf-8")
     r = subprocess.run([sys.executable, str(hooks / "pre_tool_guard.py"), "--source", "claude"], input=payload,
