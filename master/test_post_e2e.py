@@ -101,21 +101,46 @@ def main() -> int:
         r = err(lambda: PE.resolve(1333, "yes", prompt_id="P3", ledger_root=root, noter=noter,
                                    pause=lambda m: {"ok": False, "why": "dirty"}, current=lambda: {"issue_id": 1400}))
         check("보류 실패 → #1333 안 연다 · 기록 열린 채", "보류 실패" in r and not notes and L.open_post_e2e(root), r)
+        check("#1362 단계 없이 실패 → claim 해제", not L.open_post_e2e(root)[-1].get("claim"),
+              str(L.open_post_e2e(root)[-1]))
         r = err(lambda: PE.resolve(1333, "yes", prompt_id="P3", ledger_root=root, noter=noter,
                                    pause=lambda m: {"ok": True}, current=lambda: {"issue_id": 1401}))
+        row = L.open_post_e2e(root)[-1]
         check("#1337 점유가 바뀌면(1400→1401) 거절", "점유 일감이 바뀌었다" in r and not notes, r)
+        check("#1362 거절하며 기록 occupant 를 지금 값으로 갱신 · 바뀐 시각 · claim 해제",
+              row.get("occupant") == 1401 and row.get("occupant_at") and not row.get("claim")
+              and row.get("occupants", [{}])[-1].get("from") == 1400, str(row))
+        r = err(lambda: PE.resolve(1333, "yes", prompt_id="P3", ledger_root=root, noter=noter,
+                                   pause=lambda m: {"ok": True}, current=lambda: {"issue_id": 1401}))
+        check("#1362 점유가 바뀐 뒤엔 그 전 승인(P3)은 못 쓴다", "승인 기록이 없다" in r and not notes, r)
+        answered(root, 1333, "#1333 E2E 실패 — #1401 보류하고 돌아갈까요? Y/N", "P3")
         paused.clear()
         bad = lambda n, **kw: "[주의] 레드마인 끊김"                  # noqa: E731
         r = err(lambda: PE.resolve(1333, "yes", prompt_id="P3", ledger_root=root, noter=bad,
                                    pause=lambda m: (paused.append(m) or {"ok": True}),
-                                   current=lambda: {"issue_id": 1400}))
+                                   current=lambda: {"issue_id": 1401}))
         row = L.open_post_e2e(root)[-1]
-        check("#1337 보류 뒤 Redmine 실패 → 단계 기록 · 기록 열린 채", "Redmine 기록 실패" in r and paused == [1400]
-              and row.get("steps") == ["#1400 보류"] and row.get("claim"), str((r, row)))
-        out = PE.resolve(1333, "yes", prompt_id="P3", ledger_root=root, noter=noter,
+        check("#1362 갱신 뒤 새 승인 Y 로 새 점유(#1401) 보류 진행", paused == [1401], str(paused))
+        check("#1337 보류 뒤 Redmine 실패 → 단계 기록 · 기록 열린 채 · claim 유지", "Redmine 기록 실패" in r
+              and row.get("steps") == ["#1401 보류"] and row.get("claim"), str((r, row)))
+        held = row["claim"]
+        answered(root, 1333, "#1333 E2E 실패 — 다시 묻습니다, 돌아갈까요? Y/N", "P3b")
+        out = PE.resolve(1333, "yes", prompt_id="P3b", ledger_root=root, noter=noter,
                          pause=lambda m: (paused.append(m) or {"ok": True}), current=lambda: None)
-        check("#1337 재시도는 보류를 건너뛰고 끝낸다", out["ok"] and paused == [1400] and L.open_post_e2e(root) == []
-              and "#1400 보류" in out["done"], str(out))
+        check("#1362 더 늦은 승인이 claim 을 넘겨받고 끝난 보류는 건너뛴다", out["ok"] and paused == [1401]
+              and L.open_post_e2e(root) == [] and "#1401 보류" in out["done"], str(out))
+        closed = [x for x in L._load(root)["post_e2e"] if x.get("rid") == row["rid"]][0]
+        check("#1362 넘겨받기 이력", closed.get("claims", [{}])[-1].get("from") == held, str(closed.get("claims")))
+        L.record_post_e2e(root, 1333, FAILED, occupant=1400)
+        answered(root, 1333, "#1333 E2E 실패 — #1400 보류하고 돌아갈까요? Y/N", "P5")
+        r = err(lambda: PE.resolve(1333, "yes", prompt_id="P5", ledger_root=root, noter=bad,
+                                   pause=lambda m: {"ok": True}, current=lambda: {"issue_id": 1400}))
+        check("#1362 (준비) 보류 뒤 실패로 claim 이 남는다", L.open_post_e2e(root)[-1].get("claim"), r)
+        answered(root, 1333, "#1333 E2E 실패 — 그만두고 그대로 둘까요? Y/N", "P6", yes=False)
+        notes.clear()
+        out = PE.resolve(1333, "no", prompt_id="P6", ledger_root=root, noter=noter, current=lambda: None)
+        check("#1362 claim 이 남은 기록도 더 늦은 N 으로 포기(닫힘)", out["ok"] and L.open_post_e2e(root) == []
+              and notes and "그대로 둔다" in notes[-1][1]["notes"], str(out))
         L.record_post_e2e(root, 1333, FAILED, occupant=None)
         rid = L.open_post_e2e(root)[-1]["rid"]
         L.claim_post_e2e(root, rid, "qA")
@@ -124,7 +149,16 @@ def main() -> int:
             dup = False
         except L.LedgerError:
             dup = True
-        check("#1337 다른 승인 질문이 처리 중인 기록은 못 잡는다", dup)
+        check("#1337 다른 승인 질문이 처리 중인 기록은 못 잡는다(장부에 없는 질문)", dup)
+        answered(root, 1333, "옛 질문", "PA", qid="qOld", at="2000-01-01T00:00:00+09:00")
+        answered(root, 1333, "새 질문", "PB", qid="qNew")
+        L.claim_post_e2e(root, rid, "qNew")
+        try:
+            L.claim_post_e2e(root, rid, "qOld")
+            back = False
+        except L.LedgerError:
+            back = True
+        check("#1362 더 이른 질문은 늦은 질문의 claim 을 못 넘겨받는다", back)
         L.record_post_e2e(root, 1333, FAILED, occupant=None)
         check("#1337 처리 중 기록은 새 기록이 덮지 않는다", [r["rid"] == rid for r in L.open_post_e2e(root)].count(True) == 1)
         check("#1337 approves 칸 — post-e2e·spec-rewrite", "post-e2e" in L.APPROVE_KINDS and "spec-rewrite" in L.APPROVE_KINDS)

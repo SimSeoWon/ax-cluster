@@ -805,18 +805,57 @@ def open_post_e2e(root) -> list[dict]:
 
 
 def claim_post_e2e(root, rid: str, question_id: str) -> dict:
-    """`#1337` — 열린 기록 하나를 승인 질문 하나에 묶는다(처리 권한). 다른 질문이 이미 잡았으면 거절."""
+    """`#1337` — 열린 기록 하나를 승인 질문 하나에 묶는다(처리 권한).
+
+    `#1362` — 다른 질문이 잡고 있어도 이 질문이 **더 늦게 등록**됐으면 넘겨받는다(사람이 다시 답한 것이다).
+    더 이르거나 같은 시각·장부에 없는 질문이면 거절한다. 끝난 단계(`steps`)는 그대로 둔다.
+    """
     with _locked(root):
         data = _load(root)
         row = next((r for r in data.get("post_e2e", []) if r.get("rid") == rid), None)
         if row is None or row.get("status") != "open":
             raise LedgerError(f"열린 재기동 뒤 E2E 실패 기록 {rid} 가 없다")
-        if row.get("claim") and row["claim"] != question_id:
-            raise LedgerError(f"기록 {rid} 는 다른 승인 질문({row['claim']})이 처리 중이다")
+        held = row.get("claim")
+        if held and held != question_id:
+            ats = {q.get("id"): str(q.get("at") or "") for q in data["questions"]}
+            if not (ats.get(question_id) and ats[question_id] > ats.get(held, "")):
+                raise LedgerError(f"기록 {rid} 는 다른 승인 질문({held})이 처리 중이다")
+            row.setdefault("claims", []).append({"from": held, "to": question_id, "at": _now()})
         row["claim"] = question_id
         row.setdefault("steps", [])
         _save(root, data)
         return dict(row)
+
+
+def release_post_e2e(root, rid: str, question_id: str) -> bool:
+    """`#1362` — 처리가 아무 단계도 남기지 못하고 실패했으면 그 질문의 claim 을 푼다. 단계가 있으면 그대로(재시도용)."""
+    with _locked(root):
+        data = _load(root)
+        for r in data.get("post_e2e", []):
+            if r.get("rid") == rid and r.get("status") == "open" and r.get("claim") == question_id:
+                if r.get("steps"):
+                    return False
+                r.pop("claim", None)
+                _save(root, data)
+                return True
+    return False
+
+
+def reoccupy_post_e2e(root, rid: str, occupant) -> dict | None:
+    """`#1362` — 점유 일감이 바뀌었다: 기록의 occupant 를 지금 값으로 바꾸고 바뀐 시각을 남긴다.
+
+    그 시각 뒤에 등록된 post-e2e 승인만 이 기록에 쓰인다(`post_e2e._approval`). 잠금·일감은 건드리지 않는다.
+    """
+    with _locked(root):
+        data = _load(root)
+        for r in data.get("post_e2e", []):
+            if r.get("rid") == rid and r.get("status") == "open":
+                r.setdefault("occupants", []).append({"from": r.get("occupant"), "to": occupant, "at": _now()})
+                r["occupant"] = int(occupant) if occupant else None
+                r["occupant_at"] = r["occupants"][-1]["at"]
+                _save(root, data)
+                return dict(r)
+    return None
 
 
 def step_post_e2e(root, rid: str, step: str) -> None:

@@ -26,11 +26,15 @@ class PostE2EError(Exception):
 
 
 def _approval(ledger: dict, row: dict, prompt_id: str) -> dict | None:
-    """`#1337` — 이 기록 뒤에 등록된 post-e2e 승인 질문(Y/N)의 **최신 답**이 이 입력 ID 의 것인가. 그 질문(없으면 None)."""
+    """`#1337` — 이 기록 뒤에 등록된 post-e2e 승인 질문(Y/N)의 **최신 답**이 이 입력 ID 의 것인가. 그 질문(없으면 None).
+
+    `#1362` — 점유가 바뀌어 기록이 갱신됐으면(`occupant_at`) 그 뒤에 등록된 질문만 센다.
+    """
     n = row["issue_id"]
+    since = max(str(row.get("at") or ""), str(row.get("occupant_at") or ""))
     qs = [q for q in ledger.get("questions") or []
           if q.get("issue_id") == n and q.get("stage") == "decision" and "post-e2e" in (q.get("approves") or [])
-          and q.get("status") in ("answered", "stopped") and str(q.get("at") or "") > str(row.get("at") or "")]
+          and q.get("status") in ("answered", "stopped") and str(q.get("at") or "") > since]
     if not qs:
         return None
     last = max(qs, key=lambda q: str(q.get("answered_at") or q.get("at") or ""))
@@ -58,6 +62,8 @@ def resolve(issue_id, decision: str, *, prompt_id: str, answer: str = "", ledger
     `#1337` — 승인은 `approves: ["post-e2e"]` Y/N 질문의 최신 답이고 기록(`rid`) 뒤에 등록돼야 한다. 요청한 결정이
     기록된 답과 다르면 거절. 기록은 그 질문이 잡고(`claim`) 단계를 남긴다 — 재시도는 끝난 단계(보류)를 건너뛴다.
     Y 의 보류 대상은 기록 당시 점유 일감과 같아야 한다(바뀌었으면 다시 결정받는다).
+    `#1362` — 단계 없이 실패하면 claim 을 푼다 · 더 늦게 등록된 승인이 claim 을 넘겨받는다(N 이면 기록을 닫는다) ·
+    점유가 바뀌면 기록을 새 점유로 갱신하고 거절한다 — 그 뒤 등록된 Y/N 만 유효하다.
     """
     from master import interview_ledger as L
     n = int(issue_id)
@@ -81,6 +87,16 @@ def resolve(issue_id, decision: str, *, prompt_id: str, answer: str = "", ledger
         row = L.claim_post_e2e(root, rid, q["id"]) if rid else row
     except L.LedgerError as e:
         raise PostE2EError(str(e)) from e
+    try:
+        return _apply(root, L, n, row, q, rid, decision, answer, lock_root, noter, pause, current)
+    except Exception:
+        if rid:
+            L.release_post_e2e(root, rid, q["id"])     # #1362 — 단계 없이 실패면 claim 을 푼다
+        raise
+
+
+def _apply(root, L, n, row, q, rid, decision, answer, lock_root, noter, pause, current) -> dict:
+    """claim 을 잡은 뒤의 처리 — 보류(Y) · Redmine 노트 · 기록 닫기."""
     steps = list(row.get("steps") or [])
     if noter is None:
         from master import issue_infra as INF
@@ -96,8 +112,11 @@ def resolve(issue_id, decision: str, *, prompt_id: str, answer: str = "", ledger
             m = (act or {}).get("issue_id")
             if m and m != n:
                 if m != row.get("occupant"):
+                    if rid:
+                        L.reoccupy_post_e2e(root, rid, m)     # #1362 — 새 점유로 갱신, 그 뒤 승인만 유효
                     raise PostE2EError(f"점유 일감이 바뀌었다 — 기록 당시 #{row.get('occupant')} · 지금 #{m}. "
-                                       f"보류 대상을 다시 결정받는다 (#1337)")
+                                       f"기록을 #{m} 으로 갱신했다 — #{m} 보류 여부를 새 post-e2e Y/N 으로 다시 "
+                                       f"결정받는다 (#1337·#1362)")
                 if pause is None:
                     from master import issue_flow as IF
                     pause = lambda k: IF.pause(k)          # noqa: E731
