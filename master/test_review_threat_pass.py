@@ -153,10 +153,35 @@ def test_all_inside() -> None:
           and p.read_text(encoding="utf-8") == text, str(r))
 
 
+def test_adversarial_skip() -> None:
+    """R1150-1 — 「적대적」은 기준 밖 항목이 없다 → 2차 판정 건너뜀(호출 0 · 파일 불변 · P0/P1 유지)."""
+    text = body(marker="<!-- ax:threat-model 적대적 -->\n")
+    p = write(text)
+    chat = Chat("1 | 조작한 입력 | 일부러 꾸민 입력\n2 | 환경에 없는 전제 | 링크\n")
+    logs = []
+    r = TP.apply(p, chat=chat, issue_context=ISSUE.replace("실수 방지\n", "적대적\n", 1), logf=logs.append)
+    check("적대적: 호출 0 · skip · 불변", not chat.prompts and r["state"] == "skip"
+          and p.read_text(encoding="utf-8") == text, str(r))
+    pr = priorities(p)
+    check("적대적: a·b 는 그대로 P0/P1", pr.get("a.py") in ("P0", "P1") and pr.get("b.py") in ("P0", "P1"), str(pr))
+    check("적대적: 건너뜀 로그 한 줄", sum("적대적" in m and "건너뜀" in m for m in logs) == 1, str(logs))
+
+
+def test_prompt_line_colon() -> None:
+    """R1150-2 — 파일 칸에 콜론이 있어도 프롬프트의 라인은 라인 칸 값이다."""
+    text = body().replace("| b.py | 높음 | 20 |", "| C:/w/b.py | 높음 | 20 |")
+    p = write(text)
+    chat = Chat("1 | 흔한 사용 | a\n2 | 흔한 사용 | b\n")
+    TP.apply(p, chat=chat, issue_context=ISSUE)
+    check("콜론 파일: 「라인: 20」", chat.prompts and "파일: C:/w/b.py · 라인: 20 ·" in chat.prompts[0],
+          str([ln for ln in (chat.prompts or [""])[0].splitlines() if "b.py" in ln]))
+
+
 def main() -> int:
     """모든 검사를 돌리고 요약을 찍는다."""
     for t in (test_fixture, test_marked_out, test_no_marker, test_no_candidates,
-              test_failures_keep_file, test_all_inside):
+              test_failures_keep_file, test_all_inside, test_adversarial_skip,
+              test_prompt_line_colon):
         print(f"[{t.__name__}]")
         t()
     total = PASS + FAIL
