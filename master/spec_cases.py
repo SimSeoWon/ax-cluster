@@ -140,21 +140,25 @@ def path_ids(path: str) -> list[str]:
 
 
 def _exec_segments(command: str) -> list[str]:
-    """명령을 단순 명령으로 나눠 실행하는 것만 — 앞의 변수 대입을 떼고 프로그램이 NON_EXEC 이면 뺀다 (`#1362`)."""
+    """명령을 단순 명령으로 나눠 앞의 변수 대입을 뗀다 (`#1362`).
+
+    프로그램이 NON_EXEC 이면 인자는 빼고 프로그램 낱말만 남긴다 — 경로 칸이 그 프로그램 자체(`/bin/echo`)면 부른 것이다.
+    """
     out = []
     for seg in SEGMENT_RE.split(command or ""):
         words = seg.split()
         while words and ASSIGN_RE.match(words[0]):
             words.pop(0)
-        if words and words[0].rsplit("/", 1)[-1] not in NON_EXEC:
-            out.append(" ".join(words))
+        if not words:
+            continue
+        out.append(words[0] if words[0].rsplit("/", 1)[-1] in NON_EXEC else " ".join(words))
     return out
 
 
 def calls_path(command: str, path: str) -> bool:
     """E2E 명령이 경로 칸의 식별자 하나 이상을 그대로(파일은 모듈 표기도) 담는가 (`#1337`).
 
-    `#1362` — 출력·읽기만 하는 명령(NON_EXEC) 안의 식별자는 세지 않는다.
+    `#1362` — 출력·읽기만 하는 명령(NON_EXEC)의 인자 속 식별자는 세지 않는다(프로그램 자체가 경로면 센다).
     """
     segments = _exec_segments(command)
     for ident in path_ids(path):

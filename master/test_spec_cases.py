@@ -108,6 +108,10 @@ for cmd in ("echo 준비 && python master/issue_flow.py", "out=$(python -m maste
             "python run.py < master/issue_flow.py"):
     w = refused(f"- K1 [E2E] x · 경로: master/issue_flow.py · 입력: a · 기대: ok · 명령: {cmd}")
     check(f"#1362 실행하는 명령이 경로를 부르면 통과 — {cmd}", w == "", w)
+w = refused("- K1 [E2E] x · 경로: /bin/echo · 입력: a · 기대: ok · 명령: /bin/echo hello")
+check("#1362 경로가 프로그램 자체면 부른 것 — /bin/echo", w == "", w)
+w = refused("- K1 [E2E] x · 경로: /bin/echo · 입력: a · 기대: ok · 명령: cat /bin/echo")
+check("#1362 읽기 명령의 인자로만 나온 프로그램 경로는 부른 것 아님", "운영 경로" in w, w)
 w = refused(E2E + "\n  - K2 [E2E] 숨은 케이스 · 경로: a/b.py · 입력: x · 기대: ok · 명령: echo 성공")
 check("#1362 케이스 뒤 들여쓴 케이스 줄 거절", "들여쓴 케이스" in w, w)
 w = refused(E2E + "\n\t* K2 (단위) 탭 들여쓰기 · 기대: ok · 명령: true")
