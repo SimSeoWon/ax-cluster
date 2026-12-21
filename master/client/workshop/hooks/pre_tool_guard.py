@@ -1288,10 +1288,10 @@ def judge_bash(cmd: str, cwd: str, issue=None, staged_key=None, approved=lambda 
             try:
                 why = _judge_piece(seg["text"], words, redirs, sudo_n, cwds, issue, staged_key, approved, remote_url,
                                    _git_env(assigns) or env_taint)
-            except BudgetSpent:
-                why = _unsure("훅 시간 예산을 다 썼다(조회가 너무 많다) — 명령을 나눠 실행")
+            except BudgetSpent:                         # R1151-1 — 판정 못 한 조각은 승인 재판정에서도 넘기지 않는다
+                return "deny", _unsure("훅 시간 예산을 다 썼다(조회가 너무 많다) — 명령을 나눠 실행")
             except Exception as exc:                    # noqa: BLE001 — 규칙 안 실패는 그 명령을 막는다(#1339 ④)
-                why = _unsure(f"판정 중 오류({type(exc).__name__})")
+                return "deny", _unsure(f"판정 중 오류({type(exc).__name__})")
             if why and not (allow_unsure and why.startswith(UNSURE)):
                 return "deny", why
             name = os.path.basename(words[0]) if words else ""
