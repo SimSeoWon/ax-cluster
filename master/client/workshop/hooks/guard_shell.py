@@ -21,8 +21,6 @@ MODE_FIRST = {"chmod", "chown", "chgrp"}               # 첫 피연산자는 모
 REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<>"}
 SKIP_NEXT = {"<", "<<", "<<<", "<<-", ">&", "<&"}
 REDIR_TAIL = re.compile(r"(&>>|&>|>>|>\||<>|>&|<&|<<<|<<-|<<|>|<)$")
-
-
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
