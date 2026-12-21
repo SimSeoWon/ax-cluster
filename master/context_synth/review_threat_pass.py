@@ -61,10 +61,15 @@ def candidates(text: str, threat: str) -> list[tuple[int, list[str], list[str]]]
     return out
 
 
-def _where(cells: list[str], header: list[str]) -> str:
-    """로그용 「파일:라인」 — 표마다 라인 칸 자리가 달라 머리에서 찾는다."""
+def _line(cells: list[str], header: list[str]) -> str:
+    """라인 칸 값 — 표마다 라인 칸 자리가 달라 머리에서 찾는다."""
     k = header.index("라인") if "라인" in header else 3
-    return f"{cells[0]}:{cells[k] if k < len(cells) else ''}"
+    return cells[k] if k < len(cells) else ""
+
+
+def _where(cells: list[str], header: list[str]) -> str:
+    """로그용 「파일:라인」."""
+    return f"{cells[0]}:{_line(cells, header)}"
 
 
 def _desc(cells: list[str], header: list[str]) -> str:
@@ -82,7 +87,7 @@ def build_prompt(threat: str, nature: str, rows: list[tuple[list[str], list[str]
     파일·라인·설명만 보낸다.
     """
     items = "\n".join(
-        f"{n}. 파일: {c[0]} · 라인: {_where(c, head).split(':', 1)[1]} · 설명: {_desc(c, head)}"
+        f"{n}. 파일: {c[0]} · 라인: {_line(c, head)} · 설명: {_desc(c, head)}"
         for n, (c, head) in enumerate(rows, 1))
     return (
         "아래는 자동 코드 리뷰가 높은 우선순위로 매긴 지적들이다. 각 지적이 실제로 일어나려면 무엇이 필요한지를 "
