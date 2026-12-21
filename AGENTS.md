@@ -17,7 +17,8 @@
 ## 절대 놓치면 안 되는 것 (전문은 `docs/orchestrator-rules.md`)
 
 - **커밋·푸시·파괴적 git 은 `pre_tool_guard` 가 막는다** — 승인 대상(`approves`)과 범위
-  (`scope`={repo: 저장소 절대 경로, branch})를 실은 객관식 Y/N 질문으로 묻고 답을 기록한 뒤에만 그 저장소·브랜치에서
+  (`scope`={repo: 저장소 절대 경로, branch} · force·branch-delete·tag-delete 는 `scope.refs`=[지우거나 덮을 참조]도 필수 ·
+  등록 때 gitdir 를 적어 가드가 대조, `#1343`)를 실은 객관식 Y/N 질문으로 묻고 답을 기록한 뒤에만 그 저장소·브랜치에서
   통과한다(Y 10분 유효 · 나중 N 이면 무효 · 질문 문장은 안 본다, `#1336`·`#1339`). push 는 Gitea(192.168.0.57)로만.
   확정 못 하는 명령은 「판정 불가」로 막힌다 — 단순하게 다시 쓰거나 `approves=["unresolved"]`·`scope={command: 원문}`
   승인으로 한 번 통과. 일감 「진행해」 worktree 안의 커밋·푸시는 통과(§1.9).

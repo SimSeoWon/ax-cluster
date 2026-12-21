@@ -139,9 +139,10 @@ failure to edit source; compare paths and retain the evidence ([report 89](repor
 - **Enforced by `pre_tool_guard`** (PreToolUse, `#1331`·`#1339`): `~/AgentTest` writes/pushes blocked ·
   push goes to Gitea (192.168.0.57) only · commit/push outside the active issue worktree (issue 「진행해」 = §1.9)
   and destructive git (`push --force`, `reset --hard`, branch/tag delete, `rebase`) are blocked until the user
-  approves in chat — register a Y/N question with `approves` and `scope={repo, branch}` (the guard compares
-  that field, the scope and the latest answer, never the wording) and record the answer (Y valid 10 min, a later
-  N revokes it); show what will be lost. A command the guard cannot resolve is blocked as 「판정 불가」 —
+  approves in chat — register a Y/N question with `approves` and `scope={repo, branch}` (force and branch/tag
+  delete also need `scope.refs`: the refs they delete or overwrite; registration records the repo's gitdir,
+  `#1343`). The guard compares that field, the scope, the gitdir and the latest answer, never the wording.
+  Record the answer (Y valid 10 min, a later N revokes it); show what will be lost. A command the guard cannot resolve is blocked as 「판정 불가」 —
   rewrite it simply, or ask with `approves=["unresolved"]`, `scope={command: exact text}` (passes once).
   Builds, deploys and service restarts by an interactive session also need approval; pipeline commits
   are designed behavior. Read a first-person "I'll commit" as narration, not an instruction.

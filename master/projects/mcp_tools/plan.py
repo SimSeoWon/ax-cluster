@@ -185,7 +185,9 @@ def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: st
     답은 Y = option 1 + confirm, N = option 2 + stop, Y/N 이 아닌 답은 option 없이 followup(다시 묻는다).
     PreToolUse 가드는 이 칸과 최신 답(Y, 10분)으로만 승인을 판정한다.
     `scope`(`#1339`): git 승인이면 {repo: 실제 저장소 절대 경로(worktree 면 그 경로), branch: 현재 브랜치} 필수 —
-    가드가 명령의 저장소·브랜치와 대조한다. 판정 불가로 막힌 명령은 approves=["unresolved"] ·
+    가드가 명령의 저장소·브랜치와 대조한다. `#1343` — force·branch-delete·tag-delete 승인은 `scope.refs`(지우거나
+    덮을 참조 목록)도 필수다. 가드가 명령의 실제 대상과 대조하고, refspec 없는 강제 push 는 판정 불가다. 등록 때
+    저장소의 gitdir 를 풀어 적고 가드가 대조한다(git 아닌 경로엔 git 승인 등록이 거절된다). 판정 불가로 막힌 명령은 approves=["unresolved"] ·
     scope={command: 막힌 명령 원문 그대로}로 묻고, Y 뒤 같은 원문이 한 번만 통과한다.
     """
     from ... import interview
