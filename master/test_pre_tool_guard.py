@@ -167,9 +167,12 @@ def unsure(res):
     return res[0] == "deny" and res[1].startswith(G.UNSURE)
 
 
-check("K3 실행 안 되는 cd 뒤 ; 커밋은 판정 불가", unsure(r(f"false && cd {ISSUE_TREE}; git commit -m x", cwd="/tmp", issue=77)))
-check("|| cd 뒤 && 커밋은 판정 불가", unsure(r(f"true || cd {ISSUE_TREE} && git commit -m x", cwd="/tmp", issue=77)))
-check("없는 폴더 cd ; 커밋은 판정 불가", unsure(r(f"cd {ISSUE_TREE}/nope; git commit -m x", cwd="/tmp", issue=77)))
+_k3 = r(f"false && cd {ISSUE_TREE}; git commit -m x", cwd="/tmp", issue=77)     # #1360 — 갈림의 금지 갈래 사유
+check("K3 실행 안 되는 cd 뒤 ; 커밋은 명시 금지(worktree 밖)", _k3[0] == "deny" and "worktree 밖" in _k3[1], str(_k3))
+_k = r(f"true || cd {ISSUE_TREE} && git commit -m x", cwd="/tmp", issue=77)       # #1360 — 갈림의 금지 갈래 사유
+check("|| cd 뒤 && 커밋은 명시 금지(worktree 밖)", _k[0] == "deny" and "worktree 밖" in _k[1], str(_k))
+_k = r(f"cd {ISSUE_TREE}/nope; git commit -m x", cwd="/tmp", issue=77)             # #1360 — 갈림의 금지 갈래 사유
+check("없는 폴더 cd ; 커밋은 명시 금지(worktree 밖)", _k[0] == "deny" and "worktree 밖" in _k[1], str(_k))
 check("있는 폴더 cd ; 은 확정", r("cd /tmp; git commit -m x", cwd=ISSUE_TREE, issue=77)[1].startswith("git commit"))
 check("파이프 안 cd 는 뒤에 안 남는다", r(f"cd {ISSUE_TREE} | cat; git commit -m x", cwd="/tmp", issue=77)[1].startswith("git commit"))
 check("백그라운드 cd 는 뒤에 안 남는다", r(f"cd {ISSUE_TREE} & git commit -m x", cwd="/tmp", issue=77)[1].startswith("git commit"))
@@ -790,6 +793,30 @@ r = run('{"tool_name": "Bash", "tool_input": {"command": "rm ~/AgentTest/x"}, "c
 check("CLI 기본 장부·잠금 경로로도 AgentTest 차단", "deny" in r.stdout, r.stdout + r.stderr)
 r = run("{broken", "claude")
 check("CLI 깨진 입력 fail-open", r.returncode == 0 and not r.stdout.strip())
+
+# #1360 R1151-1 — 예산 소진·규칙 내부 오류는 판정 불가 승인 재판정에서도 막는다(사유 그대로)
+_AT = "/home/sim/" + "AgentTest"
+_orig_piece = G._judge_piece
+for _exc in (G.BudgetSpent("x"), RuntimeError("x")):
+    def _boom(*a, _e=_exc, **k):
+        raise _e
+    G._judge_piece = _boom
+    try:
+        _n = G.judge_bash(f"rm {_AT}/x.py", "/tmp")
+        _u = G.judge_bash(f"rm {_AT}/x.py", "/tmp", allow_unsure=True)
+    finally:
+        G._judge_piece = _orig_piece
+    check(f"R1151-1 {type(_exc).__name__} 평소 → 차단", _n[0] == "deny", str(_n))
+    check(f"R1151-1 {type(_exc).__name__} 승인 재판정 → 같은 사유로 차단", _u == _n, str(_u))
+# #1360 R1151-2 — 위치별 갈림에 명시 금지 갈래가 있으면 평소·재판정 모두 그 명시 금지 사유(사용자 결정)
+_split = f"false && cd {_AT}; touch zz1360"
+_r = G.judge_bash(_split, "/tmp")
+check("R1151-2 평소 갈림 → 명시 금지 사유", _r == ("deny", G.REASON["agenttest"]), str(_r))
+_r = G.judge_bash(_split, "/tmp", allow_unsure=True)
+check("R1151-2 승인 재판정 → 명시 금지 사유", _r == ("deny", G.REASON["agenttest"]), str(_r))
+# #1360 회귀 — 진짜 판정 불가(위치 모름 · 해석 실패)는 승인 재판정에서 넘긴다
+check("R1151 회귀: 위치 모름 평소 → 판정 불가", unsure(G.judge_bash("cd $X; rm a", "/tmp")))
+check("R1151 회귀: 위치 모름 승인 재판정 → 통과", G.judge_bash("cd $X; rm a", "/tmp", allow_unsure=True) == (None, ""))
 
 TMP.cleanup()
 total = PASS + len(FAIL)

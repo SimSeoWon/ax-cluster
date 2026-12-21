@@ -1329,10 +1329,10 @@ def _judge_piece(text, words, redirs, sudo_n, cwds, issue, staged_key, approved,
     found = set(verdicts)
     if len(found) <= 1:
         return verdicts[0] if verdicts else ""
-    hit = next(v for v in verdicts if v)
-    if hit.startswith(UNSURE):
-        return hit
-    return _unsure(f"실행 위치가 둘 이상이라 판정이 갈린다({', '.join(c for c in cwds if c)})")
+    # R1151-2 — 한 갈래라도 명시 금지면 그 사유로 막는다(평소·승인 재판정 모두, #1360 사용자 결정):
+    # 판정 불가로 합치면 판정 불가 승인이 금지 갈래까지 풀어 준다
+    hit = next((v for v in verdicts if v and not v.startswith(UNSURE)), "")
+    return hit or next(v for v in verdicts if v)
 
 
 def _judge_unparsed(cmd, cwd, issue, staged_key, approved):
