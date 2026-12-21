@@ -82,6 +82,49 @@ def _commit_scope(args: list):
     return mode, paths, spec, nul
 
 
+ARGS_CHUNK = 64 * 1024     # 한 번에 명령줄로 넘길 경로 바이트 — ARG_MAX(리눅스 2MB)보다 훨씬 작게 (#1361)
+
+
+def _chunks(paths: list, limit: int) -> list:
+    """경로 목록을 명령줄 바이트 합(경로 + 구분 1)이 limit 이하인 묶음들로 나눈다 — 하나가 넘으면 그것만 한 묶음."""
+    out, cur, size = [], [], 0
+    for p in paths:
+        n = len(os.fsencode(p)) + 1
+        if cur and size + n > limit:
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(p)
+        size += n
+    if cur:
+        out.append(cur)
+    return out
+
+
+PLAIN_BAD = re.compile(r"[*?\[\\]")       # glob·이스케이프 — 하나라도 있으면 git 에 맡긴다
+
+
+def _plain(p: str) -> bool:
+    """git pathspec 으로 읽어도 「그 파일 또는 그 디렉터리 아래」 뜻뿐인 평범한 상대 경로인가."""
+    return bool(p) and not p.startswith((":", "/")) and not PLAIN_BAD.search(p) and ".." not in p.split("/")
+
+
+def _known(git, paths: list) -> list:
+    """paths 에 걸리는, git 이 아는(지금 인덱스의) 파일 — R1121-36 · #1361.
+
+    평범한 경로뿐이면 ls-files 한 번 + 접두 일치로 거른다(경로마다 인덱스 전체와 대조하는 git pathspec 은 제곱 비용 —
+    22,000개에 7초 이상). glob·매직·.. 이 하나라도 있으면 git 에 맡기되 ARGS_CHUNK 바이트씩 나눠 부른다.
+    """
+    if all(_plain(p) for p in paths):
+        want = {os.path.normpath(p) for p in paths}
+        files = [f for f in git("ls-files", "-z", text=True).split("\0") if f]
+        if "." in want:
+            return files
+        return [f for f in files
+                if any("/".join(f.split("/")[:k]) in want for k in range(1, f.count("/") + 2))]
+    return [p for chunk in _chunks(paths, ARGS_CHUNK)
+            for p in git("ls-files", "-z", "--", *chunk, text=True).split("\0") if p]
+
+
 def _added_lines(diff: bytes) -> str:
     """diff 의 hunk 안 추가 줄만 — 파일 머리(+++)와 hunk 안 「++…」 내용 줄을 구조로 가른다(R1092-6)."""
     out, hunk = [], False
@@ -109,9 +152,9 @@ def commit_key_check(path: str, args=()) -> str:
     if mode == "interactive" or spec == "-":
         return "unsure"
 
-    def git(*a, env=None, text=False):
+    def git(*a, env=None, text=False, data=None):
         r = subprocess.run(["git", "-C", path] + list(a), capture_output=True, timeout=_timeout(),
-                           env=env, text=text)
+                           env=env, text=text, input=data)
         if r.returncode != 0:
             raise subprocess.SubprocessError(r.stderr)
         return r.stdout
@@ -138,9 +181,13 @@ def commit_key_check(path: str, args=()) -> str:
                 git("add", "-u", env=env)
             elif mode in ("include", "only") and paths:
                 # R1121-36 — -o·-i 경로는 git 이 아는 파일(지금 인덱스)만 커밋에 든다 — 미추적 파일은 빼고 더한다
-                known = [p for p in git("ls-files", "-z", "--", *paths, text=True).split("\0") if p]
+                # R1151-3·R1152-3 — 목록을 명령줄 인수로 통째 넘기지 않는다(ARG_MAX 를 넘으면 OSError → fail):
+                # 경로는 _known 이 고르고, 임시 인덱스에는 update-index --stdin 으로 넣는다 — 경로 그대로(패턴 아님)라
+                # 비용이 파일 수에 비례하고, --add --remove 가 add -A 처럼 바뀐 것은 갱신·지운 것은 뺀다 (#1361)
+                known = _known(git, paths)
                 if known:
-                    git("add", "-A", "--", *known, env=env)
+                    git("update-index", "--add", "--remove", "-z", "--stdin", env=env,
+                        data=b"".join(os.fsencode(p) + bytes(1) for p in known))
             diff = git("diff", "--cached", "--text", "--no-textconv", "--no-ext-diff", "--no-color", "-U0", env=env)
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError, ValueError):
         return "fail"

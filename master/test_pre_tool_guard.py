@@ -704,8 +704,8 @@ _sp.run(["git", "-C", _k, "add", "-N", "un.txt"], check=True)
 Path(_k, "b.txt").write_text("x\n", encoding="utf-8")
 check("인덱스에 올린(-N) 새 파일의 키는 잡힌다", kc(_k, "-m", "x", "--", ".") == "key")
 
-# #1361 R1151-3·R1152-3 — 경로 목록이 길어도 명령줄 인수 한도에 걸리지 않는다:
-# add 는 목록을 표준입력으로, ls-files 는 경로를 ARGS_CHUNK 바이트씩 나눠 부른다
+# #1361 R1151-3·R1152-3 — 경로 목록이 길어도 명령줄 인수 한도·제곱 비용에 걸리지 않는다:
+# 평범한 경로는 ls-files 한 번 + 접두 일치, glob 이 섞이면 ARGS_CHUNK 바이트씩 나눠 git 에, 임시 인덱스는 update-index --stdin
 import guard_git as GG          # noqa: E402
 _k = krepo()
 _names = [f"n{i:03d}_" + "y" * 60 + ".txt" for i in range(120)]
@@ -723,10 +723,18 @@ def _rec(cmd, *a, **kw):
     return _orig_run(cmd, *a, **kw)
 
 
+def _ls(calls):
+    return [c for c, _ in calls if "ls-files" in c]
+
+
 GG.ARGS_CHUNK, GG.subprocess.run = 1024, _rec
 try:
     _r_none = kc(_k, "-m", "x", "--", *_names, "un2.txt")
-    _ls_none = [c for c, _ in _calls if "ls-files" in c]
+    _ls_plain = _ls(_calls)
+    _upd = [(c, i) for c, i in _calls if "update-index" in c]
+    _calls.clear()
+    _r_glob = kc(_k, "-m", "x", "--", *_names, "un2.txt", "zz*")
+    _ls_glob = _ls(_calls)
     Path(_k, _names[-1]).write_text(KEY, encoding="utf-8")
     _r_key = kc(_k, "-m", "x", "--", *_names, "un2.txt")
 finally:
@@ -735,16 +743,38 @@ finally:
         del GG.ARGS_CHUNK
     else:
         GG.ARGS_CHUNK = _old_chunk
-_adds = [(c, i) for c, i in _calls if "add" in c and "-A" in c]
-_ls_bytes = [sum(len(p.encode()) + 1 for p in c[c.index("--") + 1:]) for c in _ls_none]
-check("#1361 경로 목록이 길면 ls-files 를 나눠 부른다(한 번에 ARGS_CHUNK 바이트 이하)",
-      len(_ls_none) >= 2 and all(b <= 1024 for b in _ls_bytes), f"{len(_ls_none)}회 {_ls_bytes}")
-check("#1361 add 는 목록을 표준입력으로 받는다(인수에 경로 없음)",
-      _adds and all("--pathspec-from-file=-" in c and "--pathspec-file-nul" in c and not set(_names) & set(c)
-                    and _names[0].encode() in (i if isinstance(i, bytes) else (i or "").encode())
-                    for c, i in _adds), str([c for c, _ in _adds])[:200])
-check("#1361 긴 목록에서도 미추적 파일 키는 안 든다", _r_none == "", repr(_r_none))
+_ls_bytes = [sum(len(p.encode()) + 1 for p in c[c.index("--") + 1:]) for c in _ls_glob]
+check("#1361 평범한 경로 목록은 ls-files 를 경로 없이 한 번만 부른다",
+      len(_ls_plain) == 1 and "--" not in _ls_plain[0], str(_ls_plain)[:200])
+check("#1361 glob 이 섞이면 ls-files 를 나눠 부른다(한 번에 ARGS_CHUNK 바이트 이하)",
+      len(_ls_glob) >= 2 and all(b <= 1024 for b in _ls_bytes), f"{len(_ls_glob)}회 {_ls_bytes}")
+check("#1361 임시 인덱스는 update-index --stdin 으로 받는다(인수에 경로 없음)",
+      _upd and all("--stdin" in c and "-z" in c and not set(_names) & set(c) and _names[0].encode() in (i or b"")
+                   for c, i in _upd), str([c for c, _ in _upd])[:200])
+check("#1361 긴 목록에서도 미추적 파일 키는 안 든다", _r_none == "" and _r_glob == "", f"{_r_none!r} {_r_glob!r}")
 check("#1361 긴 목록에서도 추적 파일 키는 잡힌다", _r_key == "key", repr(_r_key))
+# 평범한 경로 거르기가 git pathspec 과 같은 파일을 고르나 — 하위 디렉터리에서 여러 형태로 대조
+_k = krepo()
+for _p in ("a/b/c.txt", "a/b/d.txt", "a/bx/e.txt", "a/f.txt", "g.txt"):
+    Path(_k, _p).parent.mkdir(parents=True, exist_ok=True)
+    Path(_k, _p).write_text("a\n", encoding="utf-8")
+_sp.run(["git", "-C", _k, "add", "-A"], check=True)
+Path(_k, "a", "new.txt").write_text("u\n", encoding="utf-8")
+
+
+def _gitc(where):
+    return lambda *a, text=False, **kw: _sp.run(["git", "-C", where, *a], capture_output=True, text=text,
+                                                 check=True).stdout
+
+
+_same = []
+for _where, _specs in ((_k, ["."]), (_k, ["a/b"]), (_k, ["a/b/"]), (_k, ["./a/b"]), (_k, ["a/b/c.txt", "g.txt"]),
+                       (_k, ["a/bx", "nope"]), (str(Path(_k, "a")), ["."]), (str(Path(_k, "a")), ["b", "f.txt"])):
+    _py = sorted(GG._known(_gitc(_where), _specs))
+    _gt = sorted(p for p in _gitc(_where)("ls-files", "-z", "--", *_specs, text=True).split("\0") if p)
+    _same.append((_specs, _py == _gt, _py, _gt))
+check("#1361 평범한 경로 거르기 = git pathspec(8가지 형태)", all(s for _, s, _, _ in _same),
+      str([x for x in _same if not x[1]])[:300])
 
 
 # CLI — Claude 출력 형식 · Codex 는 exit 2 · 깨진 입력은 통과(fail-open)
