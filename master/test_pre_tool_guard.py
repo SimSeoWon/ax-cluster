@@ -704,6 +704,48 @@ _sp.run(["git", "-C", _k, "add", "-N", "un.txt"], check=True)
 Path(_k, "b.txt").write_text("x\n", encoding="utf-8")
 check("인덱스에 올린(-N) 새 파일의 키는 잡힌다", kc(_k, "-m", "x", "--", ".") == "key")
 
+# #1361 R1151-3·R1152-3 — 경로 목록이 길어도 명령줄 인수 한도에 걸리지 않는다:
+# add 는 목록을 표준입력으로, ls-files 는 경로를 ARGS_CHUNK 바이트씩 나눠 부른다
+import guard_git as GG          # noqa: E402
+_k = krepo()
+_names = [f"n{i:03d}_" + "y" * 60 + ".txt" for i in range(120)]
+for _n in _names:
+    Path(_k, _n).write_text("a\n", encoding="utf-8")
+_sp.run(["git", "-C", _k, "add", "-A"], check=True)
+_sp.run(["git", "-C", _k, "commit", "-qm", "many"], check=True)
+Path(_k, "un2.txt").write_text(KEY, encoding="utf-8")
+_calls, _orig_run, _old_chunk = [], GG.subprocess.run, getattr(GG, "ARGS_CHUNK", None)
+
+
+def _rec(cmd, *a, **kw):
+    if cmd[:1] == ["git"]:
+        _calls.append((list(cmd), kw.get("input")))
+    return _orig_run(cmd, *a, **kw)
+
+
+GG.ARGS_CHUNK, GG.subprocess.run = 1024, _rec
+try:
+    _r_none = kc(_k, "-m", "x", "--", *_names, "un2.txt")
+    _ls_none = [c for c, _ in _calls if "ls-files" in c]
+    Path(_k, _names[-1]).write_text(KEY, encoding="utf-8")
+    _r_key = kc(_k, "-m", "x", "--", *_names, "un2.txt")
+finally:
+    GG.subprocess.run = _orig_run
+    if _old_chunk is None:
+        del GG.ARGS_CHUNK
+    else:
+        GG.ARGS_CHUNK = _old_chunk
+_adds = [(c, i) for c, i in _calls if "add" in c and "-A" in c]
+_ls_bytes = [sum(len(p.encode()) + 1 for p in c[c.index("--") + 1:]) for c in _ls_none]
+check("#1361 경로 목록이 길면 ls-files 를 나눠 부른다(한 번에 ARGS_CHUNK 바이트 이하)",
+      len(_ls_none) >= 2 and all(b <= 1024 for b in _ls_bytes), f"{len(_ls_none)}회 {_ls_bytes}")
+check("#1361 add 는 목록을 표준입력으로 받는다(인수에 경로 없음)",
+      _adds and all("--pathspec-from-file=-" in c and "--pathspec-file-nul" in c and not set(_names) & set(c)
+                    and _names[0].encode() in (i if isinstance(i, bytes) else (i or "").encode())
+                    for c, i in _adds), str([c for c, _ in _adds])[:200])
+check("#1361 긴 목록에서도 미추적 파일 키는 안 든다", _r_none == "", repr(_r_none))
+check("#1361 긴 목록에서도 추적 파일 키는 잡힌다", _r_key == "key", repr(_r_key))
+
 
 # CLI — Claude 출력 형식 · Codex 는 exit 2 · 깨진 입력은 통과(fail-open)
 def run(payload, source):
