@@ -38,5 +38,8 @@ for m in logs:
     print(m)
 print(f"{MARK} 호출{len(calls)} {pri.get('b.py')} 파일{'불변' if p.read_text(encoding='utf-8') == before else '변경'}")
 ok = len(calls) == 1 and pri.get("b.py") == "P3"
-print("결과:", "적대적 건너뜀" if MARK == "적대적" and ok else ("통과" if ok else "실패"))
+if MARK == "적대적" and ok:
+    print(f"결과: 적대적 건너뜀 호출{len(calls)} {pri.get('b.py')}")
+else:
+    print("결과:", "통과" if ok else "실패")
 sys.exit(0 if ok else 1)

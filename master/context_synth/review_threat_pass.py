@@ -4,7 +4,8 @@
 P3 로 내린다. 그 태그는 리뷰어가 리뷰를 쓰는 중에 붙여야 해서 매 회차 1행씩 빠졌다(#1356 실측 —
 프롬프트 규칙만으로 적대적 우회 P1 1·1·1). 이 공정은 리뷰 MD 가 저장된 뒤 따로 돈다:
 
-1. 머리 표지(`<!-- ax:threat-model 값 -->`)가 없으면 아무것도 하지 않는다(호출 0 · 파일 불변).
+1. 머리 표지(`<!-- ax:threat-model 값 -->`)가 없거나, 그 위협 모델에 기준 밖 항목이 없으면(`OUTSIDE_BY_THREAT` —
+   「적대적」, #1359) 아무것도 하지 않는다(호출 0 · 파일 불변).
 2. 결정표가 P0/P1 로 매기는 행만 뽑는다. 없으면 호출 0.
 3. 그 행들을 한 번에 묻는다 — 지적이 일어나려면 무엇이 필요한가를 정해진 항목(`ITEMS`) 중 하나로(`#1358`).
 4. 코드가 항목으로 안/밖을 정한다 — `INSIDE` 는 그대로, `OUTSIDE` 면 판단 근거 칸을 `기준 밖: 항목 — 근거` 로
@@ -28,6 +29,9 @@ _ANSWER = re.compile(r"^\s*(\d+)\s*\|\s*([^|]+?)\s*\|\s*(.*?)\s*$")
 INSIDE = "흔한 사용"
 OUTSIDE = ("드문 철자·연산자 일부러", "환경에 없는 전제", "조작한 입력")
 ITEMS = (INSIDE,) + OUTSIDE
+# R1150-1 — 기준 밖은 그 위협 모델이 정한 것만(1차 규칙 THREAT_RULE 과 같은 범위). 표에 없거나 비면 2차 판정을
+# 건너뛴다 — 「적대적」은 조작한 입력도 막을 대상이라 기준 밖이 없다(#1359 사용자 결정)
+OUTSIDE_BY_THREAT = {"실수 방지": OUTSIDE}
 _DESC_HEADERS = ("설명", "위반 내용")
 _REASON_INDEX = 5 + len(RP.ASSESSMENT_HEADERS) - 1      # 앞 5칸 지적 + 평가 6칸 중 마지막
 
@@ -95,7 +99,7 @@ def build_prompt(threat: str, nature: str, rows: list[tuple[list[str], list[str]
         "<번호> | <항목 이름 그대로> | <그 항목을 고른 근거 한 줄>\n")
 
 
-def parse_answer(answer: str, count: int) -> dict[int, str] | None:
+def parse_answer(answer: str, count: int, outside: tuple = OUTSIDE) -> dict[int, str] | None:
     """답을 {번호: 「항목 — 근거」} 로 읽는다(밖 항목만). 번호 누락·중복·모르는 항목·빈 근거면 None(형식 위반)."""
     seen: dict[int, tuple[str, str]] = {}
     for ln in (answer or "").splitlines():
@@ -112,7 +116,7 @@ def parse_answer(answer: str, count: int) -> dict[int, str] | None:
     for n, (item, why) in seen.items():
         if item not in ITEMS:
             return None
-        if item in OUTSIDE:
+        if item in outside:
             why = why.replace("|", "/").strip()
             if not why or why == "-":
                 return None
@@ -130,6 +134,10 @@ def apply(md_path, *, chat, issue_context: str = "", logf=None) -> dict:
     threat = m.group(1).strip() if m else ""
     if not threat:
         return {"state": "skip", "why": "표지 없음", "asked": 0, "out": 0}
+    outside = OUTSIDE_BY_THREAT.get(threat, ())
+    if not outside:
+        log(f"[위협 2차] {name} — 위협 모델 {threat} 은 기준 밖 항목이 없다, 2차 판정 건너뜀(호출 0)")
+        return {"state": "skip", "why": f"{threat} 기준 밖 없음", "asked": 0, "out": 0}
     rows = candidates(text, threat)
     if not rows:
         log(f"[위협 2차] {name} — P0/P1 없음, 호출 0")
@@ -142,7 +150,7 @@ def apply(md_path, *, chat, issue_context: str = "", logf=None) -> dict:
     except Exception as e:                       # noqa: BLE001 — 실패는 1차 결과 유지로 흡수한다
         log(f"[위협 2차] {name} — 호출 실패, 1차 결과 유지: {type(e).__name__}: {e}")
         return {"state": "failed", "why": f"호출 실패 {type(e).__name__}", "asked": len(rows), "out": 0}
-    verdicts = parse_answer(answer if isinstance(answer, str) else str(answer or ""), len(rows))
+    verdicts = parse_answer(answer if isinstance(answer, str) else str(answer or ""), len(rows), outside)
     if verdicts is None:
         log(f"[위협 2차] {name} — 답 형식 위반, 1차 결과 유지 · 답 앞부분 {str(answer)[:200]!r}")
         return {"state": "failed", "why": "답 형식 위반", "asked": len(rows), "out": 0}
