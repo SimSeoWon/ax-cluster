@@ -97,5 +97,23 @@ for path, cmd in (("master/spec_rewrite.py", "python -m master.spec_rewrite x"),
     w = refused(f"- K1 [E2E] x · 경로: {path} · 입력: a · 기대: ok · 명령: {cmd}")
     check(f"#1337 운영 경로 부르는 E2E 통과 — {path}", w == "", w)
 
+# #1362 — 재현 ①②: 출력·읽기 명령 안의 경로 · 케이스 뒤 들여쓴 케이스 줄
+for cmd in ("echo master/issue_flow.py ok", "cat master/issue_flow.py", "grep -n x master/issue_flow.py",
+            "true && echo master/issue_flow.py", "X=1 printf '%s' master/issue_flow.py", "/bin/echo master/issue_flow.py",
+            "out=$(echo master/issue_flow.py); test -n \"$out\""):
+    w = refused(f"- K1 [E2E] x · 경로: master/issue_flow.py · 입력: a · 기대: ok · 명령: {cmd}")
+    check(f"#1362 출력·읽기 명령 안의 경로는 부른 것 아님 — {cmd}", "운영 경로" in w, w)
+for cmd in ("echo 준비 && python master/issue_flow.py", "out=$(python -m master.issue_flow x); [ -n \"$out\" ]",
+            "AX_PROJECTS_ROOT=/x python master/issue_flow.py", "bash tests/e2e/a.sh master/issue_flow.py",
+            "python run.py < master/issue_flow.py"):
+    w = refused(f"- K1 [E2E] x · 경로: master/issue_flow.py · 입력: a · 기대: ok · 명령: {cmd}")
+    check(f"#1362 실행하는 명령이 경로를 부르면 통과 — {cmd}", w == "", w)
+w = refused(E2E + "\n  - K2 [E2E] 숨은 케이스 · 경로: a/b.py · 입력: x · 기대: ok · 명령: echo 성공")
+check("#1362 케이스 뒤 들여쓴 케이스 줄 거절", "들여쓴 케이스" in w, w)
+w = refused(E2E + "\n\t* K2 (단위) 탭 들여쓰기 · 기대: ok · 명령: true")
+check("#1362 탭으로 들여쓴 케이스 줄도 거절", "들여쓴 케이스" in w, w)
+check("#1362 케이스 뒤 일반 메모는 그대로", refused(E2E + "\n  - K2 는 다음 일감에서") == "",
+      refused(E2E + "\n  - K2 는 다음 일감에서"))
+
 print(f"{'OK' if FAIL == 0 else 'FAIL'} test_spec_cases: {PASS}/{PASS + FAIL} 통과")
 sys.exit(1 if FAIL else 0)

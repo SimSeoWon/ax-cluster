@@ -1,0 +1,5 @@
+{
+  "issue_id": 1362,
+  "prompt_id": "e2e-1362-k2",
+  "done": "- K1 [E2E] 정상 · 경로: master/issue_flow.py · 입력: 마감 · 기대: ok · 명령: /home/sim/ax-cluster/.venv/bin/python tests/e2e/1361/arg_max.py master/issue_flow.py\n  - K2 [E2E] 숨은 케이스 · 경로: a/b.py · 입력: x · 기대: ok · 명령: echo 성공"
+}

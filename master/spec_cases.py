@@ -13,6 +13,8 @@
     #1337   번호 목록 줄 · 케이스 앞의 들여쓴 줄 · 빈 명령(백틱만) · 케이스 ID 중복 ·
             E2E 명령이 「경로」 칸의 운영 경로 식별자(파일·모듈·도구 이름·URL)를 하나도 담지 않음(`echo 성공` 류).
             대역 표지는 단어 경계로 찾는다 — 주소 속 `mockup` 은 대역이 아니다.
+    #1362   식별자는 실행하는 단순 명령 안에서만 센다 — `echo master/issue_flow.py` 처럼 출력·읽기만 하는 명령
+            (NON_EXEC) 안의 경로는 부른 것이 아니다. 케이스 모양의 들여쓴 줄은 위치와 무관하게 거절한다.
 """
 from __future__ import annotations
 
@@ -41,6 +43,11 @@ PROXY_MARKS = (
 PATH_ID_RE = re.compile(r"https?://[^\s,;)]+|(?:localhost|\d{1,3}(?:\.\d{1,3}){3}):\d+[^\s,;)]*"
                         r"|[\w.-]*/[\w./-]*\w|\b\w+_tool\b|\b[a-z_]\w*(?:\.[a-z_]\w*)+\b")
 TEST_FILE_RE = re.compile(r"(?:^|[\s/])test_[\w]+\.py\b")
+# #1362 — 단순 명령 경계(연산자·파이프·서브셸·명령 치환)와 경로를 「부르지」 않는 출력·읽기 명령
+SEGMENT_RE = re.compile(r"\|\||&&|\$\(|[;|&\n()`]")
+ASSIGN_RE = re.compile(r"^[A-Za-z_]\w*=")
+NON_EXEC = frozenset({"echo", "printf", "true", "false", ":", "test", "[", "cat", "head", "tail", "grep", "rg",
+                      "ls", "wc", "stat", "file", "diff", "sed", "awk"})
 DONE_WORDS = ("완료 조건", "완료 기준", "증명")
 
 
@@ -95,6 +102,9 @@ def parse(content: str) -> list[Case]:
         if not BULLET_RE.match(line):
             continue
         if line.startswith((" ", "\t")):
+            if CASE_RE.match(line):
+                raise CaseError(f"들여쓴 케이스 줄은 검사에서 빠진다 — 최상위 「- K<n> [수준] …」로 쓴다: "
+                                f"{line.strip()[:80]} (#1362)")
             if not cases:
                 raise CaseError(f"케이스 앞의 들여쓴 줄은 검사하지 않는다 — 최상위 「- K<n> [수준] …」로 쓴다: "
                                 f"{line.strip()[:80]} (#1337)")
@@ -129,13 +139,29 @@ def path_ids(path: str) -> list[str]:
     return [m.rstrip(".") for m in PATH_ID_RE.findall(path or "") if m.rstrip(".")]
 
 
+def _exec_segments(command: str) -> list[str]:
+    """명령을 단순 명령으로 나눠 실행하는 것만 — 앞의 변수 대입을 떼고 프로그램이 NON_EXEC 이면 뺀다 (`#1362`)."""
+    out = []
+    for seg in SEGMENT_RE.split(command or ""):
+        words = seg.split()
+        while words and ASSIGN_RE.match(words[0]):
+            words.pop(0)
+        if words and words[0].rsplit("/", 1)[-1] not in NON_EXEC:
+            out.append(" ".join(words))
+    return out
+
+
 def calls_path(command: str, path: str) -> bool:
-    """E2E 명령이 경로 칸의 식별자 하나 이상을 그대로(파일은 모듈 표기도) 담는가 (`#1337`)."""
+    """E2E 명령이 경로 칸의 식별자 하나 이상을 그대로(파일은 모듈 표기도) 담는가 (`#1337`).
+
+    `#1362` — 출력·읽기만 하는 명령(NON_EXEC) 안의 식별자는 세지 않는다.
+    """
+    segments = _exec_segments(command)
     for ident in path_ids(path):
         forms = {ident}
         if ident.endswith(".py") and "/" in ident and "://" not in ident:
             forms.add(ident[:-3].lstrip("./").replace("/", "."))
-        if any(f in command for f in forms):
+        if any(f in seg for seg in segments for f in forms):
             return True
     return False
 
