@@ -14,14 +14,13 @@
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
-import os
 import subprocess
-from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+
+from master import json_state as JS
 
 STATE_NAME = "case_preview.json"
 LOCK_NAME = ".case_preview.lock"
@@ -59,16 +58,8 @@ def _path(root) -> Path:
     return Path(root) / STATE_NAME
 
 
-@contextmanager
 def _locked(root):
-    d = Path(root)
-    d.mkdir(parents=True, exist_ok=True)
-    with open(d / LOCK_NAME, "a+") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+    return JS.locked(root, LOCK_NAME)
 
 
 def _load(root) -> dict:
@@ -80,10 +71,7 @@ def _load(root) -> dict:
 
 
 def _save(root, data: dict) -> None:
-    p = _path(root)
-    tmp = p.with_name(f"{STATE_NAME}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, p)
+    JS.write_json(_path(root), data, sort_keys=True)
 
 
 def save(root, k: dict | None, results: list[dict]) -> bool:

@@ -1130,6 +1130,11 @@
     "timeout": 120
   },
   {
+    "path": "master/test_json_state.py",
+    "count_pattern": "(?m)^OK test_json_state: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 120
+  },
+  {
     "path": "master/test_spec_rewrite.py",
     "count_pattern": "(?m)^OK test_spec_rewrite: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 120

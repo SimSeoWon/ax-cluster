@@ -21,14 +21,14 @@
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
-from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
+
+from master import json_state as JS
 
 SCHEMA = 1
 STATE_NAME = "interview_ledger.json"
@@ -118,22 +118,11 @@ def _save(root, data: dict) -> None:
     if isinstance(data.get("guard_consumed"), list):
         data["guard_consumed"] = _trim_consumed(data["guard_consumed"])
     _trim_runs(data.setdefault("runs", []))
-    p = _path(root)
-    tmp = p.with_name(f"{STATE_NAME}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
+    JS.write_json(_path(root), data)
 
 
-@contextmanager
 def _locked(root):
-    d = Path(root)
-    d.mkdir(parents=True, exist_ok=True)
-    with open(d / LOCK_NAME, "a+") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+    return JS.locked(root, LOCK_NAME)
 
 
 def gate_enabled(project: str = "", *, registry=None) -> bool:
