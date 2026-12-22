@@ -651,9 +651,6 @@ def stage_gate(root, issue_id, task_id: str) -> str:
 # #1039 00:27: plan_start 가 resume 을 줬는데 지휘자가 「재개했다」고 말하고 턴을 끝냈다. 막는 장치가 없었다.
 # Stop 훅은 같은 세션의 미처리 인터뷰 답과 활성 작업의 resume/next를 함께 확인한다.
 # [중요] 사유 문장은 사실만 적는다 — 훅 경로 글의 명령형은 주입으로 거부된다(CLAUDE.md). 무엇을 할지는 스킬이 말한다.
-STOP_WORDS = ("멈춰", "멈추", "멈춤", "중단", "그만", "스톱", "stop", "보류", "마무리", "인수인계", "끝내", "기다려",
-              "잠깐", "나중에")
-MAX_BLOCKS = 3                                        # 같은 세션 연속 차단 상한 — 넘으면 통과시키고 기록한다
 
 
 def stop_check(root, *, active_issue, verdict: dict | None, session: str = "") -> dict:
@@ -711,83 +708,6 @@ def guard_seen(root, session: str, ids) -> int:
         if hit:
             _save(root, data)
     return len(hit)
-
-
-def _stop_check(root, *, active_issue, verdict: dict | None, session: str = "") -> dict:
-    """멈춤 판정 본체 — `stop_check` 가 가드 실패 고지를 덧붙인다."""
-    n = int(active_issue) if active_issue else None
-    v = (verdict or {}).get("verdict", "")
-    tasks = (verdict or {}).get("tasks") or []
-    session = str(session or "")[:80]
-    if not session and (n is None or v not in ("resume", "next")):
-        return {"block": False, "reason": f"#{n} 판정 {v or '모름'}" if n else "활성 일감 없음"}
-    with _locked(root):
-        data = _load(root)
-        last = next((p for p in reversed(data["prompts"]) if session and p.get("session") == session), None)
-        question = next((q for q in reversed(data["questions"]) if session and q.get("session") == session), None)
-        if question and question["status"] == "stopped" and last and question.get("prompt_id") == last["id"]:
-            return {"block": False, "reason": f"#{question['issue_id']} 사용자 멈춤 지시"}
-        # #1273 — 다음 질문을 등록해도 같은 일감의 앞 질문에 기록 안 된 답이 있으면 가려지지 않는다
-        mine = [q for q in data["questions"]
-                if question and q.get("session") == session and q["issue_id"] == question["issue_id"]]
-        # 같은 단계에 뒤 질문(후속 질문)이 있으면 앞 질문은 그것으로 넘어갔다
-        hidden = question and last and next(
-            (q for i, q in reversed(list(enumerate(mine)))
-             if q is not question and q["stage"] in GATED and q["status"] in ("open", "followup_required")
-             and last["at"] > q["at"] and not any(o["stage"] == q["stage"] for o in mine[i + 1:])),
-            None)
-        if (not hidden and question and question["status"] == "open"
-                and (last is None or last["at"] < question["at"])
-                and (question["stage"] in GATED or question["issue_id"] == n)):
-            return {"block": False, "reason": f"#{question['issue_id']} 답 대기 질문 {question['stage']}"}
-        post = [r for r in data.get("post_e2e", []) if r.get("status") == "open"]
-        if post and not hidden:                          # #1333 — 재기동 뒤 E2E 실패는 사람이 Y/N 으로 정리할 때까지 멈춘다
-            reason = post_e2e_reason(post[0])
-            blocks = data.setdefault("stop_blocks", {})
-            key = session or "-"
-            count = int(blocks.get(key, 0)) + 1
-            if count > MAX_BLOCKS:
-                blocks[key] = 0
-                _save(root, data)
-                return {"block": False, "reason": f"{reason} — 연속 차단 상한 {MAX_BLOCKS}(기록됨)", "overflow": True}
-            blocks[key] = count
-            _save(root, data)
-            return {"block": True, "reason": f"{reason} ({count}/{MAX_BLOCKS})", "issue_id": post[0]["issue_id"],
-                    "verdict": "post_e2e", "tasks": [], "session_bound": True}
-        if hidden:
-            question = hidden
-        pending = (question and question["stage"] in GATED and last and last["at"] > question["at"]
-                   and question["status"] in ("open", "followup_required"))
-        if pending:
-            n = question["issue_id"]
-            text = last["text"].strip().casefold()
-            # decision 은 진행 중 결정이라 일감 진행과 같은 부분 일치로 멈춤 지시를 본다(#1057).
-            if (text in STOP_WORDS if question["stage"] != "decision"
-                    else any(w in text for w in STOP_WORDS)):
-                return {"block": False, "reason": f"#{n} 사용자 멈춤 지시"}
-            v, tasks = "interview", []
-            where = "결정 질문" if question["stage"] == "decision" else f"{question['stage']} 인터뷰"
-            reason = f"[AX 멈춤 판정] #{n} {where}에 같은 세션의 미처리 답변이 있음"
-        else:
-            if n is None:
-                return {"block": False, "reason": "활성 일감 없음"}
-            if v not in ("resume", "next"):
-                return {"block": False, "reason": f"#{n} 판정 {v or '모름'}"}
-            if last and any(w in last["text"].casefold() for w in STOP_WORDS):
-                return {"block": False, "reason": f"#{n} 사용자 멈춤 지시"}
-            reason = (f"[AX 멈춤 판정] #{n} 일감 잠금 활성 · plan_start 판정 {v} · 대상 태스크 "
-                      f"{', '.join(tasks) or '-'} · 답 대기 질문 없음 · 실패 장부 stop 아님 · 사용자 멈춤 지시 없음")
-        blocks = data.setdefault("stop_blocks", {})
-        key = session or "-"
-        count = int(blocks.get(key, 0)) + 1
-        if count > MAX_BLOCKS:
-            blocks[key] = 0
-            _save(root, data)
-            return {"block": False, "reason": f"#{n} 연속 차단 상한 {MAX_BLOCKS} — 통과(기록됨)", "overflow": True}
-        blocks[key] = count
-        _save(root, data)
-    return {"block": True, "reason": f"{reason} ({count}/{MAX_BLOCKS})", "issue_id": n,
-            "verdict": v, "tasks": tasks, "session_bound": bool(pending)}
 
 
 def record_post_e2e(root, issue_id, failed: list, *, occupant=None) -> dict:
@@ -938,3 +858,6 @@ def reset_stop_blocks(root, session: str = "") -> None:
         blocks = data.setdefault("stop_blocks", {})
         if blocks.pop(str(session or "-")[:80], None) is not None:
             _save(root, data)
+
+
+from master.stop_judge import MAX_BLOCKS, STOP_WORDS, _stop_check  # noqa: E402,F401 — #1364 판정 본체는 stop_judge

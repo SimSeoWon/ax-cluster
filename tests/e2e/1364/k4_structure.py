@@ -1,6 +1,6 @@
 """`#1364` K4 — 구조 지표: 분기 복잡도·함수 줄 상한과 상태 파일 헬퍼 중복(④) 소멸.
 
-- `master/interview_ledger.py`·`master/json_state.py` 에 함수 지표 위반(분기 복잡도 40 · 함수 줄 120 초과)이 없다.
+- `master/interview_ledger.py`·`master/json_state.py`·`master/stop_judge.py` 에 함수 지표 위반(분기 복잡도 40 · 함수 줄 120 초과)이 없다.
 - 네 모듈(`interview_ledger`·`issue_lock`·`context_synth/issue_track`·`case_preview`)의 `_save`·`_locked` 본문끼리
   같은 8줄 창이 없다(건강도 검사의 중복 블록 기준).
 - 시작 리비전..HEAD 구조 증감에 신규 위반이 없다(커밋 전에는 HEAD 가 시작 리비전이라 비교 대상이 없다).
@@ -20,7 +20,7 @@ from master.context_search.paths import resolve  # noqa: E402
 
 ROOT = common.ROOT
 FUNC = ("function_complexity", "function_lines")
-TARGETS = ("master/interview_ledger.py", "master/json_state.py")
+TARGETS = ("master/interview_ledger.py", "master/json_state.py", "master/stop_judge.py")
 HELPERS = ("master/interview_ledger.py", "master/issue_lock.py", "master/context_synth/issue_track.py",
            "master/case_preview.py", "master/json_state.py")
 
