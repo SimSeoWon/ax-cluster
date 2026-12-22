@@ -1,0 +1,5 @@
+{
+ "issue_id": 1366,
+ "done": "- K1 [E2E] #1321 형 미정의 변수 · 경로: tests/e2e/1321/k1_compare.py · 입력: #1366 E2E · 기대: ok · 명령: AX_PROJECTS_ROOT=/home/sim/ax-cluster ${PY} -B tests/e2e/1321/k1_compare.py\n- K2 [통합] 검사 · 경로: master/test_spec_cases.py · 입력: 검사 파일 · 기대: 통과 · 명령: /home/sim/ax-cluster/.venv/bin/python -B master/test_spec_cases.py",
+ "prompt_id": "e2e-1366-no-approval"
+}
