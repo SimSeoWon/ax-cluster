@@ -526,7 +526,7 @@ def _done_section(content: str) -> str:
 
 def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater=None, cats=None,
                divergence: str = "", divergence_reason: str = "", project: str = "", ledger_root=None,
-               gate=None, answer_context: dict | None = None) -> dict:
+               gate=None, answer_context: dict | None = None, executable: bool = False) -> dict:
     """인터뷰 마지막 — 확정 스펙(여섯 항목)을 스펙 영역에 쓴다. 본문의 영역 밖 글자는 그대로 둔다.
 
     파급 측정까지 모든 단계(또는 건너뜀)가 노트로 있어야 열린다. `user_answer` 는 요약을 보인 뒤 받은
@@ -555,7 +555,7 @@ def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater
                              "있어야 한다 — 도구·스키마 스냅샷 비교 · AST·호출자 대조 · 기존 검사 기대값 불변 중 무엇으로 "
                              "볼지 적는다 (#1283)")
     try:
-        SC.check(content)                                # #1333 — 완료 조건 실측 케이스(수준·명령·대역 거절)
+        SC.check(content, executable=executable)         # #1333 — 완료 조건 실측 케이스 · #1366 실행 가능성
     except SC.CaseError as e:
         raise InterviewError(str(e)) from e
     try:

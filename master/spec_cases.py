@@ -227,6 +227,20 @@ def missing_programs(command: str) -> list[str]:
     return out
 
 
+def runs_cases(project: str = "") -> bool:
+    """마스터가 이 프로젝트(빈 값이면 마운트된 것)의 케이스를 마감 때 돌리는가 — `requester: master` (`#1366`).
+
+    판정하지 못하면 False 다 — 형식 검사만 하고, 케이스는 마감 관문에서 그대로 돈다.
+    """
+    try:
+        from master.context_search.paths import resolve_mounted_only
+        from master.issue_remote import requester_is_master
+
+        return bool(requester_is_master(project or resolve_mounted_only().name))
+    except Exception:                                    # noqa: BLE001 — 설정·등록부 읽기
+        return False
+
+
 def _check_executable(c: Case) -> None:
     names = undefined_vars(c.command)
     if names:

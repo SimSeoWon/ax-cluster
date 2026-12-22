@@ -85,7 +85,7 @@ def approval(ledger: dict, issue_id: int, done: str, prompt_id: str) -> dict | N
 
 
 def rewrite(issue_id, done: str, *, prompt_id: str, getter=None, updater=None, ledger_root=None,
-            project: str = "") -> dict:
+            project: str = "", executable: bool = False) -> dict:
     """완료 조건 절만 케이스로 다시 쓴다. 거절은 RewriteError(쓰기 0). 케이스 판정이 승인 조회보다 먼저다(`#1337`)."""
     from master import interview_ledger as L
     n = int(issue_id)
@@ -104,7 +104,7 @@ def rewrite(issue_id, done: str, *, prompt_id: str, getter=None, updater=None, l
         raise RewriteError("스펙 영역이 없다 — 착수 전 인터뷰로 스펙을 먼저 쓴다")
     new_spec = replace_done(spec, done)
     try:
-        cases = SC.check(new_spec)
+        cases = SC.check(new_spec, executable=executable)
     except SC.CaseError as e:
         raise RewriteError(str(e)) from e
     root = ledger_root if ledger_root is not None else L.default_root(project)

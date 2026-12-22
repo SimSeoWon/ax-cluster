@@ -238,14 +238,15 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
     @app.post("/api/v1/interview/ask")
     def interview_ask_ep(req: InterviewAskReq):
         """질문 장부 등록(`#1040`) — 그 프로젝트 트윈의 장부에 쓴다. 인터뷰 단계 순서를 먼저 본다(`#1273`)."""
-        from .. import interview, interview_ledger
+        from .. import interview, interview_ledger, spec_cases
 
         def ask(p):
             interview.ask_order(req.issue_id, req.stage)
             return interview_ledger.ask(
                 interview_ledger.default_root(p), req.issue_id, req.stage, req.question, req.recommended,
                 req.alternatives, req.confidence, req.gaps, prompt_id=req.prompt_id,
-                require_prompt=interview_ledger.gate_enabled(p), content=req.content)
+                require_prompt=interview_ledger.gate_enabled(p), content=req.content,
+                executable=spec_cases.runs_cases(p))            # #1366
         return ctx._plan_call("interview_ask", req, ask)
 
     @app.post("/api/v1/interview/answer")
@@ -306,7 +307,8 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
     @app.post("/api/v1/interview/spec")
     def interview_spec_ep(req: InterviewSpecReq):
         """착수 전 인터뷰의 스펙 영역 기록(`#960`) — 모든 단계 뒤에만."""
-        from .. import interview
+        from .. import interview, spec_cases
         return ctx._plan_call("interview_spec", req, lambda p: interview.write_spec(
             req.issue_id, req.content, req.user_answer, divergence=req.divergence,
-            divergence_reason=req.divergence_reason, project=p, answer_context=req.answer_context))
+            divergence_reason=req.divergence_reason, project=p, answer_context=req.answer_context,
+            executable=spec_cases.runs_cases(p)))           # #1366

@@ -154,5 +154,21 @@ check("#1366 undefined_vars 작은따옴표 안 무시", SC.undefined_vars("echo
 check("#1366 missing_programs 명령 치환 뒤 인자 조각 무시", SC.missing_programs("$(which python3) -c 1") == [],
       str(SC.missing_programs("$(which python3) -c 1")))
 
+# #1366 — 켜는 자리: requester: master 프로젝트만 · 판정 실패는 꺼짐 · MCP·8101 호출부가 넘긴다
+from unittest.mock import patch          # noqa: E402
+
+with patch("master.issue_remote.requester_is_master", lambda name: name == "AXCluster"):
+    check("#1366 runs_cases — requester: master 프로젝트만 켠다",
+          SC.runs_cases("AXCluster") is True and SC.runs_cases("ModularStage") is False)
+with patch("master.issue_remote.requester_is_master", side_effect=OSError("config")):
+    check("#1366 runs_cases — 판정 실패는 꺼짐", SC.runs_cases("AXCluster") is False)
+ROOT = Path(__file__).resolve().parent.parent
+plan_src = (ROOT / "master/projects/mcp_tools/plan.py").read_text(encoding="utf-8")
+routes_src = (ROOT / "master/task_queue/routes_issue_plan.py").read_text(encoding="utf-8")
+check("#1366 MCP 세 도구(ask·spec_cases·spec)가 executable 을 넘긴다", plan_src.count("executable=SC.runs_cases()") == 3,
+      str(plan_src.count("executable=SC.runs_cases()")))
+check("#1366 8101 대행(ask·spec)이 프로젝트별로 넘긴다", routes_src.count("executable=spec_cases.runs_cases(p)") == 2,
+      str(routes_src.count("executable=spec_cases.runs_cases(p)")))
+
 print(f"{'OK' if FAIL == 0 else 'FAIL'} test_spec_cases: {PASS}/{PASS + FAIL} 통과")
 sys.exit(1 if FAIL else 0)

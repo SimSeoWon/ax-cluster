@@ -206,7 +206,8 @@ def _approve_scope(kinds: list, scope) -> dict:
 
 def ask(root, issue_id, stage: str, question: str, recommended: str, alternatives=(), confidence=None,
         gaps: str = "", *, prompt_id: str = "", require_prompt: bool = False,
-        lightweight: dict | None = None, content: str = "", approves=None, scope=None) -> dict:
+        lightweight: dict | None = None, content: str = "", approves=None, scope=None,
+        executable: bool = False) -> dict:
     """질문 하나를 등록한다. 같은 일감·단계의 답 안 받은 앞 질문은 이 질문으로 대체된다.
 
     `#1336` — `approves`(승인 대상 작업 목록, `APPROVE_KINDS`)를 실은 질문은 decision 단계의 객관식 Y/N 이다:
@@ -227,9 +228,9 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
     elif scope is not None:
         raise LedgerError("범위(scope)는 승인 질문(approves)에만 싣는다")
     if stage == "spec" and lightweight is None:
-        item["content"] = _ask_spec_body(content)
+        item["content"] = _ask_spec_body(content, executable)
     if lightweight is not None:
-        _ask_lightweight(item, lightweight, prompt_id)
+        _ask_lightweight(item, lightweight, prompt_id, executable)
     _ask_store(root, item, prompt_id, require_prompt)
     return {"ok": True, **item,
             "log": [f"[ledger] #{n} {stage} 질문 등록 — 확신도 {item['confidence']} · 대안 {len(item['alternatives'])}"]}
@@ -276,7 +277,7 @@ def _ask_approval(item: dict, approves, scope, content: str) -> None:
     item["question"] = f"{item['question']}\n\n{shown}"
 
 
-def _ask_spec_body(content: str) -> str:
+def _ask_spec_body(content: str, executable: bool = False) -> str:
     """스펙(spec) 질문의 보일 본문 — 여섯 항목 제목·기록 단계 규칙·완료 조건 케이스를 보이기 전에 본다(`#1273`)."""
     from master import spec_block as SB
     from master import spec_cases as SC
@@ -287,13 +288,13 @@ def _ask_spec_body(content: str) -> str:
         raise LedgerError(f"스펙 여섯 항목 중 빠진 것 {missing} — 보이기 전에 채운다 (#1273)")
     try:
         SB.put("", body)                           # #1306 F — 기록 단계가 거절할 본문은 보이기 전에 거절
-        SC.check(body)                             # #1333 — 완료 조건 실측 케이스
+        SC.check(body, executable=executable)      # #1333 — 완료 조건 실측 케이스 · #1366
     except (SB.SpecError, SC.CaseError) as exc:
         raise LedgerError(str(exc)) from exc
     return body
 
 
-def _ask_lightweight(item: dict, lightweight, prompt_id: str) -> None:
+def _ask_lightweight(item: dict, lightweight, prompt_id: str, executable: bool = False) -> None:
     """경량 선택(`#1198`) — 스펙·파일·검사 범위를 검증해 항목에 싣고 질문 끝에 실행 범위를 보인다."""
     from master import plan_block as PB
     from master import spec_block as SB
@@ -309,7 +310,7 @@ def _ask_lightweight(item: dict, lightweight, prompt_id: str) -> None:
         raise LedgerError(f"스펙 여섯 항목 중 빠진 것 {missing}")
     try:
         SB.put("", content)
-        SC.check(content)                          # #1333
+        SC.check(content, executable=executable)   # #1333 · #1366
         PB.validate_lightweight_scope(lightweight["paths"], lightweight["checks"])
     except (SB.SpecError, SC.CaseError, PB.PlanError) as exc:
         raise LedgerError(str(exc)) from exc

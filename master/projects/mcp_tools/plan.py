@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from ... import spec_cases as SC
 from .app import _fail, mcp
 
 
@@ -197,7 +198,7 @@ def interview_ask_tool(issue_id: int, stage: str, question: str, recommended: st
         return L.ask(L.default_root(), issue_id, stage, question, recommended, alternatives or [],
                      confidence, gaps, prompt_id=prompt_id, require_prompt=L.gate_enabled(),
                      lightweight=lightweight, content=content, approves=approves,
-                     scope=scope)
+                     scope=scope, executable=SC.runs_cases())   # #1366
     except Exception as e:                               # noqa: BLE001
         return {"ok": False, "error": str(e)}          # #1273 — 맨 위 ok (문자열 안 문자열 아님)
 
@@ -250,7 +251,7 @@ def spec_cases_tool(issue_id: int, done: str, prompt_id: str) -> dict:
     """
     from ... import spec_rewrite
     try:
-        return spec_rewrite.rewrite(issue_id, done, prompt_id=prompt_id)
+        return spec_rewrite.rewrite(issue_id, done, prompt_id=prompt_id, executable=SC.runs_cases())  # #1366
     except Exception as e:                               # noqa: BLE001
         return {"ok": False, "error": str(e)}
 
@@ -271,6 +272,7 @@ def interview_spec_tool(issue_id: int, content: str, user_answer: str, divergenc
     from ... import interview
     try:
         return interview.write_spec(issue_id, content, user_answer, divergence=divergence,
-                                    divergence_reason=divergence_reason, answer_context=answer_context)
+                                    divergence_reason=divergence_reason, answer_context=answer_context,
+                                    executable=SC.runs_cases())   # #1366
     except Exception as e:                               # noqa: BLE001
         return {"ok": False, "error": str(e)}          # #1273 — 맨 위 ok (문자열 안 문자열 아님)
