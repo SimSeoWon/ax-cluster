@@ -119,5 +119,40 @@ check("#1362 탭으로 들여쓴 케이스 줄도 거절", "들여쓴 케이스"
 check("#1362 케이스 뒤 일반 메모는 그대로", refused(E2E + "\n  - K2 는 다음 일감에서") == "",
       refused(E2E + "\n  - K2 는 다음 일감에서"))
 
+# #1366 — 실행 가능성(executable=True): 대입 없는 변수 · 찾을 수 없는 프로그램. 기본은 꺼짐
+VENV = "/home/sim/ax-cluster/.venv/bin/python"
+
+
+def refused_exec(cmd: str) -> str:
+    try:
+        SC.check(spec(f"- K1 [E2E] x · 경로: master/issue_flow.py · 입력: a · 기대: ok · 명령: {cmd}"), executable=True)
+    except SC.CaseError as e:
+        return str(e)
+    return ""
+
+
+w = refused_exec("${PY} -B master/issue_flow.py")
+check("#1366 미정의 변수 거절", "대입되지 않은 변수 $PY" in w and "K1" in w, w)
+check("#1366 기본(꺼짐)은 미정의 변수도 통과", refused("- K1 [E2E] x · 경로: master/issue_flow.py · 입력: a · 기대: ok · "
+                                                 "명령: ${PY} -B master/issue_flow.py") == "")
+for cmd, word in (("python master/issue_flow.py", "python"), ("/nonexistent/python master/issue_flow.py", "/nonexistent/python"),
+                  ("true && nosuchprog_1366 master/issue_flow.py", "nosuchprog_1366")):
+    w = refused_exec(cmd)
+    check(f"#1366 찾을 수 없는 프로그램 거절 — {word}", "찾을 수 없는 프로그램" in w and word in w, w)
+for cmd in (f"AX_PROJECTS_ROOT=/home/sim/ax-cluster {VENV} -m master.issue_flow x",
+            f"for t in a b; do {VENV} -B master/issue_flow.py $t || exit 1; done",
+            "bash tests/e2e/1366/k.sh master/issue_flow.py", "tests/e2e/1366/run.sh master/issue_flow.py",
+            f"cd /tmp && {VENV} master/issue_flow.py | head -1",
+            f"X=1; export Y=2; {VENV} master/issue_flow.py $X $Y $HOME \"$1\" $? '$NOPE'",
+            f"out=$({VENV} -m master.issue_flow x); [ -n \"$out\" ]",
+            f"if true; then {VENV} master/issue_flow.py; fi",
+            f"read -r line < a.txt; {VENV} master/issue_flow.py $line"):
+    w = refused_exec(cmd)
+    check(f"#1366 실행 가능한 명령은 통과 — {cmd[:50]}", w == "", w)
+check("#1366 undefined_vars 작은따옴표 안 무시", SC.undefined_vars("echo '$A' \"$B\"") == ["B"],
+      str(SC.undefined_vars("echo '$A' \"$B\"")))
+check("#1366 missing_programs 명령 치환 뒤 인자 조각 무시", SC.missing_programs("$(which python3) -c 1") == [],
+      str(SC.missing_programs("$(which python3) -c 1")))
+
 print(f"{'OK' if FAIL == 0 else 'FAIL'} test_spec_cases: {PASS}/{PASS + FAIL} 통과")
 sys.exit(1 if FAIL else 0)

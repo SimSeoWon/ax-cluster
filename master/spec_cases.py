@@ -15,10 +15,17 @@
             대역 표지는 단어 경계로 찾는다 — 주소 속 `mockup` 은 대역이 아니다.
     #1362   식별자는 실행하는 단순 명령 안에서만 센다 — `echo master/issue_flow.py` 처럼 출력·읽기만 하는 명령
             (NON_EXEC) 안의 경로는 부른 것이 아니다. 케이스 모양의 들여쓴 줄은 위치와 무관하게 거절한다.
+    #1366   `executable=True`(마스터가 케이스를 돌리는 프로젝트)면 실행하지 않고 실행 가능성도 본다 —
+            명령 안에서 대입되지 않은 변수(표준 환경 `ENV_ALLOW` 밖) · 찾을 수 없는 프로그램(절대 경로는 실행 가능한
+            파일, 이름은 검사 프로세스의 PATH — 마감 관문과 같은 ax-projects 서비스 환경). 상대 경로 프로그램은
+            일감이 만들 파일이라 통과한다. #1321 의 `${PY} -B …` 가 기록을 지나 마감에서 rc 127 로 드러난 자리.
 """
 from __future__ import annotations
 
+import os
 import re
+import shlex
+import shutil
 from dataclasses import dataclass
 
 LEVELS = {"단위": "단위", "unit": "단위", "통합": "통합", "integration": "통합", "e2e": "E2E"}
@@ -49,6 +56,17 @@ ASSIGN_RE = re.compile(r"^[A-Za-z_]\w*=")
 NON_EXEC = frozenset({"echo", "printf", "true", "false", ":", "test", "[", "cat", "head", "tail", "grep", "rg",
                       "ls", "wc", "stat", "file", "diff", "sed", "awk"})
 DONE_WORDS = ("완료 조건", "완료 기준", "증명")
+# #1366 — 실행 가능성 검사. 케이스는 ax-projects 서비스 환경의 /bin/sh 로 돈다
+ENV_ALLOW = frozenset({"HOME", "PATH", "USER", "LOGNAME", "PWD", "SHELL", "LANG", "TMPDIR"})
+VAR_REF_RE = re.compile(r"\$\{?([A-Za-z_]\w*)")
+VAR_SET_RE = re.compile(r"(?:^|[\s;&|(])(?:export\s+)?([A-Za-z_]\w*)=|\bfor\s+([A-Za-z_]\w*)\s+in\b"
+                        r"|\bread\s+(?:-\w+\s+)*([A-Za-z_]\w*)")
+SINGLE_QUOTED_RE = re.compile(r"'[^']*'")
+SHELL_LEAD = frozenset({"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time"})
+SHELL_SKIP = frozenset({"for", "case", "select", "done", "fi", "esac", "}", "in", "function"})
+SHELL_BUILTINS = frozenset({"cd", "export", "set", "unset", "exit", "return", "source", ".", "eval", "exec", "shift",
+                            "read", "wait", "trap", "umask", "alias", "pwd", "type", "command", "kill", "test", "[",
+                            "echo", "printf", "true", "false", ":"})
 
 
 class CaseError(ValueError):
@@ -170,8 +188,62 @@ def calls_path(command: str, path: str) -> bool:
     return False
 
 
-def check(content: str) -> list[Case]:
-    """규칙을 어기면 CaseError, 맞으면 케이스 목록."""
+def undefined_vars(command: str) -> list[str]:
+    """명령 안에서 대입되지 않고 `ENV_ALLOW` 에도 없는 변수 이름들 — 작은따옴표 안은 보지 않는다 (`#1366`)."""
+    text = SINGLE_QUOTED_RE.sub("''", command or "")
+    assigned = {name for groups in VAR_SET_RE.findall(text) for name in groups if name}
+    return sorted({name for name in VAR_REF_RE.findall(text) if name not in assigned and name not in ENV_ALLOW})
+
+
+def _program(seg: str) -> str:
+    """단순 명령의 프로그램 낱말. 대입·셸 예약어를 떼고, 검사할 것이 없으면 ""."""
+    try:
+        words = shlex.split(seg)
+    except ValueError:
+        words = seg.split()
+    while words and (ASSIGN_RE.match(words[0]) or words[0] in SHELL_LEAD):
+        words.pop(0)
+    if (not words or words[0] in SHELL_SKIP or words[0] in SHELL_BUILTINS or "$" in words[0]
+            or words[0].startswith("-")):                   # 명령 치환 뒤 남은 인자 조각
+        return ""
+    return words[0]
+
+
+def missing_programs(command: str) -> list[str]:
+    """찾을 수 없는 프로그램들 — 절대 경로는 실행 가능한 파일, 이름은 PATH. 상대 경로는 통과 (`#1366`)."""
+    out = []
+    for seg in SEGMENT_RE.split(command or ""):
+        prog = _program(seg)
+        if not prog:
+            continue
+        if prog.startswith("/"):
+            ok = os.path.isfile(prog) and os.access(prog, os.X_OK)
+        elif "/" in prog:
+            ok = True
+        else:
+            ok = shutil.which(prog) is not None
+        if not ok and prog not in out:
+            out.append(prog)
+    return out
+
+
+def _check_executable(c: Case) -> None:
+    names = undefined_vars(c.command)
+    if names:
+        raise CaseError(f"{c.id} 명령에 대입되지 않은 변수 {', '.join('$' + n for n in names)} 가 있다 — 케이스 명령은 "
+                        "마감 관문이 /bin/sh 로 그대로 돌린다. 값을 명령에 직접 쓴다"
+                        "(예: /home/sim/ax-cluster/.venv/bin/python) (#1366)")
+    progs = missing_programs(c.command)
+    if progs:
+        raise CaseError(f"{c.id} 명령에 찾을 수 없는 프로그램 {', '.join(progs)} 가 있다 — 절대 경로는 실행 가능한 "
+                        "파일이어야 하고, 이름은 마스터 PATH 에 있어야 한다. 절대 경로로 쓴다 (#1366)")
+
+
+def check(content: str, *, executable: bool = False) -> list[Case]:
+    """규칙을 어기면 CaseError, 맞으면 케이스 목록.
+
+    `executable` 이면 케이스 명령의 실행 가능성(대입 없는 변수 · 찾을 수 없는 프로그램)도 본다 (`#1366`).
+    """
     cases = parse(content)
     if not cases:
         raise CaseError("완료 조건에 실측 케이스가 없다 — 줄마다 "
@@ -188,6 +260,8 @@ def check(content: str) -> list[Case]:
             raise CaseError(f"{c.id} [{c.level}] 에 {'·'.join(lack)} 가 없다 (#1333)")
         if not c.command:
             raise CaseError(f"{c.id} [{c.level}] 는 빈 명령이다(백틱만 있다) — 실행할 명령을 쓴다 (#1337)")
+        if executable:
+            _check_executable(c)
         if c.level == "E2E":
             marks = proxy_marks(c.command)
             if marks:
