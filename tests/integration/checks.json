@@ -1125,6 +1125,11 @@
     "timeout": 120
   },
   {
+    "path": "master/test_case_preview.py",
+    "count_pattern": "(?m)^OK test_case_preview: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 120
+  },
+  {
     "path": "master/test_spec_rewrite.py",
     "count_pattern": "(?m)^OK test_spec_rewrite: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 120
