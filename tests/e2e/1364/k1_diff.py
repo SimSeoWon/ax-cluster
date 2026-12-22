@@ -57,6 +57,10 @@ def _valid_ask(rnd: random.Random, repo: str, pid: str) -> tuple:
     rec = "추천"
     if stage == "spec":
         kw["content"] = SPEC_OK
+        if rnd.random() < 0.4:                      # 경량 선택(#1198) — 보기·입력 ID 가 있어야 통과한다
+            alts = alts or ["일반 절차"]
+            kw["lightweight"] = {"content": SPEC_OK, "paths": rnd.choice([["master/x.py"], ["tests/e2e/x.py"], ["../x"]]),
+                                 "checks": rnd.choice([[[".venv/bin/python", "-B", "master/test_x.py"]], [".venv/bin/python x"]])}
     elif stage == "decision" and rnd.random() < 0.6:
         rec, alts = "Y", ["N"]
         kw.update(rnd.choice([
@@ -186,6 +190,8 @@ def main() -> int:
                 total += 1
                 key = name + (" " + rb.split(":", 1)[0] if rb.startswith("err") else
                               (" block" if '"block": true' in rb else " ok"))
+                if name == "ask" and '"lightweight"' in rb:
+                    key += " 경량"
                 if name == "stop_check":
                     key += " " + _reason_kind(rb)
                 seen[key] = seen.get(key, 0) + 1

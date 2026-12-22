@@ -221,6 +221,22 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
     하나만 담고, 가드가 같은 원문을 한 번 통과시킨 뒤 소비 기록을 남긴다. 범위는 질문 끝에 붙어 보인다.
     """
     n = int(issue_id)
+    item = _ask_item(n, stage, question, recommended, alternatives, confidence, gaps)
+    if approves is not None:
+        _ask_approval(item, approves, scope, content)
+    elif scope is not None:
+        raise LedgerError("범위(scope)는 승인 질문(approves)에만 싣는다")
+    if stage == "spec" and lightweight is None:
+        item["content"] = _ask_spec_body(content)
+    if lightweight is not None:
+        _ask_lightweight(item, lightweight, prompt_id)
+    _ask_store(root, item, prompt_id, require_prompt)
+    return {"ok": True, **item,
+            "log": [f"[ledger] #{n} {stage} 질문 등록 — 확신도 {item['confidence']} · 대안 {len(item['alternatives'])}"]}
+
+
+def _ask_item(n: int, stage: str, question: str, recommended: str, alternatives, confidence, gaps: str) -> dict:
+    """`ask` 의 기본 칸 검증 — 단계·질문·추천·대안·확신도·빈 것. 통과하면 열린 질문 항목을 만든다."""
     if stage not in STAGES:
         raise LedgerError(f"모르는 단계 {stage!r} — {list(STAGES)}")
     q = _text(question, "질문")
@@ -234,78 +250,88 @@ def ask(root, issue_id, stage: str, question: str, recommended: str, alternative
     gaps = (gaps or "").strip()
     if confidence < GAPS_BELOW and not gaps:
         raise LedgerError(f"확신도 {confidence} < {GAPS_BELOW} — 무엇이 비었는지(gaps)를 적는다")
-    item = {"id": uuid4().hex[:12], "issue_id": n, "stage": stage, "at": _now(), "question": q,
+    return {"id": uuid4().hex[:12], "issue_id": n, "stage": stage, "at": _now(), "question": q,
             "recommended": rec, "alternatives": alts, "confidence": confidence, "gaps": gaps,
             "status": "open"}
-    if approves is not None:
-        kinds = list(approves) if isinstance(approves, (list, tuple)) else None
-        if not kinds or any(k not in APPROVE_KINDS for k in kinds):
-            raise LedgerError(f"승인 대상(approves)은 {list(APPROVE_KINDS)} 중에서 하나 이상이다 — 받은 {approves!r}")
-        if stage != "decision" or rec != YES or alts != [NO]:
-            raise LedgerError("승인 질문은 decision 단계의 객관식 Y/N 이다 — 추천 「Y」, 대안 「N」 하나만 (#1336)")
-        item["approves"] = sorted(set(kinds))
-        if "spec-rewrite" in kinds:                    # #1337 — 승인 대상 완료 조건 원문을 칸으로 둔다(정확 대조)
-            item["content"] = _text(content, "새 완료 조건 원문(content)").strip()
-            item["question"] = f"{q}\n\n{item['content']}"
-        item["scope"] = _approve_scope(item["approves"], scope)
-        if item["scope"]:
-            shown = (f"명령 원문:\n{item['scope']['command']}" if "command" in item["scope"]
-                     else f"대상: 저장소 {item['scope']['repo']} · 브랜치 {item['scope']['branch']}"
-                     + (f" · 참조 {', '.join(item['scope']['refs'])}" if item["scope"].get("refs") else ""))
-            item["question"] = f"{item['question']}\n\n{shown}"
-        else:
-            del item["scope"]
-    elif scope is not None:
-        raise LedgerError("범위(scope)는 승인 질문(approves)에만 싣는다")
-    if stage == "spec" and lightweight is None:
-        from master import spec_block as SB
-        from master import spec_cases as SC
 
-        body = _text(content, "스펙 본문(content)")
-        missing = SB.missing(body)
-        if missing:
-            raise LedgerError(f"스펙 여섯 항목 중 빠진 것 {missing} — 보이기 전에 채운다 (#1273)")
-        try:
-            SB.put("", body)                           # #1306 F — 기록 단계가 거절할 본문은 보이기 전에 거절
-            SC.check(body)                             # #1333 — 완료 조건 실측 케이스
-        except (SB.SpecError, SC.CaseError) as exc:
-            raise LedgerError(str(exc)) from exc
-        item["content"] = body
-    if lightweight is not None:
-        from master import plan_block as PB
-        from master import spec_block as SB
-        from master import spec_cases as SC
 
-        if stage != "spec" or not alts or not prompt_id:
-            raise LedgerError("경량 선택은 현재 입력 ID와 일반 절차 보기가 있는 스펙 질문에서 등록한다")
-        if not isinstance(lightweight, dict) or lightweight.keys() != {"content", "paths", "checks"}:
-            raise LedgerError("경량 선택에는 스펙(content), 파일(paths), 검사(checks)가 필요하다")
-        content = _text(lightweight["content"], "확정할 스펙")
-        missing = SB.missing(content)
-        if missing:
-            raise LedgerError(f"스펙 여섯 항목 중 빠진 것 {missing}")
-        try:
-            SB.put("", content)
-            SC.check(content)                          # #1333
-            PB.validate_lightweight_scope(lightweight["paths"], lightweight["checks"])
-        except (SB.SpecError, SC.CaseError, PB.PlanError) as exc:
-            raise LedgerError(str(exc)) from exc
-        item["lightweight"] = {**lightweight, "content": content}
-        visible_scope = json.dumps({"paths": lightweight["paths"], "checks": lightweight["checks"]},
-                                   ensure_ascii=False)
-        item["question"] = f"{q}\n\n{content}\n\n경량 선택(1번)의 실행 범위\n{visible_scope}"
+def _ask_approval(item: dict, approves, scope, content: str) -> None:
+    """`ask` 의 승인 칸(`#1336`·`#1337`·`#1339`) — 객관식 Y/N 확인, 승인 대상·범위를 항목에 싣는다."""
+    kinds = list(approves) if isinstance(approves, (list, tuple)) else None
+    if not kinds or any(k not in APPROVE_KINDS for k in kinds):
+        raise LedgerError(f"승인 대상(approves)은 {list(APPROVE_KINDS)} 중에서 하나 이상이다 — 받은 {approves!r}")
+    if item["stage"] != "decision" or item["recommended"] != YES or item["alternatives"] != [NO]:
+        raise LedgerError("승인 질문은 decision 단계의 객관식 Y/N 이다 — 추천 「Y」, 대안 「N」 하나만 (#1336)")
+    item["approves"] = sorted(set(kinds))
+    if "spec-rewrite" in kinds:                    # #1337 — 승인 대상 완료 조건 원문을 칸으로 둔다(정확 대조)
+        item["content"] = _text(content, "새 완료 조건 원문(content)").strip()
+        item["question"] = f"{item['question']}\n\n{item['content']}"
+    item["scope"] = _approve_scope(item["approves"], scope)
+    if not item["scope"]:
+        del item["scope"]
+        return
+    shown = (f"명령 원문:\n{item['scope']['command']}" if "command" in item["scope"]
+             else f"대상: 저장소 {item['scope']['repo']} · 브랜치 {item['scope']['branch']}"
+             + (f" · 참조 {', '.join(item['scope']['refs'])}" if item["scope"].get("refs") else ""))
+    item["question"] = f"{item['question']}\n\n{shown}"
+
+
+def _ask_spec_body(content: str) -> str:
+    """스펙(spec) 질문의 보일 본문 — 여섯 항목 제목·기록 단계 규칙·완료 조건 케이스를 보이기 전에 본다(`#1273`)."""
+    from master import spec_block as SB
+    from master import spec_cases as SC
+
+    body = _text(content, "스펙 본문(content)")
+    missing = SB.missing(body)
+    if missing:
+        raise LedgerError(f"스펙 여섯 항목 중 빠진 것 {missing} — 보이기 전에 채운다 (#1273)")
+    try:
+        SB.put("", body)                           # #1306 F — 기록 단계가 거절할 본문은 보이기 전에 거절
+        SC.check(body)                             # #1333 — 완료 조건 실측 케이스
+    except (SB.SpecError, SC.CaseError) as exc:
+        raise LedgerError(str(exc)) from exc
+    return body
+
+
+def _ask_lightweight(item: dict, lightweight, prompt_id: str) -> None:
+    """경량 선택(`#1198`) — 스펙·파일·검사 범위를 검증해 항목에 싣고 질문 끝에 실행 범위를 보인다."""
+    from master import plan_block as PB
+    from master import spec_block as SB
+    from master import spec_cases as SC
+
+    if item["stage"] != "spec" or not item["alternatives"] or not prompt_id:
+        raise LedgerError("경량 선택은 현재 입력 ID와 일반 절차 보기가 있는 스펙 질문에서 등록한다")
+    if not isinstance(lightweight, dict) or lightweight.keys() != {"content", "paths", "checks"}:
+        raise LedgerError("경량 선택에는 스펙(content), 파일(paths), 검사(checks)가 필요하다")
+    content = _text(lightweight["content"], "확정할 스펙")
+    missing = SB.missing(content)
+    if missing:
+        raise LedgerError(f"스펙 여섯 항목 중 빠진 것 {missing}")
+    try:
+        SB.put("", content)
+        SC.check(content)                          # #1333
+        PB.validate_lightweight_scope(lightweight["paths"], lightweight["checks"])
+    except (SB.SpecError, SC.CaseError, PB.PlanError) as exc:
+        raise LedgerError(str(exc)) from exc
+    item["lightweight"] = {**lightweight, "content": content}
+    visible_scope = json.dumps({"paths": lightweight["paths"], "checks": lightweight["checks"]},
+                               ensure_ascii=False)
+    item["question"] = f"{item['question']}\n\n{content}\n\n경량 선택(1번)의 실행 범위\n{visible_scope}"
+
+
+def _ask_store(root, item: dict, prompt_id: str, require_prompt: bool) -> None:
+    """질문을 장부에 넣는다 — 현재 입력의 세션을 붙이고, 같은 일감·단계·세션의 열린 앞 질문은 대체한다."""
     with _locked(root):
         data = _load(root)
         if prompt_id or require_prompt:
             prompt = _current_prompt(data, prompt_id)
             item.update(session=prompt["session"], opened_by=prompt["id"])
         for old in data["questions"]:
-            if (old["issue_id"] == n and old["stage"] == stage and old["status"] == "open"
+            if (old["issue_id"] == item["issue_id"] and old["stage"] == item["stage"] and old["status"] == "open"
                     and old.get("session") == item.get("session")):
                 old["status"] = "replaced"
         data["questions"].append(item)
         _save(root, data)
-    return {"ok": True, **item, "log": [f"[ledger] #{n} {stage} 질문 등록 — 확신도 {confidence} · 대안 {len(alts)}"]}
 
 
 def open_questions(root, issue_id=None) -> list[dict]:
