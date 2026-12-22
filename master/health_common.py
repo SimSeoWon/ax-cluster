@@ -1,6 +1,7 @@
 """건강도 검사 바닥 — 상수·기준·로그·오류·git 읽기·대상 범위 (`#1280`, H8 분리). 호출부는 이 모듈을 직접 쓴다(`#1285` — `health_check` 재노출 철거)."""
 from __future__ import annotations
 
+from collections import defaultdict
 import hashlib
 import re
 import subprocess
@@ -59,7 +60,8 @@ overriding the same lifecycle functions, is the normal pattern and must not rais
 sibling manages the same data or responsibility, so it is unclear which one to use; name that sibling in the reason."""
 RULE_VERSION = "hc2:" + hashlib.sha256(f"{SUSPECT_AT}\n{CRITERIA}\n{SIBLINGS}".encode()).hexdigest()[:16]
 STATIC_PROJECT = "AXCluster"
-STATIC_RULE_VERSION = "hc-static:1"
+STATIC_RULE_VERSION = "hc-static:2"     # `#1321` — 징후 × 중요도 배수 · S6~S8. :1 기록은 지우지 않는다
+CHURN_DAYS = 90          # `#1321` S8 상대 churn 기간 (D1 사용자 결정 2026-12-23 — 8개 조합 비교에서 차이 없음)
 
 
 def setting(name: str):
@@ -87,6 +89,34 @@ def _git(repo: Path, *args: str) -> str:
     if p.returncode != 0:
         raise HealthError(f"git {' '.join(args)} 실패: {p.stderr.strip()}")
     return p.stdout
+
+
+DAY = 86400
+
+
+def history(paths, revision: str, days: int, git=None) -> dict:
+    """Return `{path: [(time, added, removed)]}` of first-parent Python commits in `days` before `revision`.
+
+    Read Git only; the checkout is not changed (`#1247`, shared with `#1321`).
+    """
+    git = git or _git
+    end = int(git(paths.repo, "show", "-s", "--format=%ct", revision))
+    raw = git(
+        paths.repo, "log", "--first-parent", "--no-renames", "--numstat", "-z",
+        "--format=%x00%ct", f"--since=@{end - days * DAY}", revision, "--", "*.py",
+    )
+    found = defaultdict(list)
+    stamp = end
+    for field in raw.split("\0"):
+        if "\t" not in field:
+            if field.isdecimal():
+                stamp = int(field)
+            continue
+        added, removed, path = field.split("\t", 2)
+        added = added.lstrip("\n")
+        if added.isdecimal() and removed.isdecimal():
+            found[path].append((stamp, int(added), int(removed)))
+    return found
 
 
 def _texts(repo: Path, rev: str, names: list, *, blobs: dict | None = None) -> dict:

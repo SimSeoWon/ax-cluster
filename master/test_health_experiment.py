@@ -15,11 +15,9 @@ def _compare(experiment, texts):
     blobs = {path: sha256(source.encode()).hexdigest() for path, source in texts.items()}
     operating = {path for path in texts if path.endswith(".py") and "/test_" not in path}
     current = health_static.score(texts, operating, operating=operating)
-    expected = {
-        path: [signal for signal in signals if signal["signal"] in {"S3", "S4"}]
-        for path, signals in current.items()
-    }
+    expected = health_experiment.baseline_signals(current)
     result = experiment.compare(texts, blobs, operating, {})
+    result["global"] = health_experiment.baseline_signals(result["global"])
     return result, expected
 
 

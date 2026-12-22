@@ -248,23 +248,16 @@ def _tier_two(tree, source):
 
 def _history(paths, revision):
     """Read a bounded, reproducible Git history without changing the checkout."""
-    end = int(health_common._git(paths.repo, "show", "-s", "--format=%ct", revision))
-    raw = health_common._git(
-        paths.repo, "log", "--first-parent", "--no-renames", "--numstat", "-z",
-        "--format=%x00%ct", f"--since=@{end - HISTORY_DAYS * DAY}", revision, "--", "*.py",
-    )
-    history = defaultdict(list)
-    stamp = end
-    for field in raw.split("\0"):
-        if "\t" not in field:
-            if field.isdecimal():
-                stamp = int(field)
-            continue
-        added, removed, path = field.split("\t", 2)
-        added = added.lstrip("\n")
-        if added.isdecimal() and removed.isdecimal():
-            history[path].append((stamp, int(added), int(removed)))
-    return history
+    return health_common.history(paths, revision, HISTORY_DAYS)
+
+
+def baseline_signals(scored):
+    """Return S3/S4 without scores, which the current scanner scales by importance (`#1321`)."""
+    return {
+        path: [{key: value for key, value in item.items() if key != "score"}
+               for item in signals if item["signal"] in {"S3", "S4"}]
+        for path, signals in scored.items()
+    }
 
 
 def measure(paths, revision, experiment):
@@ -282,11 +275,8 @@ def measure(paths, revision, experiment):
     with patch.object(ast, "parse", wraps=ast.parse) as parse:
         baseline = health_static.score(texts, operating, operating=operating)
     baseline_elapsed = time.perf_counter() - start
-    expected = {
-        path: [item for item in signals if item["signal"] in {"S3", "S4"}]
-        for path, signals in baseline.items()
-    }
-    actual = result.pop("global")
+    expected = baseline_signals(baseline)
+    actual = baseline_signals(result.pop("global"))
     result["different_global"] = sorted(
         path for path in expected.keys() | actual.keys() if expected.get(path) != actual.get(path)
     )

@@ -28,7 +28,7 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from . import diagnostic_store as store
 from .context_synth import md as md_mod
@@ -359,7 +359,50 @@ def static_scores(paths: ProjectPaths, revision: str, targets=None, *, git=_git)
     if not selected:
         return {}
     texts = _texts(paths.repo, revision, list(blobs), blobs=blobs)
-    return health_static.score(texts, selected, operating=operating)
+    lint, lint_error = _lint(texts, selected)
+    return health_static.score(texts, selected, operating=operating, lint=lint, lint_error=lint_error,
+                               churn=_churn(paths, revision, git))
+
+
+def _lint(texts: dict, selected) -> tuple:
+    """Run pyflakes on the selected revision texts in a temporary tree (`#1321` S7).
+
+    Return `({path: [finding]}, "")`, or `(None, reason)` when pyflakes could not run.
+    """
+    import tempfile
+
+    from .work import pystatic
+
+    names = sorted(selected)
+    with tempfile.TemporaryDirectory(prefix="ax-hc-lint-") as tmp:
+        root = Path(tmp)
+        for name in names:
+            dest = root / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(texts[name], encoding="utf-8")
+        try:
+            found = pystatic._flakes(root, names, python=sys.executable, run=pystatic._default_run)
+        except pystatic.StaticSetupError as e:
+            log(f"정적 선별 S7 미측정 — {e}")
+            return None, str(e)
+    out: dict = {}
+    for item in found:
+        out.setdefault(item.get("file", ""), []).append(item)
+    return out, ""
+
+
+def _churn(paths: ProjectPaths, revision: str, git=_git) -> dict:
+    """Return recent Python changes and the files that did not exist when the window began (`#1321` S8)."""
+    from . import health_common
+
+    days = health_common.CHURN_DAYS
+    changes = {path: sum(a + r for _, a, r in rows)
+               for path, rows in health_common.history(paths, revision, days, git=git).items()}
+    end = int(git(paths.repo, "show", "-s", "--format=%ct", revision))
+    start = git(paths.repo, "rev-list", "-1", "--first-parent", f"--before=@{end - days * health_common.DAY}",
+                revision).strip()
+    existed = set(git(paths.repo, "ls-tree", "-rz", "--name-only", start).split("\0")) if start else set()
+    return {"days": days, "changes": changes, "new": set(changes) - existed}
 
 
 def run_static(paths: ProjectPaths, revision: str, targets, *, label: str = "주간 변경 Python 파일",

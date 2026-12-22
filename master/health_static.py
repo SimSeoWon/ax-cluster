@@ -18,8 +18,7 @@ CONFIG_SUFFIXES = frozenset({
     ".cfg", ".cmd", ".conf", ".ini", ".json", ".ps1", ".service", ".sh",
     ".timer", ".toml", ".yaml", ".yml",
 })
-_WEIGHTS = {"S1": 5, "S2": 5, "S3": 15, "S4": 10, "S5": 10}
-_SIZE_METRICS = {"file_lines", "class_lines", "class_methods", "function_lines"}
+_WEIGHTS = {"S1": 5, "S2": 5, "S3": 15, "S4": 10, "S5": 10, "S6": 5, "S7": 5, "S8": 5}
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _IDENTIFIER = re.compile(r"[^\W\d]\w*")
 _TODO = re.compile(r"^#\s*(?:TODO|FIXME|XXX|HACK)\b")
@@ -30,6 +29,7 @@ _CODE_STATEMENTS = (
     ast.While, ast.With,
 )
 _BUILTIN_METHOD_DECORATORS = {"classmethod", "staticmethod", "property"}
+IMPORTANCE_CAP = 2        # `#1321` 중요도 배수 상한 (D1 사용자 결정 2026-12-23; S6~S8 가중 5 도 같은 결정)
 
 
 def _test_path(path):
@@ -241,27 +241,103 @@ def _p90(values):
     return max(1, ordered[math.ceil(len(ordered) * 0.9) - 1]) if ordered else 1
 
 
+def _p90_ratio(values):
+    ordered = sorted(value for value in values if value > 0)
+    return ordered[math.ceil(len(ordered) * 0.9) - 1] if ordered else 0
+
+
 def _entry(signal, strength, detail):
     return {"signal": signal, "strength": strength,
             "score": _WEIGHTS[signal] * strength, "detail": detail}
 
 
-def _size(source):
+def _size(source, tree):
+    """Return S1 from every per-file metric over its limit (`#1321`: size, complexity, logs, comments).
+
+    A file without any function or class carries only description, so its
+    comment ratio is not counted.
+    """
     from .health_common import LIMITS
     from .health_metrics import metrics
 
-    found = [item for item in metrics(source) if item["metric"] in _SIZE_METRICS]
+    found = metrics(source)
+    if not any(isinstance(node, (*_FUNCTIONS, ast.ClassDef)) for node in ast.walk(tree)):
+        found = [item for item in found if item["metric"] != "comment_ratio"]
     if found:
         strength = max(item["value"] / LIMITS[item["metric"]] for item in found)
         return _entry("S1", strength, " · ".join(item["detail"] for item in found))
     return None
 
 
-def score(texts, targets, *, operating=None):
+def _duplicates(python, operating):
+    """Return S6 per operating file from duplicate blocks among operating files (`#1321`)."""
+    from .health_metrics import duplicates
+
+    out = {}
+    for path, blocks in duplicates({path: python[path] for path in sorted(operating)}).items():
+        if blocks:
+            where = blocks[0]["detail"].partition("다른 위치 ")[2]
+            out[path] = _entry("S6", len(blocks) / 3,
+                               f"중복 블록 {len(blocks)}곳 (첫 줄 {blocks[0]['line']} · 다른 위치 {where})")
+    return out
+
+
+def _transitive(consumers, operating):
+    """Return the number of operating files that reach each file through imports."""
+    out = {}
+    for path in operating:
+        seen, stack = set(), list(consumers.get(path, ()))
+        while stack:
+            node = stack.pop()
+            if node not in seen and node != path:
+                seen.add(node)
+                stack.extend(consumers.get(node, ()))
+        out[path] = len(seen)
+    return out
+
+
+def _importance(signals, fanin, reach, p90_in, p90_reach):
+    """Scale symptom scores by importance (`#1321`); importance alone is never a suspicion.
+
+    Return `[]` when no symptom has a positive score. Otherwise multiply every
+    symptom score by `1 + (fan-in/p90 + reach/p90) / 2`, capped at
+    `IMPORTANCE_CAP`, and add S5 as a zero-score display entry.
+    """
+    if not any(item["score"] > 0 for item in signals):
+        return []
+    factor = min(IMPORTANCE_CAP, 1 + (fanin / p90_in + reach / p90_reach) / 2)
+    out = [{**item, "score": item["score"] * factor} for item in signals]
+    out.append({"signal": "S5", "strength": factor, "score": 0,
+                "detail": f"중요도 ×{factor:.2f} — 운영 파일 팬인 {fanin} (상위 기준 {p90_in}) · "
+                          f"전이 소비자 {reach} (상위 기준 {p90_reach})"})
+    return out
+
+
+def _lint_entry(found):
+    """Return S7 from pyflakes findings of one file (`#1321`)."""
+    kinds = Counter(item.get("cls", "") for item in found)
+    top = " · ".join(f"{kind} {count}" for kind, count in kinds.most_common(3))
+    return _entry("S7", len(found) / 5, f"pyflakes 경고 {len(found)}건 ({top})")
+
+
+def _churn_ratios(python, operating, churn):
+    """Return `{path: (changed lines, current lines, ratio)}` for files older than the window."""
+    out = {}
+    for path in operating:
+        lines = sum(1 for line in python[path].splitlines() if line.strip())
+        changed = churn["changes"].get(path, 0)
+        if lines and changed and path not in churn["new"]:
+            out[path] = (changed, lines, changed / lines)
+    return out
+
+
+def score(texts, targets, *, operating=None, lint=None, lint_error="", churn=None):
     """Score selected parsed Python files against the revision-wide index.
 
     Return an empty list for a parsed target without signals. Omit targets that
-    could not be parsed, so callers can report them as failed.
+    could not be parsed, so callers can report them as failed. `lint` maps a
+    path to its pyflakes findings (S7); `lint_error` marks S7 unmeasured.
+    `churn` holds recent changed lines and files new in its window (S8).
     """
     python = {path: source for path, source in texts.items() if path.endswith(".py")}
     trees = {
@@ -284,12 +360,15 @@ def score(texts, targets, *, operating=None):
 
     fanout = {}
     fanin = Counter()
+    consumers = defaultdict(set)
     top = {path: set() for path in trees}
     for path, tree in trees.items():
         imports = pyparse.resolve_imports(path, python[path], known)
         fanout[path] = len(imports)
         if path in operating:
             fanin.update(imports)
+            for imported in imports:
+                consumers[imported].add(path)
         eager = "\n".join(
             ast.unparse(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))
         )
@@ -297,14 +376,19 @@ def score(texts, targets, *, operating=None):
             top[path].update(pyparse.resolve_imports(path, eager, known))
             top[path].intersection_update(trees)
     p90_out = _p90(fanout[path] for path in operating)
+    duplicated = _duplicates(python, operating)
+    ratios = _churn_ratios(python, operating, churn) if churn else {}
+    p90_churn = _p90_ratio(r for _, _, r in ratios.values())
     p90_in = _p90(fanin[path] for path in operating)
     cyclic = _cyclic(top)
+    reach = _transitive(consumers, operating)
+    p90_reach = _p90(reach.values())
 
     results = {}
     for path in sorted(set(targets) & operating):
         source = python[path]
         signals = []
-        size = _size(source)
+        size = _size(source, trees[path])
         if size is not None:
             signals.append(size)
         lines, markers = _comment_score(source)
@@ -317,12 +401,21 @@ def score(texts, targets, *, operating=None):
         if legacy:
             detail = f"참조 없는 이름 {len(legacy)}개 ({', '.join(legacy)}) · 테스트 전용 {test_only}개"
             signals.append(_entry("S3", len(legacy) / 3, detail))
+        if duplicated.get(path):
+            signals.append(duplicated[path])
         if fanout[path] >= p90_out or path in cyclic:
             cycle_detail = " · 모듈 최상위 import 순환" if path in cyclic else ""
             signals.append(_entry("S4", fanout[path] / p90_out + (path in cyclic),
                                   f"팬아웃 {fanout[path]} (상위 기준 {p90_out}){cycle_detail}"))
-        if fanin[path] >= p90_in:
-            signals.append(_entry("S5", fanin[path] / p90_in,
-                                  f"운영 파일 팬인 {fanin[path]} (상위 기준 {p90_in})"))
-        results[path] = signals
+        if lint and lint.get(path):
+            signals.append(_lint_entry(lint[path]))
+        if path in ratios and p90_churn and ratios[path][2] >= p90_churn:
+            changed, lines, ratio = ratios[path]
+            signals.append(_entry("S8", ratio / p90_churn,
+                                  f"최근 {churn['days']}일 변경 {changed}줄 / 현재 {lines}줄 = {ratio:.2f}"
+                                  f" (상위 기준 {p90_churn:.2f})"))
+        if lint_error and signals:
+            signals.append({"signal": "S7", "strength": 0, "score": 0,
+                            "detail": f"pyflakes 미측정 — {lint_error[:120]}"})
+        results[path] = _importance(signals, fanin[path], reach[path], p90_in, p90_reach)
     return results

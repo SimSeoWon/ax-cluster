@@ -15,11 +15,14 @@ from .nav import SIDE_CSS, nav_html
 
 _e = html.escape
 _STATIC_LABELS = {
-    "S1": "코드 양",
+    "S1": "코드 양·복잡도",
     "S2": "불필요 주석",
     "S3": "레거시",
     "S4": "의존성",
-    "S5": "코어 가중",
+    "S5": "중요도",
+    "S6": "중복",
+    "S7": "린터 경고",
+    "S8": "잦은 변경",
 }
 
 _HEALTH_CSS = """
@@ -73,7 +76,7 @@ def _static_section(paths) -> str:
             continue
         score = sum(finding["score"] for finding in findings)
         reasons = "".join(
-            f'<p><b>{_e(_STATIC_LABELS[finding["signal"]])} · {finding["score"]:.2f}</b>'
+            f'<p><b>{_e(_STATIC_LABELS.get(finding["signal"], finding["signal"]))} · {finding["score"]:.2f}</b>'
             f' · {_e(finding["detail"])}</p>' for finding in findings
         )
         rows.append((-score, path,

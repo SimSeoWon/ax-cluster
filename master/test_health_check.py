@@ -134,10 +134,93 @@ class StaticScoreTests(unittest.TestCase):
         self.assertEqual(list(result), ["pkg/a.py"])
         self.assertEqual(set(signals), {"S1", "S2", "S3", "S4", "S5"})
         self.assertGreater(signals["S1"]["strength"], 2)
-        self.assertEqual(signals["S2"]["score"], 2)
-        self.assertEqual(signals["S3"]["score"], 5)
+        # #1321 — 중요도는 징후 점수를 곱한다(팬인·전이 소비자 모두 상위 기준 → 상한 2). S5 자체는 0점 표시
+        self.assertEqual(signals["S5"]["score"], 0)
+        self.assertEqual(signals["S5"]["strength"], 2)
+        self.assertIn("중요도 ×2.00", signals["S5"]["detail"])
+        self.assertEqual(signals["S2"]["score"], 2 * 2)
+        self.assertEqual(signals["S3"]["score"], 5 * 2)
         self.assertIn("최상위 import 순환", signals["S4"]["detail"])
-        self.assertEqual(signals["S5"]["score"], 10)
+
+    def test_importance_alone_is_not_a_suspicion(self):
+        texts = {f"pkg/user{i}.py": f"from pkg import shared\nshared.run({i})\n" for i in range(5)}
+        texts["pkg/shared.py"] = "def run(x):\n    return x\n"
+        texts["pkg/hub.py"] = "from pkg import shared, user0, user1\nshared.run(user0, user1)\n"
+        texts["pkg/messy.py"] = "from pkg import shared\n# TODO: 정리\nshared.run(0)\n"
+        result = health_static.score(texts, list(texts))
+        self.assertEqual(result["pkg/shared.py"], [])
+        messy = {item["signal"]: item for item in result["pkg/messy.py"]}
+        self.assertEqual(set(messy), {"S2", "S5"})
+        self.assertEqual(messy["S5"]["strength"], 1)
+        self.assertEqual(messy["S2"]["score"], 1)
+
+    def test_s1_includes_complexity_logs_and_comment_ratio(self):
+        branches = "".join(f"    if x == {i}:\n        x += 1\n" for i in range(45))
+        logs = "".join(f"    print({i})\n" for i in range(12))
+        texts = {
+            "pkg/branchy.py": f"def run(x):\n{branches}    return x\n\nrun(1)\n",
+            "pkg/chatty.py": f"def run():\n{logs}\nrun()\n",
+            "pkg/wordy.py": "# a\n# b\n# c\ndef value():\n    return 1\n",
+            "pkg/__init__.py": '"""설명만 있는 패키지."""\n# 더 설명\n',
+        }
+        result = health_static.score(texts, list(texts))
+        s1 = {path: item for path, found in result.items() for item in found if item["signal"] == "S1"}
+        self.assertIn("분기 복잡도 46", s1["pkg/branchy.py"]["detail"])
+        self.assertAlmostEqual(s1["pkg/branchy.py"]["strength"], 46 / 40)
+        self.assertIn("로그·출력 12번", s1["pkg/chatty.py"]["detail"])
+        self.assertIn("주석·docstring 줄 비율 0.6", s1["pkg/wordy.py"]["detail"])
+        self.assertNotIn("pkg/__init__.py", s1)
+
+    def test_s6_counts_duplicate_blocks_among_operating_files(self):
+        block = "".join(f"    value_{i} = compute_something_long(argument_{i}, option_{i})\n" for i in range(8))
+        texts = {
+            "pkg/a.py": f"def first():\n{block}\nfirst()\n",
+            "pkg/b.py": f"def second():\n{block}\nsecond()\n",
+            "pkg/test_c.py": f"def test_third():\n{block}",
+            "pkg/c.py": "def third():\n    return 1\n\nthird()\n",
+        }
+        result = health_static.score(texts, ["pkg/a.py", "pkg/c.py"])
+        dup = next(item for item in result["pkg/a.py"] if item["signal"] == "S6")
+        self.assertEqual(dup["strength"], 1 / 3)
+        self.assertIn("중복 블록 1곳", dup["detail"])
+        self.assertIn("pkg/b.py:2", dup["detail"])
+        self.assertNotIn("test_c", dup["detail"])
+        self.assertFalse(any(item["signal"] == "S6" for item in result["pkg/c.py"]))
+
+    def test_s7_lint_findings_and_unmeasured_mark(self):
+        texts = {"pkg/a.py": "import os\n", "pkg/b.py": "def f():\n    return 1\n\nf()\n"}
+        lint = {"pkg/a.py": [{"cls": "UnusedImport", "line": 1, "msg": "'os' imported but unused"}] * 2}
+        result = health_static.score(texts, list(texts), lint=lint)
+        s7 = next(item for item in result["pkg/a.py"] if item["signal"] == "S7")
+        self.assertAlmostEqual(s7["strength"], 2 / 5)
+        self.assertIn("pyflakes 경고 2건 (UnusedImport 2)", s7["detail"])
+        self.assertEqual(result["pkg/b.py"], [])
+        failed = health_static.score(texts, list(texts), lint=None, lint_error="pyflakes 타임아웃 300초")
+        self.assertEqual(failed["pkg/b.py"], [])
+        found, error = hc._lint(texts, ["pkg/a.py", "pkg/b.py"])
+        self.assertEqual(error, "")
+        self.assertEqual([f["cls"] for f in found["pkg/a.py"]], ["UnusedImport"])
+        self.assertNotIn("pkg/b.py", found)
+
+    def test_s7_unmeasured_mark_rides_on_files_with_other_signals(self):
+        texts = {"pkg/a.py": "# TODO: 확인\ndef f():\n    return 1\n\nf()\n"}
+        result = health_static.score(texts, list(texts), lint=None, lint_error="pyflakes 를 돌리지 못했다")
+        mark = next(item for item in result["pkg/a.py"] if item["signal"] == "S7")
+        self.assertEqual(mark["score"], 0)
+        self.assertIn("미측정", mark["detail"])
+
+    def test_s8_relative_churn_skips_files_new_in_window(self):
+        body = "def f():\n" + "    x = 1\n" * 9 + "\nf()\n"
+        texts = {f"pkg/m{i}.py": body for i in range(10)}
+        changes = {f"pkg/m{i}.py": i + 1 for i in range(10)}
+        changes["pkg/m9.py"] = 50
+        churn = {"days": 90, "changes": changes, "new": {"pkg/m8.py"}}
+        result = health_static.score(texts, list(texts), churn=churn)
+        flagged = {path for path, found in result.items() if any(f["signal"] == "S8" for f in found)}
+        self.assertEqual(flagged, {"pkg/m9.py"})
+        s8 = next(item for item in result["pkg/m9.py"] if item["signal"] == "S8")
+        self.assertIn("최근 90일 변경 50줄 / 현재 11줄", s8["detail"])
+        self.assertEqual(s8["strength"], 1)
 
     def test_legacy_uses_repository_references_and_excludes_protocol_dispatch(self):
         texts = {

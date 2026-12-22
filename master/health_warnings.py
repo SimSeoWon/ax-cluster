@@ -128,7 +128,8 @@ def ticket_warnings(body: str, *, resolve=None) -> dict:
 
 PLAN_NOTE = {"accepted": SEARCH_WARNING_NOTE, "open": "모델의 예측 — 확정 아님, 확정은 사람만"}   # `#1132` 플랜 진단 표지
 STATIC_NOTE = "LLM 없는 1차 선별 — 확정 아님, 상세 검사 권함"
-STATIC_LABELS = {"S1": "코드 양", "S2": "불필요 주석", "S3": "레거시", "S4": "의존성", "S5": "코어 가중"}
+STATIC_LABELS = {"S1": "코드 양·복잡도", "S2": "불필요 주석", "S3": "레거시", "S4": "의존성", "S5": "중요도",
+                 "S6": "중복", "S7": "린터 경고", "S8": "잦은 변경"}  # `#1321` hc-static:2
 
 
 def _static_notice(paths: ProjectPaths, targets, git=_git) -> dict | None:
