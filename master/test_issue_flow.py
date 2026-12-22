@@ -1815,13 +1815,41 @@ def t_finish_no_code_release_fail_1241(tmp):
     check("#1241 해제 실패 → 잠금 그대로", (IL.current(lk) or {}).get("issue_id") == 7, str(IL.current(lk)))
 
 
+def t_finish_cases_reuse_1363(tmp):
+    """`#1363` — 잠금 위치가 있으면 미리보기 통과 결과를 확정에서 다시 쓰고, 마감 뒤 기록을 지운다."""
+    from master import case_preview as CP
+    from master import spec_block as SB
+    repo = make_repo(tmp)
+    lk = tmp / "lk"
+    iss = Issue(SPEC + PLAN)
+    IF.start(7, repo=repo, getter=iss.get, noter=iss.note, lock_root=lk)
+    (repo / "b.txt").write_text("b")
+    sh(repo, "add", "b.txt")
+    sh(repo, "commit", "-q", "-m", "add b")
+    done = "- K1 [E2E] 화면 · 경로: 8103 /cluster · 입력: 열기 · 기대: 지휘 상태 · 명령: curl -s localhost:8103/cluster"
+    iss.body = SB.put(iss.body, ("## 문제·맥락\n\n왜\n\n## 초반 분류\n\n수정\n\n## 관측 결과\n\n화면\n\n"
+                                 f"## 범위·비범위\n\n안 함\n\n## 완료 조건\n\n{done}\n\n## 열린 결정\n\n없음"))
+    approved = [{"notes": f"[ax:interview-spec v=1]\n기록\n\n{SB.digest_note(SB.parse(iss.body))}"}]
+    get = lambda n: {**iss.get(n), "journals": approved}         # noqa: E731
+    seen = []
+    r = IF.finish(7, repo=repo, noter=iss.note, getter=get, review_root=twin(tmp), lock_root=lk,
+                  case_runner=lambda c, cwd: (seen.append(c) or (0, "지휘 상태 카드")))
+    check("[중요] #1363 미리보기 → 실행 1회 · 기록 저장", r["ok"] and r["confirmed"] is False and len(seen) == 1
+          and CP._load(lk).get("7"), str((r.get("why"), seen))[:300])
+    r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=get, review_root=twin(tmp), lock_root=lk,
+                  case_runner=lambda c, cwd: (seen.append(c) or (7, "connection refused")))
+    check("[중요] #1363 확정 · 같은 키 → 재사용(명령 0회) · 마감", r["ok"] and r["confirmed"] and len(seen) == 1
+          and any("미리보기 결과 재사용" in x for x in r.get("log") or []), str((r.get("why"), seen))[:300])
+    check("[중요] #1363 확정 마감 뒤 기록 삭제", CP._load(lk).get("7") is None, str(CP._load(lk)))
+
+
 def main() -> int:
     IL.default_root = _no_real_twin       # 대역 실행은 실 트윈 잠금을 절대 건드리지 않는다
     for fn in (t_plan_needed_refuses, t_no_spec_refuses, t_happy_path,
                t_status_kept_when_not_new, t_dirty_refuses, t_not_on_main_refuses,
                t_ahead_of_origin_refuses, t_existing_branch_elsewhere_refuses,
                t_redmine_failure_rolls_back, t_read_failure,
-               t_finish_preview_writes_nothing, t_finish_cases_gate_1333,
+               t_finish_preview_writes_nothing, t_finish_cases_gate_1333, t_finish_cases_reuse_1363,
                t_finish_checklist, t_finish_confirm, t_finish_map_hook, t_finish_refusals,
                t_finish_fixes_1169, t_finish_no_trailer_1169, t_finish_review_items_1176,
                t_finish_review_items_absent_1176,

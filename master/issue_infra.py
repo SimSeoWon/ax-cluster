@@ -126,13 +126,16 @@ def checklist_gate(issue_id, *, getter, injected: bool, log: Log, **extra) -> di
 
 
 def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, ledger_root=None,
-               **extra) -> dict | None:
+               store_root=None, confirm: bool = False, **extra) -> dict | None:
     """🔴 `#1333` — 스펙의 실측 케이스를 직접 돌려 기대 관측과 맞아야 마감한다. 근거 문장으로는 통과하지 않는다.
 
     대역 주입 실행이 `runner` 를 안 주면 명령을 돌리지 않고 건너뛴다(로그로 남긴다). 운영 호출은 주입이 없어 늘 돈다.
     `#1337` — 스펙이 승인 당시와 다르면 명령을 돌리지 않고 거절한다(D2). 해석·실행 예외도 step=cases 거절이다.
     통과한 케이스도 케이스별 rc·끝줄을 로그(응답 `log`)에 남긴다. 옛 스펙의 장부 대조는 운영 호출(주입 없음)에서
     운영 장부를, 주입 호출에서는 `ledger_root` 를 준 때만 한다.
+    `#1363` — `store_root`(트윈 폴더)를 주면 미리보기가 전부 통과한 결과를 키 다섯 개와 적어 두고, 확정
+    (`confirm`) 때 키가 모두 같으면 명령을 다시 돌리지 않고 그 결과를 쓴다(`case_preview`). 저장·조회 실패는
+    재사용 없이 지금처럼 실행한다. `store_root` 가 None 이면(대역·잠금 위치 없음) 저장·재사용을 하지 않는다.
     """
     from master import case_run as CR
     if injected and runner is None:
@@ -149,6 +152,9 @@ def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, 
         why = why or CR.spec_approval(issue_id, body, journals, ledger_root=ledger_root, ledger_auto=not injected)
         if why:
             return refuse(log, "cases", why, **extra)
+        key = _preview_key(issue_id, cwd, body, cases, store_root, log)
+        if confirm and _preview_reused(store_root, key, log):
+            return None
         results = CR.run(cases, cwd=str(cwd) if cwd else None, runner=runner)
     except Exception as e:                              # noqa: BLE001 — 관문은 구조화된 거절로 끝난다
         return refuse(log, "cases", f"실측 케이스를 돌리지 못했다 — {type(e).__name__}: {e}", **extra)
@@ -159,7 +165,65 @@ def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, 
     log("cases", line)
     if any(not r["ok"] for r in results):
         return refuse(log, "cases", line, cases=results, **extra)
+    if not confirm and key is not None:
+        _preview_store(store_root, key, results, log)
     return None
+
+
+def _preview_key(issue_id, cwd, body: str, cases, store_root, log: Log) -> dict | None:
+    """`#1363` — 재사용 키. 저장 위치가 없거나 git 을 못 읽으면 None(재사용 없음)."""
+    if store_root is None:
+        return None
+    from master import case_preview as CP
+    from master import spec_block as SB
+    key = CP.key(issue_id, cwd, SB.digest(SB.parse(body or "") or ""), cases)
+    if key is None:
+        log("cases", "미리보기 결과 재사용 키를 못 구했다 — 저장·재사용 없이 실행")
+    return key
+
+
+def _preview_reused(store_root, key, log: Log) -> bool:
+    """확정 때 같은 키의 통과 기록이 있으면 로그에 그 결과를 보이고 True."""
+    if key is None:
+        return False
+    from master import case_preview as CP
+    from master import case_run as CR
+    try:
+        rec = CP.match(store_root, key)
+    except Exception as e:                              # noqa: BLE001 — 재사용 없이 실행으로 간다
+        log("cases", f"미리보기 결과 조회 실패 — 다시 실행 ({type(e).__name__}: {e})")
+        return False
+    if rec is None:
+        log("cases", "미리보기 결과 재사용 없음 — 기록이 없거나 키가 다르다, 다시 실행")
+        return False
+    log("cases", f"미리보기 결과 재사용 — {rec['at']} · 커밋 {key['end'][:12]} · 명령을 다시 돌리지 않았다 (#1363)")
+    for r in rec["results"]:
+        log("cases", f"{r['id']}[{r['level']}] rc={r['rc']} · 통과(재사용)")
+    log("cases", CR.summary(rec["results"]) + " (재사용)")
+    return True
+
+
+def _preview_store(store_root, key, results, log: Log) -> None:
+    from master import case_preview as CP
+    try:
+        saved = CP.save(store_root, key, results)
+    except Exception as e:                              # noqa: BLE001 — 저장 실패는 확정 때 다시 돌 뿐이다
+        log("cases", f"미리보기 결과 저장 실패 — 확정 때 다시 실행 ({type(e).__name__}: {e})")
+        return
+    log("cases", "미리보기 결과 저장 — 확정 때 키가 같으면 다시 돌리지 않는다 (#1363)" if saved
+        else "미리보기 결과 저장 안 함 — 작업 트리가 깨끗하지 않다")
+
+
+def preview_clear(lroot, issue_id, log: Log) -> None:
+    """`#1363` — 확정 마감이 끝나면 그 일감의 미리보기 기록을 지운다. 실패는 로그만(마감은 그대로)."""
+    if lroot is NO_LOCK:
+        return
+    from master import case_preview as CP
+    try:
+        if CP.clear(lroot, issue_id):
+            log("cases", "미리보기 결과 기록 삭제")
+    except Exception as e:                              # noqa: BLE001
+        log("cases", f"미리보기 결과 기록 삭제 실패 — {type(e).__name__}: {e}")
 
 
 def verdict_gate(issue_id, *, getter, injected: bool, log: Log, **extra) -> dict | None:

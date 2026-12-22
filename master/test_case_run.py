@@ -168,8 +168,59 @@ def t_gate_1337():
               and "돌리지 못했다" in r["why"], str(r)[:300])
 
 
+def t_gate_1363():
+    """`#1363` — 미리보기가 전부 통과하면 저장, 확정 때 키가 같으면 명령을 다시 돌리지 않는다."""
+    import subprocess
+    from master import case_preview as CP
+
+    def git(d, *a):
+        subprocess.run(["git", *a], cwd=d, capture_output=True, text=True, check=True)
+
+    def boom(c, cwd):
+        raise AssertionError("재사용이면 돌면 안 된다")
+
+    log = INF.Log("finish", 1363, tag="test")
+    good = approved(body(OK_CASE))
+    with tempfile.TemporaryDirectory() as top:
+        root = Path(top) / "twin"                       # 트윈은 저장소 밖이다(운영과 같다)
+        d = str(Path(top) / "repo")
+        Path(d).mkdir()
+        git(d, "init", "-q")
+        git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "a")
+        seen = []
+        run = lambda c, cwd: (seen.append(c) or (0, "hello-1333"))   # noqa: E731
+        r = INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=run, store_root=root)
+        check("[중요] #1363 미리보기 통과 → 저장", r is None and len(seen) == 1 and (root / CP.STATE_NAME).exists()
+              and any("미리보기 결과 저장" in x for x in log.lines), str(log.lines[-2:]))
+        r = INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=boom, store_root=root,
+                           confirm=True)
+        check("[중요] #1363 확정 · 같은 키 → 재사용(명령 0회)", r is None
+              and any("미리보기 결과 재사용" in x for x in log.lines)
+              and any("1/1 통과 (재사용)" in x for x in log.lines), str(log.lines[-3:]))
+        git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "b")
+        r = INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=run, store_root=root,
+                           confirm=True)
+        check("[중요] #1363 끝 커밋이 바뀌면 다시 실행", r is None and len(seen) == 2, str(seen))
+        bad = approved(body(OK_CASE))
+        fail = lambda c, cwd: (seen.append(c) or (1, "nope"))   # noqa: E731
+        CP.clear(root, 1363)
+        r = INF.cases_gate(1363, getter=lambda n: bad, injected=True, log=log, cwd=d, runner=fail, store_root=root)
+        check("#1363 미리보기 실패 → 거절 · 저장 안 함", r and r["step"] == "cases" and CP.match(
+            root, CP.key(1363, d, "", [])) is None and not (CP._load(root).get("1363")), str(CP._load(root)))
+        r = INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=run, store_root=root,
+                           confirm=True)
+        check("#1363 실패 뒤 확정 → 다시 실행", r is None and len(seen) == 4, str(seen))
+        n0 = len(seen)
+        INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=run)
+        INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=run, confirm=True)
+        check("#1363 저장 위치 없음 → 재사용 없음(2회 실행)", len(seen) == n0 + 2, str(seen))
+        INF.preview_clear(root, 1363, log)
+        INF.preview_clear(INF.NO_LOCK, 1363, log)
+        check("#1363 기록 삭제 · NO_LOCK 은 건너뜀", CP._load(root).get("1363") is None)
+
+
 def main() -> int:
-    for fn in (t_matching, t_from_body, t_run_real, t_isolation_1337, t_gate, t_gate_1337):
+    for fn in (t_matching, t_from_body, t_run_real, t_isolation_1337, t_gate, t_gate_1337, t_gate_1363):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if FAIL == 0 else 'FAIL'} test_case_run: {PASS}/{total} 통과")

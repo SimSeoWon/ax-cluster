@@ -724,7 +724,8 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
     if bad:
         return bad
     # ⓪-1b 🔴 실측 케이스(#1333) — 스펙 케이스 명령을 일감 worktree 에서 직접 돌려 기대 관측과 맞아야 마감한다
-    bad = INF.cases_gate(n, getter=getter, injected=injected, log=log, cwd=wt or repo, runner=case_runner)
+    bad = INF.cases_gate(n, getter=getter, injected=injected, log=log, cwd=wt or repo, runner=case_runner,
+                         store_root=None if lroot is _NO_LOCK else lroot, confirm=confirm)   # #1363 재사용
     if bad:
         return bad
     # ⓪-2 웨이파인더 바닥 쪽 프리필 노드의 판정표(#1091 ⓐ)
@@ -928,6 +929,7 @@ def finish(issue_id, *, confirm: bool = False, repo=None, noter=None, getter=Non
                             health_hook=None if injected else INF.default_health_hook,
                             fixes_hook=fixes_hook if (fixes_hook is not None or injected) else _default_fixes_hook(repo),
                             body_get=body_get, structure=structure, health_line=hline)
+    INF.preview_clear(lroot, n, log)                     # #1363 — 확정 마감이 끝났다
     if light is not None:                               # #1198 T3 — 별도 리포트 대신 이 노트가 근거다
         posted = INF.call_redmine(noter, n, notes=lightweight_note(light))
         if posted.startswith("[주의]"):
@@ -1140,6 +1142,7 @@ def _finish_no_code(issue_id, *, confirm: bool, repo: Path, wt, branch: str, bas
     got = INF.finish_no_code_record(issue_id, category=category, branch=branch, deleted=deleted, lroot=lroot,
                                     lock_held=lock_held, noter=noter, log=log, done=done, problems=problems,
                                     by="issue_flow.finish", map_hook=map_hook)
+    INF.preview_clear(lroot, issue_id, log)              # #1363 — 확정 마감이 끝났다
     return {"ok": not problems, "confirmed": True, **summary, "done": done, "registered": False, "round": None,
             "lock_released": got["lock_released"],
             "closed": got["closed"], "map": got["map"],
