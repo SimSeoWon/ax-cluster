@@ -309,7 +309,9 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 - 마감(`ax-projects:issue_finish_tool`)은 ① 「미확인」 항목이 남으면 목록을 보이고 멈춘다(`step: checklist`) —
   사용자에게 항목별로 묻고(근거 보강 · 이번 범위 제외 · 작업 계속) 답을 기록한 뒤 다시 부른다 ② 🔴 스펙 케이스 명령을
   일감 worktree 에서 **직접 돌리고** 하나라도 기대와 다르면 `step: cases` 로 거절한다(케이스별 rc·끝 줄). 근거 문장으로는
-  통과하지 않는다. 케이스 형식이 아닌 옛 완료 조건은 `ax-projects:interview_ask_tool`(stage=decision,
+  통과하지 않는다. `#1363` — 미리보기가 전부 통과하면 결과를 적어 두고, 확정 때 끝 커밋·작업 트리·스펙 해시·
+  케이스 목록이 그대로면 다시 돌리지 않는다(로그 「미리보기 결과 재사용」) — 하나라도 바뀌면 확정에서 다시 돈다.
+  케이스 형식이 아닌 옛 완료 조건은 `ax-projects:interview_ask_tool`(stage=decision,
   `approves: ["spec-rewrite"]`, `content` = 새 완료 조건 원문, Y/N)로 승인받은 뒤
   `ax-projects:spec_cases_tool(issue_id, done, prompt_id)` 로 완료 조건 절만 다시 쓴다(원문 정확 대조 · 승인 1회용, `#1337`)
 - 🔴 마무리(`master.issue_wrapup`)는 재기동 뒤 E2E 케이스를 운영 코드로 한 번 더 돌린다. 실패하면 잠금·일감 상태를 바꾸지
