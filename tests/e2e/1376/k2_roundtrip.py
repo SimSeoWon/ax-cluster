@@ -45,10 +45,8 @@ def tickets() -> list:
     text = text[text.index("### 부모 일감"):text.index("예시는 당시에 나눈 그대로 옮겼다")]
     chunks = re.split(r"^#### 하위 티켓 (\S+) — .*$", text, flags=re.M)
     head = chunks[0]
-    cycles = tuple(TB.Cycle(int(r[0]), *r[1:]) for r in table(head))
     parent = TB.Parent("734", field(head, "요청"), "AXCluster", ".57", plain(field(head, "시작 리비전")),
-                       plain(field(head, "분산작업 메인 브랜치").split(" (")[0]),
-                       "1. 선언을 지운다\n2. 뒷정리를 나눠 맡긴다", cycles)
+                       "1. 선언을 지운다\n2. 뒷정리를 나눠 맡긴다")
     return [parent] + [child(t, body) for t, body in zip(chunks[1::2], chunks[2::2])]
 
 

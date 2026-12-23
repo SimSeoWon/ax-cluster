@@ -4,6 +4,7 @@
     k5_live.py --fake     메모리 Redmine 에서 같은 흐름을 두 번(다시 돌린 경우 포함)
 
 키가 고정이라 몇 번을 돌려도 티켓은 3개다. 두 번째부터는 닫힌 티켓을 찾아 이어 쓴다.
+[주의] `#1381` 에서 부모 양식이 바뀌었다 — 실물 부모 #1378 은 옛 형식이라 실제 Redmine 으로는 다시 돌리지 않는다.
 """
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ def need(cond: bool, what: str) -> None:
 
 def tickets() -> list[tuple[str, TB.Parent | TB.Child]]:
     parent = TB.Parent(KEY, "#1376 공용 티켓 함수 시험이다. 실제 작업이 아니다.", "AXCluster", ".57", REV,
-                       "task/e2e-1376/base", "1. 티켓을 만들고 닫는다", (TB.Cycle(1, REV, "시험 | 통과"),))
+                       "1. 티켓을 만들고 닫는다")
     code = 'def f(a: int | None) -> str:\n    """시험_선언"""\n\n    ...'
     made = [("[시험 #1376] 부모 티켓", parent)]
     for name in "ab":

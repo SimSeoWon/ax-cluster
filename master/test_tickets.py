@@ -21,8 +21,7 @@ ITEM = TB.Item("A1", "수정", "함수", ("master/__init__.py", "b|c.py"), "def 
                "def f(a: int | None):\n    '''\n## 작업 항목\n```\n    '''")
 CHILD = TB.Child("w1:r1:a", 1, "task/w1/base", SHA, "task/w1/r1/a", (ITEM, replace(ITEM, id="A2", code="")),
                  "이름을 바꾸지 않는다", "### 소제목도 된다")
-PARENT = TB.Parent("w1", "원 요청", "AXCluster", ".57", SHA, "task/w1/base", "1. 계획",
-                   (TB.Cycle(1, SHA, "빌드 | 실패\n충돌", "다시", "티켓 추가", "abcdef1"), TB.Cycle(2, SHA)))
+PARENT = TB.Parent("w1", "원 요청", "AXCluster", ".57", SHA, "1. 계획")
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -80,7 +79,7 @@ def publish(rm, ticket=CHILD, **kw):
 
 
 def test_round_trip():
-    for t in (PARENT, CHILD, replace(PARENT, cycles=()), replace(CHILD, keep="", background="")):
+    for t in (PARENT, CHILD, replace(CHILD, keep="", background="")):
         body = TB.render(t)
         check("왕복", TB.parse(body) == t)
         check("CRLF 왕복", TB.parse(body.replace("\n", "\r\n")) == t)
@@ -116,7 +115,6 @@ def test_refusals():
     refused("쓰기 — 되읽어 달라지는 글",
             lambda: TB.render(replace(CHILD, items=(replace(ITEM, todo="a\n### A1 선언과 최소 본문\nb"),))), "겹친다")
     refused("쓰기 — 키", lambda: TB.render(replace(CHILD, key="a b")), "키로 쓸 수 없다")
-    refused("쓰기 — 사이클 건너뜀", lambda: TB.render(replace(PARENT, cycles=(TB.Cycle(2, SHA),))), "하나씩")
 
 
 def test_publish_resume():

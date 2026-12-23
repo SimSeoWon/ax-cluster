@@ -1,9 +1,9 @@
 """분산 작업 티켓 양식 (`#1376`) — Redmine 일감 본문을 쓰고 읽는다.
 
-부모 티켓은 작업 전체와 사이클 결정을, 하위 티켓은 워커 한 명이 할 일을 담는다(리포트 421 3·4절).
+부모 티켓은 작업 전체를, 하위 티켓은 워커 한 명이 할 일을 담는다(리포트 421 3·4절).
 **사람이 보는 글이 곧 지시다** — 숨은 사본을 두지 않고 본문을 그대로 읽는다. 구획은 정해진 제목 줄로 나누며,
 코드 블록 안의 제목은 세지 않는다. 형식이 어긋나면 짐작하지 않고 `TicketError` 로 거절한다.
-발행은 `tickets.py` 몫이다. 표준 라이브러리만 쓴다.
+발행은 `tickets.py`, 부모 본문에 쌓는 사이클 섹션은 `cycle_block.py` 몫이다(`#1381`). 표준 라이브러리만 쓴다.
 """
 from __future__ import annotations
 
@@ -15,21 +15,19 @@ NEW, CHANGE, REMOVE = "신규", "수정", "제거"
 TYPES = (NEW, CHANGE, REMOVE)
 KINDS = ("함수", "클래스", "구간")
 ITEM_COLUMNS = ("항목", "타입", "대상 종류", "파일", "대상")
-CYCLE_COLUMNS = ("사이클", "골조 리비전", "결과", "사용자 의견", "결정", "다음 기준")
-PARENT_HEADS = ("## 요청", "## 작업 정보", "## 전체 계획", "## 사이클 결정 기록")
+PARENT_HEADS = ("## 요청", "## 작업 정보", "## 전체 계획")
 CHILD_HEADS = ("## 작업 위치", "## 작업 항목", "## 지킬 것", "## 배경")
-PARENT_FIELDS = ("프로젝트", "요청한 곳", "시작 리비전", "분산작업 메인 브랜치")
+PARENT_FIELDS = ("프로젝트", "요청한 곳", "시작 리비전")
 CHILD_FIELDS = ("사이클", "기준 원격 브랜치", "기준 리비전", "작업 브랜치")
 
 KEY_RE = re.compile(r"(?!.*--)[A-Za-z0-9_][A-Za-z0-9_./:-]{0,199}")
 MARKER_RE = re.compile(r"<!-- ax:ticket v=(\d+) kind=(parent|child) key=(\S+) -->")
+CYCLES_BEGIN, CYCLES_END = "<!-- ax:cycles:begin v=1 -->", "<!-- ax:cycles:end -->"
 _ID_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 _FULL_REV_RE = re.compile(r"[0-9a-f]{40}")
-_REV_RE = re.compile(r"[0-9a-f]{7,40}")
 _FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 _FIELD_RE = re.compile(r"- ([^:]+): (.*)")
 _ITEM_HEAD_RE = re.compile(r"### (\S+) (할 일|선언과 최소 본문)")
-_EMPTY = "—"
 
 
 class TicketError(ValueError):
@@ -54,27 +52,13 @@ class Item:
 
 
 @dataclass(frozen=True)
-class Cycle:
-    """사이클 결정 한 줄. 아직 정하지 않은 칸은 빈 글이다."""
-
-    no: int
-    skeleton: str
-    result: str = ""
-    opinion: str = ""
-    decision: str = ""
-    next_base: str = ""
-
-
-@dataclass(frozen=True)
 class Parent:
     key: str
     request: str
     project: str
     requester: str
     start_rev: str
-    main_branch: str
     plan: str
-    cycles: tuple[Cycle, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -216,6 +200,17 @@ def _marker_at(lines: list[str]) -> tuple[int, Marker] | None:
     return hits[0], Marker(m.group(2), m.group(3))
 
 
+def cycles_at(lines: list[str]) -> tuple[int, int] | None:
+    """사이클 섹션(`cycle_block`)의 시작·끝 표지 줄. 없으면 None, 짝이 안 맞으면 `TicketError`."""
+    outside = _outside_fences(lines)
+    hits = [(i, ln.strip()) for i, ln in enumerate(lines) if outside[i] and ln.lstrip().startswith("<!-- ax:cycles")]
+    if not hits:
+        return None
+    if [mark for _, mark in hits] != [CYCLES_BEGIN, CYCLES_END]:
+        raise TicketError("사이클 섹션의 시작·끝 표지가 한 쌍이 아니다")
+    return hits[0][0], hits[1][0]
+
+
 def marker(body: str) -> Marker | None:
     """본문의 티켓 표지. 없으면 None, 깨졌으면 `TicketError`."""
     hit = _marker_at(_lf(body).split("\n"))
@@ -265,11 +260,6 @@ def _parse_items(lines: list[str]) -> tuple[Item, ...]:
     return tuple(items)
 
 
-def _parse_cycles(lines: list[str]) -> tuple[Cycle, ...]:
-    rows = [[("" if c == _EMPTY else c) for c in r] for r in _rows(lines, CYCLE_COLUMNS, "사이클 결정 기록")]
-    return tuple(Cycle(_number(r[0], "사이클"), _unspan(r[1]), *r[2:5], _unspan(r[5])) for r in rows)
-
-
 def _check(t) -> None:
     if not KEY_RE.fullmatch(t.key):
         raise TicketError(f"티켓 키로 쓸 수 없다: {t.key!r}")
@@ -278,11 +268,6 @@ def _check(t) -> None:
             raise TicketError("요청과 전체 계획은 비울 수 없다")
         if not _FULL_REV_RE.fullmatch(t.start_rev):
             raise TicketError(f"시작 리비전은 40자리 해시다: {t.start_rev!r}")
-        if [c.no for c in t.cycles] != list(range(1, len(t.cycles) + 1)):
-            raise TicketError("사이클 번호는 1부터 하나씩 는다")
-        for c in t.cycles:
-            if not _REV_RE.fullmatch(c.skeleton) or c.next_base and not _REV_RE.fullmatch(c.next_base):
-                raise TicketError(f"사이클 {c.no}: 리비전이 해시가 아니다")
         return
     if not _FULL_REV_RE.fullmatch(t.base_rev):
         raise TicketError(f"기준 리비전은 40자리 해시다: {t.base_rev!r}")
@@ -308,13 +293,16 @@ def parse(body: str) -> Parent | Child | None:
     if hit is None:
         return None
     at, mark = hit
-    if any(ln.strip() for ln in lines[at + 1:]):
+    rest, cycles = lines[at + 1:], cycles_at(lines) if mark.kind == "parent" else None
+    if cycles and cycles[0] > at:
+        rest = lines[at + 1:cycles[0]] + lines[cycles[1] + 1:]
+    if any(ln.strip() for ln in rest):
         raise TicketError("티켓 표지 뒤에 다른 글이 있다")
     if mark.kind == "parent":
         s = _sections(lines[:at], PARENT_HEADS)
         f = _fields(s["## 작업 정보"], PARENT_FIELDS)
         t = Parent(mark.key, _prose("\n".join(s["## 요청"])), *(f[n] for n in PARENT_FIELDS),
-                   _prose("\n".join(s["## 전체 계획"])), _parse_cycles(s["## 사이클 결정 기록"]))
+                   _prose("\n".join(s["## 전체 계획"])))
     else:
         s = _sections(lines[:at], CHILD_HEADS)
         f = _fields(s["## 작업 위치"], CHILD_FIELDS)
@@ -335,9 +323,7 @@ def _block(code: str) -> str:
 def _normal(t):
     """앞뒤 빈 줄과 줄바꿈 방식만 맞춘 값 — 다시 읽은 값과 비교하는 기준."""
     if isinstance(t, Parent):
-        return replace(t, request=_prose(t.request), plan=_prose(t.plan),
-                       cycles=tuple(replace(c, result=_prose(c.result), opinion=_prose(c.opinion),
-                                            decision=_prose(c.decision)) for c in t.cycles))
+        return replace(t, request=_prose(t.request), plan=_prose(t.plan))
     return replace(t, keep=_prose(t.keep), background=_prose(t.background),
                    items=tuple(replace(i, files=tuple(i.files), target=_prose(i.target), todo=_prose(i.todo),
                                        code=_code_text(i.code)) for i in t.items))
@@ -352,11 +338,8 @@ def render(ticket: Parent | Child) -> str:
     t = _normal(ticket)
     _check(t)
     if isinstance(t, Parent):
-        cycles = [(str(c.no), _span(c.skeleton), *(x or _EMPTY for x in (c.result, c.opinion, c.decision)),
-                   _span(c.next_base) if c.next_base else _EMPTY) for c in t.cycles]
-        info = _named(PARENT_FIELDS, (t.project, t.requester, t.start_rev, t.main_branch))
-        parts = [PARENT_HEADS[0], t.request, PARENT_HEADS[1], "\n".join(info), PARENT_HEADS[2], t.plan,
-                 PARENT_HEADS[3], _table(CYCLE_COLUMNS, cycles)]
+        info = _named(PARENT_FIELDS, (t.project, t.requester, t.start_rev))
+        parts = [PARENT_HEADS[0], t.request, PARENT_HEADS[1], "\n".join(info), PARENT_HEADS[2], t.plan]
     else:
         info = _named(CHILD_FIELDS, (str(t.cycle), t.base_branch, t.base_rev, t.work_branch))
         rows = [(i.id, i.type, i.kind, ", ".join(map(_span, i.files)), _span(i.target)) for i in t.items]

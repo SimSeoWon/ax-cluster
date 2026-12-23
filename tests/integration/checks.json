@@ -635,6 +635,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_cycle_block.py",
+    "count_pattern": "(?m)^OK test_cycle_block: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_tickets.py",
     "count_pattern": "(?m)^OK test_tickets: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180

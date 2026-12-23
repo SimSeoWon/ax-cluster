@@ -1,0 +1,230 @@
+"""분산 작업 전용 섹션 (`#1381`) — 부모 일감 본문에 사이클을 차례로 쌓는다.
+
+공용 티켓 정보(`ticket_block`) 뒤에 둔 영역이고, 메인 작업 브랜치와 사이클마다 상태 · 리비전 · 하위 일감과 그
+브랜치 · 결과 · 사용자 의견 · 결정을 담는다. 웨이파인더 Root 의 지도 영역과 같은 방식이다.
+
+[중요] 끝난 사이클과 지난 사이클은 고칠 수 없고, 섹션 밖의 글은 그대로 둔다. 섹션이 깨졌으면 쓰지 않는다.
+[중요] 조각의 배정 · 재시도 상태는 여기 적지 않는다 — 그 기준은 큐다(리포트 421 7절).
+"""
+from __future__ import annotations
+
+import re
+import sys
+from dataclasses import dataclass, replace
+
+from master import ticket_block as TB
+from master.ticket_block import TicketError
+
+READY, RUNNING, MERGE_WAIT, DECISION_WAIT, DONE, CANCELLED = (
+    "준비", "진행 중", "머지 대기", "결정 대기", "완료", "취소")
+STATES = (READY, RUNNING, MERGE_WAIT, DECISION_WAIT, DONE, CANCELLED)
+FINISHED = (DONE, CANCELLED)
+HEAD = "## 분산 작업 사이클"
+MAIN_FIELD = "메인 작업 브랜치"
+FIELDS = ("상태", "시작 리비전", "끝 리비전", "결과", "사용자 의견", "결정")
+WORK_COLUMNS = ("하위 일감", "작업 브랜치", "결과")
+_CYCLE_HEAD_RE = re.compile(r"### 사이클 (\d+)")
+_LINE_RE = re.compile(r"- ([^:]+): (.*)")
+_REV_RE = re.compile(r"[0-9a-f]{40}")
+_EMPTY = "—"
+
+
+@dataclass(frozen=True)
+class Work:
+    """하위 일감 하나와 그 작업 브랜치."""
+
+    issue: int
+    branch: str
+    result: str = ""
+
+
+@dataclass(frozen=True)
+class Cycle:
+    no: int
+    state: str = READY
+    start_rev: str = ""
+    end_rev: str = ""
+    works: tuple[Work, ...] = ()
+    result: str = ""
+    opinion: str = ""
+    decision: str = ""
+
+
+@dataclass(frozen=True)
+class Section:
+    main_branch: str
+    cycles: tuple[Cycle, ...] = ()
+
+
+# ── 양식 ────────────────────────────────────────────────────────────────
+
+def _check(s: Section) -> None:
+    if not s.main_branch or not s.cycles:
+        raise TicketError("메인 작업 브랜치와 사이클 하나는 있어야 한다")
+    if [c.no for c in s.cycles] != list(range(1, len(s.cycles) + 1)):
+        raise TicketError("사이클 번호는 1부터 하나씩 는다")
+    for c in s.cycles:
+        at = f"사이클 {c.no}"
+        if c.state not in STATES:
+            raise TicketError(f"{at}: 모르는 상태 {c.state!r} (허용 {' · '.join(STATES)})")
+        if c.state not in FINISHED and c.no != len(s.cycles):
+            raise TicketError(f"{at}: 끝나지 않은 사이클 뒤에 다음 사이클이 있다")
+        for name, rev in (("시작", c.start_rev), ("끝", c.end_rev)):
+            if rev and not _REV_RE.fullmatch(rev):
+                raise TicketError(f"{at}: {name} 리비전은 40자리 해시다: {rev!r}")
+        if c.state not in (READY, CANCELLED) and not (c.start_rev and c.works):
+            raise TicketError(f"{at}: 「{c.state}」에는 시작 리비전과 하위 일감이 있어야 한다")
+        if c.state == DONE and not c.end_rev:
+            raise TicketError(f"{at}: 「{DONE}」에는 끝 리비전이 있어야 한다")
+        if any(type(w.issue) is not int or w.issue <= 0 or not w.branch for w in c.works):
+            raise TicketError(f"{at}: 하위 일감에는 번호와 작업 브랜치가 있어야 한다")
+        if len({w.issue for w in c.works}) != len(c.works) or len({w.branch for w in c.works}) != len(c.works):
+            raise TicketError(f"{at}: 하위 일감이나 작업 브랜치가 겹친다")
+
+
+def _normal(s: Section) -> Section:
+    return replace(s, cycles=tuple(
+        replace(c, result=TB._prose(c.result), opinion=TB._prose(c.opinion), decision=TB._prose(c.decision),
+                works=tuple(replace(w, result=TB._prose(w.result)) for w in c.works)) for c in s.cycles))
+
+
+def _line(name: str, value: str) -> str:
+    return f"- {name}: " + (value.replace("\n", "<br>") or _EMPTY)
+
+
+def render(section: Section) -> str:
+    """섹션 글(LF, 시작·끝 표지 포함). 다시 읽어 같은 값이 되지 않으면 `TicketError`."""
+    s = _normal(section)
+    _check(s)
+    parts = [TB.CYCLES_BEGIN, HEAD, _line(MAIN_FIELD, TB._span(s.main_branch))]
+    for c in s.cycles:
+        revs = [TB._span(r) if r else "" for r in (c.start_rev, c.end_rev)]
+        parts += [f"### 사이클 {c.no}",
+                  "\n".join(map(_line, FIELDS, (c.state, *revs, c.result, c.opinion, c.decision))),
+                  TB._table(WORK_COLUMNS, [(f"#{w.issue}", TB._span(w.branch), w.result or _EMPTY) for w in c.works])]
+    text = "\n\n".join([*parts, TB.CYCLES_END])
+    if read(text) != s:
+        raise TicketError("쓴 섹션을 다시 읽으면 내용이 달라진다 — 표 기호나 줄바꿈 표시와 겹치는 글이 있다")
+    return text
+
+
+def _values(lines: list[str], names) -> list[str]:
+    got = [m.groups() if (m := _LINE_RE.fullmatch(ln.rstrip())) else (ln.strip()[:80], "")
+           for ln in lines if ln.strip()]
+    if tuple(n for n, _ in got) != tuple(names):
+        raise TicketError(f"사이클 섹션의 줄이 다르다 — 필요 {' · '.join(names)}, "
+                          f"지금 {' · '.join(n for n, _ in got) or '없음'}")
+    return ["" if v == _EMPTY else v.replace("<br>", "\n") for _, v in got]
+
+
+def _cycle(no: str, lines: list[str]) -> Cycle:
+    split = next((i for i, ln in enumerate(lines) if ln.lstrip().startswith("|")), len(lines))
+    state, start, end, *said = _values(lines[:split], FIELDS)
+    works = []
+    for issue, branch, result in TB._rows(lines[split:], WORK_COLUMNS, f"사이클 {no} 하위 일감"):
+        if not re.fullmatch(r"#[1-9]\d*", issue):
+            raise TicketError(f"사이클 {no}: 하위 일감 번호가 아니다: {issue!r}")
+        works.append(Work(int(issue[1:]), TB._unspan(branch), "" if result == _EMPTY else result))
+    return Cycle(int(no), state, TB._unspan(start), TB._unspan(end), tuple(works), *said)
+
+
+def read(body: str) -> Section | None:
+    """본문의 섹션. 없으면 None, 깨졌으면 `TicketError`."""
+    lines = TB._lf(body).split("\n")
+    at = TB.cycles_at(lines)
+    if at is None:
+        return None
+    inner = lines[at[0] + 1:at[1]]
+    heads = [(i, m.group(1)) for i, ln in enumerate(inner) if (m := _CYCLE_HEAD_RE.fullmatch(ln.rstrip()))]
+    top = [ln for ln in inner[:heads[0][0] if heads else len(inner)] if ln.strip()]
+    if not top or top[0].rstrip() != HEAD:
+        raise TicketError(f"사이클 섹션은 {HEAD!r} 로 시작한다")
+    ends = [i for i, _ in heads[1:]] + [len(inner)]
+    s = Section(TB._unspan(_values(top[1:], (MAIN_FIELD,))[0]),
+                tuple(_cycle(no, inner[i + 1:end]) for (i, no), end in zip(heads, ends)))
+    _check(s)
+    return s
+
+
+# ── 갱신 ────────────────────────────────────────────────────────────────
+
+def add(section: Section, **fields) -> Section:
+    """다음 사이클을 더한다. 마지막 사이클이 끝나지 않았으면 거절한다."""
+    last = section.cycles[-1]
+    if last.state not in FINISHED:
+        raise TicketError(f"사이클 {last.no} 이 「{last.state}」다 — 끝난 뒤에 다음 사이클을 연다")
+    return replace(section, cycles=section.cycles + (Cycle(last.no + 1, **fields),))
+
+
+def revise(section: Section, **fields) -> Section:
+    """마지막 사이클을 고친다."""
+    return replace(section, cycles=section.cycles[:-1] + (replace(section.cycles[-1], **fields),))
+
+
+def _keeps_past(old: Section, new: Section) -> None:
+    if old.main_branch != new.main_branch:
+        raise TicketError("메인 작업 브랜치는 바꾸지 않는다")
+    fixed = old.cycles if old.cycles[-1].state in FINISHED else old.cycles[:-1]
+    if len(new.cycles) < len(old.cycles) or new.cycles[:len(fixed)] != fixed:
+        raise TicketError("끝난 사이클은 지우거나 고치지 않는다")
+
+
+def put(body: str, section: Section) -> str:
+    """본문의 섹션을 바꾼다. 없으면 끝에 더한다. 섹션 밖의 글은 글자 그대로 둔다."""
+    old, text = read(body), render(section)
+    nl = "\r\n" if "\r\n" in body else "\n"
+    block = text.replace("\n", nl)
+    if old is None:
+        return body.rstrip("\r\n") + nl * 2 + block + nl if body.strip() else block + nl
+    _keeps_past(old, _normal(section))
+    lines = body.split("\n")
+    at = TB.cycles_at([ln.rstrip("\r") for ln in lines])
+    if at is None:
+        raise TicketError("줄바꿈이 섞여 섹션 자리를 정할 수 없다")
+    end = "\r" if lines[at[1]].endswith("\r") else ""
+    return "\n".join([*lines[:at[0]], block + end, *lines[at[1] + 1:]])
+
+
+def _stderr(line: str) -> None:
+    print(line, file=sys.stderr, flush=True)
+
+
+def save(issue_id: int, change, *, rm=None, logf=None) -> dict:
+    """부모 일감의 섹션을 읽어 `change(지금 섹션 | None)` 의 결과로 바꾼다 → `{ok, section, changed, why}`.
+
+    같은 내용이면 쓰지 않는다. 쓴 뒤 다시 읽어 확인한다.
+    """
+    log = logf or _stderr
+    if rm is None:
+        from master import redmine as rm
+
+    def stop(why: str) -> dict:
+        log(f"[cycles] 중단 #{issue_id} — {why}")
+        return {"ok": False, "section": None, "changed": False, "why": why}
+
+    def body() -> tuple[str, str]:
+        got = rm.get_issue(issue_id)
+        if not isinstance(got, dict) or got.get("error"):
+            return "", str((got or {}).get("error") or "응답 형식이 아니다")
+        return got.get("description") or "", ""
+
+    before, why = body()
+    if why:
+        return stop(f"일감을 읽지 못했다 — {why}")
+    try:
+        old = read(before)
+        want = _normal(change(old))
+        if want == old:
+            return {"ok": True, "section": old, "changed": False, "why": ""}
+        after = put(before, want)
+    except TicketError as e:
+        return stop(str(e))
+    out = str(rm.update_issue(issue_id, description=after))
+    if out.startswith("[주의]"):
+        return stop(f"쓰지 못했다 — {out}")
+    now, why = body()
+    if why or TB._lf(now).strip() != TB._lf(after).strip():
+        return stop(f"쓴 뒤 다시 읽은 본문이 다르다{' — ' + why if why else ''}")
+    last = want.cycles[-1]
+    log(f"[cycles] #{issue_id} 사이클 {last.no} 「{last.state}」 · 하위 {len(last.works)}건")
+    return {"ok": True, "section": want, "changed": True, "why": ""}
