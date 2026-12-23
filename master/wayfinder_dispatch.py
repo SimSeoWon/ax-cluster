@@ -10,7 +10,7 @@ from typing import NamedTuple
 from . import auth, issue_lock, map_block, plan_block, plan_start, spec_block, wayfinder
 from . import wayfinder_branches as WB
 from . import wayfinder_project as WP
-from .work import runner
+from .work import runner, worker_reservation
 
 OPS_REPO = Path(__file__).resolve().parents[1]     # 운영 체크아웃 — origin 이 Gitea 정본 (대역·CLI 기본값)
 
@@ -135,8 +135,7 @@ def candidates(root_id: int, node_ids, *, rm=None, lock_root=None, registered_wo
             ready.append({"id": node_id, "title": node.title})
     result = {"ok": True, "root_id": root_id, "cycle": cycle["cycle"], "ready": ready, "waiting": waiting}
     if registered_workers is not None:
-        busy = {rec["worker"].casefold() for rec in assignments.values()
-                if rec["state"] == issue_lock.NODE_RUNNING}
+        busy = set(issue_lock.busy_workers(lock_root))          # `#1372` — 골조 분산 조각이 쓰는 워커도 뺀다
         available = []
         for host in registered_workers:
             key = host.casefold()
@@ -173,11 +172,9 @@ def preview(root_id: int, node_ids, *, project: WP.RootProject | None = None) ->
 
 
 def _worker_pool(lock_root, facts, mode: str) -> list:
-    """발주 후보 워커 — 실행 중 배정이 없고 SSH 로 닿으며 지휘자 모드를 지원하는 워커(예약·가용 확인 공용)."""
-    running = {rec["worker"].casefold() for rec in issue_lock.node_assignments(lock_root).values()
-               if rec["state"] == issue_lock.NODE_RUNNING}
-    return [worker for worker in facts if worker.host.casefold() not in running
-            and worker.driven == "ssh" and getattr(worker, mode)]
+    """발주 후보 워커 — 노드·조각이 쓰지 않고 SSH 로 닿으며 지휘자 모드를 지원하는 워커(예약·가용 확인 공용)."""
+    free, _ = worker_reservation.split(facts, root=lock_root)      # `#1372` — 골조 분산과 같은 판정
+    return [worker for worker in free if worker.driven == "ssh" and getattr(worker, mode)]
 
 
 def available_worker(lock_root, facts, *, mode: str, clean=None) -> dict:
@@ -338,6 +335,7 @@ def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_ro
     except WB.BranchError as error:
         return {"ok": False, "root_id": checked["root_id"], "why": f"Root 브랜치를 만들지 못했다 — {error}"}
     checked["root_branch"] = {"branch": root_made.branch, "tip": root_made.tip, "created": root_made.created}
+    worker_reservation.recheck(lock_root)          # `#1372` — 끝난 조각의 남은 예약을 풀고 고른다
     reservations = []
     for node in checked["ready"]:
         # `#1094` 가용 워커를 먼저 본다 — 예약 못 할 노드에 빈 자식 브랜치를 만들지 않는다.

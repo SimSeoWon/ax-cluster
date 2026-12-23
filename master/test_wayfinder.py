@@ -2939,6 +2939,38 @@ def test_injected_ports_1293():
           not got["ok"] and "지휘자 모드" in got["why"], str(got))
 
 
+def test_piece_reservation_1372():
+    """🔴 `#1372` — 골조 분산 조각이 쓰는 워커는 가용 확인·예약에서 빠지고, 풀리면 다시 고른다."""
+    import tempfile
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from master import issue_lock as IL
+    from master import wayfinder_dispatch as dispatch
+
+    def worker(host):
+        return SimpleNamespace(host=host, driven="ssh", codex="x", claude="", role="worker", dispatch="",
+                               dispatchable=True, checkout_ok=True, capabilities=[])
+    with tempfile.TemporaryDirectory() as tmp:
+        rid = IL.reserve_piece(tmp, "W-A", project="NS", owner={"pid": 1})["record"]["reservation_id"]
+        both = [worker("w-a"), worker("w-b")]
+        got = dispatch.available_worker(tmp, both, mode="codex")
+        check("#1372 가용 확인은 조각이 쓰는 워커를 건너뛴다", got["ok"] and got["worker"].host == "w-b", str(got))
+        got = dispatch.reserve_worker(tmp, 1008, 1037, both[:1], mode="codex")
+        check("#1372 조각이 쓰는 워커뿐이면 예약하지 않는다", not got["ok"] and IL.node_assignments(tmp) == {}, str(got))
+        block = SimpleNamespace(pending=[], node=lambda n: SimpleNamespace(title="노드", state=WF.FRONTIER, deps=[]))
+        with patch.object(WF, "load", lambda *a, **k: block), patch.object(WF, "compute_states", lambda b: b), \
+                patch.object(WF, "_differences", lambda *a: []), patch.object(WF, "restart_gate_why", lambda b: ""), \
+                patch.object(WF, "_get", lambda *a: {"status": "신규"}), patch.object(dispatch, "plan_problem",
+                                                                                     lambda *a, **k: ""):
+            got = dispatch.candidates(1008, [1037], rm=object(), lock_root=tmp, registered_workers=["w-a", "w-b"])
+        check("#1372 드라이런 예상 워커도 조각이 쓰는 워커를 뺀다",
+              got["worker_candidates"] == [{"id": 1037, "worker": "w-b"}], str(got))
+        IL.release_piece(tmp, "w-a", rid, by="t", why="종료 확인")
+        got = dispatch.reserve_worker(tmp, 1008, 1037, both[:1], mode="codex")
+        check("#1372 풀리면 다시 고른다", got["ok"] and got["record"]["worker"] == "w-a", str(got))
+
+
 def _halt(rm, why="골이 틀렸다 — 리뷰 기준을 경로 파일로 잡았다", **kw):
     return _edit(rm, WF.HALT, reason=why, **kw)
 
@@ -3309,7 +3341,7 @@ def test_restart_reopen_1350():
 
 
 def main() -> int:
-    for fn in (test_halt_reset_1350, test_restart_rework_1350, test_restart_reopen_1350, test_compare_view_1350, test_restart_planned_1350, test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
+    for fn in (test_piece_reservation_1372, test_halt_reset_1350, test_restart_rework_1350, test_restart_reopen_1350, test_compare_view_1350, test_restart_planned_1350, test_write_verdict_1174, test_close_tracks_previous_cycles_1092,
                test_recommend_candidates_1091, test_stopped_created_1301, test_close_confirm_checks_once_1301, test_verdict_rows_parent_mentions_1304, test_judge_dup_goal_lookup_1304, test_verdict_gate_1091, test_bidirectional_1091, test_retro_node_1189, test_next_action_1075, test_work_node_basis_1079, test_root_guard_1079, test_node_author_end_to_end_1071, test_cycle_track_guard_1071, test_prune_worker_1070, test_create_map_preview, test_create_map_confirm, test_create_map_refusals,
                test_first_nodes_only_1028, test_claim_creates_issue_1036, test_prepare_distributed_ticket,
                test_planned_node_out_and_drift_1036,
