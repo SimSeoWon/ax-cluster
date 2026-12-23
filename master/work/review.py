@@ -64,6 +64,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import git_branches
 from . import coordinator as C
 from .coordinator import GitError, _git, _git_rc
 from .branch_names import (
@@ -440,16 +441,18 @@ def integrate_durables(repo: Path, *, work_id: str, target_branch: str, tasks,
     """
     lab = merge_label or "[integrate]"
     adopt = dict(adopt or {})
+
+    def merge(ref: str, *messages: str) -> tuple:
+        return git_branches.merge_one(lambda *args: _git_rc(repo, *args), ref, *messages)
+
     if adopt and rework:
         return Integration(error="재작업 통합에는 후보 채택을 섞지 않는다 (#840)")
     # 1) feature 먼저 — durable 이 없는 완전구현 클래스는 feature 에만 있다 (원전 주석).
     rc, out = _git_rc(repo, "fetch", remote, target_branch)
     if rc != 0:
         return Integration(error=f"feature fetch 실패: {target_branch} — {out[:200]}")
-    rc, out = _git_rc(repo, "merge", "--no-ff", f"{remote}/{target_branch}",
-                      "-m", f"{lab}: feature {target_branch} (골조/글루)")
+    rc, out = merge(f"{remote}/{target_branch}", f"{lab}: feature {target_branch} (골조/글루)")
     if rc != 0:
-        _git_rc(repo, "merge", "--abort")
         return Integration(conflict=True, conflict_branch=target_branch,
                            error=f"feature({target_branch}) 머지 충돌 — 통째 중단: {out[:200]}")
     logf("integrate", f"feature {target_branch} 머지")
@@ -488,13 +491,12 @@ def integrate_durables(repo: Path, *, work_id: str, target_branch: str, tasks,
                 return Integration(merged=merged, skipped=skipped,
                                    error=f"채택 후보 `{cand}` 가 `.ax/` 밖을 바꾸지 않는다 — 머지할 것이 "
                                          f"없다, 통째 중단")
-            rc, out = _git_rc(repo, "merge", "--no-ff", f"{remote}/{cand}",
-                              "-m", f"{lab}: {dur} {ADOPT_MARK} {cand} @ {want[:12]}",
-                              "-m", f"클라우드 재검증 후보 채택 (#840) — task {tid} · "
-                                    f"candidate {cand} · head {want} · "
-                                    f"원래 조각 브랜치 {dur} 는 머지하지 않았다 (사람의 조각별 선택)")
+            rc, out = merge(f"{remote}/{cand}",
+                            f"{lab}: {dur} {ADOPT_MARK} {cand} @ {want[:12]}",
+                            f"클라우드 재검증 후보 채택 (#840) — task {tid} · "
+                            f"candidate {cand} · head {want} · "
+                            f"원래 조각 브랜치 {dur} 는 머지하지 않았다 (사람의 조각별 선택)")
             if rc != 0:
-                _git_rc(repo, "merge", "--abort")
                 return Integration(merged=merged, skipped=skipped, conflict=True, conflict_branch=cand,
                                    error=f"채택 후보 `{cand}` 머지 충돌 — 통째 중단: {out[:200]}")
             merged.append(cand)
@@ -547,10 +549,8 @@ def integrate_durables(repo: Path, *, work_id: str, target_branch: str, tasks,
                 if not _touches_outside_ax(repo, f"{remote}/{target_branch}", result):
                     ax_only.append(source)
                     continue
-                rc_s, merged_out = _git_rc(repo, "merge", "--no-ff", result,
-                                          "-m", f"{lab}: {source} @ {result[:12]}")
+                rc_s, merged_out = merge(result, f"{lab}: {source} @ {result[:12]}")
                 if rc_s != 0:
-                    _git_rc(repo, "merge", "--abort")
                     return Integration(merged=merged, conflict=True, conflict_branch=source,
                                        error=f"재작업 결과 `{source}` 머지 충돌 — 통째 중단: {merged_out[:200]}")
                 merged.append(source)
@@ -597,9 +597,8 @@ def integrate_durables(repo: Path, *, work_id: str, target_branch: str, tasks,
             ax_only.append(dur)
             logf("integrate", f"durable {dur} — 매니페스트 전용이라 머지하지 않는다 (#319 ⓐ)")
             continue
-        rc, out = _git_rc(repo, "merge", "--no-ff", f"{remote}/{dur}", "-m", f"{lab}: {dur}")
+        rc, out = merge(f"{remote}/{dur}", f"{lab}: {dur}")
         if rc != 0:
-            _git_rc(repo, "merge", "--abort")
             return Integration(merged=merged, skipped=skipped, conflict=True, conflict_branch=dur,
                                error=f"durable `{dur}` 머지 충돌 — 통째 중단: {out[:200]}")
         merged.append(dur)
@@ -1641,8 +1640,7 @@ def prune_merged_subbranches(repo: Path, *, work_id: str, round_no: int, target:
         if rc != 0:
             kept.append((ref, f"{tracking} 에서 도달 불가 — 보존 (팁 {tip})"))
             continue
-        rc, out = _git_rc(repo, "push", f"--force-with-lease=refs/heads/{ref}:{tip}",
-                          remote, "--delete", f"refs/heads/{ref}")
+        rc, out = git_branches.delete_branch(lambda *args: _git_rc(repo, *args), remote, ref, tip)
         if rc == 0:
             deleted.append((ref, tip))
             logf("advance", f"서브 브랜치 삭제 {ref} @ {tip} (전진분에 포함 · #787)")

@@ -39,6 +39,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import git_branches
 from . import branch_names
 from .attempt import WRITE_REMOTE, GitError, _git
 from .attempt import guard_or_reason as _guard_or_reason, has_commit as _has_commit, remote_tip as _remote_tip
@@ -99,29 +100,25 @@ def create(paths, work_id: str, task_id: str, *, base_commit: str,
         return c
 
     repo = Path(paths.repo)
-    try:
-        tip = _remote_tip(repo, remote, c.branch)
-        if tip:
-            # [중요] 이미 있다 — 손대지 않는다. 워커의 커밋이 여기 실려 있을 수 있다.
-            c.tip, c.existed = tip, True
-            log(f"[subbranch] {task_id} → {c.branch} 이미 있다 (tip={tip[:8]})")
-            return c
 
+    def guard_and_base() -> str:
         # [주의] **push 직전에 쓰기 가드를 확인한다** (`#329`) — 여기가 실제로 미는 자리다.
-        guard = _guard_or_reason(paths)
-        if guard:
-            c.error = guard
-            return c
+        return _guard_or_reason(paths) or _ensure_base_locally(repo, work_id, base, remote)
 
-        why = _ensure_base_locally(repo, work_id, base, remote)
-        if why:
-            c.error = why
-            return c
-
-        _git(repo, "push", remote, f"{base}:refs/heads/{c.branch}")
-        c.tip, c.created = base, True
+    try:
+        made = git_branches.create_branch(
+            lambda *args: _git(repo, *args), remote, c.branch, base,
+            tip=lambda: _remote_tip(repo, remote, c.branch), before_push=guard_and_base)
     except GitError as e:
         c.error = f"{type(e).__name__}: {e}"
+        return c
+    if made.refused:
+        c.error = made.refused
+        return c
+    c.tip, c.created, c.existed = made.tip, made.created, not made.created
+    if c.existed:
+        # [중요] 이미 있다 — 손대지 않는다. 워커의 커밋이 여기 실려 있을 수 있다.
+        log(f"[subbranch] {task_id} → {c.branch} 이미 있다 (tip={c.tip[:8]})")
         return c
 
     log(f"[subbranch] {task_id} → {c.branch} 신설 (base={base[:8]})")

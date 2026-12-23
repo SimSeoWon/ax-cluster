@@ -249,7 +249,8 @@ def test_role_payload() -> None:
                        "layer3_verify.py", "source_text.py", "utf8.py",
                        "work/branch_names.py", "work/coordinator.py",
                        "work/review.py", "work/skeleton_gate.py", "work/build_local.py",
-                       "work/usage.py", "work/gemini_report.py"},       # `#763` ax-gemini 실행부
+                       "work/usage.py", "work/gemini_report.py",        # `#763` ax-gemini 실행부
+                       "git_branches.py"},                              # `#1375` review 의 공용 git
           str(pay))
     # [주의] 이 칸은 세 번 움직였다: 옛 계약("워커에는 안 간다") → `#204` 로 claimer 폐포 추가
     #    → 2026-08-23 클라 MCP 추가(`#267`·`#261`) → **2026-08-27 claimer 폐포 제거**(`#320`,
@@ -386,7 +387,9 @@ def test_payload_split() -> None:
                            "work/branch_names.py", "work/coordinator.py", "work/review.py",
                            "work/skeleton_gate.py", "work/build_local.py",
                            # 🔴 `#763`: ax-gemini 실행부가 **끝에** 더해진다 (결정된 변경 — 기준선 이동)
-                           "work/usage.py", "work/gemini_report.py")
+                           "work/usage.py", "work/gemini_report.py",
+                           # 🔴 `#1375`: review 가 쓰는 공용 git 모듈이 **끝에** (결정된 변경 — 기준선 이동)
+                           "git_branches.py")
     for role, want in FROZEN.items():
         got = bundle.payloads_for(role)
         check(f"[중요] {role} 의 **배달 위치**가 동결값과 순서까지 같다",

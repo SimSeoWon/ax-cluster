@@ -148,7 +148,9 @@ PAYLOAD_BY_ROLE = {
                   #    `usage` 는 agy 봉투·로그 파서의 **한 곳**이라 같이 간다(두 번째 파서를 만들지 않는다).
                   #    [주의] `usage` 의 레인 호출(`call_agy`·`call_codex`)은 `layer2_verify` 를 지연
                   #    임포트하고 그것은 배달하지 않는다 — 가드가 마스터 전용이라고 말하고 멈춘다.
-                  _pair("work/usage.py"), _pair("work/gemini_report.py")),
+                  _pair("work/usage.py"), _pair("work/gemini_report.py"),
+                  # `#1375` — `work/review.py` 가 import 하는 원격 브랜치 공용 동작(표준 라이브러리뿐)
+                  _pair("git_branches.py")),
     # [중요] **worker 에는 폴링 상주가 없다** (`#320`, 2026-08-27 — `#317` 미결 ⑤ 상주 전폐).
     # `work/claimer.py`·`work/ax_safety.py` 가 여기 있었고 걷어냈다. 빌드·추론 둘 다 마스터가
     # SSH 로 민다(`layer3_verify.run_build_on_workshop` — 워커에 파이썬 payload 를 요구하지 않고

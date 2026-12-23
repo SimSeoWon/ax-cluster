@@ -674,15 +674,17 @@ def _push_delete(repo, remote: str, ref: str, tip: str, *, allow_work: str = "")
     import os
     import subprocess
 
+    from .. import git_branches
     from .coordinator import _git_cmd
     env = {k: v for k, v in os.environ.items() if k != TERMINAL_WORK_ENV}
     if allow_work:
         env[TERMINAL_WORK_ENV] = allow_work
-    r = subprocess.run(_git_cmd(repo, "push", f"--force-with-lease=refs/heads/{ref}:{tip}",
-                                remote, "--delete", f"refs/heads/{ref}"),
-                       capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=GIT_TIMEOUT, env=env)
-    return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+
+    def run(*args) -> tuple:
+        r = subprocess.run(_git_cmd(repo, *args), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT, env=env)
+        return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+    return git_branches.delete_branch(run, remote, ref, tip)
 
 
 def _terminal_note(tw: TerminalWork, deleted: list, failed: list, remote: str) -> str:
