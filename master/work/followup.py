@@ -1399,6 +1399,21 @@ def list_open_works(api, project: str) -> list:
     return [w for w in works if w.get("merge_status") != "merged"]
 
 
+def _sync_tickets(api, project: str, works, log) -> None:
+    """못 쓴 하위 티켓의 노트와 상태를 큐에 맞춘다 (`#1386`). 실패는 다음 주기가 다시 한다."""
+    if not any(w.get("tickets") for w in works):
+        return
+    try:
+        got = (api or R._default_api)("POST", "/api/v1/work-tickets/sync", {"project": project})
+    except Exception as e:                                         # noqa: BLE001
+        log("ticket", f"[주의] {project} 하위 티켓을 맞추지 못했다 — {type(e).__name__}: {e} · 다음 주기에 다시 한다")
+        return
+    for task_id, wrote in (got.get("wrote") or {}).items():
+        log("ticket", f"{task_id} 티켓에 다시 썼다 — {wrote}")
+    for task_id, why in (got.get("failed") or {}).items():
+        log("ticket", f"[주의] {task_id} 티켓에 쓰지 못했다 — {why}")
+
+
 def scan(repo, *, project: str = "", api=None, state=None, list_works=None, once=None,
          logf=None, **kw) -> dict:
     """한 주기. [중요] **할 일이 없어도 한 줄을 남긴다** — 「타이머가 죽었다」와 구분되어야 한다.
@@ -1422,6 +1437,7 @@ def scan(repo, *, project: str = "", api=None, state=None, list_works=None, once
         journal(sdir, "scan_error", project=proj, error=str(e)[:300])
         return {"ok": False, "reason": f"list_failed: {e}"}
 
+    _sync_tickets(api, proj, works, log)
     base_mark = Path(sdir) / f"baseline-{hashlib_name(repo, proj)}.json"
     first = not base_mark.exists()
     summary = {"ok": True, "project": proj, "project_source": src, "works": len(works),

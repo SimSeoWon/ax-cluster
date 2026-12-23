@@ -1,5 +1,5 @@
 """`#1381` · `#1387` 분산 작업 티켓 — 등록이 조각을 묶어 메인 작업 브랜치와 부모 하나를, 파견 직전이 태스크마다 하위
-하나를 만든다. 워커에는 아직 파견하지 않는다(`#1386`).
+하나를 만든다. 워커가 티켓으로 일하는 부분은 `test_work_ticket_run.py` 가 본다.
 
 임시 큐와 임시 Git 원격, 메모리 Redmine 으로 돈다. 실행: .venv/bin/python master/test_work_tickets.py
 """
@@ -256,9 +256,9 @@ def dispatched(rig, rm, wid: str) -> dict:
     return rig.dispatch(wid, redmine=rm)
 
 
-def held(got: dict) -> bool:
-    """하위 티켓까지 만들고 멈췄나."""
-    return not got["dispatched"] and got["reason"].startswith("티켓 — 부모 #101") and "#1386" in got["reason"]
+def linked(rig, *issues: int) -> bool:
+    """태스크마다 티켓 번호가 이어졌나."""
+    return [t.get("ticket_id") for t in rig.tasks()] == list(issues)
 
 
 def test_dispatch():
@@ -267,9 +267,8 @@ def test_dispatch():
         got = dispatched(rig, rm, wid)
         check("골조 없이 태스크마다 하위 하나", [rm.issues[i]["parent"] for i in rm.issues] == [None, 101, 101],
               str(rm.issues))
-        check("워커에는 보내지 않는다", held(got) and not rig.ran, str(got))
-        note = rig.work(wid).get("dispatch_note") or ""
-        check("사유가 큐에 남는다", note.startswith("안 걸림 — 티켓 — 부모 #101 · 사이클 1 준비 · 하위 2건"), note)
+        check("티켓을 잇고 파견한다", got["dispatched"] and len(rig.ran) == 1 and linked(rig, 102, 103),
+              f"{got} {rig.tasks()}")
         kids = [TB.parse(body(rm, i)) for i in (102, 103)]
         ids = [t["task_id"] for t in rig.tasks()]
         check("작업 위치", [(k.cycle, k.base_branch, k.base_rev, k.work_branch) for k in kids]
@@ -280,15 +279,15 @@ def test_dispatch():
               == [("A1", ("pkg/a.py",)), ("A2", ("pkg/b.py",))], str(kids[0]))
         check("혼자인 티켓", (kids[1].keep, kids[1].background, [i.id for i in kids[1].items])
               == ("c 의 이름을 바꾸지 않는다", "c 를 채운다", ["A1"]), str(kids[1]))
-        want = CB.Cycle(1, CB.READY, rig.main, works=tuple(
+        want = CB.Cycle(1, CB.RUNNING, rig.main, works=tuple(
             CB.Work(i, f"task/{wid}/r1/{t}") for i, t in zip((102, 103), ids)))
         check("사이클 1 에 하위 일감", CB.read(body(rm, 101)).cycles == (want,), body(rm, 101))
         got = dispatched(rig, rm, wid)
-        check("다시 돌려도 늘지 않는다", held(got) and "이어 감" in got["reason"] and len(rm.issues) == 3, str(got))
+        check("다시 돌려도 늘지 않는다", got["dispatched"] and len(rm.issues) == 3 and linked(rig, 102, 103), str(got))
 
         rig.push_base(wid)
         got = dispatched(rig, rm, wid)
-        check("브랜치가 바뀌면 알린다", "뒤에 바뀌었다" in got["reason"] and not rig.ran, str(got))
+        check("브랜치가 바뀌면 알린다", "뒤에 바뀌었다" in got["reason"] and len(rig.ran) == 2, str(got))
 
 
 def test_dispatch_resume():
@@ -301,7 +300,7 @@ def test_dispatch_resume():
         check("못 만든 사유가 큐에 남는다", note.startswith("안 걸림 — 티켓 — 하위 티켓을 만들지 못했다"), note)
         check("사이클에는 아직 적지 않는다", CB.read(body(rm, 101)).cycles == (CB.Cycle(1),))
         got = dispatched(rig, rm, wid)
-        check("다시 부르면 빠진 것만", held(got) and len(rm.issues) == 3, str(got))
+        check("다시 부르면 빠진 것만", got["dispatched"] and len(rm.issues) == 3, str(got))
 
     with running() as (rig, rm):
         wid = rig.register(specs(), redmine=rm).work_id
@@ -343,7 +342,8 @@ def test_cancelled_piece():
         wid = rig.register(specs(), redmine=rm).work_id
         list(rig.idx.tasks.values())[1]["status"] = "cancelled"
         got = dispatched(rig, rm, wid)
-        check("취소한 태스크는 티켓이 없다", held(got) and len(rm.issues) == 2, str(got))
+        check("취소한 태스크는 티켓이 없다", got["dispatched"] and len(rm.issues) == 2 and linked(rig, 102, None),
+              str(rig.tasks()))
 
 
 if __name__ == "__main__":

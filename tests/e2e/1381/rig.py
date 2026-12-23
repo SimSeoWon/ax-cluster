@@ -30,7 +30,7 @@ class Rig:
 
     def __init__(self, tmp: Path, *, requester: str = "master", work_id: str = "20261224_0000_demo"):
         self.tmp, self.posted, self.ran, self.calls = tmp, [], [], []
-        self.notes, self.commands = [], []      # 큐가 남긴 일감 노트 · 워커에 보낸 명령
+        self.notes, self.commands, self.grant = [], [], ""      # 큐가 남긴 일감 노트 · 워커에 보낸 명령
         self.bare = tmp / "bare.git"
         twin = tmp / PROJECT
         self.repo = twin / "repo"
@@ -205,6 +205,7 @@ class Rig:
 
         def conductor(host, user, cmd, *, on_start=None, on_exit=None, **kw):
             self.commands.append([cmd, sorted(kw)])
+            self.grant = kw.get("node_ticket_grant", "")    # 이 워커가 받은 티켓 권한
             if on_start:
                 on_start({"run_id": "0" * 32, "kind": "ssh", "task_id": kw.get("task_id", "")})
             said = agent(home, cmd)

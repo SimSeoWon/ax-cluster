@@ -137,6 +137,23 @@ INSTRUCTION = (
 )
 
 
+# 🔴 하위 티켓이 있는 태스크의 지시문 (`#1386`). 할 일은 티켓에 있고, 뒤쪽 규칙은 위 지시문과 같은 글자다.
+WORK_TICKET_INSTRUCTION = (
+    "Follow the ax-work skill, including its section 8 on ticket work. Read it by path at .agents/skills/ax-work/SKILL.md and the "
+    "machine config at .ax/config.json - both are excluded from git, so search tools that honor ignore files will not list them. "
+    "You are on the assigned branch already. "
+    "This message is dispatched work from the AX master, not a human chat: the plan was already approved when the task was registered. "
+    "Do not ask for approval, do not propose a plan for review, do not wait for confirmation. "
+    "The work instructions are in ticket {issue_id}, not in code comments. Read it with the ax-client tool work_get_ticket. "
+    "If the tool is missing or refuses, do not guess the work: say so and stop with RESULT: BLOCKED. "
+    "Then call work_start_ticket once and carry out every item in the ticket, in the order the ticket gives. "
+    "If last_feedback in the ticket is not empty, it says why the previous attempt was rejected. "
+    "The files of this task are: {files}. Create a listed file that does not exist yet. "
+    "If an item cannot be done as written, do not change its meaning and do not work around it: call work_report_blocked with the "
+    "item ID and what does not match, then stop with RESULT: BLOCKED. "
+) + INSTRUCTION[INSTRUCTION.index("Judge from the source files"):]
+
+
 def _log(d: Path, msg: str) -> None:
     """`<job 디렉토리>/launcher.log` 에 시각과 함께 한 줄 덧붙인다. **예외를 던지지 않는다.**"""
     try:
@@ -220,15 +237,17 @@ NODE_TICKET_INSTRUCTION = (
     "Keep the ticket open for review. Keep the ticket grant out of notes and output."
 )
 
-def instruction(files, self_repo: bool = False, health_marks=()) -> str:
+def instruction(files, self_repo: bool = False, health_marks=(), work_ticket_id: int = 0) -> str:
     """지휘자 지시문 — 마스터 `runner.worker_command` 와 같은 조립(지시문 + 자기 저장소 문장 + 확정 H 문장)."""
     note = health_note(health_marks)
-    return (INSTRUCTION.format(files=", ".join(str(f) for f in files) or "(none given)")
+    text = WORK_TICKET_INSTRUCTION if work_ticket_id else INSTRUCTION
+    return (text.format(files=", ".join(str(f) for f in files) or "(none given)", issue_id=work_ticket_id)
             + (" " + SELF_REPO_NOTE if self_repo else "") + (" " + note if note else ""))
 
 
 def build_argv(root: Path, files, approvals=(), self_repo: bool = False,
-               mode: str = DEFAULT_MODE, node_issue_id: int | None = None, health_marks=()) -> list:
+               mode: str = DEFAULT_MODE, node_issue_id: int | None = None, health_marks=(),
+               work_ticket_id: int = 0) -> list:
     """지휘자 인자. 🔴 **여기가 플래그의 주인이다** — 마스터가 주지 않는다.
 
     codex: `agent_command` 의 codex 절과 같은 값을 쓴다: 쓰기는 작업공간으로 묶고 네트워크만 연다
@@ -239,7 +258,7 @@ def build_argv(root: Path, files, approvals=(), self_repo: bool = False,
     목록 밖 모드는 `ValueError` — 호출부(`run_job`)가 먼저 거르므로 여기 오면 계약 위반이다.
     """
     # `#1067` — 노드 지시문도 `self_repo` 면 같은 사실 문장을 붙인다(#1039 노드 경로가 빠뜨렸다).
-    text = (instruction(files, self_repo, health_marks) if node_issue_id is None else
+    text = (instruction(files, self_repo, health_marks, work_ticket_id) if node_issue_id is None else
             NODE_TICKET_INSTRUCTION.format(issue_id=node_issue_id)
             + (" " + SELF_REPO_NOTE if self_repo else ""))
     if mode == "claude":
@@ -610,6 +629,9 @@ def run_job(root: Path, d: Path) -> int:
     files = job.get("files") or []
     node_ticket = "node_issue_id" in job
     node_issue_id = job.get("node_issue_id")
+    work_ticket_id = job.get("work_ticket_id")               # `#1386` — 분산 작업의 하위 티켓
+    ticket = node_ticket or work_ticket_id is not None
+    ticket_no = node_issue_id if node_ticket else work_ticket_id
     grant = ""
     exit_confirmed = True
     limit = int(job.get("timeout") or 3600)
@@ -629,7 +651,7 @@ def run_job(root: Path, d: Path) -> int:
         _log(d, f"결과 기록 — rc={rc} · 전체 {int(time.monotonic() - t0)}초 · done.flag 를 쓴다")
         (d / DONE).write_text(str(job.get("request_id") or "done"), encoding="utf-8")
         return rc
-    if node_ticket:
+    if ticket:
         try:
             grant_path = d / TICKET_GRANT
             grant = grant_path.read_text(encoding="ascii").strip()
@@ -637,7 +659,7 @@ def run_job(root: Path, d: Path) -> int:
         except (OSError, UnicodeError):
             out = "[런처] 노드 티켓 권한 파일을 읽고 정리하지 못했다"
             return finish()
-        if type(node_issue_id) is not int or node_issue_id < 1 or not grant or "\n" in grant or "\r" in grant:
+        if type(ticket_no) is not int or ticket_no < 1 or not grant or "\n" in grant or "\r" in grant:
             out = "[런처] 노드 티켓 번호 또는 권한이 유효하지 않다"
             return finish()
     reason = stopped()
@@ -659,7 +681,7 @@ def run_job(root: Path, d: Path) -> int:
         rc, out = SESSION0_REFUSE_RC, f"ERROR [런처] {s0}\nRESULT: BLOCKED"
         _log(d, f"🔴 세션 0 거절 — SessionId={sid} · {s0}")
         return finish()
-    ticket_args = {"node_issue_id": node_issue_id} if node_ticket else {}
+    ticket_args = {"node_issue_id" if node_ticket else "work_ticket_id": ticket_no} if ticket else {}
     approvals = list(job.get("approvals") or ())
     assignment = re.fullmatch(r"node-[0-9]+-([0-9a-f]{32})", str(job.get("task_id", ""))) if node_ticket else None
     if mode == "codex" and assignment:
@@ -687,7 +709,7 @@ def run_job(root: Path, d: Path) -> int:
         kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         kw["start_new_session"] = True
-    if node_ticket:
+    if ticket:
         kw["env"] = {**os.environ, "AX_NODE_TICKET_GRANT": grant}
         if assignment:
             _log(d, f"[ax-node-ticket] stage=launcher assignment={assignment[1]} grant=present")

@@ -52,6 +52,7 @@ from pathlib import Path
 
 from ..client import bundle
 from . import runner
+from . import ticket_run
 from . import worker_reservation as _WR
 from .skeleton import SkeletonError, parse_files
 
@@ -582,7 +583,8 @@ def prescreen_nowork(paths, work_id: str, *, api=runner._api) -> list:
     try:
         got = api("GET", f"/api/v1/works/{work_id}") or {}
         pend = [t for t in (got.get("tasks") or [])
-                if str(t.get("status") or "") == "pending"]
+                if str(t.get("status") or "") == "pending"
+                and not t.get("ticket_id")]                  # `#1386` — 할 일이 골조가 아니라 티켓에 있다
     except Exception as e:                                   # noqa: BLE001
         _log(f"[nowork] [주의] {work_id} 사전 훑기 생략 — 조회 실패 {type(e).__name__}: {e}")
         return out
@@ -725,6 +727,9 @@ def dispatch_task(paths, facts, task, *, api=runner._api, work_id: str = "", ord
     work_id = (work_id or "").strip() or str(task.get("work_id") or "")
     if not work_id:
         raise DispatchError(f"work_id 가 없다 — 작업 브랜치를 못 정한다 (task={task_id})")
+    if ticket_run.ticket_id(task):                           # `#1386` — 티켓이 있는 태스크
+        return ticket_run.dispatch(paths, facts, task, work_id=work_id, order=order, api=api, mode=mode,
+                                   timeout=timeout, runner_=runner_, reader=reader, ssh=ssh, watch=watch)
 
     # [중요] **읽을 지시서 문서가 없다** (매니페스트 철거 2026-09-02). 종전에는 등재 시점
     #    문서를 되읽어 기준 절만 다시 풀었다. 그 문서는 등재 시점(골조 없음)에 조립돼
@@ -1057,6 +1062,7 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
 
     task_id = str(task.get("task_id") or task.get("id") or "")
     epoch = task.get("epoch")
+    ticket = ticket_run.ticket_id(task)
     author = {"lane": ""}
     from . import llm_policy as _LP
     # #840 ② — 앞 시도들에서 형식·사실 검사에 진 클라우드(누적 표지, `last_feedback`)
@@ -1086,8 +1092,9 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
             if _m != "lane":
                 author["lane"] = _m
                 _log(f"[mode] {tid} 지휘자={_m} (출처 {_src}) — 워커에서 실행한다")
+                _ticket = {"ticket": ticket_run.grant(task, f.host, timeout)} if ticket else {}
                 _rc, _out = runner.run_worker(f, tid, files=files, runner=None,
-                                              mode=_m, timeout=timeout, **(watch or {}))
+                                              mode=_m, timeout=timeout, **_ticket, **(watch or {}))
                 # 🔴 [중요] **지휘자가 자기 입으로 한 말을 남긴다** (`#391`). 종전에는 이
                 #    `_out` 을 아무도 안 받아서, 워커에서 무슨 일이 있었는지가 통째로 사라졌다.
                 #    `.2` 의 codex 가 *"파일 쓰기 도구가 실패했다"* 고 말하고 있었는데 마스터에는
@@ -1103,9 +1110,15 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
                 # `#764` 3a — 위임 여부(codex 는 명령 이벤트 · claude 는 미상)
                 for _dl in runner.delegation_notes(_out):
                     _log(f"[agent] {tid} @{f.host} {_dl}")
+                generation["refused"] = ticket_run.reported(api, tid) if ticket else ""
+                if generation["refused"]:                    # 손댄 것이 있어도 커밋하지 않는다
+                    return 1, generation["refused"]
                 return _rc, _out
             from . import lanes as _LN
-            skel = _skeleton_at(paths, base, files)
+            text = {"ticket": ticket_run.lane_text(task)} if ticket else {}
+            if ticket:
+                ticket_run.sync(api, tid, log=_log, started=True)
+            skel = (ticket_run.sources if ticket else _skeleton_at)(paths, base, files)
             if not skel:
                 _log(f"[lane] {tid} 골조를 못 읽었다 — 생성 중단")
                 return 1, "RESULT: BLOCKED - skeleton unavailable"
@@ -1116,7 +1129,7 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
                 _log(f"[lane] {tid} 앞 재시도에서 진 클라우드 {', '.join(excluded)} — "
                      f"다른 클라우드로만 다시 쓴다 (#840 ②)")
             got, tried = _LN.run_chain(f, skel, timeout=timeout, logf=_log, excluded=excluded,
-                                       note=_health_note(paths, skel, tid, _log))
+                                       note=_health_note(paths, skel, tid, _log), **text)
             generation["attempts"] = [dict(lane=t.lane, kind=t.failure_kind or
                                            ("success" if t.ok else "error")) for t in tried]
             if got is None and not tried and excluded:
@@ -1139,7 +1152,7 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
             author["lane"] = got.lane
             generation.update(needs_revalidation=got.needs_revalidation,
                               model=got.lane, provenance=got.provenance,
-                              skeleton=skel, prompt=_LN.build_prompt(skel))
+                              skeleton=skel, prompt=_LN.build_prompt(skel, **text))
             return 0, _U.envelope(f"RESULT: DONE (lane={got.lane})",
                                   _U.meta_from_usage(got.usage))
 
@@ -1220,7 +1233,8 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
             return _skip(Verdict(False, "unsupported_target",
                                  warnings=["프로필 work_exts 밖 검증 대상"]))
         decl = D.from_commit(paths, base, kind=kind, work_exts=prof.get("work_exts"),
-                             target_files=list(files), per_class=None, total=None)
+                             target_files=list(files), per_class=None, total=None,
+                             written=dict(files) if ticket else None)
         # 🔴 층2 판정자는 클라우드(agy·claude)라 **글자 예산을 두지 않는다** (`#780`, 사용자 결정
         #    2026-10-10). 종전 16000/64000 은 로컬 LLM 예산을 물려받은 숫자였고, `client_mcp.TOOLS`
         #    (17,905자) 하나가 잘려 #777 의 두 조각이 판정 생략 → 차단됐다.
@@ -1252,6 +1266,8 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
     c = wcommit.run(facts, task, work_id=work_id, base_commit=(checkout or base), want=want,
                     llm=llm, ssh=ssh, reader=reader, baseline=baseline, branch=branch,
                     verifier=verifier)
+    if ticket:
+        ticket_run.unchanged(c)
 
     res = Response(task_id=task_id, worker=facts.host, want=list(c.want),
                    files=dict(c.files), base_commit=base, epoch=epoch)
@@ -1365,7 +1381,8 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
         #    않고 있었다** — 배관은 있고 만드는 코드가 0건이었다(`#388` 과 같은 병).
         from . import workmodel as WM
         decision = WM.decide_failure(task, issues=issues, notes=c.notes, summary=c.summary,
-                                     stage=c.stage, layer2_failure=c.layer2_failure)
+                                     stage=c.stage, layer2_failure=c.layer2_failure,
+                                     refused=generation.get("refused") or "")
         # A chain with a format/fact/call/write failure is not a quota release
         # merely because another attempt's diagnostic contains quota words.
         # 🔴 #840 ② — 비교는 `wcommit.STAGE_LLM` 으로 한다. 종전 `"llm"` 은 wcommit 이 쓰는
@@ -1402,6 +1419,9 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
             # 🔴 **즉시 요청자에게 알린다** — 라운드 끝까지 기다리면 그동안 요청자는
             #    아무것도 못 듣는다(`#399` · 2026-09-12 소프트 프리징의 그 자리).
             notice_args = (task, env_hit, c.summary, "env")
+        elif decision.kind == WM.REFUSED:                    # `#1386` — 티켓대로는 할 수 없다
+            res.reason = decision.reason
+            _log(f"[ticket] {task_id} 재시도 없이 멈춘다 — {decision.reason}")
         elif decision.kind == WM.SKELETON:
             res.notes.append(f"[중요] 골조 결함 의심 — {decision.reason} · 골조 변경 결정 필요")
         # 검증 인프라·판정 계약 실패는 작성 코드를 다시 사도 고쳐지지 않는다.
@@ -1436,7 +1456,10 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
         if lane_tag:
             res.notes.append(f"[주의] 형식·사실 검사에 진 클라우드 {lane_tag} — 재시도는 다른 클라우드로만 (#840 ②)")
         r_result = r_base = ""
-        if verdict == _RV.REVISE:
+        if verdict == _RV.REVISE and ticket:
+            r_result = _RV.REVISE
+            _log(f"[ticket] {task_id} {attempt}/{_RV.MAX_ATTEMPTS} — 사유를 티켓에 적고 다시 맡긴다")
+        elif verdict == _RV.REVISE:
             try:
                 emb = _RV.embed(paths, work_id, task_id, issues=issues, attempt=attempt + 1,
                                 targets=c.want, round_no=int(task.get("round") or 0), logf=_log)
@@ -1464,15 +1487,19 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
             _detail = res.reason if auth_hit else c.summary
             if lane_tag:                                     # 앞 600자 안에 들도록 맨 앞에
                 _detail = f"{lane_tag} {_detail}"
-            runner.submit_fail(task_id, _reason, WM.failure_detail(_detail, decision.kind, fp),
-                               epoch=epoch, worker_id=facts.host, api=api,
-                               result=r_result, new_base_commit=r_base,
-                               infra_undecided=infra_undecided)
+            _told = WM.failure_detail(_detail, decision.kind, fp)
+            if decision.kind != WM.REFUSED:                  # 워커가 보고할 때 큐가 이미 닫았다
+                runner.submit_fail(task_id, _reason, ticket_run.feedback(_told, issues) if ticket else _told,
+                                   epoch=epoch, worker_id=facts.host, api=api,
+                                   result=r_result, new_base_commit=r_base,
+                                   infra_undecided=infra_undecided)
         except Exception as e:                               # noqa: BLE001
             res.notes.append(f"[주의] 반납도 실패했다 — {type(e).__name__}: {e}")
         if notice_args:
             n_task, n_marker, n_summary, n_kind = notice_args
             _notify_blocked(task_id, n_task, n_marker, n_summary, kind=n_kind, api=api)
+    if ticket:
+        ticket_run.sync(api, task_id, log=_log)
     return res
 
 

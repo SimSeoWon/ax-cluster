@@ -16,6 +16,7 @@ import threading
 
 from fastapi import FastAPI, HTTPException, Request
 
+from ..work.workmodel import REFUSED_REASON as REPORTED
 from .gates import ServerContext
 from .logic import submission, submit_fail
 from .logic_persist import _save_task
@@ -23,7 +24,6 @@ from .models import TaskTicketReq, WorkTicketBlockedReq, WorkTicketStartReq, Wor
 from .persistence import _read_md, _tq_log
 
 STARTED, DONE, BLOCKED = "진행", "해결", "검토"
-REPORTED = "이 티켓대로는 할 수 없다"           # 실패 사유 — 워커의 보고
 _writing = threading.Lock()                     # 같은 노트를 두 번 쓰지 않게 티켓 쓰기를 한 줄로 세운다
 
 

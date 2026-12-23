@@ -1352,6 +1352,11 @@ def merge_mcp_json(prev_text: str, facts: HostFacts) -> str:
 WORK_TICKET_TOOLS = ("work_get_ticket", "work_start_ticket", "work_report_blocked")
 
 
+def approved_tools(work_ticket: bool = False) -> tuple:
+    """워커의 codex 에 승인할 도구. 티켓이 있는 파견은 티켓 도구만 쓴다."""
+    return WORK_TICKET_TOOLS if work_ticket else tuple(t for t in client_tool_names() if t not in WORK_TICKET_TOOLS)
+
+
 def client_tool_names() -> tuple:
     """배달되는 클라 MCP 가 **실제로 노출하는** 도구 이름. 선언은 `TOOLS` 하나다 (`#402`).
 
@@ -1381,7 +1386,7 @@ def client_tool_names() -> tuple:
     return names
 
 
-def codex_approval_flags(server: str = "") -> str:
+def codex_approval_flags(server: str = "", *, work_ticket: bool = False) -> str:
     """`codex exec` 에 실을 **도구별 승인** `-c` 플래그들. 없으면 빈 문자열.
 
     [중요] **파일이 아니라 명령줄이다** — `runner.py` 가 `windows.sandbox`·`network_access` 를
@@ -1392,7 +1397,7 @@ def codex_approval_flags(server: str = "") -> str:
     """
     srv = server or MCP_SERVER_NAME
     return " ".join(f'-c mcp_servers.{srv}.tools.{t}.approval_mode="approve"'
-                    for t in client_tool_names() if t not in WORK_TICKET_TOOLS)
+                    for t in approved_tools(work_ticket))
 
 
 def codex_mcp_cmd(facts: HostFacts, name: str) -> str:

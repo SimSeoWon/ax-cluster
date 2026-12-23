@@ -4,7 +4,7 @@
 섹션(`cycle_block`)에 사이클의 상태 · 시작 리비전 · 하위 일감 · 작업 브랜치가 쌓인다.
 
     등록        관계 있는 조각을 한 태스크로 묶음 → 부모 일감 → 사이클 1 「준비」 → 태스크 → 메인 작업 브랜치
-    파견 직전   하위 티켓 → 섹션에 시작 리비전과 하위 일감 → 멈춤(`HOLD`)
+    파견 직전   하위 티켓 → 섹션에 시작 리비전과 하위 일감 → 태스크에 티켓 번호 → 사이클 「진행 중」
 
 [중요] 티켓을 못 만들면 파견하지 않는다. 다시 부르면 이미 만든 티켓을 쓰고 이어 간다.
 [중요] 조각의 배정과 재시도 상태는 큐가 기준이다. 하위 티켓 닫기와 다음 사이클은 여기 없다(`#1314` N6).
@@ -29,7 +29,6 @@ ITEM_TEXT = ("id", "type", "kind", "target", "todo")
 ITEM_FIELDS = (*ITEM_TEXT, "files", "code")
 REQUESTER = "마스터"
 _CLOSED = ("submitted", "verified", "failed", "cancelled")
-HOLD = "하위 티켓까지 만들고 멈춘다. 워커가 티켓으로 일하는 기능(#1386)이 아직 없다"
 
 
 class WorkTicketError(RuntimeError):
@@ -232,6 +231,20 @@ def _publish_child(rm, child: TB.Child, *, title: str, project: str, version: st
     return got["id"]
 
 
+def _start(rm, call, issue: int, cycle: CB.Cycle, tasks: dict) -> None:
+    """태스크마다 티켓 번호를 큐에 적고 사이클을 「진행 중」으로 바꾼다. 이미 한 것은 건너뛴다."""
+    for w in cycle.works:
+        task = tasks.get(w.branch)
+        if task and int(task.get("ticket_id") or 0) != w.issue:
+            got = call("POST", f"/api/v1/tasks/{task['task_id']}/ticket", {"ticket_id": w.issue})
+            if not (got or {}).get("ok"):
+                raise WorkTicketError(f"태스크 {task['task_id']} 에 티켓 #{w.issue} 을 잇지 못했다 — {got}")
+    if cycle.state != CB.RUNNING:
+        saved = CB.save(issue, lambda old: CB.revise(old, state=CB.RUNNING), rm=rm)
+        if not saved["ok"]:
+            raise WorkTicketError(f"부모 일감 #{issue} 의 사이클을 「{CB.RUNNING}」으로 바꾸지 못했다 — {saved['why']}")
+
+
 def open_cycle(paths, work_id: str, *, call, rm) -> str | None:
     """하위 티켓을 만들고 사이클에 적는다 → 한 줄 결과. 티켓 작업이 아니면 None, 못 하면 `WorkTicketError`."""
     got = call("GET", f"/api/v1/works/{work_id}") or {}
@@ -262,6 +275,7 @@ def open_cycle(paths, work_id: str, *, call, rm) -> str | None:
         missing = [b for b, t in tasks.items() if b not in known and t.get("status") not in _CLOSED]
         if missing:
             raise WorkTicketError(f"하위 티켓이 없는 조각이 있다 — {', '.join(missing)}")
+        _start(rm, call, issue, cycle, tasks)
         return f"부모 #{issue} · 사이클 {no} 이어 감 · 하위 {len(cycle.works)}건"
     _check_descends(paths, base.branch, parent.start_rev, base.commit)
     project = ProjectConfig.load(paths.config).redmine_project
@@ -275,7 +289,8 @@ def open_cycle(paths, work_id: str, *, call, rm) -> str | None:
     saved = CB.save(issue, lambda old: CB.revise(old, start_rev=base.commit, works=tuple(works)), rm=rm)
     if not saved["ok"]:
         raise WorkTicketError(f"부모 일감 #{issue} 의 사이클을 고치지 못했다 — {saved['why']}")
-    return f"부모 #{issue} · 사이클 {no} 준비 · 하위 {len(works)}건"
+    _start(rm, call, issue, saved["section"].cycles[-1], tasks)
+    return f"부모 #{issue} · 사이클 {no} 진행 중 · 하위 {len(works)}건"
 
 
 def before_dispatch(paths, work_id: str, *, api=None, rm=None) -> tuple[bool, str]:
@@ -285,7 +300,7 @@ def before_dispatch(paths, work_id: str, *, api=None, rm=None) -> tuple[bool, st
         from master import redmine as rm
     try:
         said = open_cycle(paths, work_id, call=api or runner._api, rm=rm)
-        return (True, "티켓 작업이 아니다") if said is None else (False, f"티켓 — {said} · {HOLD}")
+        return True, "티켓 작업이 아니다" if said is None else f"티켓 — {said}"
     except Exception as e:                                # noqa: BLE001 — 사유를 큐에 남기고 다음 회차에 다시 한다
         said = str(e) if isinstance(e, (WorkTicketError, TB.TicketError)) else f"{type(e).__name__}: {e}"
         return False, f"티켓 — {said}"

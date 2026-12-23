@@ -136,9 +136,12 @@ def work_headers(paths, commit: str, *, main_branch: str = "main") -> list:
                    if ln.strip().lower().endswith(HEADER_SUFFIXES)})
 
 
+NEW_FILE = "(new file: it does not exist in the base commit, so there is no earlier declaration to compare with)"
+
+
 def from_commit(paths: ProjectPaths, commit: str, *, main_branch: str = "main",
                 per_class=PER_CLASS, total=TOTAL,
-                kind: str = "unreal", work_exts=None, target_files=None) -> Declarations:
+                kind: str = "unreal", work_exts=None, target_files=None, written=None) -> Declarations:
     """그 work 의 동결 계약 헤더를 **base 커밋에서** 읽는다. **읽기 전용.**
 
     [중요] `per_class`/`total` 이 `None` 이면 **글자 예산이 없다** (`#780`, 2026-10-10). 예산은
@@ -164,7 +167,7 @@ def from_commit(paths: ProjectPaths, commit: str, *, main_branch: str = "main",
     ensure_commit(paths, commit)
     used = 0
     selection = _work_declaration_selection(paths, commit, main_branch=main_branch, kind=kind,
-                                            work_exts=work_exts, target_files=target_files)
+                                            work_exts=work_exts, target_files=target_files, written=written)
     for rel in sorted(selection):
         if total is not None and used >= total:
             d.dropped.append(rel)                     # [중요] 조용히 빼지 않는다
@@ -173,7 +176,10 @@ def from_commit(paths: ProjectPaths, commit: str, *, main_branch: str = "main",
         room = min(caps) if caps else None
         text = _mirror_git(paths, "show", f"{commit}:{rel}", check=False)
         if not (text or "").strip():
-            d.missing.append(rel)
+            if rel in (written or {}):                # 새로 만든 파일은 기준 선언이 없는 것이 맞다
+                d.blocks.append((pathlib.PurePosixPath(rel).stem, rel, NEW_FILE))
+            else:
+                d.missing.append(rel)
             continue
         want = selection[rel]
         if rel.lower().endswith(".py"):
@@ -374,13 +380,14 @@ def _module_file(module: str, available: set):
 
 def _work_declaration_selection(paths, commit: str, *, main_branch: str = "main",
                                 kind: str = "unreal", work_exts=None,
-                                target_files=None) -> dict:
+                                target_files=None, written=None) -> dict:
     """`{경로: None(모듈 전체) | {"names": 이름, "attrs": 속성}}`.
 
     🔴 import 확장은 **이 조각의 대상 파일에서만** 시작한다 (#780, 실측 2026-10-10). 종전에는
     골조가 바꾼 모든 파일의 import 를 따라가 다른 조각이 쓰는 모듈(`client_mcp.py` 22,332자)까지
     실었고, 그것이 잘려 모든 조각이 `grounding_incomplete` 로 막혔다. 골조가 바꾼 파일 자체는
     동결 계약이므로 그대로 싣는다.
+    `written` (`#1386`) 은 워커가 쓴 본문이다. 기준 커밋에 없는 새 파일은 이 본문의 import 를 따라간다.
     """
     suffixes = HEADER_SUFFIXES + ((".py",) if kind == "code" else ())
     if work_exts is not None:
@@ -419,9 +426,10 @@ def _work_declaration_selection(paths, commit: str, *, main_branch: str = "main"
 
     # 대상이 참조하는 기존 모듈도 동결 커밋에서 읽는다. 외부 패키지는 tree에 없으므로 제외.
     for rel in roots:
-        if not rel.endswith(".py") or rel not in available:
+        new = rel not in available and rel in (written or {})
+        if not rel.endswith(".py") or (rel not in available and not new):
             continue
-        tree = _parse_python(_mirror_git(paths, "show", f"{commit}:{rel}"), rel)
+        tree = _parse_python(written[rel] if new else _mirror_git(paths, "show", f"{commit}:{rel}"), rel)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -449,6 +457,8 @@ def _work_declaration_selection(paths, commit: str, *, main_branch: str = "main"
                     if submodule:                     # `from pkg import module`
                         want(submodule,
                              attrs=_attribute_uses(tree, alias.asname or alias.name))
+                    elif package and new:             # 없는 이름을 썼는지는 층2 가 모듈 전체를 보고 판정한다
+                        want(package)
                     elif package:                     # `from X import a` — a 의 선언만
                         want(package, names=[alias.name])
     return selected

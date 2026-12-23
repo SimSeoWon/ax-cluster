@@ -32,6 +32,7 @@ followup 이 큐에 없는 사유 키를 읽어 「사유 없음」만 찍던 �
     verification 마스터 층2 검증 불가 — 큐 표지 `infra_undecided`(#821)  → notify_human
                  (라운드 공지에만 실린다 · 라운드를 rejected 로 만들지 않는다)
     skeleton     같은 동결 위반이 반복 — 골조 결함                       → notify_human
+    refused      워커의 「이 티켓대로는 할 수 없다」 보고 (`#1386`)     → notify_human
     unknown      표지 없음 · 미상 상태 · stuck                          → notify_human
 
 🔴 **골조 결함 규칙** (사용자 결정 2026-10-11 — 「같은 위반의 반복」): 이번 라운드 조각이
@@ -72,14 +73,15 @@ MAX_ATTEMPTS = _RV.MAX_ATTEMPTS
 # ── 실패 종류 · 권고 ────────────────────────────────────────────────────────
 CODE, QUOTA, ENVIRONMENT, AUTH = "code", "quota", "environment", "auth"
 REPEAT, CAP, CANCELLED, SKELETON, UNKNOWN = "repeat", "cap", "cancelled", "skeleton", "unknown"
-VERIFICATION = "verification"
-KINDS = (CODE, QUOTA, ENVIRONMENT, AUTH, REPEAT, CAP, CANCELLED, SKELETON, UNKNOWN, VERIFICATION)
+VERIFICATION, REFUSED = "verification", "refused"
+REFUSED_REASON = "이 티켓대로는 할 수 없다"        # 워커의 보고를 큐가 적는 실패 사유 (`#1386`)
+KINDS = (CODE, QUOTA, ENVIRONMENT, AUTH, REPEAT, CAP, CANCELLED, SKELETON, UNKNOWN, VERIFICATION, REFUSED)
 
 RETRY, REASSIGN, NOTIFY_HUMAN, STOP, NONE = "retry", "reassign", "notify_human", "stop", "none"
 ACTION_OF = {
     CODE: RETRY, QUOTA: REASSIGN, ENVIRONMENT: REASSIGN, AUTH: NOTIFY_HUMAN,
     REPEAT: STOP, CAP: NOTIFY_HUMAN, CANCELLED: NONE, SKELETON: NOTIFY_HUMAN,
-    UNKNOWN: NOTIFY_HUMAN, VERIFICATION: NOTIFY_HUMAN,
+    UNKNOWN: NOTIFY_HUMAN, VERIFICATION: NOTIFY_HUMAN, REFUSED: NOTIFY_HUMAN,
 }
 
 KIND_MARK = re.compile(r"(?:^|\] )\[kind:([a-z]+)\](?: |$)")
@@ -116,13 +118,15 @@ def skeleton_evidence(task: dict, issues) -> str:
 
 
 def decide_failure(task: dict, *, issues, notes=(), summary: str = "", stage: str = "",
-                   layer2_failure: str = "") -> FailureDecision:
+                   layer2_failure: str = "", refused: str = "") -> FailureDecision:
     """원전 verifier.classify/revise 검출기를 사용한 순수 판단 (#363 2단계).
 
     인증·한도·환경의 처분과 층2 검증 불가를 보존한다. 골조 증거는 출력 반복보다
     우선한다. 이 태스크의 현재 실패와 직전 피드백만 판단하며, 다른 워커의
     실행이나 할당은 제어하지 않는다. 형제 조각은 work 종료 때 종합한다.
     """
+    if refused:
+        return FailureDecision(_RV.REJECT, REFUSED, reason=refused)
     attempt = int(task.get("attempt_count") or 1)
     texts = list(notes) + [summary]
     auth = "" if stage == "층2" else _RV.authentication_failure(texts)
@@ -307,6 +311,8 @@ class WorkTask:
             # 🔴 `#821` — 큐 레코드의 표지가 우선한다(사유 문구로 추정하지 않는다).
             why = str(raw.get("fail_reason") or "").strip()
             return VERIFICATION, (why or "인프라 서버 오동작 — 판단 불가") + " (infra_undecided)"
+        if st == "failed" and raw.get("fail_reason") == REFUSED_REASON:
+            return REFUSED, f"{REFUSED_REASON} — {str(raw.get('fail_detail') or '')[:200]}"
         texts = reason_texts(raw)
         saved = next((stored_kind(s) for s in texts if stored_kind(s)), "")
         if saved:

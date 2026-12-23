@@ -188,6 +188,9 @@ def claim_task(idx: TaskIndex, worker_id: str, verify_capable: bool = False,
         for t in candidates:
             if not _matches_claim_scope(idx, t, "", want_work):
                 continue
+            # `#1386` — 티켓 작업인데 하위 티켓이 아직 없으면 손으로 돌린 파견에도 주지 않는다
+            if (idx.works.get(t.get("work_id")) or {}).get("tickets") and not t.get("ticket_id"):
+                continue
             # [중요] #204 — 유형 필터: 신고한 유형이 아니면 이 워커의 후보가 아니다.
             #    능력(requires)과 별개 축 — 빌드 claimer 가 infer 일감을 훔치지 않게.
             if type_set is not None and str(t.get("type") or "") not in type_set:

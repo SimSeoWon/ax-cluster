@@ -122,6 +122,22 @@ INSTRUCTION = (
     "(use RESULT: BLOCKED if you could not finish, and say why above it)."
 )
 
+# 🔴 하위 티켓이 있는 태스크의 지시문 (`#1386`). 할 일은 티켓에 있고, 뒤쪽 규칙은 위 지시문과 같은 글자다.
+WORK_TICKET_INSTRUCTION = (
+    "Follow the ax-work skill, including its section 8 on ticket work. Read it by path at .agents/skills/ax-work/SKILL.md and the "
+    "machine config at .ax/config.json - both are excluded from git, so search tools that honor ignore files will not list them. "
+    "You are on the assigned branch already. "
+    "This message is dispatched work from the AX master, not a human chat: the plan was already approved when the task was registered. "
+    "Do not ask for approval, do not propose a plan for review, do not wait for confirmation. "
+    "The work instructions are in ticket {issue_id}, not in code comments. Read it with the ax-client tool work_get_ticket. "
+    "If the tool is missing or refuses, do not guess the work: say so and stop with RESULT: BLOCKED. "
+    "Then call work_start_ticket once and carry out every item in the ticket, in the order the ticket gives. "
+    "If last_feedback in the ticket is not empty, it says why the previous attempt was rejected. "
+    "The files of this task are: {files}. Create a listed file that does not exist yet. "
+    "If an item cannot be done as written, do not change its meaning and do not work around it: call work_report_blocked with the "
+    "item ID and what does not match, then stop with RESULT: BLOCKED. "
+) + INSTRUCTION[INSTRUCTION.index("Judge from the source files"):]
+
 # 🔴 마운트가 마스터 자신의 저장소(AXCluster)일 때만 지시문 끝에 붙이는 사실 문장 (`#783`, 사용자 2026-10-10).
 #    그 체크아웃의 AGENTS.md·CLAUDE.md 는 사람이 앉은 마스터 세션용 규칙이다 — 무인 워커의 codex 가
 #    「실패는 보고하는 자리」를 읽고 검색 0건(rg exit 1)에 BLOCKED 로 멈췄다(실측 2026-10-10 `.43`).
@@ -508,7 +524,8 @@ def pick_worker(facts: list, requires=(), *, clean=None, need_agent: bool = True
     return p
 
 
-def agent_command(facts, path: str, instr: str, *, mode: str, node_assignment_id: str = "") -> str:
+def agent_command(facts, path: str, instr: str, *, mode: str, node_assignment_id: str = "",
+                  work_ticket: bool = False) -> str:
     """워커에서 도는 **지휘자** 한 줄 (`#385`). `mode` 는 `claude` 또는 `codex`.
 
     [중요] 지시문은 **갈래를 만들지 않는다** — 실측 2026-09-08(리포트 56 ⓒ): codex 가
@@ -591,7 +608,7 @@ def agent_command(facts, path: str, instr: str, *, mode: str, node_assignment_id
         #    결정론 게이트가 LLM 판단보다 앞선다는 원칙과 어긋난다.
         #    [주의] 파일이 아니라 **명령줄**인 것은 바로 위 `windows.sandbox` 와 같은 근거다
         #    (*"앱이 관리하는 파일을 고치지 않는다"*) — `codex mcp add` 로는 쓸 수도 없다.
-        appr = bundle.codex_approval_flags()
+        appr = bundle.codex_approval_flags(work_ticket=work_ticket)
         # The correlation ID travels independently so the MCP can log a missing grant.
         ticket_trace = (
             f"-c {shlex.quote('mcp_servers.ax-client.env.AX_NODE_TICKET_TRACE_ID=' + json.dumps(node_assignment_id))} "
@@ -739,7 +756,7 @@ def dispatch_marks(files) -> list:
         return []
 
 
-def worker_command(facts, task_id: str, files=(), *, mode: str = "claude") -> str:
+def worker_command(facts, task_id: str, files=(), *, mode: str = "claude", ticket_id: int = 0) -> str:
     """워커에서 실제로 도는 한 줄. [중요] **경로는 레지스트리에서 온 값**(`facts.path`)이다.
 
     [중요] `files` 는 **판정에 쓰는 그 목록**이다 (`infer_command` 와 같은 계약) — 지시와
@@ -747,13 +764,13 @@ def worker_command(facts, task_id: str, files=(), *, mode: str = "claude") -> st
     고르려 들므로 호출부가 막는다.
     """
     shown = ", ".join(str(f) for f in (files or [])) or "(none given)"
-    instr = INSTRUCTION.format(files=shown)
+    instr = (WORK_TICKET_INSTRUCTION if ticket_id else INSTRUCTION).format(files=shown, issue_id=ticket_id)
     if self_repo_mounted():
         instr += " " + SELF_REPO_NOTE
     note = health_note(dispatch_marks(files))
     if note:
         instr += " " + note
-    return agent_command(facts, facts.path, instr, mode=mode)
+    return agent_command(facts, facts.path, instr, mode=mode, work_ticket=bool(ticket_id))
 
 
 def self_repo_mounted(active=None) -> bool:
@@ -811,7 +828,7 @@ def windows_direct_refusal(facts, task_id: str, *, mode: str, where: str) -> tup
 
 
 def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claude",
-               timeout: int = DEFAULT_TIMEOUT, on_start=None, on_exit=None) -> tuple:
+               timeout: int = DEFAULT_TIMEOUT, on_start=None, on_exit=None, ticket: tuple | None = None) -> tuple:
     """워커에서 **지휘자**를 한 번 돌린다. `(rc, stdout)`. **예외를 던지지 않는다.**
 
     [중요] Windows+codex·claude 는 **세션 1 경유**다(`uses_session1`) — 전송만 다르고 판정·커밋
@@ -823,13 +840,17 @@ def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claud
 
     `#1372` — `on_start(실행 기록)` 은 원격을 띄우기 **전에**, `on_exit()` 는 그 실행의 원격 종료가
     확인됐을 때만 부른다. 사전 거절(인증·세션 0)처럼 아무것도 띄우지 않으면 둘 다 부르지 않는다.
+    `ticket` (`#1386`) — 하위 티켓의 (번호, 권한). 권한은 명령줄이 아니라 표준 입력과 파일로 건넨다.
     """
     watch = {k: v for k, v in (("on_start", on_start), ("on_exit", on_exit)) if v is not None}
+    issue, grant = ticket or (0, "")
+    s1_ticket = {"work_ticket_id": issue, "node_ticket_grant": grant} if ticket else {}
+    ssh_ticket = {"node_ticket_grant": grant} if ticket else {}
     s1 = runner is None and uses_session1(facts, mode)
     if s1 and mode != "claude":
-        return run_worker_session1(facts, task_id, files=files, timeout=timeout, mode=mode, **watch)
+        return run_worker_session1(facts, task_id, files=files, timeout=timeout, mode=mode, **s1_ticket, **watch)
     if not s1:
-        cmd = worker_command(facts, task_id, files, mode=mode)
+        cmd = worker_command(facts, task_id, files, mode=mode, **({"ticket_id": issue} if ticket else {}))
         if runner is not None:
             return runner(facts, cmd, timeout)
         refused = windows_direct_refusal(facts, task_id, mode=mode, where="run_worker 직접 SSH")
@@ -842,11 +863,11 @@ def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claud
         if not checked["ok"]:
             return 1, f"AX_CLAUDE_AUTH_FAILED: {checked['reason']}\nRESULT: BLOCKED"
         if s1:
-            rc, out = run_worker_session1(facts, task_id, files=files, timeout=timeout, mode=mode, **watch)
+            rc, out = run_worker_session1(facts, task_id, files=files, timeout=timeout, mode=mode, **s1_ticket, **watch)
         else:
             # 회수 대상은 stdout뿐이다. Claude의 인증 stderr도 회수한다.
             rc, out = _ssh_stoppable(facts.host, facts.user, cmd + " 2>&1", timeout=timeout,
-                                     task_id=task_id, **watch)
+                                     task_id=task_id, **ssh_ticket, **watch)
         json_failed = False
         try:
             payload = json.loads(out)
@@ -862,7 +883,7 @@ def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claud
             # wcommit은 rc 실패의 마지막 300자를 보관하므로 원문 길이와 무관하게 남긴다.
             return rc or 1, f"AX_CLAUDE_AUTH_FAILED: {detail}\nRESULT: BLOCKED"
         return rc, out
-    return _ssh_stoppable(facts.host, facts.user, cmd, timeout=timeout, task_id=task_id, **watch)
+    return _ssh_stoppable(facts.host, facts.user, cmd, timeout=timeout, task_id=task_id, **ssh_ticket, **watch)
 
 
 SESSION1_POLL_SEC = 10
@@ -1139,7 +1160,7 @@ def run_worker_session1(facts, task_id: str, *, files=(), timeout: int = DEFAULT
                         sleeper=None, logf=None, now=None, popup=None, cancelled=None,
                         cleanup_timeout=15, mode: str = "codex",
                         node_issue_id: int | None = None, node_ticket_grant: str = "", on_start=None,
-                        on_exit=None) -> tuple:
+                        on_exit=None, work_ticket_id: int = 0) -> tuple:
     """세션 1 런처를 거쳐 지휘자를 돌린다. `(rc, stdout)` (`#401` codex · `#832` claude).
 
     🔴 [중요] **마스터가 보내는 것은 데이터뿐이다** — `job.json` 의 `task_id`·`files`·`mode`.
@@ -1217,17 +1238,19 @@ def run_worker_session1(facts, task_id: str, *, files=(), timeout: int = DEFAULT
         return 1, f"[세션1] 모르는 지휘자 모드 {mode!r} — 보내지 않았다\nRESULT: BLOCKED"
     job = {"task_id": task_id, "files": [str(f) for f in (files or [])],
            "mode": mode, "request_id": request_id, "self_repo": self_repo_mounted(),
-           "approvals": _approval_overrides(), "timeout": timeout, "expires_at": t0 + timeout}
+           "approvals": _approval_overrides(bool(work_ticket_id)), "timeout": timeout, "expires_at": t0 + timeout}
     if node_issue_id is not None:
         job["node_issue_id"] = node_issue_id
     else:
+        if work_ticket_id:
+            job["work_ticket_id"] = work_ticket_id
         marks = dispatch_marks(files)
         if marks:                                    # `#1133` — 데이터만. 문장은 런처가 같은 글자로 만든다
             job["health_marks"] = marks
     if on_start is not None:                                 # `#1372` — 보내기 전에 실행 번호를 남긴다
         on_start({"run_id": request_id, "kind": "session1", "task_id": task_id})
     try:
-        if node_issue_id is not None:
+        if node_issue_id is not None or work_ticket_id:
             _b._remote_write(facts, f"{rel}/node-ticket.grant", node_ticket_grant + "\n", base="checkout")
         _b._remote_write(facts, f"{rel}/job.json", _json.dumps(job, ensure_ascii=False) + "\n", base="checkout")
     except Exception as e:                                   # noqa: BLE001
@@ -1348,12 +1371,12 @@ def _project_of(facts) -> str:
         return ""
 
 
-def _approval_overrides() -> list:
+def _approval_overrides(work_ticket: bool = False) -> list:
     """MCP 도구별 승인 `-c` 값들 (`#402`). 런처가 그대로 codex 에 싣는다."""
     try:
         from ..client import bundle as _b
         return [f'mcp_servers.{_b.MCP_SERVER_NAME}.tools.{t}.approval_mode="approve"'
-                for t in _b.client_tool_names() if t not in _b.WORK_TICKET_TOOLS]
+                for t in _b.approved_tools(work_ticket)]
     except Exception:                                        # noqa: BLE001
         return []
 
