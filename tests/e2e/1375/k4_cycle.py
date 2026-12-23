@@ -59,7 +59,6 @@ def cycle(tmp: Path) -> None:
     need(git(bare, "for-each-ref", "--format=%(refname:short)", "refs/heads") == "main", "main 만 남는다")
     need(git(bare, "show", "main:b.txt") == "b", "워커 내용이 main 에 있다")
     need(git(bare, "log", "-1", "--format=%an <%ae>", "main") == "AX Master <ax-master@localhost>", "머지 신원")
-    print("사이클 완료")
 
 
 def live() -> None:
@@ -71,10 +70,10 @@ def live() -> None:
     changed = len(set(before.splitlines()) ^ set(after.splitlines()))
     print(f"운영 원격 브랜치 {len(before.splitlines())}개")
     need(changed == 0, f"운영 브랜치 변화 {changed}")
-    print("운영 브랜치 변화 0")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ax-1375-") as td:
         cycle(Path(td))
     live()
+    print("사이클 완료 · 운영 브랜치 변화 0")
