@@ -17,6 +17,31 @@ class NodeTicketSubmitReq(BaseModel):
     model_config = ConfigDict(extra="forbid")
     summary: StrictStr = Field(min_length=1)
 
+
+class WorkTicketStartReq(BaseModel):
+    """`#1386` — 착수는 입력이 없다. 누가 어느 태스크를 맡았는지는 권한과 큐가 안다."""
+    model_config = ConfigDict(extra="forbid")
+
+
+class WorkTicketBlockedReq(BaseModel):
+    """`#1386` — 「이 티켓대로는 할 수 없다」. 항목 번호와 맞지 않는 점을 적는다."""
+    model_config = ConfigDict(extra="forbid")
+    reason: StrictStr = Field(min_length=1, max_length=8000)
+
+
+class TaskTicketReq(BaseModel):
+    """`#1386` — 마스터가 태스크에 하위 티켓을 잇거나, 레인의 착수를 적거나, 티켓 상태를 맞춘다."""
+    model_config = ConfigDict(extra="forbid")
+    project: str = ""
+    ticket_id: Optional[int] = Field(default=None, gt=0)
+    started: bool = False
+
+
+class WorkTicketSyncReq(BaseModel):
+    """`#1386` — 못 쓴 티켓 상태를 모두 다시 맞춘다."""
+    model_config = ConfigDict(extra="forbid")
+    project: str = ""
+
 # ─────────────────────────────────────────
 # 상수
 # ─────────────────────────────────────────

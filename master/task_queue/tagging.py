@@ -53,6 +53,13 @@ POLICY = {
     "POST /api/v1/wayfinder/issue/{issue_id}/start": OPEN,
     "POST /api/v1/wayfinder/issue/{issue_id}/submit": OPEN,
 
+    # `#1386` 분산 작업 하위 티켓 — 워커 경로는 서명된 배정으로 풀고, 마스터 경로는 work 스탬프로 푼다
+    "GET /api/v1/work-tickets/{issue_id}":          OPEN,
+    "POST /api/v1/work-tickets/{issue_id}/start":   OPEN,
+    "POST /api/v1/work-tickets/{issue_id}/blocked": OPEN,
+    "POST /api/v1/work-tickets/sync":               STAMP,
+    "POST /api/v1/tasks/{task_id}/ticket":          STAMP,
+
     # work 등재 — [중요] **여기가 스탬프의 출처다.** 태그가 이후 모든 STAMP 표면을 결정한다
     "POST /api/v1/works":                           MOUNT,
 

@@ -1657,6 +1657,21 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["issue_id", "summary"], "additionalProperties": False,
                      "properties": {"issue_id": {"type": "integer", "minimum": 1},
                                     "summary": {"type": "string", "minLength": 1}}}},
+    {"name": "work_get_ticket",
+     "description": "배정받은 분산 작업 티켓을 읽는다 — 항목별 할 일과 대상 파일, 유지할 점, 배경, 노트 이력. "
+                    "다시 맡은 작업이면 last_feedback 에 지난 시도가 막힌 사유가 온다.",
+     "inputSchema": {"type": "object", "required": ["issue_id"], "additionalProperties": False,
+                     "properties": {"issue_id": {"type": "integer", "minimum": 1}}}},
+    {"name": "work_start_ticket",
+     "description": "배정받은 분산 작업 티켓의 착수를 알린다. 티켓 상태는 서버가 바꾼다.",
+     "inputSchema": {"type": "object", "required": ["issue_id"], "additionalProperties": False,
+                     "properties": {"issue_id": {"type": "integer", "minimum": 1}}}},
+    {"name": "work_report_blocked",
+     "description": "티켓에 적힌 대로는 할 수 없을 때 보고하고 작업을 끝낸다. reason 에 항목 번호와 "
+                    "맞지 않는 점을 적는다. 이 작업은 다시 배정되지 않고 사용자가 결정한다.",
+     "inputSchema": {"type": "object", "required": ["issue_id", "reason"], "additionalProperties": False,
+                     "properties": {"issue_id": {"type": "integer", "minimum": 1},
+                                    "reason": {"type": "string", "minLength": 1}}}},
     {"name": "redmine_meta",
      "description": "이 레드마인의 상태·트래커·우선순위·마일스톤 카탈로그. 상태 이름을 추측하지 "
                     "말고 여기서 확인한다 — 이 환경은 한국어이고 「반려」에 해당하는 상태가 없다. "
@@ -2362,12 +2377,17 @@ def tool_manage_project(api, name: str, args: dict) -> dict:
     return api("POST", MANAGEMENT_ROUTES[name], payload)
 
 
-# 노드 티켓 도구 → (8101 경로 접미사, 본문 키). 접미사가 없으면 GET 조회다 (`#1037`·`#1050` T2).
+# 배정 티켓 도구 → (8101 경로, 접미사, 본문 키, 본문이 비었을 때의 말). 접미사가 없으면 GET 조회다
+# (`#1037`·`#1050` T2 노드 티켓 · `#1386` 분산 작업 티켓).
+_NODE_PATH, _WORK_PATH = "/api/v1/wayfinder/issue", "/api/v1/work-tickets"
 NODE_TICKET_TOOLS = {
-    "wayfinder_get_node_ticket": ("", ""),
-    "wayfinder_append_node_note": ("note", "notes"),
-    "wayfinder_node_start": ("start", ""),
-    "wayfinder_node_submit": ("submit", "summary"),
+    "wayfinder_get_node_ticket": (_NODE_PATH, "", "", ""),
+    "wayfinder_append_node_note": (_NODE_PATH, "note", "notes", "검증 노트가 비었다"),
+    "wayfinder_node_start": (_NODE_PATH, "start", "", ""),
+    "wayfinder_node_submit": (_NODE_PATH, "submit", "summary", "검증 요약이 비었다"),
+    "work_get_ticket": (_WORK_PATH, "", "", ""),
+    "work_start_ticket": (_WORK_PATH, "start", "", ""),
+    "work_report_blocked": (_WORK_PATH, "blocked", "reason", "할 수 없는 이유가 비었다"),
 }
 
 
@@ -2377,14 +2397,14 @@ def dispatch_tool(name: str, args: dict, *, api=None, papi=None, cache=None,
     args = args or {}
     if name in NODE_TICKET_TOOLS:
         issue_id = args.get("issue_id")
-        suffix, text_key = NODE_TICKET_TOOLS[name]
+        base, suffix, text_key, blank = NODE_TICKET_TOOLS[name]
         if (set(args) != ({"issue_id", text_key} if text_key else {"issue_id"})
                 or type(issue_id) is not int or issue_id <= 0):
             raise ClientError("노드 일감 번호와 도구에 정의된 인자만 전달한다")
         text = args.get(text_key) if text_key else None
         if text_key and (not isinstance(text, str) or not text.strip()):
-            raise ClientError("검증 노트가 비었다" if text_key == "notes" else "검증 요약이 비었다")
-        path = f"/api/v1/wayfinder/issue/{issue_id}" + (f"/{suffix}" if suffix else "")
+            raise ClientError(blank)
+        path = f"{base}/{issue_id}" + (f"/{suffix}" if suffix else "")
         method = "POST" if suffix else "GET"
         payload = ({text_key: text} if text_key else {}) if suffix else None
         if api is not None:

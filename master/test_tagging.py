@@ -101,7 +101,7 @@ def test_models_carry_the_tag() -> None:
     without = sorted(n for n in need if "project" not in getattr(M, n).model_fields)
     check("[중요] 태그 없는 모델은 명시된 OPEN 표면에 한한다",
           without == ["AdminResetReq", "DirectiveReq", "NodeTicketNoteReq", "NodeTicketStartReq",
-                      "NodeTicketSubmitReq"], str(without))
+                      "NodeTicketSubmitReq", "WorkTicketBlockedReq", "WorkTicketStartReq"], str(without))
     check("기본값은 빈 문자열이다 (하위 호환 — 안 보내면 마운트로 해석)",
           M.ClaimReq(worker_id="w").project == "")
 
@@ -341,6 +341,11 @@ def test_http_route_contract() -> None:
             )
             check("실물 API 라우트와 정책 선언 일치", set(routes) == set(T.POLICY))
             # Baseline captured from issue/1220 before any server changes.
+            added = {"GET /api/v1/work-tickets/{issue_id}", "POST /api/v1/work-tickets/{issue_id}/start",
+                     "POST /api/v1/work-tickets/{issue_id}/blocked", "POST /api/v1/work-tickets/sync",
+                     "POST /api/v1/tasks/{task_id}/ticket"}
+            check("#1386 하위 티켓 경로 5개", added <= set(routes))
+            routes = [r for r in routes if r not in added]
             signature = sha256("\n".join(routes).encode()).hexdigest()
             check("실물 API 경로·메서드 스냅샷 91개",
                   len(routes) == 91

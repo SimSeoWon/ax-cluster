@@ -77,6 +77,10 @@ def _run_http_server(root: Path, port: int, host: str, lease_seconds: int = 1200
     from . import routes_wayfinder
     routes_wayfinder.register(app, ctx)
 
+    # `#1386` — 분산 작업 하위 티켓 라우트 5개
+    from . import routes_work_ticket
+    routes_work_ticket.register(app, ctx)
+
     # `#1226` — 일감 흐름·플랜·인터뷰 대행 라우트 15개는 도메인 모듈에 선언한다(`#1218` D1·D2)
     from . import routes_issue_plan
     routes_issue_plan.register(app, ctx)

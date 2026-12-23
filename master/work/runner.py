@@ -1353,7 +1353,7 @@ def _approval_overrides() -> list:
     try:
         from ..client import bundle as _b
         return [f'mcp_servers.{_b.MCP_SERVER_NAME}.tools.{t}.approval_mode="approve"'
-                for t in _b.client_tool_names()]
+                for t in _b.client_tool_names() if t not in _b.WORK_TICKET_TOOLS]
     except Exception:                                        # noqa: BLE001
         return []
 

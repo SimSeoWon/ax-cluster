@@ -70,6 +70,51 @@ def issue_node_ticket_grant(master_token: str, issue_id: int, worker: str, *,
     return f"{payload}~{_node_ticket_signature(master_token, payload)}"
 
 
+WORK_TICKET_PATH = "/api/v1/work-tickets"
+_WORK_TICKET_PREFIX = "ax-work-v1~"
+_TASK_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+
+
+@dataclass(frozen=True)
+class WorkTicketGrant:
+    """분산 작업의 하위 티켓 한 장에 대한 권한 (`#1386`). 배정 하나 = 태스크와 그 epoch."""
+
+    issue_id: int
+    worker: str
+    task_id: str
+    epoch: int
+    expires_at: int
+
+
+def issue_work_ticket_grant(master_token: str, issue_id: int, worker: str, *,
+                            task_id: str, epoch: int, expires_at: int) -> str:
+    """배정된 태스크의 하위 티켓 권한. 살아 있는 배정인지는 서버가 큐와 대조한다."""
+    if (len(master_token) < MIN_TOKEN_LEN or type(issue_id) is not int or not 0 < issue_id < 10**18
+            or not _NODE_WORKER.fullmatch(worker) or not _TASK_ID.fullmatch(task_id)
+            or type(epoch) is not int or not 0 < epoch < 10**9
+            or type(expires_at) is not int or not time.time() < expires_at < 10**12):
+        raise ValueError("invalid work ticket grant")
+    payload = f"{_WORK_TICKET_PREFIX}{issue_id}~{worker}~{task_id}~{epoch}~{expires_at}"
+    return f"{payload}~{_node_ticket_signature(master_token, payload)}"
+
+
+def _read_work_ticket_grant(token: str, master_token: str) -> WorkTicketGrant | None:
+    if not token.startswith(_WORK_TICKET_PREFIX) or len(master_token) < MIN_TOKEN_LEN:
+        return None
+    fields = token.removeprefix(_WORK_TICKET_PREFIX).split("~")
+    if len(fields) != 6:
+        return None
+    issue, worker, task_id, epoch, expires, signature = fields
+    if not (re.fullmatch(r"[1-9][0-9]{0,17}", issue) and _NODE_WORKER.fullmatch(worker)
+            and _TASK_ID.fullmatch(task_id) and re.fullmatch(r"[1-9][0-9]{0,8}", epoch)
+            and re.fullmatch(r"[1-9][0-9]{0,11}", expires) and re.fullmatch(r"[0-9a-f]{64}", signature)):
+        return None
+    payload = token.rsplit("~", 1)[0]
+    if int(expires) <= time.time() or not hmac.compare_digest(signature, _node_ticket_signature(master_token, payload)):
+        return None
+    return WorkTicketGrant(int(issue), worker, task_id, int(epoch), int(expires))
+
+
 def _read_node_ticket_grant(token: str, master_token: str) -> NodeTicketGrant | None:
     if not token.startswith(_NODE_TICKET_PREFIX) or len(master_token) < MIN_TOKEN_LEN:
         return None
@@ -508,6 +553,16 @@ class BearerAuthMiddleware:
                 return await self._deny(send, status=403, why=b"forbidden (scope)",
                                         challenge=b'Bearer realm="ax-cluster"')
             scope.setdefault("state", {})["node_ticket_grant"] = grant
+            return await self.app(scope, receive, send)
+        if self._node_ticket_grants and provided and provided.startswith(_WORK_TICKET_PREFIX):   # `#1386`
+            grant = _read_work_ticket_grant(provided, self._token)
+            if grant is None:
+                return await self._deny(send, challenge=b'Bearer realm="ax-cluster"')
+            base = f"{WORK_TICKET_PATH}/{grant.issue_id}"
+            if (method, path) not in (("GET", base), ("POST", f"{base}/start"), ("POST", f"{base}/blocked")):
+                return await self._deny(send, status=403, why=b"forbidden (scope)",
+                                        challenge=b'Bearer realm="ax-cluster"')
+            scope.setdefault("state", {})["work_ticket_grant"] = grant
             return await self.app(scope, receive, send)
         for stok, rules in self._scoped:
             if not verify(provided, stok):

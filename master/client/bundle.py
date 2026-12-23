@@ -1347,6 +1347,11 @@ def merge_mcp_json(prev_text: str, facts: HostFacts) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
+# 분산 작업 티켓 도구 (`#1386`). 티켓이 없는 파견의 승인 목록에는 넣지 않는다 — `.2` 의 codex 는 `codex.cmd` 라
+# 인자 전체가 cmd 한도 안이어야 하고(실측 7996자 통과 · 8146자 실패), 도구마다 승인 한 줄이 75자쯤 는다
+WORK_TICKET_TOOLS = ("work_get_ticket", "work_start_ticket", "work_report_blocked")
+
+
 def client_tool_names() -> tuple:
     """배달되는 클라 MCP 가 **실제로 노출하는** 도구 이름. 선언은 `TOOLS` 하나다 (`#402`).
 
@@ -1387,7 +1392,7 @@ def codex_approval_flags(server: str = "") -> str:
     """
     srv = server or MCP_SERVER_NAME
     return " ".join(f'-c mcp_servers.{srv}.tools.{t}.approval_mode="approve"'
-                    for t in client_tool_names())
+                    for t in client_tool_names() if t not in WORK_TICKET_TOOLS)
 
 
 def codex_mcp_cmd(facts: HostFacts, name: str) -> str:

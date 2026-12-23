@@ -495,7 +495,10 @@ def test_codex_mcp_approval() -> None:
                                       path=("C:\\trunk\\NS" if win else "/t/NS")),
                                "t1", mode="codex")
         check(f"  {host}: 도구마다 승인 플래그가 실린다",
-              cmd.count("approval_mode") == len(names), str(cmd.count("approval_mode")))
+              all(f".tools.{n}.approval_mode" in cmd for n in names if n not in B.WORK_TICKET_TOOLS)
+              and cmd.count("approval_mode") == len(names) - len(B.WORK_TICKET_TOOLS), str(cmd.count("approval_mode")))
+        check(f"  {host}: 티켓 없는 파견에는 티켓 도구 승인이 안 실린다 (#1386 명령 길이)",
+              set(B.WORK_TICKET_TOOLS) < set(names) and not any(n in cmd for n in B.WORK_TICKET_TOOLS))
         check(f"  {host}: 종전 플래그가 살아 있다 (network_access)",
               "network_access=true" in cmd)
         # [주의] `--approve-for-me` 는 승인 경로에 LLM 자동 검토를 넣는다 — 결정론 원칙과 어긋난다

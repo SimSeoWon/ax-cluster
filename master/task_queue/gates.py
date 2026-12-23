@@ -89,6 +89,34 @@ class ServerContext:
                 raise HTTPException(403, "assigned issue is not a Wayfinder node ticket")
             yield lock_root, assignment, issue
 
+    def work_ticket(self, request: Request, issue_id: int) -> tuple[dict, dict]:
+        """분산 작업 하위 티켓의 권한을 큐와 대조한다 (`#1386`) → (배정된 태스크, 일감).
+
+        권한이 맞아도 그 태스크를 그 워커가 그 epoch 로 맡고 있을 때만 통과한다 — 배정이 끝나면 권한도 끝난다.
+        """
+        from .. import redmine
+        from .. import ticket_block as TB
+
+        grant = getattr(request.state, "work_ticket_grant", None)
+        if grant is None or grant.issue_id != issue_id:
+            raise HTTPException(403, "work ticket assignment required")
+        with self.idx.lock:
+            task = dict(self.idx.tasks.get(grant.task_id) or {})
+        if (task.get("status") != "claimed" or task.get("worker_id") != grant.worker
+                or int(task.get("epoch") or 0) != grant.epoch or int(task.get("ticket_id") or 0) != issue_id):
+            raise HTTPException(403, "work ticket assignment is no longer active")
+        issue = redmine.get_issue(issue_id, include_private=False)
+        if "error" in issue:
+            raise HTTPException(502, "work ticket lookup failed")
+        try:
+            marker = TB.marker(issue.get("description") or "")
+        except TB.TicketError:
+            marker = None
+        if (marker is None or marker.kind != "child" or not marker.key.startswith(f"{task['work_id']}:")
+                or not marker.key.endswith(f":{grant.task_id}")):
+            raise HTTPException(403, "assigned issue is not the ticket of this task")
+        return task, issue
+
     @staticmethod
     def node_git(root_id: int):
         """`#1095` — 배정 Root 일감의 프로젝트 저장소(종전 `SELF_PROJECT` 고정)."""
