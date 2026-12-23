@@ -36,7 +36,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 DEFAULT_URL = "http://192.168.0.57:8080"
 
@@ -674,6 +674,49 @@ def list_issues(*, project: str = PROJECT_ID, status: str = "open", tracker: str
         return {"error": f"레드마인 조회 실패 — {type(e).__name__}: {e}"}
     rows = [_issue_row(i, base) for i in (got or {}).get("issues") or []]
     return {"total_count": (got or {}).get("total_count", len(rows)), "issues": rows}
+
+
+def find_issues(text: str, *, project: str = "", key: str = "", url: str = "", sender=None) -> dict:
+    """본문에 `text` 가 든 이슈를 **닫힌 것까지 전부** 찾는다 (`#1376`).
+
+    반환 `{"issues": [{id, subject, description, closed, parent, project_id}]}` 또는 `{"error": 사유}`.
+    Redmine 의 「포함」 필터는 대소문자를 가리지 않으므로 정확한 판정은 호출자가 `description` 으로 한다.
+    일부만 읽혔으면 오류다 — 못 찾은 것과 없는 것을 섞지 않는다. `project` 가 비면 모든 프로젝트를 본다.
+    """
+    if not (text or "").strip():
+        return {"error": "찾을 글이 비었다"}
+    base = (url or base_url()).rstrip("/")
+    k = key or api_key()
+    if sender is None and not k:
+        return {"error": "레드마인 API 키를 찾지 못했다 — 마스터 컨테이너 DB 확인"}
+    query = [("set_filter", "1"), ("f[]", "status_id"), ("op[status_id]", "*"), ("f[]", "description"),
+             ("op[description]", "~"), ("v[description][]", text), ("sort", "id"), ("limit", "100")]
+    if project:
+        query.append(("project_id", project))
+    rows: dict[int, dict] = {}
+    seen = 0
+    try:
+        while True:
+            got = _request("GET", f"{base}/issues.json?{urlencode(query + [('offset', str(seen))])}", k,
+                           sender=sender)
+            total, page = got["total_count"], got["issues"]
+            for iss in page:
+                status = iss["status"]
+                rows[iss["id"]] = {
+                    "id": iss["id"], "subject": iss["subject"], "description": iss.get("description") or "",
+                    "closed": _is_closing(status.get("name"), status),
+                    "parent": (iss.get("parent") or {}).get("id"),
+                    "project_id": (iss.get("project") or {}).get("id")}
+            seen += len(page)
+            if seen >= total:
+                break
+            if not page:
+                return {"error": f"레드마인 조회가 {total}건 중 {seen}건에서 끊겼다"}
+    except urllib.error.HTTPError as e:
+        return {"error": f"레드마인 조회 실패 — HTTP {e.code}"}
+    except Exception as e:                                   # noqa: BLE001
+        return {"error": f"레드마인 조회 실패 — {type(e).__name__}: {e}"}
+    return {"issues": list(rows.values())}
 
 
 def get_issue(issue_id, *, key: str = "", url: str = "", sender=None, include_private: bool = True) -> dict:

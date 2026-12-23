@@ -245,6 +245,9 @@ def _parse_items(lines: list[str]) -> tuple[Item, ...]:
     rows = _rows(lines[:heads[0][0]] if heads else lines, ITEM_COLUMNS, "작업 항목")
     if not rows:
         raise TicketError("작업 항목이 없다")
+    ids = [r[0] for r in rows]
+    if len(set(ids)) != len(ids):
+        raise TicketError("항목 번호가 겹친다: " + " · ".join(sorted({i for i in ids if ids.count(i) > 1})))
     parts: dict[tuple[str, str], list[str]] = {}
     ends = [i for i, _ in heads[1:]] + [len(lines)]
     for (i, m), end in zip(heads, ends):
@@ -285,13 +288,11 @@ def _check(t) -> None:
         raise TicketError(f"기준 리비전은 40자리 해시다: {t.base_rev!r}")
     if not t.items:
         raise TicketError("작업 항목이 없다")
-    seen: set[str] = set()
+    if len({i.id for i in t.items}) != len(t.items):
+        raise TicketError("항목 번호가 겹친다")
     for i in t.items:
         if not _ID_RE.fullmatch(i.id):
             raise TicketError(f"항목 번호로 쓸 수 없다: {i.id!r}")
-        if i.id in seen:
-            raise TicketError(f"항목 번호가 겹친다: {i.id}")
-        seen.add(i.id)
         if i.type not in TYPES:
             raise TicketError(f"{i.id}: 모르는 타입 {i.type!r} (허용 {' · '.join(TYPES)})")
         if i.kind not in KINDS:
