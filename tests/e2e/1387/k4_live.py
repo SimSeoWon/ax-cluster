@@ -72,7 +72,7 @@ def flow(rm) -> dict:
             need("하위 티켓" in (rig.work(WORK).get("dispatch_note") or ""), "사유가 큐에 남는다")
         for n in (1, 2):
             sent = rig.dispatch(WORK, redmine=rm)
-            need("#1386" in sent["reason"] and not rig.ran and len(ours(rm)) == 3, f"발행 {n} — {sent}")
+            need(sent["dispatched"] and len(rig.ran) == n and len(ours(rm)) == 3, f"발행 {n} — {sent}")
         need(not rig.posted, "큐가 일감을 따로 만들지 않는다")
         need(base == rig.heads()["main"], "메인 작업 브랜치는 시작 리비전이다")
         return {"issue": rig.work(WORK)["redmine_issue_id"], "main": rig.heads()["main"], "base": base,
@@ -88,7 +88,7 @@ def run(rm) -> None:
     cycle = section.cycles[-1]
     same = (TB.parse(parent["description"]).start_rev == real["main"]
             and section.main_branch == f"task/{WORK}/base" and len(section.cycles) == 1
-            and (cycle.state, cycle.start_rev) == (CB.READY, real["base"])
+            and (cycle.state, cycle.start_rev) == (CB.RUNNING, real["base"])
             and [w.branch for w in cycle.works] == real["branches"]
             and {w.issue: w.branch for w in cycle.works} == {i: k.work_branch for i, k in kids.items()}
             and all((k.base_rev, k.base_branch, k.cycle) == (real["base"], section.main_branch, 1) for k in kids.values())
