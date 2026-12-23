@@ -20,6 +20,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 BASELINE = "cef8049392cd4bcfe641d0a2a9e7ca7953fe54ae"
 MIN_SCENARIOS = 12
+EXTRA = None                    # 뒤 일감이 시나리오를 더하는 자리 — `EXTRA(run)`
+ENTRY = __file__                # 두 트리에서 다시 부를 스크립트
 
 
 def load(tree: Path):
@@ -96,13 +98,15 @@ def scenarios(tree: Path) -> dict:
     run("파견 — 골조 전과 뒤", dispatched)
     run("다음 라운드", improved)
     run("다음 라운드 — 아직 도는 중", early)
+    if EXTRA:
+        EXTRA(run)
     return out
 
 
 def run(tree: Path) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "AX_"))}
     env.update(PYTHONDONTWRITEBYTECODE="1")
-    p = subprocess.run([sys.executable, __file__, "--dump", str(tree)], env=env, capture_output=True, text=True,
+    p = subprocess.run([sys.executable, ENTRY, "--dump", str(tree)], env=env, capture_output=True, text=True,
                        timeout=300)
     if p.returncode:
         raise SystemExit(f"시나리오 실행 실패 ({tree})\n{p.stderr[-3000:]}")

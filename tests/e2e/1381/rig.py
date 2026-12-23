@@ -30,6 +30,7 @@ class Rig:
 
     def __init__(self, tmp: Path, *, requester: str = "master", work_id: str = "20261224_0000_demo"):
         self.tmp, self.posted, self.ran, self.calls = tmp, [], [], []
+        self.notes, self.commands = [], []      # 큐가 남긴 일감 노트 · 워커에 보낸 명령
         self.bare = tmp / "bare.git"
         twin = tmp / PROJECT
         self.repo = twin / "repo"
@@ -59,7 +60,8 @@ class Rig:
     def push_base(self, work_id: str, *, start: str = "") -> str:
         """골조 커밋을 작업 브랜치로 올린다."""
         git(self.repo, "checkout", "-q", "--detach", start or self.main)
-        (self.repo / "pkg/a.py").write_text("def a():\n    # [PSEUDO] A1\n    ...\n", encoding="utf-8")
+        (self.repo / "pkg/a.py").write_text("def a():\n    # [DOC] 값 하나\n    # [PSEUDO] A1\n    ...\n",
+                                              encoding="utf-8")
         rev = self.commit("골조")
         git(self.repo, "push", "-q", "origin", f"HEAD:refs/heads/task/{work_id}/base")
         return rev
@@ -98,7 +100,8 @@ class Rig:
                 patch.object(logic_cleanup, "_read_redmine_config",
                              lambda *a: {"url": "http://fake", "api_key": "k", "project": "ax-cluster"}), \
                 patch.object(logic_cleanup, "_redmine_post_issue", post_issue), \
-                patch.object(logic_cleanup, "_redmine_add_note", lambda *a, **kw: True), \
+                patch.object(logic_cleanup, "_redmine_add_note",
+                             lambda *a, **kw: self.notes.append([str(x) for x in a[1:]]) or True), \
                 patch.object(profile, "blockers", lambda project: []), \
                 patch.object(profile, "target_violations", lambda project, files: []), \
                 patch.object(autodispatch, "LOCK_DIR", self.tmp / "locks"), \
@@ -114,7 +117,7 @@ class Rig:
         r = self.client.request(method, path, json=payload)
         if r.status_code >= 400:
             raise RuntimeError(f"HTTP {r.status_code}: {r.text}")
-        return r.json()
+        return r.json() if r.content else None
 
     def api(self, method, path, payload=None, *, timeout=0):
         return self._call(method, path, payload)
@@ -176,6 +179,61 @@ class Rig:
             return SimpleNamespace(note="", items=[], skipped=[])
 
         return autodispatch.dispatch(self.paths(), work_id, api=self.api, runner_many=runner, **kw)
+
+    def execute(self, work_id: str, agent, *, mode: str = "claude", judge=None, **kw) -> dict:
+        """파견부터 커밋까지 실제 코드로 돈다. 워커는 임시 폴더, 지휘자는 `agent(체크아웃, 명령) -> 말`.
+
+        `judge(파일들) -> Verdict` 는 층2 대역이다. 없으면 통과시킨다. SSH 와 LLM 에 닿지 않는다.
+        """
+        import json
+        from master import layer2_verify
+        from master.client import bundle
+        from master.projects import profile
+        from master.verdict import Verdict
+        from master.work import autodispatch, conductor_auth, infer, runner, worker_reservation
+        home = self.tmp / "worker"
+        if not home.exists():
+            git(self.tmp, "clone", "-q", str(self.bare), str(home))
+            git(home, "config", "user.name", "w")
+            git(home, "config", "user.email", "w@example.invalid")
+        facts = bundle.HostFacts(host="w1", user="u", path=str(home), driven="ssh", os="linux", home=str(self.tmp),
+                                 claude="claude", codex="codex", checkout_ok=True)
+
+        def ssh(host, user, cmd, timeout=0, **_kw):
+            r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+            return r.returncode, r.stdout + r.stderr
+
+        def conductor(host, user, cmd, *, on_start=None, on_exit=None, **kw):
+            self.commands.append([cmd, sorted(kw)])
+            if on_start:
+                on_start({"run_id": "0" * 32, "kind": "ssh", "task_id": kw.get("task_id", "")})
+            said = agent(home, cmd)
+            if on_exit:
+                on_exit()
+            return 0, json.dumps({"type": "result", "result": said, "is_error": False})
+
+        def api(method, path, payload=None, *, timeout=0):
+            return self._call(method, path, runner._tag(method, path, payload))
+
+        def read(_facts, path):
+            p = Path(path)
+            return p.read_text(encoding="utf-8") if p.is_file() else ""
+
+        def many(paths, **kw):
+            return infer.run_many(paths, facts=[facts], clean=None, api=api, **kw)
+
+        when = "2026-12-24T00:00:00+0900"
+        with patch.dict(os.environ, {"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when,
+                                     "AX_DELEGATIONS_ROOT": str(self.tmp / "delegations")}), \
+                patch.object(bundle, "_ssh", ssh), patch.object(bundle, "_remote_read", read), \
+                patch.object(runner, "_ssh_stoppable", conductor), patch.object(runner, "_api", api), \
+                patch.object(conductor_auth, "check_claude_auth", lambda f: {"ok": True}), \
+                patch.object(profile, "load", lambda project: {"kind": "code", "work_exts": [".py"]}), \
+                patch.object(worker_reservation, "default_root", lambda: self.tmp / "ledger"), \
+                patch.object(layer2_verify, "verify_files",
+                             lambda files, **kw: judge(dict(files)) if judge else Verdict(True, None)):
+            self.idx.works[work_id]["worker_mode"] = mode
+            return autodispatch.dispatch(self.paths(), work_id, api=self.api, runner_many=many, **kw)
 
     def work(self, work_id: str) -> dict:
         return dict(self.idx.works[work_id])
