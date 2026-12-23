@@ -811,7 +811,7 @@ def windows_direct_refusal(facts, task_id: str, *, mode: str, where: str) -> tup
 
 
 def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claude",
-               timeout: int = DEFAULT_TIMEOUT) -> tuple:
+               timeout: int = DEFAULT_TIMEOUT, on_start=None, on_exit=None) -> tuple:
     """워커에서 **지휘자**를 한 번 돌린다. `(rc, stdout)`. **예외를 던지지 않는다.**
 
     [중요] Windows+codex·claude 는 **세션 1 경유**다(`uses_session1`) — 전송만 다르고 판정·커밋
@@ -820,10 +820,14 @@ def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claud
     (`check_claude_auth`, 워커 홈의 24시간 캐시를 SSH 로 읽는다 — 파일 자격이라 세션 0 에서도 맞다)는
     런처를 깨우기 **전에** 하고, 실행 중 OAuth 실패 판독·캐시 무효화는 회수한 출력으로 한다.
     런처는 stderr 를 stdout 에 합치므로 SSH 의 `2>&1` 과 같은 출력을 받는다.
+
+    `#1372` — `on_start(실행 기록)` 은 원격을 띄우기 **전에**, `on_exit()` 는 그 실행의 원격 종료가
+    확인됐을 때만 부른다. 사전 거절(인증·세션 0)처럼 아무것도 띄우지 않으면 둘 다 부르지 않는다.
     """
+    watch = {k: v for k, v in (("on_start", on_start), ("on_exit", on_exit)) if v is not None}
     s1 = runner is None and uses_session1(facts, mode)
     if s1 and mode != "claude":
-        return run_worker_session1(facts, task_id, files=files, timeout=timeout, mode=mode)
+        return run_worker_session1(facts, task_id, files=files, timeout=timeout, mode=mode, **watch)
     if not s1:
         cmd = worker_command(facts, task_id, files, mode=mode)
         if runner is not None:
@@ -838,11 +842,11 @@ def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claud
         if not checked["ok"]:
             return 1, f"AX_CLAUDE_AUTH_FAILED: {checked['reason']}\nRESULT: BLOCKED"
         if s1:
-            rc, out = run_worker_session1(facts, task_id, files=files, timeout=timeout, mode=mode)
+            rc, out = run_worker_session1(facts, task_id, files=files, timeout=timeout, mode=mode, **watch)
         else:
             # 회수 대상은 stdout뿐이다. Claude의 인증 stderr도 회수한다.
             rc, out = _ssh_stoppable(facts.host, facts.user, cmd + " 2>&1", timeout=timeout,
-                                     task_id=task_id)
+                                     task_id=task_id, **watch)
         json_failed = False
         try:
             payload = json.loads(out)
@@ -858,7 +862,7 @@ def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claud
             # wcommit은 rc 실패의 마지막 300자를 보관하므로 원문 길이와 무관하게 남긴다.
             return rc or 1, f"AX_CLAUDE_AUTH_FAILED: {detail}\nRESULT: BLOCKED"
         return rc, out
-    return _ssh_stoppable(facts.host, facts.user, cmd, timeout=timeout, task_id=task_id)
+    return _ssh_stoppable(facts.host, facts.user, cmd, timeout=timeout, task_id=task_id, **watch)
 
 
 SESSION1_POLL_SEC = 10
@@ -913,10 +917,47 @@ def stop_command(run_id: str) -> str:
             f'pgrep -s "$s" >/dev/null 2>&1 && echo ALIVE || echo GONE')
 
 
+def alive_command(run_id: str) -> str:
+    """그 실행이 남아 있는지만 묻는 한 줄 — `GONE`·`ALIVE`·`NOSID`. 아무것도 죽이지 않는다 (`#1372`)."""
+    f = _sid_file(run_id)
+    return (f's=$(cat {f} 2>/dev/null); [ -n "$s" ] || {{ echo NOSID; exit 0; }}; '
+            f'pgrep -s "$s" >/dev/null 2>&1 && echo ALIVE || echo GONE')
+
+
+def remote_ended(facts, run: dict, *, ssh=None, reader=None) -> tuple:
+    """`on_start` 가 준 실행 기록으로 원격 종료를 다시 묻는다. `(끝났다고 확인됐나, 사유)` (`#1372`).
+
+    🔴 읽기만 한다. 조회 실패·모르는 형식은 「확인 안 됨」이다 — 종료로 접지 않는다.
+    [주의] 직접 SSH 의 `NOSID` 는 셸이 끝나며 자기 기록을 지웠거나 뜨지 않은 것이다. 마스터 쪽 ssh 가
+    이미 끝난 실행에만 묻는다 — 막 띄우는 실행에 물으면 「아직 안 떴다」와 구분되지 않는다.
+    """
+    run_id, kind = str(run.get("run_id") or ""), run.get("kind")
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        return False, "실행 번호 형식이 아니다"
+    try:
+        if kind == "ssh":
+            rc, out = (ssh or bundle._ssh)(facts.host, facts.user, alive_command(run_id), timeout=SSH_STOP_CLEANUP_SEC)
+            lines = (out or "").strip().splitlines()
+            word = lines[-1].strip() if lines else ""
+            if rc == 0 and word in ("GONE", "NOSID"):
+                return True, "원격 세션에 남은 프로세스 없음" if word == "GONE" else "원격 실행 흔적 없음"
+            return False, "원격 프로세스가 남아 있다" if rc == 0 and word == "ALIVE" else f"원격 조회 실패 rc={rc}"
+        if kind == "session1":
+            sep = chr(92) if facts.windows else "/"
+            rel = f".ax/session1/{run.get('task_id')}/{run_id}/terminated.flag"
+            got = (reader or bundle._remote_read)(facts, f"{facts.path}{sep}{rel.replace('/', sep)}")
+            if (got or "").strip() == run_id:
+                return True, "런처가 종료 확인을 남겼다"
+            return False, "런처의 종료 확인 파일이 없다"
+    except Exception as e:                                   # noqa: BLE001
+        return False, f"원격 조회 실패 {type(e).__name__}: {e}"
+    return False, f"모르는 실행 종류 {kind!r}"
+
+
 def _ssh_stoppable(host: str, user: str, cmd: str, *, timeout: int = DEFAULT_TIMEOUT,
                    task_id: str = "", stop=None, poll: int = SSH_STOP_POLL_SEC,
                    popen=None, logf=None, cleanup_timeout: int = SSH_STOP_CLEANUP_SEC,
-                   node_ticket_grant: str = "", on_exit=None) -> tuple:
+                   node_ticket_grant: str = "", on_start=None, on_exit=None) -> tuple:
     """리눅스 워커에서 지휘자를 SSH 로 돌리되 **실행 중에 끊을 수 있게** 한다. `(rc, stdout)`.
 
     `bundle._ssh` 와 같은 계약이다 — **예외를 던지지 않고**, 정상 종료면 원격 rc 와 stdout,
@@ -939,6 +980,8 @@ def _ssh_stoppable(host: str, user: str, cmd: str, *, timeout: int = DEFAULT_TIM
                f"{cmd}; }}")
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", *bundle._mux_opts(),
             f"{user}@{host}", stoppable_command(cmd, run_id)]
+    if on_start is not None:                                 # `#1372` — 띄우기 전에 실행 번호를 남긴다
+        on_start({"run_id": run_id, "kind": "ssh", "task_id": task_id})
     try:
         input_pipe = {"stdin": subprocess.PIPE} if node_ticket_grant else {}
         p = (popen or _POPEN)(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -1095,7 +1138,8 @@ def _session1_after(facts, task_id: str, base: str, sep: str, since: str, out: s
 def run_worker_session1(facts, task_id: str, *, files=(), timeout: int = DEFAULT_TIMEOUT,
                         sleeper=None, logf=None, now=None, popup=None, cancelled=None,
                         cleanup_timeout=15, mode: str = "codex",
-                        node_issue_id: int | None = None, node_ticket_grant: str = "", on_exit=None) -> tuple:
+                        node_issue_id: int | None = None, node_ticket_grant: str = "", on_start=None,
+                        on_exit=None) -> tuple:
     """세션 1 런처를 거쳐 지휘자를 돌린다. `(rc, stdout)` (`#401` codex · `#832` claude).
 
     🔴 [중요] **마스터가 보내는 것은 데이터뿐이다** — `job.json` 의 `task_id`·`files`·`mode`.
@@ -1180,6 +1224,8 @@ def run_worker_session1(facts, task_id: str, *, files=(), timeout: int = DEFAULT
         marks = dispatch_marks(files)
         if marks:                                    # `#1133` — 데이터만. 문장은 런처가 같은 글자로 만든다
             job["health_marks"] = marks
+    if on_start is not None:                                 # `#1372` — 보내기 전에 실행 번호를 남긴다
+        on_start({"run_id": request_id, "kind": "session1", "task_id": task_id})
     try:
         if node_issue_id is not None:
             _b._remote_write(facts, f"{rel}/node-ticket.grant", node_ticket_grant + "\n", base="checkout")

@@ -420,6 +420,7 @@ class AgyRelay(threading.Thread):
         self.stop = threading.Event()
         self.handled: set = set()
         self.proc = None
+        self.unreaped = False            # `#1372` — agy 종료를 확인하지 못한 채 넘어갔다
 
     def run(self) -> None:
         inn = self.root / AGY_ROOT / "in"
@@ -502,6 +503,7 @@ class AgyRelay(threading.Thread):
                     try:
                         self.proc.wait(timeout=30)
                     except Exception:
+                        self.unreaped = True
                         _log(self.d, "🔴 agy 종료 뒤 프로세스 회수 실패")
                 self.proc = None
         if ran:
@@ -621,7 +623,8 @@ def run_job(root: Path, d: Path) -> int:
         safe_output = out.replace(grant, "[ticket grant]") if grant else out
         (d / OUT).write_text(safe_output, encoding="utf-8")
         (d / RC).write_text(str(rc), encoding="utf-8")
-        if node_ticket and exit_confirmed:
+        # `#1372` — 조각에도 남긴다. 마스터는 이 파일이 있을 때만 워커 예약을 푼다(결과 기록 ≠ 종료 확인)
+        if exit_confirmed:
             (d / TERMINATED).write_text(str(job.get("request_id") or ""), encoding="utf-8")
         _log(d, f"결과 기록 — rc={rc} · 전체 {int(time.monotonic() - t0)}초 · done.flag 를 쓴다")
         (d / DONE).write_text(str(job.get("request_id") or "done"), encoding="utf-8")
@@ -732,6 +735,9 @@ def run_job(root: Path, d: Path) -> int:
         if not node_ticket and not _stop_relay(root, d, relay):
             out += "\n[런처] agy 중계 종료 미확인"
             rc = 1
+            exit_confirmed = False
+        if getattr(relay, "unreaped", False):
+            exit_confirmed = False
     return finish()
 
 

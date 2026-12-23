@@ -2087,6 +2087,109 @@ def test_wayfinder_ticket_transport_dry_run() -> None:
               and f"stage=launcher assignment={'a' * 32} grant=present" in (job / launcher.LOG).read_text(encoding="utf-8"))
 
 
+def test_remote_exit_1372() -> None:
+    """`#1372` — 조각 실행이 실행 번호를 먼저 알리고, 확인된 원격 종료만 알리며, 나중에 읽기로 다시 묻는다."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from master.client import bundle as B
+
+    def ssh_run(returncode, **kw):
+        events = []
+
+        def popen(argv, **_):
+            events.append(("popen", argv[-1]))
+            return SimpleNamespace(returncode=returncode, communicate=lambda **_kw: ("", ""), kill=lambda: None)
+        with patch.object(R, "_POPEN", popen), patch.object(R, "_ssh_log"):
+            R.run_worker(_facts(), "t1", mode="codex", on_start=lambda run: events.append(("start", run)),
+                         on_exit=lambda: events.append(("exit", None)), **kw)
+        return events
+
+    ok = ssh_run(0)
+    check("#1372 직접 SSH: 실행 번호 → 띄우기 → 종료 확인 순서", [k for k, _ in ok] == ["start", "popen", "exit"], str(ok)[:200])
+    check("#1372 알린 번호가 실제 명령의 번호다", ok[0][1]["kind"] == "ssh" and ok[0][1]["run_id"] in ok[1][1])
+    check("#1372 접속이 끊긴 종료(255)는 확인으로 접지 않는다", [k for k, _ in ssh_run(255)] == ["start", "popen"])
+
+    win = SimpleNamespace(host="192.168.0.2", user="janus", windows=True, path="C:\\trunk\\X", os="windows")
+    refused = []
+    with patch.object(R, "uses_session1", lambda f, m: False), patch.object(R, "_ssh_log"), \
+            patch.object(R, "worker_command", lambda *a, **k: "x"):
+        got = R.run_worker(win, "t1", mode="codex", on_start=refused.append, on_exit=lambda: refused.append("exit"))
+    check("#1372 사전 거절은 아무것도 띄우지 않았다 — 둘 다 부르지 않는다", refused == [] and got[0] != 0, str(got)[:200])
+
+    def s1_run(terminated):
+        events, state = [], {}
+
+        def read(f, path):
+            if path.endswith("terminated.flag"):
+                return state["id"] if terminated else None
+            return state["id"] if path.endswith("done.flag") else "0"
+        with patch.object(B, "_remote_write", lambda *a, **k: events.append(("write", a[1]))), \
+                patch.object(B, "_ssh", lambda *a, **k: (0, "DONE")), patch.object(B, "_remote_read", read), \
+                patch.object(R, "_s1_log"), patch.object(R, "_popup_events", lambda *a, **k: []), \
+                patch.object(R, "stop_requested", lambda *a: False):
+            R.run_worker(win, "t1", mode="codex",
+                         on_start=lambda run: (state.update(id=run["run_id"]), events.append(("start", run))),
+                         on_exit=lambda: events.append(("exit", None)))
+        return events
+
+    got = s1_run(True)
+    check("#1372 세션 1: 실행 번호를 job 보다 먼저 알리고 종료 확인을 받는다",
+          got[0][0] == "start" and got[0][1]["kind"] == "session1" and got[1][0] == "write" and got[-1][0] == "exit", str(got))
+    check("#1372 세션 1: done.flag 만 있으면 종료 확인이 아니다", all(k != "exit" for k, _ in s1_run(False)))
+
+    rid, seen = "a" * 32, []
+
+    def ask(word, rc=0):
+        def ssh(host, user, cmd, timeout=None):
+            seen.append(cmd)
+            return rc, word
+        return R.remote_ended(_facts(), {"run_id": rid, "kind": "ssh", "task_id": "t1"}, ssh=ssh)[0]
+    check("#1372 재확인(SSH): 끝남·흔적 없음만 확인", ask("GONE") and ask("NOSID") and not ask("ALIVE")
+          and not ask("", 255) and not ask("GONE", 255) and not ask(""))
+    check("#1372 재확인은 읽기만 한다", all("kill" not in c and "rm " not in c for c in seen), seen[0])
+
+    def ask_s1(text):
+        def reader(f, path):
+            seen.append(path)
+            return text
+        return R.remote_ended(win, {"run_id": rid, "kind": "session1", "task_id": "t1"}, reader=reader)[0]
+    check("#1372 재확인(세션 1): 같은 번호의 종료 파일만 확인", ask_s1(rid) and not ask_s1("b" * 32) and not ask_s1(None)
+          and seen[-1].endswith(f"t1\\{rid}\\terminated.flag"), seen[-1])
+
+    def broken(*a, **k):
+        raise OSError("x")
+    check("#1372 조회 예외·모르는 기록은 확인 안 됨",
+          not R.remote_ended(_facts(), {"run_id": rid, "kind": "ssh"}, ssh=broken)[0]
+          and not R.remote_ended(_facts(), {"run_id": rid, "kind": "x"})[0]
+          and not R.remote_ended(_facts(), {"run_id": "; rm", "kind": "ssh"})[0])
+
+
+def test_launcher_piece_terminated_1372() -> None:
+    """`#1372` — 런처는 조각에도 종료 확인을 남기되, 지휘자·agy 중계 종료가 모두 확인됐을 때만 쓴다."""
+    import tempfile
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    L = _load_launcher()
+
+    def run(code, *, timeout=60, stop_relay=None, relay=None):
+        root = Path(tempfile.mkdtemp(prefix="ax-s1-term-"))
+        d = root / "job"
+        d.mkdir()
+        (d / L.JOB).write_text(json.dumps({"task_id": "t1", "request_id": "rid", "timeout": timeout}), encoding="utf-8")
+        with patch.object(L, "build_argv", lambda *a, **k: [sys.executable, "-c", code]), \
+                patch.object(L, "session_check", lambda d: (1, "")), \
+                patch.object(L, "_start_relay", lambda *a: relay), \
+                patch.object(L, "_stop_relay", stop_relay or (lambda *a: True)):
+            L.run_job(root, d)
+        flag = d / L.TERMINATED
+        return (d / L.DONE).read_text(), flag.read_text() if flag.exists() else None
+
+    check("#1372 조각 정상 종료 → 종료 확인", run("print(1)") == ("rid", "rid"))
+    check("#1372 시간 초과로 죽인 조각 → done 만", run("import time; time.sleep(30)", timeout=1) == ("rid", None))
+    check("#1372 agy 중계 종료 미확인 → done 만", run("print(1)", stop_relay=lambda *a: False) == ("rid", None))
+    check("#1372 agy 프로세스 회수 실패 → done 만", run("print(1)", relay=SimpleNamespace(unreaped=True)) == ("rid", None))
+
+
 def test_health_note_1133() -> None:
     """#1133 — 확정 H 사실 문장: 마스터·런처 같은 글자 · 없으면 지시문 불변 · job 은 데이터만."""
     from types import SimpleNamespace
@@ -2171,7 +2274,8 @@ def main() -> int:
                test_session1_attempt_isolation,
                test_session1_cancellation,
                test_directives_followed,
-               test_linux_ssh_is_stoppable, test_wayfinder_ticket_transport_dry_run,
+               test_linux_ssh_is_stoppable, test_remote_exit_1372, test_launcher_piece_terminated_1372,
+               test_wayfinder_ticket_transport_dry_run,
                test_node_ticket_self_repo_note,
                test_worker_does_not_build, test_claude_auth_runtime,
                test_delegation_calls, test_instruction_asks_delegation,
