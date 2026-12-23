@@ -19,7 +19,10 @@ TOKEN = "m" * 40
 
 def git(cwd, *args: str) -> str:
     who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
-    return subprocess.run(["git", *who, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    when = "2026-12-24T00:00:00+0900"              # 날짜를 고정해 몇 번을 돌려도 같은 리비전이 나온다
+    env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+    return subprocess.run(["git", *who, *args], cwd=cwd, env=env, check=True, capture_output=True,
+                          text=True).stdout.strip()
 
 
 class Rig:
