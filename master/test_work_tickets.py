@@ -151,6 +151,98 @@ def test_next_round_refused():
         check("통로 — 항목 형", "items 는 배열" in got["error"], str(got))
 
 
+def dispatched(rig, rm, wid: str) -> dict:
+    return rig.dispatch(wid, redmine=rm)
+
+
+def test_dispatch():
+    with running() as (rig, rm):
+        wid = rig.register(specs(), redmine=rm, fixed_version="M10").work_id
+        got = dispatched(rig, rm, wid)
+        check("골조 전에는 만들지 않는다", not got["dispatched"] and len(rm.issues) == 1
+              and CB.read(body(rm, 101)).cycles[0].state == CB.READY, str(got))
+        base = rig.push_base(wid)
+        got = dispatched(rig, rm, wid)
+        check("파견한다", got["dispatched"] and len(rig.ran) == 1, str(got))
+        check("조각마다 하위 하나", [rm.issues[i]["parent"] for i in rm.issues] == [None, 101, 101], str(rm.issues))
+        kids = [TB.parse(body(rm, i)) for i in (102, 103)]
+        ids = [t["task_id"] for t in rig.tasks()]
+        check("작업 위치", [(k.cycle, k.base_branch, k.base_rev, k.work_branch) for k in kids]
+              == [(1, f"task/{wid}/base", base, f"task/{wid}/r1/{t}") for t in ids], str(kids))
+        check("지킬 것 · 배경 · 항목", (kids[0].keep, kids[0].background, kids[0].items[0].todo)
+              == ("a 의 이름을 바꾸지 않는다", "a 를 채운다", "a() 는 1 을 돌려준다."), str(kids[0]))
+        want = CB.Cycle(1, CB.RUNNING, base, works=tuple(
+            CB.Work(i, f"task/{wid}/r1/{t}") for i, t in zip((102, 103), ids)))
+        check("사이클 1 진행 중", CB.read(body(rm, 101)).cycles == (want,), body(rm, 101))
+        got = dispatched(rig, rm, wid)
+        check("다시 파견해도 늘지 않는다", got["dispatched"] and len(rm.issues) == 3, str(got))
+
+        rig.push_base(wid, start=base)
+        got = dispatched(rig, rm, wid)
+        check("골조가 바뀌면 멈춘다", not got["dispatched"] and "뒤에 바뀌었다" in got["reason"] and len(rig.ran) == 2,
+              str(got))
+
+
+def test_dispatch_resume():
+    with running() as (rig, rm):
+        wid = rig.register(specs(), redmine=rm).work_id
+        rig.push_base(wid)
+        rm.fail_at = 3
+        got = dispatched(rig, rm, wid)
+        note = rig.work(wid).get("dispatch_note") or ""
+        check("하나라도 못 만들면 파견 0", not got["dispatched"] and not rig.ran and len(rm.issues) == 2, str(got))
+        check("사유가 큐에 남는다", note.startswith("안 걸림 — 티켓 — 하위 티켓을 만들지 못했다"), note)
+        check("사이클은 준비 그대로", CB.read(body(rm, 101)).cycles[0].state == CB.READY)
+        got = dispatched(rig, rm, wid)
+        check("다시 부르면 빠진 것만", got["dispatched"] and len(rm.issues) == 3 and len(rig.ran) == 1, str(got))
+
+    with running() as (rig, rm):
+        wid = rig.register(specs(), redmine=rm).work_id
+        base = rig.push_base(wid)
+        rm.fail_at = 3
+        dispatched(rig, rm, wid)
+        rig.push_base(wid, start=base)
+        got = dispatched(rig, rm, wid)
+        check("먼저 만든 티켓의 기준이 다르면 멈춘다", "작업 위치가 지금과 다르다" in got.get("reason", ""), str(got))
+
+
+def test_dispatch_refusals():
+    def stops(name: str, needle: str, change, **kw):
+        with running() as (rig, rm):
+            wid = rig.register(specs(), redmine=rm).work_id
+            args = {"redmine": rm, **kw}
+            change(rig, rm, wid)
+            got = rig.dispatch(wid, **args)
+            check(name, not got["dispatched"] and needle in got["reason"] and not rig.ran
+                  and not any(i["parent"] for i in rm.issues.values()), str(got))
+
+    def unrelated(rig, rm, wid):
+        RIG.git(rig.repo, "checkout", "-q", "--orphan", "other")
+        RIG.git(rig.repo, "push", "-q", "origin", f"{rig.commit('다른 뿌리')}:refs/heads/task/{wid}/base")
+
+    def broken(rig, rm, wid):
+        rig.push_base(wid)
+        rm.issues[101]["description"] = body(rm, 101).replace("ax:cycles:end", "x")
+
+    def unread(rig, rm, wid):
+        rig.push_base(wid)
+        rm.get_issue = lambda iid: {"error": "HTTP 500"}
+
+    stops("골조가 시작 리비전 위에 없음", "시작 리비전", unrelated)
+    stops("깨진 섹션", "티켓 —", broken)
+    stops("부모를 못 읽음", "읽지 못했다", unread)
+    stops("시험 큐에 실제 Redmine", "시험용 Redmine", lambda rig, rm, wid: rig.push_base(wid), redmine=None)
+
+
+def test_cancelled_piece():
+    with running() as (rig, rm):
+        wid = rig.register(specs(), redmine=rm).work_id
+        rig.push_base(wid)
+        list(rig.idx.tasks.values())[1]["status"] = "cancelled"
+        got = dispatched(rig, rm, wid)
+        check("취소한 조각은 티켓이 없다", got["dispatched"] and len(rm.issues) == 2, str(got))
+
+
 if __name__ == "__main__":
     for fn in [v for k, v in list(globals().items()) if k.startswith("test_")]:
         fn()

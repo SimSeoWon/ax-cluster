@@ -421,7 +421,7 @@ def _record_dispatch_note(work_id: str, note: str, *, api=None) -> None:
         _log(f"[note] {work_id} 파견 사유 기재 실패 — {type(e).__name__}: {e}")
 
 
-def dispatch(paths, work_id: str, *, limit: int = 0, api=None, runner_many=None) -> dict:
+def dispatch(paths, work_id: str, *, limit: int = 0, api=None, runner_many=None, redmine=None) -> dict:
     """한 work 을 **끝까지** 민다. `run_many` 가 워커가 빌 때마다 다음 조각을 집는다.
 
     [중요] 여기서 배당 루프를 새로 짜지 않는다 — `infer.run_many` 가 이미 그것이고,
@@ -449,7 +449,16 @@ def dispatch(paths, work_id: str, *, limit: int = 0, api=None, runner_many=None)
         #    종전에는 안 넘겨서 `infer` 가 **조각마다** 전역 파일을 읽었고, 파견 도중 모드를
         #    바꾸면 한 work 안에서 지휘자가 갈렸다. work 레코드의 스탬프가 정본이다.
         #    [주의] 스탬프가 없는 옛 work 은 빈 값이고, 그때는 종전대로 전역을 읽는다.
-        _wm = str(work_meta(work_id, api=api).get("worker_mode") or "")
+        _meta = work_meta(work_id, api=api)
+        # 티켓 작업(`#1381`)은 하위 티켓이 다 있어야 파견한다. 레코드를 못 읽었으면 티켓 작업인지 모르므로 다시 본다.
+        if _meta.get("tickets") or not _meta:
+            from . import work_tickets                       # noqa: PLC0415
+            ready, said = work_tickets.before_dispatch(paths, work_id, api=api, rm=redmine)
+            _log(f"{work_id} {said}")
+            if not ready:
+                _record_dispatch_note(work_id, "안 걸림 — " + said, api=api)
+                return {"dispatched": False, "reason": said}
+        _wm = str(_meta.get("worker_mode") or "")
         if _wm:
             _log(f"{work_id} 지휘자={_wm} (work 스탬프) — 이 파견 전체에 고정한다")
         hand = fn(paths, limit=n, project=paths.name, work_id=work_id, parallel=True,

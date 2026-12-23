@@ -165,6 +165,10 @@ def open_cycle(paths, work_id: str, *, call, rm) -> str:
     """하위 티켓을 만들고 사이클을 「진행 중」으로 바꾼다 → 한 줄 결과. 못 하면 `WorkTicketError`."""
     got = call("GET", f"/api/v1/works/{work_id}") or {}
     work, data = got.get("work") or {}, got.get("task_data") or {}
+    if work and not work.get("tickets"):
+        return "티켓 작업이 아니다"
+    if rm is None:
+        raise WorkTicketError("시험용 큐에는 시험용 Redmine 을 함께 준다")
     no, issue = int(work.get("round") or 1), int(work.get("redmine_issue_id") or 0)
     if not issue:
         raise WorkTicketError("큐에 부모 일감 번호가 없다")
@@ -207,9 +211,7 @@ def open_cycle(paths, work_id: str, *, call, rm) -> str:
 def before_dispatch(paths, work_id: str, *, api=None, rm=None) -> tuple[bool, str]:
     """파견해도 되나 → (그런가, 사유). 무엇이 실패해도 예외 대신 사유를 준다."""
     from . import runner
-    if rm is None:
-        if api is not None:
-            return False, "티켓 — 시험용 큐에는 시험용 Redmine 을 함께 준다"
+    if rm is None and api is None:
         from master import redmine as rm
     try:
         return True, open_cycle(paths, work_id, call=api or runner._api, rm=rm)
