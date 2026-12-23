@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import json
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -17,6 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from master.client.bundle import HostFacts          # noqa: E402
 from master.work import runner as R                     # noqa: E402
+from master.work import worker_reservation as WR         # noqa: E402
+
+_LEDGER = tempfile.TemporaryDirectory(prefix="ax-test-ledger-")      # `#1372` — 운영 예약 장부를 쓰지 않는다
+WR.default_root = lambda: Path(_LEDGER.name)
 
 
 def _no_real_process(argv, *a, **k):

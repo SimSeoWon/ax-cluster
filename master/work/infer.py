@@ -52,6 +52,7 @@ from pathlib import Path
 
 from ..client import bundle
 from . import runner
+from . import worker_reservation as _WR
 from .skeleton import SkeletonError, parse_files
 
 RESPONSE_NAME = "response.txt"
@@ -708,7 +709,7 @@ def checkout_commit(paths, task_id: str, *, base: str, sub=None, task=None,
 
 def dispatch_task(paths, facts, task, *, api=runner._api, work_id: str = "", order: int = 0,
                  runner_=None, reader=None, ssh=None, mode: str = "",
-                 timeout: int = runner.DEFAULT_TIMEOUT) -> Response:
+                 timeout: int = runner.DEFAULT_TIMEOUT, watch=None) -> Response:
     """집어 둔 태스크 하나를 워커에서 추론시키고 **스풀에 남긴다.**
 
     [중요] **큐에 제출하지 않는다** (§ 모듈 머리말). 대신 하트비트로 리스를 살려 두고, 응답을
@@ -879,7 +880,7 @@ def dispatch_task(paths, facts, task, *, api=runner._api, work_id: str = "", ord
     checkout = checkout_commit(paths, task_id, base=base, sub=_c, task=task)
     res = commit_task(paths, facts, task, work_id=work_id, base=base, want=want,
                       branch=sub_name, api=api, runner_=runner_, reader=reader, ssh=ssh,
-                      mode=mode, timeout=timeout, checkout=checkout)
+                      mode=mode, timeout=timeout, checkout=checkout, watch=watch)
     res.subbranch, res.subbranch_error = sub_name, sub_err
     spool(paths, res, work_id=work_id, order=order)
     return res
@@ -1037,7 +1038,7 @@ def usage_line(task_id: str, rec: dict, mode: str, meta: dict | None = None) -> 
 
 def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: str,
                 api=runner._api, runner_=None, reader=None, ssh=None, mode: str = "",
-                timeout: int = runner.DEFAULT_TIMEOUT, checkout: str = "") -> Response:
+                timeout: int = runner.DEFAULT_TIMEOUT, checkout: str = "", watch=None) -> Response:
     """정본 ⑸ 한 바퀴: 워커가 본문을 쓰고 **마스터가 검증해 그 브랜치에 커밋**한다.
 
     사이클 자체는 `wcommit.py` 에 있다(원전 `worker/worker.py` 이식). 이 함수가 하는 것은
@@ -1049,6 +1050,7 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
     **같은 추론을 다시 사는** 자리가 됐다(실측 2026-09-01 `f0c13582` reclaims=1).
 
     [주의] 실패도 **반납한다**(`submit_fail`) — 집은 채로 죽으면 리스 1200초를 태운다.
+    `watch` (`#1372`) 는 워커 예약의 `on_start`·`on_exit` 다 — 원격 지휘자 실행에만 쓰인다.
     """
     from . import wcommit
     from . import revise as _RV
@@ -1085,7 +1087,7 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
                 author["lane"] = _m
                 _log(f"[mode] {tid} 지휘자={_m} (출처 {_src}) — 워커에서 실행한다")
                 _rc, _out = runner.run_worker(f, tid, files=files, runner=None,
-                                              mode=_m, timeout=timeout)
+                                              mode=_m, timeout=timeout, **(watch or {}))
                 # 🔴 [중요] **지휘자가 자기 입으로 한 말을 남긴다** (`#391`). 종전에는 이
                 #    `_out` 을 아무도 안 받아서, 워커에서 무슨 일이 있었는지가 통째로 사라졌다.
                 #    `.2` 의 codex 가 *"파일 쓰기 도구가 실패했다"* 고 말하고 있었는데 마스터에는
@@ -1511,8 +1513,16 @@ def run_many(paths, *, limit: int = 4, facts=None, project: str = "", api=runner
     if clean == runner.AUTO:
         clean = runner.cleanliness(project or paths.name)
 
-    workers, rejected = _free_workers(facts, clean=clean)
     hand = Handoff(work_id=work_id)
+    # `#1372` — 다른 작업(웨이파인더 노드·다른 조각)이 쓰는 워커를 먼저 뺀다. 장부를 못 읽으면 집지 않는다.
+    try:
+        facts, reserved = _WR.available(facts)
+    except (_WR.issue_lock.IssueLockError, OSError) as e:
+        hand.note = f"[중요] 워커 예약 장부를 읽을 수 없어 파견을 멈췄다 — {e}"
+        _log(hand.note)
+        return hand
+    workers, rejected = _free_workers(facts, clean=clean)
+    rejected = reserved + rejected
     # [중요] `#318` 완료 조건 5 — 회수돼 돌아온 태스크를 **집었다는 사실**을 보고에 남긴다.
     #    claim 이 그것을 집으면서 `worker_id` 를 갱신하고 `epoch` 를 올린다(= 재파견이다).
     #    말하지 않으면 「처음 파견」과 「재파견」이 구분되지 않는다.
@@ -1527,8 +1537,9 @@ def run_many(paths, *, limit: int = 4, facts=None, project: str = "", api=runner
         hand.note = ("[중요] 파견할 워커가 없어 claim 조차 하지 않았다 — "
                      + ("; ".join(f"{h}: {r}" for h, r in rejected) or "후보 자체가 없다"))
         return hand
+    spare: list = []
     if not parallel:
-        workers = workers[:1]
+        workers, spare = workers[:1], workers[1:]     # `#1372` — 먼저 잡힌 워커면 다음으로 간다
         hand.note = ("[주의] **직렬로 돌렸다 — 호출자가 `parallel=False` 를 명시했다.** "
                      "기본값은 병렬이다(정본 ⑸, 사용자 확정 2026-09-03).")
     elif len(workers) == 1:
@@ -1541,72 +1552,102 @@ def run_many(paths, *, limit: int = 4, facts=None, project: str = "", api=runner
     lock = threading.Lock()
     state = {"taken": 0, "failed": set(), "stop": False,
              # [중요] `#342` — 빈손인 워커를 센다. 전원이 빈손일 때만 「큐가 비었다」다.
-             "idle": set(), "workers": len(workers)}
+             "idle": set(), "workers": len(workers), "contended": []}
 
-    def loop(f):
-        while True:
+    def step(f, hold) -> bool:
+        """예약한 워커로 하나 집어 처리한다. 더 집을 것이 없으면 False."""
+        with lock:
+            if state["stop"] or state["taken"] >= limit:
+                return False
+            state["taken"] += 1
+            order = state["taken"]
+        task = runner.claim(f.host, f.capabilities, work_id=work_id, api=api)
+        if not task:
+            # [중요] **빈 claim 은 「큐가 비었다」가 아니다** (`#342`, 실측 2026-08-30).
+            #    능력 라우팅이 있으면 *"나에게 줄 게 없다"* 일 수 있다. 실측: `.43`(ue5 없음)
+            #    이 `requires=[ue5]` 태스크 4건 앞에서 즉시 빈 값을 받았고, 그것을 「큐가
+            #    비었다」로 읽어 **`.2` 까지 세웠다** — 첫 조각만 돌고 나머지 3건이 남았다.
+            #    그래서 **자기 루프만** 끝내고, 모두가 빈손일 때만 전체를 세운다.
             with lock:
-                if state["stop"] or state["taken"] >= limit:
-                    return
-                state["taken"] += 1
-                order = state["taken"]
-            task = runner.claim(f.host, f.capabilities, work_id=work_id, api=api)
-            if not task:
-                # [중요] **빈 claim 은 「큐가 비었다」가 아니다** (`#342`, 실측 2026-08-30).
-                #    능력 라우팅이 있으면 *"나에게 줄 게 없다"* 일 수 있다. 실측: `.43`(ue5 없음)
-                #    이 `requires=[ue5]` 태스크 4건 앞에서 즉시 빈 값을 받았고, 그것을 「큐가
-                #    비었다」로 읽어 **`.2` 까지 세웠다** — 첫 조각만 돌고 나머지 3건이 남았다.
-                #    그래서 **자기 루프만** 끝내고, 모두가 빈손일 때만 전체를 세운다.
-                with lock:
-                    state["taken"] -= 1
-                    state["idle"].add(f.host)
-                    if len(state["idle"]) >= state["workers"]:
-                        state["stop"] = True    # 전원이 빈손 — 그때가 「큐가 비었다」
-                return
-            task_id = str(task.get("task_id") or task.get("id") or "")
-            deps = list(task.get("depends_on") or [])
-            with lock:
-                blocked = [d for d in deps if d in state["failed"]]
-            if blocked:
-                # [중요] 앞 단계가 이번에 실패했다. 추론해도 헛일이므로 **파견하지 않고 반납한다.**
-                why = f"선행 {', '.join(blocked)} 이 이번 실행에서 실패했다"
-                try:
-                    # [중요] `#318` — 반납도 신원·epoch 게이트를 통과해야 한다. 이 태스크는
-                    #    방금 `f.host` 로 claim 했으므로 그것이 소유자다.
-                    runner.submit_fail(task_id, "선행 실패", why, api=api,
-                                       epoch=task.get("epoch"), worker_id=f.host)
-                except runner.QueueError as e:
-                    why += f" · [중요] 반납 실패({e}) — 리스 만료까지 붙잡힌다"
-                with lock:
-                    hand.skipped.append((task_id, why))
-                    state["failed"].add(task_id)
-                continue
+                state["taken"] -= 1
+                state["idle"].add(f.host)
+                if len(state["idle"]) >= state["workers"]:
+                    state["stop"] = True    # 전원이 빈손 — 그때가 「큐가 비었다」
+            return False
+        task_id = str(task.get("task_id") or task.get("id") or "")
+        deps = list(task.get("depends_on") or [])
+        with lock:
+            blocked = [d for d in deps if d in state["failed"]]
+        if blocked:
+            # [중요] 앞 단계가 이번에 실패했다. 추론해도 헛일이므로 **파견하지 않고 반납한다.**
+            why = f"선행 {', '.join(blocked)} 이 이번 실행에서 실패했다"
             try:
-                res = dispatch_task(paths, f, task, api=api, work_id=work_id, order=order,
-                                   runner_=runner_, reader=reader, ssh=ssh,
-                                   timeout=timeout, mode=mode)
-            except Exception as e:                       # noqa: BLE001
-                # [중요] 집은 태스크를 붙잡은 채 죽지 않는다. 반납이 실패해도 사유를 남긴다.
-                res = Response(task_id=task_id, worker=f.host,
-                               reason=f"{type(e).__name__}: {e}")
-                try:
-                    runner.submit_fail(task_id, "파견 실패", res.reason, api=api,
-                                       epoch=task.get("epoch"), worker_id=f.host)
-                except Exception as e2:                  # noqa: BLE001
-                    res.reason += f" · [중요] 반납 실패({e2}) — 리스 만료까지 붙잡힌다"
+                # [중요] `#318` — 반납도 신원·epoch 게이트를 통과해야 한다. 이 태스크는
+                #    방금 `f.host` 로 claim 했으므로 그것이 소유자다.
+                runner.submit_fail(task_id, "선행 실패", why, api=api,
+                                   epoch=task.get("epoch"), worker_id=f.host)
+            except runner.QueueError as e:
+                why += f" · [중요] 반납 실패({e}) — 리스 만료까지 붙잡힌다"
             with lock:
-                hand.items.append((order, res))
-                if not res.ok:
-                    state["failed"].add(task_id)
+                hand.skipped.append((task_id, why))
+                state["failed"].add(task_id)
+            return True
+        try:
+            hold.took(task)
+            res = dispatch_task(paths, f, task, api=api, work_id=work_id, order=order,
+                               runner_=runner_, reader=reader, ssh=ssh,
+                               timeout=timeout, mode=mode, watch=hold.watch())
+        except Exception as e:                       # noqa: BLE001
+            # [중요] 집은 태스크를 붙잡은 채 죽지 않는다. 반납이 실패해도 사유를 남긴다.
+            res = Response(task_id=task_id, worker=f.host,
+                           reason=f"{type(e).__name__}: {e}")
+            try:
+                runner.submit_fail(task_id, "파견 실패", res.reason, api=api,
+                                   epoch=task.get("epoch"), worker_id=f.host)
+            except Exception as e2:                  # noqa: BLE001
+                res.reason += f" · [중요] 반납 실패({e2}) — 리스 만료까지 붙잡힌다"
+        with lock:
+            hand.items.append((order, res))
+            if not res.ok:
+                state["failed"].add(task_id)
+        return True
+
+    def loop(f) -> bool:
+        """그 워커로 집을 수 있는 만큼 돈다. 다른 작업이 먼저 잡았으면 False (`#1372`)."""
+        more = True
+        while more and not state["stop"] and state["taken"] < limit:
+            try:
+                hold = _WR.reserve(f, project=paths.name, work_id=work_id)
+            except (_WR.issue_lock.IssueLockError, OSError) as e:
+                with lock:
+                    state["stop"] = True
+                    hand.note = f"[중요] 워커 예약 장부 오류로 파견을 멈췄다 — {e}"
+                _log(hand.note)
+                return True
+            if hold is None:
+                with lock:
+                    state["workers"] -= 1
+                    state["contended"].append(f.host)
+                return False
+            try:
+                more = step(f, hold)
+            finally:
+                hold.finish()
+        return True
 
     if len(workers) == 1:
-        loop(workers[0])
+        for f in workers + spare:
+            if loop(f):
+                break
     else:
         threads = [threading.Thread(target=loop, args=(f,), daemon=True) for f in workers]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
+    if state["contended"] and not hand.items:
+        hand.note = (f"[주의] {', '.join(state['contended'])} 를 다른 작업이 먼저 예약해 물러났다 — "
+                     f"조각은 대기로 남고 따라잡기 타이머가 다시 파견한다")
     return hand
 
 
@@ -1652,7 +1693,9 @@ def main(argv) -> int:
 
     facts = [bundle.probe(h, u, p, d, r, dp) for h, u, p, d, r, dp in bundle.workshops(paths.name)]
     if cmd == "probe":
-        workers, rejected = _free_workers(facts, clean=runner.cleanliness(paths.name))
+        free, reserved = _WR.split(facts, logf=lambda _m: None)      # `#1372` — 장부만 읽는다
+        workers, rejected = _free_workers(free, clean=runner.cleanliness(paths.name))
+        rejected = reserved + rejected
         print(f"프로젝트 {paths.name}")
         for f in facts:
             print("  " + f.summary)

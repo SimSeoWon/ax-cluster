@@ -1391,7 +1391,7 @@ class _Beater:
 
 
 def run_task(facts, task_id: str, *, files=(), beat=None, runner=None,
-             timeout: int = DEFAULT_TIMEOUT) -> Outcome:
+             timeout: int = DEFAULT_TIMEOUT, watch=None) -> Outcome:
     """파견 한 건: 실행(하트비트 유지) → 판정.
 
     [중요] **배달 단계가 없다** (2026-09-02): 지시서는 배정된 브랜치의 골조 주석이고
@@ -1401,7 +1401,7 @@ def run_task(facts, task_id: str, *, files=(), beat=None, runner=None,
     했는가* 만 돌려준다. 판정과 제출을 한 곳에 섞으면 실패 경로에서 리스를 반납하지 못한다.
     """
     with _Beater(beat) as b:
-        rc, out = run_worker(facts, task_id, files=files, runner=runner, timeout=timeout)
+        rc, out = run_worker(facts, task_id, files=files, runner=runner, timeout=timeout, **(watch or {}))
     res = parse_result(out)
     if rc != 0 and not res.ok:
         res.reason = (res.reason + " · " if res.reason else "") + f"ssh rc={rc}"
@@ -1685,11 +1685,30 @@ def run_once(paths, *, facts=None, project: str = "", api=_api, runner=None, wri
                  for h, u, p, d, r, dp in bundle.workshops(project or paths.name)]
     if clean == AUTO:
         clean = cleanliness(project or paths.name)
-    pick = pick_worker(facts, clean=clean)
-    if pick.chosen is None:
-        return {"picked": pick.summary, "task": None,
-                "note": "[중요] 워커가 없어 claim 조차 하지 않았다 — 집어놓고 못 돌리는 게 더 나쁘다"}
+    from . import worker_reservation as WR
+    try:                                                     # `#1372` — 집기 전에 워커를 예약한다
+        pool, reserved = WR.available(facts)
+        while True:
+            pick = pick_worker(pool, clean=clean)
+            if pick.chosen is None:
+                pick.rejected = reserved + pick.rejected
+                return {"picked": pick.summary, "task": None,
+                        "note": "[중요] 워커가 없어 claim 조차 하지 않았다 — 집어놓고 못 돌리는 게 더 나쁘다"}
+            hold = WR.reserve(pick.chosen, project=project or paths.name)
+            if hold is not None:
+                break
+            reserved.append((pick.chosen.host, "다른 작업이 먼저 예약했다"))
+            pool = [x for x in pool if x is not pick.chosen]
+    except (WR.issue_lock.IssueLockError, OSError) as e:
+        return {"picked": "", "task": None, "note": f"[중요] 워커를 예약하지 못해 파견을 멈췄다 — {type(e).__name__}: {e}"}
+    try:
+        return _run_reserved(pick, hold, api=api, runner=runner, timeout=timeout)
+    finally:
+        hold.finish()
 
+
+def _run_reserved(pick: Pick, hold, *, api, runner, timeout: int) -> dict:
+    """예약한 워커로 한 건을 집어 돌리고 제출한다(`run_once` 의 뒷부분)."""
     f = pick.chosen
     worker_id = f.host
     task = claim(worker_id, f.capabilities, api=api)
@@ -1710,6 +1729,7 @@ def run_once(paths, *, facts=None, project: str = "", api=_api, runner=None, wri
         raise QueueError(f"claim 응답에 work_id 가 없다 — 계층형 브랜치를 만들 수 없다 "
                          f"(task={task_id})")
     try:
+        hold.took(task)
         # [중요] 대상 파일은 **큐 레코드**에서 온다 — 지시와 판정이 같은 하나에서 나온다
         #    (`infer.dispatch_task` 와 같은 계약).
         want = [str(x) for x in (task.get("target_file"), task.get("header_file")) if x]
@@ -1718,7 +1738,7 @@ def run_once(paths, *, facts=None, project: str = "", api=_api, runner=None, wri
                              f"무엇을 만들지 모르므로 파견하지 않는다")
         out = run_task(f, task_id, files=want,
                        beat=lambda: heartbeat(task_id, worker_id, api=api),
-                       runner=runner, timeout=timeout)
+                       runner=runner, timeout=timeout, watch=hold.watch())
         res["outcome"] = out.summary
         res["tail"] = out.tail
         if out.submittable:

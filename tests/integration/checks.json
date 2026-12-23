@@ -140,6 +140,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_worker_reservation.py",
+    "count_pattern": "(?m)^OK test_worker_reservation: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_runner.py",
     "count_pattern": "(?m)^OK test_runner: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180
