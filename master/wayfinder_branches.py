@@ -26,7 +26,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import temp_worktree
+from . import git_branches, temp_worktree
 
 PREFIX = "wayfinder"
 DEFAULT_REMOTE = "origin"
@@ -101,15 +101,18 @@ class Made:
 
 
 def _create(repo, branch: str, sha: str, remote: str) -> Made:
-    tip = remote_tip(repo, branch, remote=remote)
-    if tip:
-        _log(f"{branch} 이미 있다 (tip {tip[:12]}) — 손대지 않는다")
-        return Made(branch, tip, False)
-    _git(repo, "fetch", "--quiet", remote)
-    _git(repo, "cat-file", "-e", f"{sha}^{{commit}}")
-    _git(repo, "push", "--quiet", remote, f"{sha}:refs/heads/{branch}")
-    _log(f"{branch} 만들었다 (기준 {sha[:12]})")
-    return Made(branch, sha, True)
+    def bring_base() -> None:
+        _git(repo, "fetch", "--quiet", remote)
+        _git(repo, "cat-file", "-e", f"{sha}^{{commit}}")
+
+    made = git_branches.create_branch(
+        lambda *args: _git(repo, *args), remote, branch, sha, quiet=True,
+        tip=lambda: remote_tip(repo, branch, remote=remote), before_push=bring_base)
+    if made.created:
+        _log(f"{branch} 만들었다 (기준 {sha[:12]})")
+    else:
+        _log(f"{branch} 이미 있다 (tip {made.tip[:12]}) — 손대지 않는다")
+    return Made(branch, made.tip, made.created)
 
 
 def ensure_root(repo, root_id: int, *, remote: str = DEFAULT_REMOTE, base: str = DEFAULT_BASE) -> Made:
@@ -192,11 +195,11 @@ def _merge(repo, target: str, child: str, *, remote: str, check, push: bool, mes
     tree = temp_worktree.mkdtemp("ax-wayfinder-merge-")         # #1194 — /tmp 가 아니다(격리 유닛 prune)
     try:
         _git(repo, "worktree", "add", "--quiet", "--detach", str(tree), t.target_tip)
-        rc, out = _git(tree, "-c", "user.name=AX Master", "-c", "user.email=ax-master@localhost",
-                       "merge", "--no-ff", "--no-edit", "-m", message, t.child_tip, check=False)
+        rc, out = git_branches.merge_one(
+            lambda *args: _git(tree, "-c", "user.name=AX Master", "-c", "user.email=ax-master@localhost",
+                               *args, check=False), t.child_tip, message)
         if rc != 0:
             t.conflict = out[-400:]
-            _git(tree, "merge", "--abort", check=False)
             _log(f"{child} → {target} 머지 충돌")
             return t
         t.merged = _git(tree, "rev-parse", "HEAD")[1]
@@ -304,8 +307,8 @@ def prune_remote(repo, root_id: int, *, remote: str = DEFAULT_REMOTE, base: str 
             p.kept.append((branch, tip, f"{base} 에 병합되지 않았다 — 지우면 커밋을 잃을 수 있다"))
     if confirm:
         for branch, tip in p.planned:
-            rc, out = _git(repo, "push", "--quiet", f"--force-with-lease=refs/heads/{branch}:{tip}",
-                           remote, f":refs/heads/{branch}", check=False)
+            rc, out = git_branches.delete_branch(
+                lambda *args: _git(repo, *args, check=False), remote, branch, tip, quiet=True)
             if rc == 0:
                 p.deleted.append((branch, tip))
                 _log(f"{branch} 원격 삭제 (tip {tip[:12]} · {base} 도달 가능)")
