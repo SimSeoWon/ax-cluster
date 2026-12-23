@@ -6,6 +6,9 @@
         finish — `issue_flow.finish` 가 main 적용·마감 추적 등록 뒤 푼다(`#884` T5, 사용자 결정
                  2026-11-04 「잠금은 마감 때 푼다 — 세션은 곧바로 다음으로 간다」)
     current(root) / is_tracked(root, N)        조회
+    reserve_piece(root, 워커, …) / note_piece / release_piece   골조 분산 조각의 워커 예약(`#1372`)
+        워커 하나에 실행 중 하나 — 웨이파인더 노드와 조각을 합쳐 `_worker_holder` 한 곳에서 판정한다.
+        해제는 호출자가 원격 종료를 확인했거나 사람이 사유를 적었을 때만 부른다(근거 없는 해제 거절)
     (`#1195` 실측 점유·넘김은 `#1333` 에서 없앴다 — 옛 장부의 `verify`·`handover` 칸은 읽기만 하고 쓰지 않는다)
 
 사용자 결정(2026-11-04): 일감 작업을 시작하면 그 일감이 **완료·보류·취소** 되기 전에는 다른 일감을
@@ -126,6 +129,22 @@ def _load(root) -> dict:
             if key in running:
                 raise _bad(p, f"워커 {worker} 에 실행 중인 노드가 둘 이상이다")
             running.add(key)
+    pieces = data.get("piece_reservations", {})
+    if not isinstance(pieces, dict):
+        raise _bad(p, "piece_reservations 가 사전이 아니다")
+    for k, rec in pieces.items():
+        if (not isinstance(rec, dict)
+                or not all(isinstance(rec.get(f), str) and rec[f].strip()
+                           for f in ("worker", "reservation_id", "project", "since"))
+                or not all(isinstance(rec.get(f), str) for f in ("work_id", "task_id", "note"))
+                or rec["worker"].casefold() != k
+                or not isinstance(rec.get("owner"), dict)
+                or not isinstance(rec.get("runs"), list)
+                or not all(isinstance(r, dict) and isinstance(r.get("run_id"), str) and r["run_id"]
+                           for r in rec["runs"])):
+            raise _bad(p, f"piece_reservations[{k}] 기록이 잘못됐다")
+        if k in running:
+            raise _bad(p, f"워커 {rec['worker']} 에 실행 중인 노드와 조각이 함께 있다")
     return data
 
 
@@ -209,6 +228,32 @@ def snapshot(root) -> tuple[dict | None, dict[int, dict], dict[int, dict]]:
     data = _load(root)
     return (data["active"], {int(k): rec for k, rec in data["paused"].items()},
             {int(k): rec for k, rec in data.get("node_assignments", {}).items()})
+
+
+def _worker_holder(data: dict, worker: str) -> dict | None:
+    """그 워커를 지금 쓰는 작업 `{kind, holder, label}` 또는 None — 노드·조각 공통 판정(`#1372`)."""
+    key = worker.strip().casefold()
+    for rec in data.get("node_assignments", {}).values():
+        if rec["state"] == NODE_RUNNING and rec["worker"].casefold() == key:
+            return {"kind": "node", "holder": rec["issue_id"], "label": f"노드 #{rec['issue_id']}"}
+    rec = data.get("piece_reservations", {}).get(key)
+    if rec:
+        what = rec["task_id"] or rec["work_id"] or "조각 배정 전"
+        return {"kind": "piece", "holder": rec["reservation_id"], "label": f"조각 {rec['project']}/{what}"}
+    return None
+
+
+def busy_workers(root) -> dict[str, dict]:
+    """실행 중으로 잡힌 워커 `{소문자 워커: {kind, holder, label}}` — 읽기만 하고 파일을 만들지 않는다."""
+    data = _load(root)
+    names = {r["worker"].casefold() for r in data.get("node_assignments", {}).values()
+             if r["state"] == NODE_RUNNING} | set(data.get("piece_reservations", {}))
+    return {name: _worker_holder(data, name) for name in sorted(names)}
+
+
+def piece_reservations(root) -> dict[str, dict]:
+    """조각 예약 `{소문자 워커: 기록}` 의 스냅샷(읽기 전용)."""
+    return json.loads(json.dumps(_load(root).get("piece_reservations", {})))
 
 
 # ── 변경 ────────────────────────────────────────────────────────────────────
@@ -346,10 +391,10 @@ def reserve_node(root, issue_id: int, *, root_id: int, worker: str, family: str 
         prev = nodes.get(key)
         if prev and (prev["state"] != NODE_REWORK or prev["root_id"] != root_id):
             return _refuse(logf, issue_id, "reserve_node", "node_busy", "이미 배정됐거나 검수 대기 중이다")
-        for rec in nodes.values():
-            if rec["state"] == NODE_RUNNING and rec["worker"].casefold() == worker.casefold():
-                return _refuse(logf, issue_id, "reserve_node", "worker_busy", f"{worker} 는 이미 실행 중이다",
-                               holder=rec["issue_id"])
+        held = _worker_holder(data, worker)
+        if held:
+            return _refuse(logf, issue_id, "reserve_node", "worker_busy",
+                           f"{worker} 는 이미 실행 중이다({held['label']})", holder=held["holder"])
         rec = {"issue_id": issue_id, "root_id": root_id, "worker": worker, "assignment_id": uuid4().hex,
                "state": NODE_RUNNING, "updated": _now()}
         if family:
@@ -362,6 +407,91 @@ def reserve_node(root, issue_id: int, *, root_id: int, worker: str, family: str 
         _record(data, "reserve_node", issue_id, worker, rec["assignment_id"])
         _save(root, data)
     return {"ok": True, "record": dict(rec), "log": [_emit(logf, issue_id, "reserve_node", worker)]}
+
+
+# ── 조각 예약 (`#1372`) ─────────────────────────────────────────────────────
+
+def _piece_log(logf, worker: str, op: str, msg: str) -> str:
+    line = f"[issue_lock] 조각 예약 {worker} {op}: {msg}"
+    if logf:
+        logf(line)
+    return line
+
+
+def _piece_refuse(logf, worker, op: str, reason: str, why: str, **extra) -> dict:
+    line = _piece_log(logf, worker, op, f"거절({reason}) — {why}")
+    return {"ok": False, "worker": worker, "reason": reason, "why": why, "log": [line], **extra}
+
+
+def reserve_piece(root, worker: str, *, project: str, owner: dict, work_id: str = "", logf=None) -> dict:
+    """골조 분산이 큐 claim **전에** 워커를 잡는다. 노드든 조각이든 실행 중이면 `worker_busy`.
+
+    `owner` 는 파견 프로세스의 신원이다 — claim 전에 그 프로세스가 죽은 예약을 다음 파견이 가려내는 근거다.
+    """
+    if (not isinstance(worker, str) or not worker.strip() or not isinstance(project, str) or not project.strip()
+            or not isinstance(owner, dict) or not owner):
+        return _piece_refuse(logf, worker, "reserve", "invalid", "워커·프로젝트·파견 프로세스 신원이 필요하다")
+    worker = worker.strip()
+    with _locked(root):
+        data = _load(root)
+        held = _worker_holder(data, worker)
+        if held:
+            return _piece_refuse(logf, worker, "reserve", "worker_busy", f"{held['label']} 이 예약 중",
+                                 holder=held["holder"], label=held["label"])
+        now = _now()
+        rec = {"worker": worker, "reservation_id": uuid4().hex, "project": project.strip(),
+               "work_id": work_id or "", "task_id": "", "owner": dict(owner), "runs": [], "note": "",
+               "since": now, "updated": now}
+        data.setdefault("piece_reservations", {})[worker.casefold()] = rec
+        _record(data, "reserve_piece", 0, worker, f"{rec['reservation_id']} {project} {work_id}".strip())
+        _save(root, data)
+    return {"ok": True, "record": json.loads(json.dumps(rec)),
+            "log": [_piece_log(logf, worker, "reserve", f"{project} {work_id} · {rec['reservation_id'][:8]}")]}
+
+
+def _current_piece(data: dict, worker: str, reservation_id: str) -> dict | None:
+    rec = data.get("piece_reservations", {}).get(str(worker).strip().casefold())
+    return rec if rec and reservation_id and rec["reservation_id"] == reservation_id else None
+
+
+def note_piece(root, worker: str, reservation_id: str, *, task_id: str = "", work_id: str = "",
+               run: dict | None = None, note: str = "", logf=None) -> dict:
+    """예약에 집은 조각·원격 실행 번호·유지 사유를 더한다. 실행 번호는 **원격을 띄우기 전에** 적는다."""
+    if run is not None and (not isinstance(run, dict) or not isinstance(run.get("run_id"), str) or not run["run_id"]):
+        return _piece_refuse(logf, worker, "note", "invalid", "실행 번호가 필요하다")
+    with _locked(root):
+        data = _load(root)
+        rec = _current_piece(data, worker, reservation_id)
+        if rec is None:
+            return _piece_refuse(logf, worker, "note", "stale_reservation", "현재 예약 번호와 다르다")
+        if task_id:
+            rec["task_id"] = task_id
+        if work_id:
+            rec["work_id"] = work_id
+        if run is not None:
+            rec["runs"].append(dict(run))
+        if note:
+            rec["note"] = note
+        rec["updated"] = _now()
+        _save(root, data)
+        out = json.loads(json.dumps(rec))
+    msg = " · ".join(x for x in (task_id, f"실행 {run['run_id'][:8]}" if run else "", note) if x)
+    return {"ok": True, "record": out, "log": [_piece_log(logf, worker, "note", msg or "갱신")]}
+
+
+def release_piece(root, worker: str, reservation_id: str, *, by: str, why: str, logf=None) -> dict:
+    """예약을 푼다. 🔴 호출자가 원격 종료를 확인했거나 사람이 푸는 자리다 — 주체와 근거가 없으면 거절한다."""
+    if not str(by or "").strip() or not str(why or "").strip():
+        return _piece_refuse(logf, worker, "release", "invalid", "해제 주체와 근거가 필요하다")
+    with _locked(root):
+        data = _load(root)
+        rec = _current_piece(data, worker, reservation_id)
+        if rec is None:
+            return _piece_refuse(logf, worker, "release", "stale_reservation", "현재 예약 번호와 다르다")
+        del data["piece_reservations"][rec["worker"].casefold()]
+        _record(data, "release_piece", 0, by, f"{rec['worker']} {reservation_id} {rec['task_id']} · {why}")
+        _save(root, data)
+    return {"ok": True, "record": rec, "log": [_piece_log(logf, rec["worker"], "release", f"{by} — {why}")]}
 
 
 WAYFINDER_CYCLE_STATES = ("open", "closed")

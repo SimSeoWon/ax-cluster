@@ -380,13 +380,85 @@ def t_legacy_verify_no_block_1333(tmp):
           ("hold_verify", "clear_verify", "verifying", "note_handover", "take_handover", "peek_handover")))
 
 
+def _piece(tmp, worker, **kw):
+    return IL.reserve_piece(tmp, worker, project="P", owner={"pid": 1}, **kw)
+
+
+def t_piece_reservations_1372(tmp):
+    """`#1372` — 워커 하나에 실행 중 하나를 노드·조각 합쳐 판정하고, 근거 있는 해제만 받는다."""
+    check("#1372 장부가 없으면 빈 조회 · 파일 생성 0", IL.busy_workers(tmp) == {} and IL.piece_reservations(tmp) == {}
+          and not list(Path(tmp).iterdir()))
+    logs = []
+    got = _piece(tmp, "W-a", work_id="w1", logf=logs.append)
+    rid = got["record"]["reservation_id"]
+    check("#1372 조각 예약 · 로그 한 줄", got["ok"] and len(logs) == 1 and "reserve" in logs[0], str(logs))
+    again = _piece(tmp, "w-A")
+    check("#1372 같은 워커(대소문자 무관) 조각 중복 거절", again["reason"] == "worker_busy" and "w1" in again["label"], str(again))
+    node = IL.reserve_node(tmp, 1037, root_id=1008, worker="W-A")
+    check("#1372 조각이 쓰는 워커는 노드 예약 거절", node["reason"] == "worker_busy" and node["holder"] == rid, str(node))
+    IL.reserve_node(tmp, 1038, root_id=1008, worker="w-b")
+    check("#1372 노드가 쓰는 워커는 조각 예약 거절", _piece(tmp, "W-B")["holder"] == 1038)
+    busy = IL.busy_workers(tmp)
+    check("#1372 사용 중 워커는 노드·조각 합산", {k: v["kind"] for k, v in busy.items()} == {"w-a": "piece", "w-b": "node"},
+          str(busy))
+    IL.note_piece(tmp, "w-a", rid, task_id="t1", run={"run_id": "r1", "kind": "ssh"})
+    IL.note_piece(tmp, "w-a", rid, note="종료 미확인")
+    rec = IL.piece_reservations(tmp)["w-a"]
+    check("#1372 조각·실행 번호·유지 사유 기록", rec["task_id"] == "t1" and rec["runs"][0]["run_id"] == "r1"
+          and rec["note"] == "종료 미확인", str(rec))
+    check("#1372 실행 번호 없는 실행 거절", IL.note_piece(tmp, "w-a", rid, run={})["reason"] == "invalid")
+    check("#1372 다른 예약 번호의 기록·해제 거절",
+          IL.note_piece(tmp, "w-a", "x", note="n")["reason"] == "stale_reservation"
+          and IL.release_piece(tmp, "w-a", "x", by="m", why="y")["reason"] == "stale_reservation")
+    check("#1372 근거 없는 해제 거절", IL.release_piece(tmp, "w-a", rid, by="m", why=" ")["reason"] == "invalid"
+          and "w-a" in IL.busy_workers(tmp))
+    check("#1372 신원 없는 예약 거절", IL.reserve_piece(tmp, "w-c", project="P", owner={})["reason"] == "invalid")
+    check("#1372 단독 일감 잠금과 공존", acq(tmp, 2000)["ok"] and "w-a" in IL.piece_reservations(tmp))
+    check("#1372 근거 있는 해제 뒤 노드 예약 가능", IL.release_piece(tmp, "W-A", rid, by="m", why="종료 확인")["ok"]
+          and IL.reserve_node(tmp, 1040, root_id=1008, worker="w-a")["ok"])
+
+
+def t_piece_corrupt_1372(tmp):
+    """`#1372` — 형식이 깨진 조각 예약이 있으면 멈추고 장부를 바꾸지 않는다."""
+    _piece(tmp, "w-a")
+    p = IL.state_path(tmp)
+    good = json.loads(p.read_text(encoding="utf-8"))
+    rec = good["piece_reservations"]["w-a"]
+    node = {"issue_id": 5, "root_id": 1, "worker": "W-A", "assignment_id": "a", "state": "running"}
+    for label, extra in (("사전 아님", {"piece_reservations": []}),
+                         ("키와 워커 불일치", {"piece_reservations": {"w-b": rec}}),
+                         ("실행 번호 없음", {"piece_reservations": {"w-a": {**rec, "runs": [{}]}}}),
+                         ("노드와 같은 워커", {"node_assignments": {"5": node}})):
+        body = json.dumps({**good, **extra}, ensure_ascii=False)
+        p.write_text(body, encoding="utf-8")
+        raised = 0
+        for call in (lambda: IL.busy_workers(tmp), lambda: _piece(tmp, "w-z")):
+            try:
+                call()
+            except IL.IssueLockError:
+                raised += 1
+        check(f"#1372 깨진 조각 예약({label}) → 중단 · 바이트 동일",
+              raised == 2 and p.read_text(encoding="utf-8") == body, str(raised))
+
+
+def t_piece_race_1372(tmp):
+    """`#1372` — 같은 워커를 노드와 조각이 동시에 잡으면 이기는 쪽은 하나다."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as pool:
+        got = list(pool.map(lambda i: _piece(tmp, "w") if i % 2 else
+                            IL.reserve_node(tmp, 1100 + i, root_id=1008, worker="w"), range(8)))
+    check("#1372 노드·조각 동시 예약 → 승자 하나", sum(r["ok"] for r in got) == 1
+          and all(r["ok"] or r["reason"] == "worker_busy" for r in got), str(got))
+
+
 def main() -> int:
     for fn in (t_acquire_free, t_same_issue_already, t_busy_names_holder, t_pause_cycle,
                t_pause_refusals, t_release, t_corrupt_not_overwritten,
                t_concurrent_processes, t_concurrent_threads, t_history_cap, t_note_author,
                t_node_assignments, t_node_assignment_races, t_node_write_guard,
                t_node_start_submit, t_wayfinder_cycle, t_cycle_nodes_1071, t_cycle_nodes_through_1092,
-               t_legacy_verify_no_block_1333):
+               t_legacy_verify_no_block_1333, t_piece_reservations_1372, t_piece_corrupt_1372,
+               t_piece_race_1372):
         run(fn)
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_issue_lock: {PASS}/{total} 통과")
