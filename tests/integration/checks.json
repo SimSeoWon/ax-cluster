@@ -1460,6 +1460,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_git_branches.py",
+    "count_pattern": "(?m)^OK test_git_branches: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_git_paths.py",
     "count_pattern": "(?m)^OK test_git_paths: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180
