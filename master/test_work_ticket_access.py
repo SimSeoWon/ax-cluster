@@ -37,7 +37,7 @@ class Board:
     """메모리 Redmine — 본문, 노트, 상태. down 이면 쓰기가 실패한다."""
 
     def __init__(self):
-        self.body, self.writes, self.down = {}, [], False
+        self.body, self.writes, self.down, self._status = {}, [], False, {}
 
     def get(self, issue_id, **_kw):
         if issue_id not in self.body:
@@ -48,7 +48,10 @@ class Board:
     def update(self, issue_id, *, notes="", status_name="", **_kw):
         if self.down:
             return "[주의] 레드마인에 닿지 않는다"
-        self.writes.append((issue_id, notes, status_name))
+        if status_name:
+            self._status[issue_id] = status_name
+        if notes:                               # 상태가 먼저 오고 노트가 뒤따른다 — 한 줄로 모은다
+            self.writes.append((issue_id, notes, self._status.pop(issue_id, "")))
         return "ok"
 
 

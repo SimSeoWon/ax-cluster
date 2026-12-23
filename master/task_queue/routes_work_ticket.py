@@ -24,6 +24,7 @@ from .models import TaskTicketReq, WorkTicketBlockedReq, WorkTicketStartReq, Wor
 from .persistence import _read_md, _tq_log
 
 STARTED, DONE, BLOCKED = "진행", "해결", "검토"
+NOT_ALLOWED = "요청했으나 반영 안 됨"             # `redmine.update_issue` 의 문구 — 다시 써도 같은 답이다
 _writing = threading.Lock()                     # 같은 노트를 두 번 쓰지 않게 티켓 쓰기를 한 줄로 세운다
 
 
@@ -70,7 +71,13 @@ def sync(ctx: ServerContext, task_id: str) -> dict:
         if event is None or event[0] == task.get("ticket_synced"):
             return {"ok": True, "wrote": "", "why": ""}
         key, status, note = event
-        said = update_issue(ticket, notes=note, status_name=status)
+        # 상태를 먼저, 노트를 나중에 쓴다. 한 번에 쓰면 Redmine 이 상태만 거절해도 노트가 남아, 다시 쓸 때마다 늘어난다
+        said = update_issue(ticket, status_name=status) if status else ""
+        if NOT_ALLOWED in said:
+            _tq_log(f"[ticket] #{ticket} 「{status}」 로 바꾸지 못한다 — {said[:160]}", ctx.root)
+            note, status, said = f"{note}\n\nRedmine 이 상태를 「{status}」 로 바꾸는 것을 받지 않았다.", "", ""
+        if not said.startswith("[주의]"):
+            said = update_issue(ticket, notes=note)
         if said.startswith("[주의]"):
             _tq_log(f"[ticket] #{ticket} ← {task_id} {key} 쓰지 못했다 — {said[:160]} · 후속 타이머가 다시 쓴다",
                     ctx.root)

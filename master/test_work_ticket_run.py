@@ -39,22 +39,27 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 
 class Board(Redmine):
-    """상태와 노트까지 받는 메모리 Redmine. `down` 이면 노트와 상태 쓰기가 실패한다."""
+    """상태와 노트까지 받는 메모리 Redmine. `down` 이면 쓰기가 실패하고, `closed_to` 상태로는 바꾸지 못한다."""
 
     def __init__(self):
         super().__init__()
-        self.log, self.down = [], False
+        self.log, self.down, self.closed_to = [], False, ""
 
     def update_issue(self, iid, *, notes="", description="", status_name="", **_kw):
         if description:
             return super().update_issue(iid, description=description)
         if self.down:
             return "[주의] 레드마인에 닿지 않는다"
+        if status_name and status_name == self.closed_to:
+            return f"[주의] 레드마인 #{iid} 요청했으나 반영 안 됨 — status_id: 요청 5, 실제 2."
         self.log.append((iid, status_name, notes))
         return "ok"
 
     def statuses(self, iid: int) -> list[str]:
-        return [s for i, s, _ in self.log if i == iid]
+        return [s for i, s, _ in self.log if i == iid and s]
+
+    def notes(self, iid: int) -> list[str]:
+        return [n for i, _, n in self.log if i == iid and n]
 
 
 @contextmanager
@@ -208,12 +213,30 @@ def test_refused():
         a, c = rig.tasks()
         check("재시도하지 않는다", ran == [102, 103] and a["status"] == "failed" and a["attempt_count"] == 1, f"{ran} {a}")
         check("다른 태스크는 끝난다", c["status"] == "verified", str(c))
-        check("티켓은 검토와 사유", rm.statuses(102) == ["검토"] and "이미 1 을" in rm.log[0][2], str(rm.log))
+        check("티켓은 검토와 사유", rm.statuses(102) == ["검토"] and "이미 1 을" in rm.notes(102)[0], str(rm.log))
         check("손댄 파일은 커밋하지 않는다", rig.heads()[f"task/{wid}/r1/{a['task_id']}"] == rig.main, str(rig.heads()))
         from master.work import workmodel as WM
         t = WM.Work.from_record(rig.work(wid), rig.tasks()).round_tasks()[0]
         check("실패 종류", WM.ACTION_OF[WM.REFUSED] == WM.NOTIFY_HUMAN and t.classify()[0] == WM.REFUSED,
               str(t.classify()))
+
+
+def test_status_not_allowed():
+    """Redmine 이 그 상태를 받지 않아도 노트는 한 번만 남는다."""
+    with running() as (rig, rm):
+        wid = register(rig, rm, one("a"))
+        rm.closed_to = "해결"
+
+        def agent(home, _cmd):
+            write(home, "a", "def a():\n    return 1\n")
+            return DONE
+
+        rig.execute(wid, agent, redmine=rm)
+        for _ in range(2):
+            followup._sync_tickets(rig.api, RIG.PROJECT, [rig.work(wid)], lambda *a: None)
+        notes = rm.notes(102)
+        check("노트 한 번과 못 바꾼 상태", len(notes) == 1 and "커밋했다" in notes[0] and "「해결」" in notes[0]
+              and rm.statuses(102) == [], str(rm.log))
 
 
 def test_no_ticket():
