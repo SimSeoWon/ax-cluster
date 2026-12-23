@@ -84,6 +84,7 @@ def scenarios(tree: Path) -> dict:
     run("등록 — 브랜치 지정", lambda r: registered(r, target_branch="task/x/base", worker_mode="codex", fixed_version="M"))
     run("등록 — 뒤 조각을 가리킴", lambda r: registered(r, [R.spec("a", depends_on=["b"]), R.spec("b")]))
     run("등록 — stem 중복", lambda r: registered(r, [R.spec("a"), R.spec("a")]))
+    run("등록 — 같은 파일 두 조각", lambda r: registered(r, [R.spec("a"), R.spec("b", target_files=["pkg/a.py"])]))
     run("등록 — 조각 없음", lambda r: registered(r, []))
     run("등록 — 대상 없음", lambda r: registered(r, [{"stem": "a"}]))
     run("등록 — 골조 필수", lambda r: registered(r, require_base=True))

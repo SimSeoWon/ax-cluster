@@ -41,10 +41,12 @@ class Rig:
             (self.repo / f"pkg/{name}.py").write_text(f"def {name}():\n    return None\n", encoding="utf-8")
         self.main = self.commit("첫 커밋")
         git(self.repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+        git(self.repo, "remote", "add", "gitea-write", str(self.bare))
         (tmp / "projects.yaml").write_text(f"version: 1\nactive: {PROJECT}\nprojects: [{PROJECT}]\n", encoding="utf-8")
         (twin / "config.yaml").write_text(
             f"version: 1\nname: {PROJECT}\ntrack:\n  bare_path: {self.bare}\n  branch: main\n  local_clone: repo\n"
             f"index:\n  last_indexed_commit: {self.main}\nredmine:\n  project: ax-cluster\n"
+            "source:\n  roots: [pkg]\n  exts: [.py]\n"
             + (f"requester: {requester}\n" if requester else ""), encoding="utf-8")
         self._ids = {"work": 0, "task": 0}
         self._work_id = work_id
@@ -73,7 +75,7 @@ class Rig:
         from master.projects import profile
         from master.task_queue import logic, logic_cleanup, server
         from master.task_queue.persistence import TaskIndex
-        from master.work import autodispatch
+        from master.work import attempt, autodispatch
         root = self.tmp / "queue"
         root.mkdir(exist_ok=True)
         self.idx = TaskIndex(root)
@@ -101,6 +103,8 @@ class Rig:
                 patch.object(profile, "target_violations", lambda project, files: []), \
                 patch.object(autodispatch, "LOCK_DIR", self.tmp / "locks"), \
                 patch.object(autodispatch, "hold_active", lambda: (False, "")):
+            attempt.install_hook(self.paths())
+            self.graph()
             self.client = TestClient(run.call_args.args[0], headers={"Authorization": f"Bearer {TOKEN}"})
             yield self
 
@@ -122,6 +126,23 @@ class Rig:
         return self._call("PATCH", url.removeprefix(QUEUE), payload)
 
     # ── 등록과 파견 ─────────────────────────────────────────────────────
+    def graph(self, uses: dict | None = None) -> None:
+        """의존 그래프를 다시 만든다. `{"b": "a"}` 는 pkg/b.py 가 pkg/a.py 를 쓰게 한다."""
+        from master.graph import dependency
+        for user, used in (uses or {}).items():
+            (self.repo / f"pkg/{user}.py").write_text(f"from pkg.{used} import {used}\n", encoding="utf-8")
+        dependency.build_full(self.paths())
+
+    def set_head(self, branch: str, rev: str) -> None:
+        """원격 브랜치를 옮긴다 — 쓰기 가드가 막는 남의 push 를 흉내 낸다."""
+        git(self.bare, "fetch", "-q", str(self.repo), rev)
+        git(self.bare, "update-ref", f"refs/heads/{branch}", rev)
+
+    def heads(self) -> dict:
+        """원격 브랜치 → 리비전."""
+        rows = (ln.split("\t") for ln in git(self.repo, "ls-remote", "--heads", "origin").splitlines())
+        return {ref.removeprefix("refs/heads/"): rev for rev, ref in rows}
+
     def paths(self):
         from master.context_search.paths import resolve
         return resolve(PROJECT)
@@ -132,14 +153,18 @@ class Rig:
                              queue_url=QUEUE, poster=self.post, patch=self.patch_, **{"original_request": "원 요청", **kw})
 
     def route(self, payload: dict, *, improve: bool = False) -> dict:
-        """`.33` 이 쓰는 등록 통로 — 큐 호출만 임시 앱으로 돌린다."""
+        """`.33` 이 쓰는 등록 통로 — 큐 호출만 임시 앱으로 돌린다. 실제 Redmine 으로는 티켓을 내지 못한다."""
+        from master import tickets
         from master.projects import register_route
         from master.work import register
 
         def post(url, body, *, token=None, method="POST"):
             return self._call(method, url.removeprefix(register.DEFAULT_QUEUE), body or None)
 
-        with patch.object(register, "_post", post):
+        def blocked(*args, **kw):
+            raise AssertionError("시험이 실제 Redmine 으로 티켓을 내려 했다")
+
+        with patch.object(register, "_post", post), patch.object(tickets, "publish", blocked):
             return register_route._run({"project": PROJECT, **payload}, improve=improve)
 
     def dispatch(self, work_id: str, **kw) -> dict:

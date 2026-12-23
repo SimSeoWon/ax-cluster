@@ -173,6 +173,7 @@ class TaskSpec:
     source_files: list = field(default_factory=list)   # 포팅 원본 — **읽기 전용** (소 1.3.5)
     depth_set: list = field(default_factory=list)      # `[PSEUDO:N]` — 소 1.2.4 가 소비
     items: list = field(default_factory=list)          # 작업 항목 — 있으면 티켓을 만든다 (`work_tickets`)
+    separate: list = field(default_factory=list)       # 이어진 파일이 있어도 따로 해도 되는 조각 이름 (`#1387`)
 
     def validate(self) -> None:
         if not (self.stem or "").strip():
@@ -212,6 +213,7 @@ class Registered:
     #    [주의] 이것은 **모델의 물음**이지 휴리스틱이 아니다 — 적립되는 것은 사람의 답뿐이다.
     questions: list = field(default_factory=list)   # [(stem, [Question, …])]
     accrued: list = field(default_factory=list)     # 이번 호출로 적립된 휴리스틱 주제
+    notices: list = field(default_factory=list)     # 티켓 작업의 묶음과 관계 확인에서 알릴 것 (`#1387`)
     # 🔴 라운드 — 등록은 1, 개선요청은 큐가 열어 준 값 (사용자 결정 2026-09-05)
     round: int = 1
 
@@ -247,7 +249,7 @@ class Registered:
             s += f" · [중요] **골조가 물음 {n_q}건을 냈다 — 답해야 적립된다**"
         if self.accrued:
             s += f" · 휴리스틱 적립 {len(self.accrued)}건"
-        return s
+        return s + "".join(f" · [주의] {n}" for n in self.notices)
 
     def question_lines(self) -> list:
         """사람에게 보일 물음. [주의] **모델의 제안이지 답이 아니다** — 그대로 적립하지 않는다."""
@@ -535,13 +537,14 @@ def register_work(
                                gate=gate, heuristics=heuristics)
     request = original_request or title
     try:
-        start_rev = work_tickets.start_revision(paths, specs, request)
+        plan = work_tickets.prepare(paths, specs, request, target_branch)
     except (work_tickets.WorkTicketError, twin_base.TwinBaseError) as e:
         raise RegisterError(str(e)) from e
-    if start_rev and poster is not None and redmine is None:
+    if plan and poster is not None and redmine is None:
         raise RegisterError("시험용 큐에는 시험용 Redmine 을 함께 준다")
-    ticket = {"title": title, "request": request, "start_rev": start_rev, "version": (fixed_version or "").strip(),
-              "rm": redmine} if start_rev else None
+    ticket = {"title": title, "request": request, "plan": plan, "version": (fixed_version or "").strip(),
+              "rm": redmine} if plan else None
+    specs = plan.specs if plan else specs                # 여기부터는 묶은 태스크가 조각이다 (`#1387`)
     post = poster or (lambda u, p: _post(u, p, token=token))
     # [중요] **주입된 큐가 PATCH 도 받는다** — `carrier="AUTO"` 와 같은 관례다. poster 를 주입한
     #    것은 "큐가 가짜다" 라는 뜻이고, 그때 실 HTTP 로 나가면 테스트가 마스터를 두드린다.
@@ -647,7 +650,7 @@ def improve_work(
             "새 작업이면 `register_work(title=…, specs=[…])` 를 쓴다")
     if not specs:
         raise RegisterError("등록할 태스크가 없다")
-    if any(s.items for s in specs):
+    if any(s.items or s.separate for s in specs):
         raise RegisterError("작업 항목은 새 분산 작업의 등록에서만 받는다")
     if int(round or 0) < 2:
         raise RegisterError(
@@ -746,7 +749,7 @@ def _register_after_create(work_id, specs, *, paths, target_branch, queue_url, t
             f"work {work_id} 는 만들어졌으나 작업 브랜치({base_ref})를 큐에 기록하지 못했다: {e}"
         ) from e
 
-    if require_base:
+    if require_base and not ticket:     # 티켓 작업은 아래에서 직접 만든다
         # [중요] `#319` 완료 조건 2 — **없으면 시끄럽게 실패한다.** 조용히 main 으로 접으면
         #    조각 N개가 각자 main 에서 나고 골조 동결이 약속으로만 남는다(옛 동작).
         #    [주의] 여기서 멈추면 큐에 **태스크 없는 work** 가 남는다 — 그건 사람이 치운다.
@@ -762,14 +765,22 @@ def _register_after_create(work_id, specs, *, paths, target_branch, queue_url, t
                 f"갈라진다(`#319`). 요청자가 먼저 만들 것:\n    {b.instruction}\n"
                 f"work_id={work_id}")
 
-    if ticket:                          # 조각 등재가 파견을 깨우므로 부모 일감이 먼저다
-        iid = work_tickets.open_work(paths, work_id, specs=specs, main_branch=base_ref, **ticket)
+    if ticket:
+        iid = work_tickets.open_work(paths, work_id, main_branch=base_ref, **ticket)
         patcher(f"{queue_url}/api/v1/works/{work_id}", {"project": paths.name, "redmine_issue_id": iid})
     results = register_tasks(work_id, specs, paths=paths, queue_url=queue_url, token=token,
                              poster=post)
+    if ticket:                          # 브랜치 push 가 파견을 깨우므로 태스크가 다 등록된 뒤에 만든다
+        failed = [f"{t.stem}: {t.error}" for t in results if not t.ok]
+        try:
+            if failed:
+                raise work_tickets.WorkTicketError(f"태스크를 등록하지 못했다 — {' · '.join(failed)}")
+            work_tickets.open_branch(paths, base_ref, ticket["plan"].start_rev)
+        except work_tickets.WorkTicketError as e:
+            raise RegisterError(f"{e} · 이미 생긴 부모 일감 #{iid}") from e
     return Registered(work_id=work_id, tasks=results, generated=generated,
                       gates=gates, base_branch=base_ref,
-                      questions=questions, accrued=accrued)
+                      questions=questions, accrued=accrued, notices=ticket["plan"].notices if ticket else [])
 
 
 def create_work(title: str, *, paths: ProjectPaths, target_repo: str,

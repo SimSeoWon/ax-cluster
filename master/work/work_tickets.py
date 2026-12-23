@@ -1,39 +1,49 @@
-"""분산 작업의 티켓 (`#1381`) — 등록이 부모 일감을, 파견 직전이 조각마다 하위 티켓을 만든다.
+"""분산 작업의 티켓 (`#1381` · `#1387`) — 등록이 부모 일감을, 파견 직전이 태스크마다 하위 티켓을 만든다.
 
 조각 명세에 작업 항목(`items`)이 있는 등록만 쓴다. 부모 일감 하나가 분산작업용 Root 이고, 그 본문의 전용
 섹션(`cycle_block`)에 사이클의 상태 · 시작 리비전 · 하위 일감 · 작업 브랜치가 쌓인다.
 
-    등록        부모 일감 → 섹션 사이클 1 「준비」 → 큐에 번호 기록
-    파견 직전   골조가 시작 리비전 위에 있는지 확인 → 하위 티켓 → 섹션 「진행 중」
+    등록        관계 있는 조각을 한 태스크로 묶음 → 부모 일감 → 사이클 1 「준비」 → 태스크 → 메인 작업 브랜치
+    파견 직전   하위 티켓 → 섹션에 시작 리비전과 하위 일감 → 멈춤(`HOLD`)
 
 [중요] 티켓을 못 만들면 파견하지 않는다. 다시 부르면 이미 만든 티켓을 쓰고 이어 간다.
 [중요] 조각의 배정과 재시도 상태는 큐가 기준이다. 하위 티켓 닫기와 다음 사이클은 여기 없다(`#1314` N6).
 """
 from __future__ import annotations
 
+import sqlite3
+from dataclasses import dataclass
+
 from master import cycle_block as CB
+from master import git_branches
 from master import ticket_block as TB
 from master import tickets as TK
 
+from ..graph import dependency
 from ..projects.config import ProjectConfig
-from . import attempt, twin_base
+from . import attempt, twin_base, work_groups
 from .branch_names import durable_branch
+from .work_groups import rel as _rel
 
 ITEM_TEXT = ("id", "type", "kind", "target", "todo")
 ITEM_FIELDS = (*ITEM_TEXT, "files", "code")
 REQUESTER = "마스터"
 _CLOSED = ("submitted", "verified", "failed", "cancelled")
+HOLD = "하위 티켓까지 만들고 멈춘다. 워커가 티켓으로 일하는 기능(#1386)이 아직 없다"
 
 
 class WorkTicketError(RuntimeError):
     """티켓을 만들 수 없다 — 사유 문장을 담는다."""
 
 
-def _rel(path: str) -> str:
-    s = path.strip().replace("\\", "/")
-    while s.startswith("./"):
-        s = s[2:]
-    return s
+@dataclass(frozen=True)
+class Plan:
+    """등록할 내용 — 시작 리비전, 묶음, 묶음마다 명세 하나, 사람에게 알릴 것."""
+
+    start_rev: str
+    groups: list
+    specs: list
+    notices: list
 
 
 def items_of(stem: str, raw) -> tuple[TB.Item, ...]:
@@ -64,11 +74,10 @@ def _child(key: str, no: int, base: str, rev: str, branch: str, data: dict) -> T
                     data.get("contracts") or "", data.get("instruction") or "")
 
 
-def _parent(work_id: str, request: str, project: str, rev: str, specs) -> TB.Parent:
+def _parent(work_id: str, request: str, project: str, rev: str, groups, specs) -> TB.Parent:
     plan = []
-    for i, s in enumerate(specs, 1):
-        after = f" (먼저 끝낼 조각: {', '.join(map(str, s.depends_on))})" if s.depends_on else ""
-        plan.append(f"{i}. {s.stem}{after}")
+    for i, (g, s) in enumerate(zip(groups, specs), 1):
+        plan.append(f"{i}. {' → '.join(g.names)}")
         plan += [f"   - {it.id} {it.type} {it.kind}: {TB._span(' '.join(it.target.split()))}"
                  for it in items_of(s.stem, s.items)]
     return TB.Parent(work_id, request, project, REQUESTER, rev, "\n".join(plan))
@@ -76,14 +85,41 @@ def _parent(work_id: str, request: str, project: str, rev: str, specs) -> TB.Par
 
 # ── 등록 ────────────────────────────────────────────────────────────────
 
-def start_revision(paths, specs, request: str) -> str:
-    """항목이 있는 등록을 큐보다 먼저 검사한다 → 시작 리비전(원격 main). 항목이 없으면 빈 글."""
+def _check_links(paths, groups) -> list[str]:
+    """의존 그래프로 빠뜨린 관계를 찾는다. 있거나 그래프를 못 읽으면 `WorkTicketError`, 없으면 알릴 것."""
+    try:
+        if not dependency.exists(paths):
+            raise WorkTicketError("의존 그래프가 없어 빠뜨린 관계를 확인할 수 없다")
+        conn = dependency.connect(paths)
+        try:
+            known = {r["name"] for r in conn.execute("SELECT name FROM files")}
+        finally:
+            conn.close()
+        if not known:
+            raise WorkTicketError("의존 그래프가 비어 빠뜨린 관계를 확인할 수 없다")
+        missed = work_groups.missed(groups, lambda f: dependency.dependencies(paths, f, depth=1))
+    except (sqlite3.Error, OSError) as e:
+        raise WorkTicketError(f"의존 그래프를 읽지 못해 빠뜨린 관계를 확인할 수 없다 — {type(e).__name__}: {e}") from e
+    if missed:
+        raise WorkTicketError("이어진 파일이 다른 태스크에 있다. 먼저 끝낼 조각을 depends_on 에 적거나, 따로 해도 되면 "
+                              "separate 에 상대 조각을 적는다 — " + " · ".join(missed))
+    unknown = [f for g in groups for f in g.files if f not in known]
+    return [f"의존 그래프에 없어 관계를 확인하지 못한 파일: {', '.join(unknown)}"] if unknown else []
+
+
+def prepare(paths, specs, request: str, target_branch: str = "") -> Plan | None:
+    """항목이 있는 등록을 큐 · 원격 · Redmine 에 쓰기 전에 검사하고 묶는다. 항목이 없으면 None."""
     having = [s for s in specs if s.items]
     if not having:
-        return ""
+        lone = [s.stem for s in specs if s.separate]
+        if lone:
+            raise WorkTicketError(f"separate 는 작업 항목이 있는 등록에서만 쓴다 — {', '.join(lone)}")
+        return None
     if len(having) != len(specs):
         raise WorkTicketError("작업 항목이 있는 조각과 없는 조각이 섞였다 — 항목이 없는 조각: "
                               + ", ".join(s.stem for s in specs if not s.items))
+    if target_branch.strip():
+        raise WorkTicketError("작업 항목이 있는 등록은 메인 작업 브랜치를 직접 만든다 — target_branch 를 비운다")
     cfg = ProjectConfig.load(paths.config)
     if not cfg.requester_is_master:
         raise WorkTicketError(f"작업 항목은 요청자가 마스터인 프로젝트만 받는다 — `{paths.name}` 은 아니다")
@@ -93,26 +129,61 @@ def start_revision(paths, specs, request: str) -> str:
     if not rev:
         raise WorkTicketError(f"원격에 `{cfg.branch}` 이 없어 시작 리비전을 정할 수 없다")
     for s in specs:
-        files = {_rel(f) for f in [*s.target_files, s.target_file, s.header_file] if f}
+        files = work_groups.files_of(s)
         for it in items_of(s.stem, s.items):
             outside = [f for f in it.files if f not in files]
             if outside:
                 raise WorkTicketError(f"{s.stem}: {it.id} 의 파일이 이 조각의 파일이 아니다 — {', '.join(outside)}")
+    try:
+        groups = work_groups.group(specs)
+    except work_groups.GroupError as e:
+        raise WorkTicketError(str(e)) from e
+    merged = [work_groups.merge(g) for g in groups]
+    for s in [*specs, *merged]:                           # 조각마다 먼저 본다 — 합친 글에서는 어느 조각인지 모른다
         try:                                              # 파견 때 깨질 글을 등록 때 거절한다
             TB.render(_child("check", 1, "base", rev, "work", vars(s)))
         except TB.TicketError as e:
             raise WorkTicketError(f"{s.stem}: 티켓으로 쓸 수 없다 — {e}") from e
     try:
-        TB.render(_parent("check", request, paths.name, rev, specs))
+        TB.render(_parent("check", request, paths.name, rev, groups, merged))
     except TB.TicketError as e:
         raise WorkTicketError(f"부모 티켓으로 쓸 수 없다 — {e}") from e
-    return rev
+    notices = _check_links(paths, groups)
+    if cfg.last_indexed_commit != rev:
+        notices.append(f"의존 그래프는 {(cfg.last_indexed_commit or '모르는 리비전')[:8]} 기준이고 시작 리비전은 {rev[:8]} 이다")
+    notices += [f"{s.stem}: 파일이 {len(g.files)}개다. 비용을 재 본 묶음은 {work_groups.MEASURED_FILES}개까지다"
+                for g, s in zip(groups, merged) if len(g.files) > work_groups.MEASURED_FILES]
+    return Plan(rev, groups, merged, notices)
 
 
-def open_work(paths, work_id: str, *, title: str, request: str, specs, main_branch: str, start_rev: str,
+def open_branch(paths, branch: str, rev: str) -> None:
+    """원격에 메인 작업 브랜치를 시작 리비전으로 만든다. 다른 리비전에 이미 있으면 거절한다.
+
+    [중요] 이 push 가 파견 신호다(`events/post_receive_hook`) — 태스크를 다 등록한 뒤에 부른다.
+    """
+    repo, remote = paths.repo, attempt.WRITE_REMOTE
+
+    def ready() -> str:
+        said = attempt.guard_or_reason(paths)
+        if not said and not attempt.has_commit(repo, rev):
+            attempt._git(repo, "fetch", remote, f"refs/heads/{ProjectConfig.load(paths.config).branch}")
+        return said
+
+    try:
+        made = git_branches.create_branch(lambda *args: attempt._git(repo, *args), remote, branch, rev,
+                                          tip=lambda: attempt.remote_tip(repo, remote, branch), before_push=ready)
+    except attempt.GitError as e:
+        raise WorkTicketError(f"메인 작업 브랜치 {branch} 을 만들지 못했다(원격에 남았을 수 있다) — {str(e)[:200]}") from e
+    if made.refused or made.tip != rev:
+        raise WorkTicketError(f"메인 작업 브랜치 {branch} 을 만들지 못했다 — "
+                              + (made.refused or f"이미 다른 리비전 {made.tip[:8]} 에 있다"))
+
+
+def open_work(paths, work_id: str, *, title: str, request: str, plan: Plan, main_branch: str,
               version: str = "", rm=None) -> int:
     """부모 일감을 만들고 섹션에 사이클 1 「준비」를 적는다 → 일감 번호."""
-    got = TK.publish(_parent(work_id, request, paths.name, start_rev, specs), title=f"[분산 작업] {title}",
+    parent = _parent(work_id, request, paths.name, plan.start_rev, plan.groups, plan.specs)
+    got = TK.publish(parent, title=f"[분산 작업] {title}",
                      project=ProjectConfig.load(paths.config).redmine_project, version=version, rm=rm)
     if not got["ok"]:
         raise WorkTicketError(f"부모 일감을 만들지 못했다 ({got['step']}) — {got['why']}"
@@ -144,7 +215,7 @@ def _check_descends(paths, branch: str, start: str, base: str) -> None:
         attempt._git(paths.repo, "fetch", "origin", f"refs/heads/{branch}")
         attempt._git(paths.repo, "merge-base", "--is-ancestor", start, base)
     except attempt.GitError as e:
-        raise WorkTicketError(f"골조 {base[:8]} 가 시작 리비전 {start[:8]} 위에 있는지 확인되지 않았다 — "
+        raise WorkTicketError(f"메인 작업 브랜치 {base[:8]} 가 시작 리비전 {start[:8]} 위에 있는지 확인되지 않았다 — "
                               f"{str(e)[:120]}") from e
 
 
@@ -161,12 +232,12 @@ def _publish_child(rm, child: TB.Child, *, title: str, project: str, version: st
     return got["id"]
 
 
-def open_cycle(paths, work_id: str, *, call, rm) -> str:
-    """하위 티켓을 만들고 사이클을 「진행 중」으로 바꾼다 → 한 줄 결과. 못 하면 `WorkTicketError`."""
+def open_cycle(paths, work_id: str, *, call, rm) -> str | None:
+    """하위 티켓을 만들고 사이클에 적는다 → 한 줄 결과. 티켓 작업이 아니면 None, 못 하면 `WorkTicketError`."""
     got = call("GET", f"/api/v1/works/{work_id}") or {}
     work, data = got.get("work") or {}, got.get("task_data") or {}
     if work and not work.get("tickets"):
-        return "티켓 작업이 아니다"
+        return None
     if rm is None:
         raise WorkTicketError("시험용 큐에는 시험용 Redmine 을 함께 준다")
     no, issue = int(work.get("round") or 1), int(work.get("redmine_issue_id") or 0)
@@ -175,23 +246,23 @@ def open_cycle(paths, work_id: str, *, call, rm) -> str:
     parent, section = _load_parent(rm, issue, work_id)
     cycle, base = section.cycles[-1], twin_base.resolve(paths, work_id)
     if not base.commit:
-        raise WorkTicketError(f"골조 브랜치를 확인하지 못했다 — {base.error or base.branch}")
+        raise WorkTicketError(f"메인 작업 브랜치를 확인하지 못했다 — {base.error or base.branch}")
     if (section.main_branch, cycle.no) != (base.branch, no):
         raise WorkTicketError(f"#{issue} 의 섹션이 큐와 다르다 — 섹션 {section.main_branch} 사이클 {cycle.no} · "
                               f"큐 {base.branch} 라운드 {no}")
     tasks = {durable_branch(work_id, t["task_id"], no): t for t in got.get("tasks") or []
              if int(t.get("round") or 1) == no and t.get("status") != "cancelled"}
-    if cycle.state == CB.RUNNING:
+    if cycle.state not in (CB.READY, CB.RUNNING):
+        raise WorkTicketError(f"사이클 {no} 이 「{cycle.state}」다 — 파견할 수 있는 상태가 아니다")
+    if cycle.works:
         if cycle.start_rev != base.commit:
-            raise WorkTicketError(f"골조가 티켓을 만든 뒤에 바뀌었다 — 티켓 {cycle.start_rev[:8]} · "
+            raise WorkTicketError(f"메인 작업 브랜치가 티켓을 만든 뒤에 바뀌었다 — 티켓 {cycle.start_rev[:8]} · "
                                   f"지금 {base.commit[:8]}")
         known = {w.branch for w in cycle.works}
         missing = [b for b, t in tasks.items() if b not in known and t.get("status") not in _CLOSED]
         if missing:
             raise WorkTicketError(f"하위 티켓이 없는 조각이 있다 — {', '.join(missing)}")
         return f"부모 #{issue} · 사이클 {no} 이어 감 · 하위 {len(cycle.works)}건"
-    if cycle.state != CB.READY:
-        raise WorkTicketError(f"사이클 {no} 이 「{cycle.state}」다 — 파견할 수 있는 상태가 아니다")
     _check_descends(paths, base.branch, parent.start_rev, base.commit)
     project = ProjectConfig.load(paths.config).redmine_project
     works = []
@@ -201,11 +272,10 @@ def open_cycle(paths, work_id: str, *, call, rm) -> str:
         iid = _publish_child(rm, child, title=f"[분산 작업] {work.get('title') or work_id} · {d.get('stem') or ''}",
                              project=project, version=str(work.get("fixed_version") or ""), parent=issue)
         works.append(CB.Work(iid, branch))
-    saved = CB.save(issue, lambda old: CB.revise(old, state=CB.RUNNING, start_rev=base.commit, works=tuple(works)),
-                    rm=rm)
+    saved = CB.save(issue, lambda old: CB.revise(old, start_rev=base.commit, works=tuple(works)), rm=rm)
     if not saved["ok"]:
         raise WorkTicketError(f"부모 일감 #{issue} 의 사이클을 고치지 못했다 — {saved['why']}")
-    return f"부모 #{issue} · 사이클 {no} 시작 · 하위 {len(works)}건"
+    return f"부모 #{issue} · 사이클 {no} 준비 · 하위 {len(works)}건"
 
 
 def before_dispatch(paths, work_id: str, *, api=None, rm=None) -> tuple[bool, str]:
@@ -214,7 +284,8 @@ def before_dispatch(paths, work_id: str, *, api=None, rm=None) -> tuple[bool, st
     if rm is None and api is None:
         from master import redmine as rm
     try:
-        return True, open_cycle(paths, work_id, call=api or runner._api, rm=rm)
+        said = open_cycle(paths, work_id, call=api or runner._api, rm=rm)
+        return (True, "티켓 작업이 아니다") if said is None else (False, f"티켓 — {said} · {HOLD}")
     except Exception as e:                                # noqa: BLE001 — 사유를 큐에 남기고 다음 회차에 다시 한다
         said = str(e) if isinstance(e, (WorkTicketError, TB.TicketError)) else f"{type(e).__name__}: {e}"
         return False, f"티켓 — {said}"

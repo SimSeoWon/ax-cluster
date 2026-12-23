@@ -1,4 +1,6 @@
-"""`#1381` K4 — 등록 → 티켓 생성이 끊김 → 이어서 파견 → 다시 파견 → 섹션과 실물 대조 → 닫기.
+"""`#1387` K4 — 조각 셋 등록(골조 없음) → 티켓 생성이 끊김 → 이어서 발행 → 다시 실행 → 티켓과 실물 대조 → 닫기.
+
+a 와 a 를 쓰는 b 는 한 태스크, c 는 따로다. 그래서 티켓은 부모 하나와 하위 둘이다.
 
     k4_live.py            실제 Redmine(ax-cluster) — 시험 티켓 3개를 만들고 닫는다. 마감 도구가 돌린다.
     k4_live.py --fake     메모리 Redmine 에서 같은 흐름을 두 번(다시 돌린 경우 포함)
@@ -13,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(REPO), str(REPO / "master"), str(Path(__file__).resolve().parent)]
+sys.path[:0] = [str(REPO), str(REPO / "master"), str(REPO / "tests/e2e/1381")]
 os.environ.setdefault("AX_PROJECTS_ROOT", "/home/sim/ax-cluster")
 
 import rig as RIG                                   # noqa: E402
@@ -21,7 +23,7 @@ from master import cycle_block as CB                # noqa: E402
 from master import ticket_block as TB               # noqa: E402
 from master import tickets as TK                    # noqa: E402
 
-WORK = "e2e-1381"
+WORK = "e2e-1387"
 
 
 def need(cond: bool, what: str) -> None:
@@ -57,13 +59,12 @@ def ours(rm) -> dict[int, dict]:
 
 def flow(rm) -> dict:
     """임시 큐에서 등록과 파견을 돌리고 실물 값을 돌려준다."""
-    with tempfile.TemporaryDirectory(prefix="ax-1381-") as td, RIG.Rig(Path(td), work_id=WORK).running() as rig:
+    with tempfile.TemporaryDirectory(prefix="ax-1387-") as td, RIG.Rig(Path(td), work_id=WORK).running() as rig:
         before = ours(rm)
-        got = rig.register([spec("a"), spec("b", depends_on=["a"])], title="#1381 시험 — 실제 작업이 아니다",
-                           original_request="#1381 등록과 파견 직전의 시험이다. 실제 작업이 아니다.", redmine=rm)
+        got = rig.register([spec("a"), spec("b", depends_on=["a"]), spec("c")], title="#1387 시험 — 실제 작업이 아니다",
+                           original_request="#1387 묶어서 등록하는 시험이다. 실제 작업이 아니다.", redmine=rm)
         need(got.ok and got.work_id == WORK, f"등록 — {got}")
-        need(not rig.dispatch(WORK, redmine=rm)["dispatched"], "골조가 없으면 파견하지 않는다")
-        base = rig.push_base(WORK)
+        base = rig.heads()[f"task/{WORK}/base"]
         if not before:
             need(len(ours(rm)) == 1, "등록 뒤에는 부모 하나다")
             cut = rig.dispatch(WORK, redmine=Cut(rm, 2))
@@ -71,11 +72,10 @@ def flow(rm) -> dict:
             need("하위 티켓" in (rig.work(WORK).get("dispatch_note") or ""), "사유가 큐에 남는다")
         for n in (1, 2):
             sent = rig.dispatch(WORK, redmine=rm)
-            need(sent["dispatched"] and len(rig.ran) == n and len(ours(rm)) == 3, f"파견 {n} — {sent}")
+            need("#1386" in sent["reason"] and not rig.ran and len(ours(rm)) == 3, f"발행 {n} — {sent}")
         need(not rig.posted, "큐가 일감을 따로 만들지 않는다")
-        heads = dict(reversed(ln.split("\t")) for ln in RIG.git(rig.repo, "ls-remote", "origin").splitlines())
-        need(heads[f"refs/heads/task/{WORK}/base"] == base, "원격 골조")
-        return {"issue": rig.work(WORK)["redmine_issue_id"], "main": heads["refs/heads/main"], "base": base,
+        need(base == rig.heads()["main"], "메인 작업 브랜치는 시작 리비전이다")
+        return {"issue": rig.work(WORK)["redmine_issue_id"], "main": rig.heads()["main"], "base": base,
                 "branches": [f"task/{WORK}/r1/{t['task_id']}" for t in rig.tasks()], "before": bool(before)}
 
 
@@ -88,11 +88,14 @@ def run(rm) -> None:
     cycle = section.cycles[-1]
     same = (TB.parse(parent["description"]).start_rev == real["main"]
             and section.main_branch == f"task/{WORK}/base" and len(section.cycles) == 1
-            and (cycle.state, cycle.start_rev) == (CB.RUNNING, real["base"])
+            and (cycle.state, cycle.start_rev) == (CB.READY, real["base"])
             and [w.branch for w in cycle.works] == real["branches"]
             and {w.issue: w.branch for w in cycle.works} == {i: k.work_branch for i, k in kids.items()}
             and all((k.base_rev, k.base_branch, k.cycle) == (real["base"], section.main_branch, 1) for k in kids.values())
             and all(r["parent"] == real["issue"] for r in rows.values()))
+    pair, alone = (kids[w.issue] for w in cycle.works)
+    grouped = ([(i.id, i.files) for i in pair.items] == [("A1", ("pkg/a.py",)), ("A2", ("pkg/b.py",))]
+               and "1. a (A1)\n2. b (A2)" in pair.keep and [i.files for i in alone.items] == [("pkg/c.py",)])
     for i in [*sorted(rows), real["issue"]]:              # 하위부터 — 열린 하위가 있으면 부모가 안 닫힌다
         if not ours(rm)[i]["closed"]:
             out = rm.update_issue(i, status_name="완료", done_ratio=100)
@@ -100,9 +103,9 @@ def run(rm) -> None:
     closed = [r["closed"] for r in ours(rm).values()]
     print("티켓 " + " · ".join(f"#{i}" for i in (real["issue"], *sorted(rows)))
           + (" (앞서 만든 것)" if real["before"] else " (새로 만듦)"))
-    print(f"시험 티켓 {len(closed)}개 · 섹션 {'일치' if same else '불일치'} · "
+    print(f"시험 티켓 {len(closed)}개 · 묶음 {'일치' if same and grouped else '불일치'} · "
           + ("모두 닫힘" if all(closed) else f"닫힘 {sum(closed)}/{len(closed)}"))
-    need(same and all(closed) and len(closed) == 3, "섹션과 닫힘")
+    need(same and grouped and all(closed) and len(closed) == 3, "묶음과 닫힘")
 
 
 def fake():
