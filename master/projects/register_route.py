@@ -139,7 +139,7 @@ def _run(payload: dict, *, improve: bool = False) -> dict:
     import dataclasses as _dc
     _TYPES = {f.name: f.type for f in _dc.fields(TaskSpec)}
     _STR = {"stem", "contracts", "skeleton", "target_file", "header_file", "instruction"}
-    _LIST = {"classes", "target_files", "depends_on", "requires", "source_files", "depth_set"}
+    _LIST = {"classes", "target_files", "depends_on", "requires", "source_files", "depth_set", "items"}
 
     specs = []
     for i, s in enumerate(raw_specs):

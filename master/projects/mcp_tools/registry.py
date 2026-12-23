@@ -251,6 +251,11 @@ def register_work_tool(
             각 항목: `{"stem": 필수, "classes": [...], "contracts": "동결 인터페이스",
             "skeleton": "골조 텍스트", "target_file": "", "header_file": "",
             "depends_on": [], "requires": ["ue5"], "priority": 0}`
+            `"items"` 를 모든 조각에 주면 Redmine 티켓으로 나간다(요청자가 마스터인 프로젝트만, `#1381`):
+            부모 일감은 지금, 조각마다 하위 티켓은 파견 직전에 생긴다. 항목은 `{"id": "A1",
+            "type": "신규|수정|제거", "kind": "함수|클래스|구간", "files": [조각의 파일], "target": "이름이나 선언",
+            "todo": "할 일", "code": "선언과 최소 본문(선택)"}`. **할 일에는 만족해야 할 결과와 다른 조각과 맞출
+            약속을 적고, 푸는 방법은 워커에 맡긴다.** 티켓의 지킬 것은 `contracts`, 배경은 `instruction` 이다.
         original_request: 사용자 원문 (비우면 title)
         target_branch: 통합 대상 브랜치
         project: 비우면 지금 마운트된 프로젝트

@@ -85,6 +85,8 @@ class WorkRegisterReq(BaseModel):
     #    [중요] `worker_mode` 와 같은 **per-work 스탬프**다: 라운드가 올라가도 이슈는 하나이고,
     #    그 이슈의 마일스톤은 등재 시점에 정해진다.
     fixed_version: str = ""
+    # `#1381` 작업 항목이 있는 등록 — 부모 일감을 등록 쪽이 만들므로 큐는 자기 일감을 만들지 않는다.
+    tickets: bool = False
     # 동일 slug + target_repo 의 active work (merge 안 된 상태) 가 있으면
     # 기본은 거절하고 duplicates 정보 반환. 사용자가 confirm 후 True 로 재호출.
     force_duplicate: bool = False
@@ -575,6 +577,7 @@ class WorkPatchReq(BaseModel):
     # [DOC] #392 ②: 진행 중 work 의 지휘자 스탬프 변경 (lane · claude · codex). None 이면 안 바꾼다.
     #       검증·거절은 `logic_persist.update_work_meta` 가 한다 — 여기서는 받기만 한다.
     worker_mode: Optional[str] = None
+    dispatch_note: Optional[str] = None      # 파견 사유. 지금은 티켓 작업(`#1381`)만 저장한다
 
 
 class HistorySearchReq(BaseModel):

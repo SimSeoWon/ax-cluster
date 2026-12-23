@@ -126,7 +126,7 @@ class Rig:
     def register(self, specs: list[dict], title: str = "시험 작업", **kw):
         from master.work.register import TaskSpec, register_work
         return register_work(title, [TaskSpec(**s) for s in specs], paths=self.paths(), target_repo="Sim/demo",
-                             queue_url=QUEUE, poster=self.post, patch=self.patch_, original_request="원 요청", **kw)
+                             queue_url=QUEUE, poster=self.post, patch=self.patch_, **{"original_request": "원 요청", **kw})
 
     def route(self, payload: dict, *, improve: bool = False) -> dict:
         """`.33` 이 쓰는 등록 통로 — 큐 호출만 임시 앱으로 돌린다."""
@@ -139,7 +139,7 @@ class Rig:
         with patch.object(register, "_post", post):
             return register_route._run({"project": PROJECT, **payload}, improve=improve)
 
-    def dispatch(self, work_id: str) -> dict:
+    def dispatch(self, work_id: str, **kw) -> dict:
         """파견 — 워커 대신 `ran` 에 인자만 적는다."""
         from master.work import autodispatch
 
@@ -147,7 +147,7 @@ class Rig:
             self.ran.append(kw)
             return SimpleNamespace(note="", items=[], skipped=[])
 
-        return autodispatch.dispatch(self.paths(), work_id, api=self.api, runner_many=runner)
+        return autodispatch.dispatch(self.paths(), work_id, api=self.api, runner_many=runner, **kw)
 
     def work(self, work_id: str) -> dict:
         return dict(self.idx.works[work_id])

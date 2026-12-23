@@ -43,7 +43,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             review_scheduled=req.review_scheduled,
             distribution_mode=req.distribution_mode,
             worker_mode=req.worker_mode,
-            fixed_version=req.fixed_version,
+            fixed_version=req.fixed_version, tickets=req.tickets,
             force_duplicate=req.force_duplicate)
 
     @app.get("/api/v1/works/duplicates")
@@ -77,6 +77,9 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         if not w:
             raise HTTPException(404, "work not found")
         tasks = _tasks_snapshot(idx, work_id)
+        if w.get("tickets"):            # 파견이 하위 티켓을 쓸 재료 (`#1381`)
+            return {"work": w, "tasks": tasks,
+                    "task_data": {t["task_id"]: idx.task_data.get(t["task_id"]) or {} for t in tasks}}
         return {"work": w, "tasks": tasks}
 
     @app.patch("/api/v1/works/{work_id}")
@@ -92,7 +95,9 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
                              redmine_issue_id=req.redmine_issue_id,
                              review_decision=req.review_decision,
                              target_branch=req.target_branch,
-                             worker_mode=req.worker_mode)
+                             worker_mode=req.worker_mode,
+                             dispatch_note=(req.dispatch_note
+                                            if (idx.works.get(work_id) or {}).get("tickets") else None))
         if not r.get("ok") and r.get("reason"):
             return r
         if not r.get("ok"):

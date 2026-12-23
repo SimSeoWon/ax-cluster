@@ -29,7 +29,7 @@ from pathlib import Path
 
 from ..auth import auth_headers
 from ..context_search.paths import ProjectPaths
-from . import twin_base
+from . import twin_base, work_tickets
 from .branch_names import base_branch
 
 DEFAULT_QUEUE = "http://localhost:8101"
@@ -172,6 +172,7 @@ class TaskSpec:
     instruction: str = ""                      # 무엇을 만들라는 것인지 (사람의 말)
     source_files: list = field(default_factory=list)   # 포팅 원본 — **읽기 전용** (소 1.3.5)
     depth_set: list = field(default_factory=list)      # `[PSEUDO:N]` — 소 1.2.4 가 소비
+    items: list = field(default_factory=list)          # 작업 항목 — 있으면 티켓을 만든다 (`work_tickets`)
 
     def validate(self) -> None:
         if not (self.stem or "").strip():
@@ -470,6 +471,7 @@ def register_work(
     profile_blockers=None,
     # `#695` 확장자 게이트 — 주입 관례는 `profile_blockers` 와 같다. 기본은 실물.
     target_check=None,
+    redmine=None,                       # `#1381` 티켓을 쓸 Redmine. 큐를 주입하면 이것도 주입한다
 ) -> Registered:
     """work 를 만들고 태스크를 등록한다.
 
@@ -531,6 +533,15 @@ def register_work(
                         user_request_source="provided" if original_request else "missing") as trace:
         _prep = _prepare_specs(specs, paths=paths, make_skeleton=make_skeleton,
                                gate=gate, heuristics=heuristics)
+    request = original_request or title
+    try:
+        start_rev = work_tickets.start_revision(paths, specs, request)
+    except (work_tickets.WorkTicketError, twin_base.TwinBaseError) as e:
+        raise RegisterError(str(e)) from e
+    if start_rev and poster is not None and redmine is None:
+        raise RegisterError("시험용 큐에는 시험용 Redmine 을 함께 준다")
+    ticket = {"title": title, "request": request, "start_rev": start_rev, "version": (fixed_version or "").strip(),
+              "rm": redmine} if start_rev else None
     post = poster or (lambda u, p: _post(u, p, token=token))
     # [중요] **주입된 큐가 PATCH 도 받는다** — `carrier="AUTO"` 와 같은 관례다. poster 를 주입한
     #    것은 "큐가 가짜다" 라는 뜻이고, 그때 실 HTTP 로 나가면 테스트가 마스터를 두드린다.
@@ -560,7 +571,7 @@ def register_work(
     work_id = create_work(title, paths=paths, target_repo=target_repo,
                           original_request=original_request, target_branch=target_branch,
                           worker_mode=worker_mode, fixed_version=fixed_version,
-                          queue_url=queue_url, token=token, poster=post)
+                          queue_url=queue_url, token=token, poster=post, tickets=bool(ticket))
 
     # ── [중요] 여기부터는 **보상 취소**가 붙는다 (`#336` ③, 실측 2026-08-30) ──────────
     #    큐에는 삭제 API 가 없다(추가 전용 감사 로그). 그래서 등재가 중간에 죽으면 **열린
@@ -573,7 +584,7 @@ def register_work(
             return _register_after_create(
                 work_id, specs, paths=paths, target_branch=target_branch, queue_url=queue_url,
                 token=token, post=post, patcher=patcher,
-                require_base=require_base, **_prep)
+                require_base=require_base, ticket=ticket, **_prep)
     except BaseException as e:                              # noqa: BLE001
         # [중요] **보상 취소는 「내가 만든 work」에만 한다** — 등재는 방금 만든 work 이라
         #    여기서 닫아도 남의 산출물이 죽지 않는다. 개선요청(`improve_work`)은 **닫지 않는다.**
@@ -636,6 +647,8 @@ def improve_work(
             "새 작업이면 `register_work(title=…, specs=[…])` 를 쓴다")
     if not specs:
         raise RegisterError("등록할 태스크가 없다")
+    if any(s.items for s in specs):
+        raise RegisterError("작업 항목은 새 분산 작업의 등록에서만 받는다")
     if int(round or 0) < 2:
         raise RegisterError(
             f"round={round!r} — 개선요청의 라운드는 2 이상이다(라운드 1은 **등록**이다). "
@@ -717,7 +730,7 @@ def _abandon_work(work_id: str, *, paths, queue_url: str, patcher, reason: str) 
 
 def _register_after_create(work_id, specs, *, paths, target_branch, queue_url, token,
                            post, patcher, require_base,
-                           generated, gates, questions, accrued):
+                           generated, gates, questions, accrued, ticket=None):
     """work 생성 **뒤**의 단계들. 여기서 죽으면 호출부가 보상 취소한다."""
     # ── `#319` 작업 브랜치 ────────────────────────────────────────────────
     # [중요] **이름은 work_id 를 받은 뒤에야 만들어진다** — 생성 POST 에 실을 수 없어서
@@ -749,6 +762,9 @@ def _register_after_create(work_id, specs, *, paths, target_branch, queue_url, t
                 f"갈라진다(`#319`). 요청자가 먼저 만들 것:\n    {b.instruction}\n"
                 f"work_id={work_id}")
 
+    if ticket:                          # 조각 등재가 파견을 깨우므로 부모 일감이 먼저다
+        iid = work_tickets.open_work(paths, work_id, specs=specs, main_branch=base_ref, **ticket)
+        patcher(f"{queue_url}/api/v1/works/{work_id}", {"project": paths.name, "redmine_issue_id": iid})
     results = register_tasks(work_id, specs, paths=paths, queue_url=queue_url, token=token,
                              poster=post)
     return Registered(work_id=work_id, tasks=results, generated=generated,
@@ -760,7 +776,7 @@ def create_work(title: str, *, paths: ProjectPaths, target_repo: str,
                 original_request: str = "", target_branch: str = "",
                 worker_mode: str = "", fixed_version: str = "",
                 queue_url: str = DEFAULT_QUEUE, token: str | None = None,
-                poster=None) -> str:
+                poster=None, tickets: bool = False) -> str:
     """work 하나를 만들고 **work_id 를 돌려준다** — `#317` 미결 ① 순서의 0번.
 
     [중요] **떼어 낸 이유**: 작업 브랜치 이름이 `task/<work_id>/base` 라서 **work_id 가 먼저**
@@ -797,6 +813,7 @@ def create_work(title: str, *, paths: ProjectPaths, target_repo: str,
         #    마일스톤에는 그런 「지금의 값」이 없다 — 어느 마일스톤인지는 사람의 판단이고,
         #    지어내면 남의 마일스톤에 조용히 들어간다.
         "fixed_version": (fixed_version or "").strip(),
+        **({"tickets": True} if tickets else {}),       # 큐가 자기 일감을 따로 만들지 않는다 (`#1381`)
     })
     work_id = str(work.get("work_id") or work.get("id") or "")
     if not work_id:
@@ -918,6 +935,7 @@ def register_tasks(work_id: str, specs: list[TaskSpec], *, paths: ProjectPaths,
                     # [주의] 감사용 사본이다 — **전송 수단이 아니다**(`#319`). 워커는 작업
                     #    브랜치에서 골조를 읽는다.
                     "skeleton": spec.skeleton,
+                    **({"instruction": spec.instruction, "items": spec.items} if spec.items else {}),
                 },
             })
             r.task_id = str(reg.get("task_id") or reg.get("id") or "")

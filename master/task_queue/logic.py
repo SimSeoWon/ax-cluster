@@ -100,6 +100,7 @@ def register_work(idx: TaskIndex, *, title: str, target_repo: str,
                   distribution_mode: str = "pull",
                   worker_mode: str = "",
                   fixed_version: str = "",
+                  tickets: bool = False,
                   force_duplicate: bool = False) -> dict:
     work_slug = slug or _slugify(title)
     if not force_duplicate:
@@ -151,6 +152,8 @@ def register_work(idx: TaskIndex, *, title: str, target_repo: str,
             "distribution_mode": distribution_mode if distribution_mode in ("pull", "push") else "pull",
             "created": _now_iso(),
         }
+        if tickets:                     # `#1381` 티켓 작업 — 부모 일감은 등록 쪽이 만든다
+            meta["tickets"] = True
         body_parts = ["", "## Original Request", "", original_request or "(none)", ""]
         if decomposition:
             body_parts += ["## Decomposition", "", decomposition, ""]
@@ -164,7 +167,8 @@ def register_work(idx: TaskIndex, *, title: str, target_repo: str,
         # 🔴 **레드마인 이슈는 등재 때 만든다** (사용자 2026-09-04: *"완료시 만들지말고 작업
         #    등재할때 만들라고"*). 라운드 완료·전진·추가 개선·마감이 그 이슈에 노트로 쌓인다.
         #    [주의] 비동기이고 실패해도 등재를 막지 않는다 — 큐가 정본이다.
-        _create_work_issue_async(idx, work_id)
+        if not tickets:
+            _create_work_issue_async(idx, work_id)
         _git_commit_tasks(idx.root, f"[work-register] {work_id}: {title}", [path])
         _update_index_md(idx)
         result = dict(meta)
@@ -199,6 +203,9 @@ def reopen_work(idx: TaskIndex, *, work_id: str, expected_round: int = 0,
         return {"ok": False, "reason": "invalid_worker_mode", "error": "알 수 없는 worker_mode"}
     if work_id not in idx.works:
         return {"ok": False, "reason": "unknown_work", "error": f"unknown work_id: {work_id}"}
+    if idx.works[work_id].get("tickets"):
+        return {"ok": False, "reason": "tickets_next_cycle",
+                "error": f"work {work_id} 는 티켓으로 도는 분산 작업이다 — 다음 사이클은 아직 열 수 없다 (#1314 N6 에서 연다)"}
     with idx.lock:
         w = idx.works[work_id]
         cur = int(w.get("round", 1) or 1)
