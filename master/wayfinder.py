@@ -60,6 +60,7 @@ from pathlib import Path
 from master import compare_block as CB
 from master import map_block as MB
 from master import map_diagram as MD
+from master import tickets as TK
 
 DONE = "완료"
 FRONTIER = "Frontier"
@@ -918,18 +919,6 @@ def _write_root(rm, root_id: int, old_body: str, block: MB.MapBlock, notes: str,
     return new_body
 
 
-def _created_id(got) -> tuple[int | None, str, list[str]]:
-    """create_issue 응답 → (id, 실패 사유, 생략 사유)."""
-    if not isinstance(got, dict):
-        return None, "응답 형식이 아니다", []
-    if got.get("error"):
-        return None, str(got["error"]), []
-    try:
-        return int(got["id"]), "", list(got.get("skipped") or [])
-    except (KeyError, TypeError, ValueError):
-        return None, f"응답에 id 가 없다: {got!r}", []
-
-
 def _create_node_issue(rm, *, root_id: int, title: str, type_: str, summary: str,
                        parent_id: int, version: str, project: str, log: _Log, basis: dict | None = None):
     """노드 일감 하나를 만든다 → (id, 사유). 부모가 안 붙으면 실패로 본다(지도와 어긋나므로).
@@ -940,19 +929,40 @@ def _create_node_issue(rm, *, root_id: int, title: str, type_: str, summary: str
         line = _map_call(MB.basis_line, basis["material"], basis["question"])
         text = f"{summary}\n\n{line}" if summary else line
     desc = _map_call(MB.put_node, text, MB.NodeMarker(root_id, type_))
-    kwargs = {"fixed_version": version, "parent_issue_id": parent_id}
-    if project:
-        kwargs["project"] = project
-    nid, why, skipped = _created_id(rm.create_issue(title, desc, **kwargs))
+    nid, why, skipped = TK.create(rm, title, desc, parent_id=parent_id, version=version, project=project)
     if nid is None:
         return None, why
     log(f"쓰기 — 노드 일감 #{nid} 「{title}」 생성 (부모 #{parent_id} · 타입 {type_} · "
         f"마일스톤 {version or '없음'})")
     for s in skipped:
         log(f"[주의] #{nid} 생성에서 생략: {s}")
-    if any("부모" in s for s in skipped):
-        return nid, "부모가 붙지 않았다 — " + "; ".join(skipped)
-    return nid, ""
+    return nid, why
+
+
+def _reusable_issue(rm, root_id: int, node, block: MB.MapBlock, project: str) -> tuple[int | None, str]:
+    """끊긴 선점이 남긴 노드 일감 → (번호, 멈출 사유). 없으면 (None, "") (`#1376`).
+
+    같은 Root 표지 · 같은 제목 · 같은 타입 · 열림 · 지도에 없음을 모두 만족하는 일감이 하나면 그것을 쓴다.
+    둘 이상이면 고르지 않고, 조회에 실패하면 없다고 보지 않는다.
+    """
+    want = MB.NodeMarker(root_id, node.type)
+    rows, why = TK.find(rm, f"root={root_id} type={node.type} -->", project=project)
+    if why:
+        return None, why
+    hits = []
+    for row in rows:
+        if row["closed"] or block.node(row["id"]) is not None or row["subject"] != node.title.strip()[:250]:
+            continue
+        try:
+            if MB.parse_node(row["description"]) == want:
+                hits.append(row)
+        except MB.MapError as e:
+            return None, f"#{row['id']} 는 제목이 같은데 노드 표지가 깨졌다 — {e}"
+    if len(hits) > 1:
+        return None, "이어 쓸 일감 후보가 둘 이상이다: " + ", ".join(f"#{r['id']}" for r in hits)
+    if hits and hits[0]["parent"] != root_id:
+        return None, f"이어 쓸 일감 #{hits[0]['id']} 의 부모가 Root #{root_id} 가 아니다 (지금 {hits[0]['parent']})"
+    return (hits[0]["id"], "") if hits else (None, "")
 
 
 def _relate(rm, dep: int, node: int, log: _Log) -> str:
@@ -2078,6 +2088,7 @@ def claim(root_id, node_id, owner="", *, prepare_only=False, project="", rm=None
     본문 = 요약 + 노드 표지) → 선행마다 blocks(선점은 Frontier 만 받으므로 선행은 모두 완료 = 일감 있음) →
     지도의 키를 #번호로 바꾸고 그 키를 가리키는 부모·선행도 바꾼다 → 작업중 → Root 본문. 응답의 `id` 가
     새 일감 번호, `key` 가 옛 예정 키다. 도중 실패는 되돌리지 않고 이미 만든 번호를 돌려준다.
+    `#1376` — 다시 부르면 끊긴 선점이 남긴 일감을 찾아 이어 쓰고(응답 `reused`) 빠진 blocks 만 건다.
     이미 번호가 있는 노드는 종전처럼 지도만 바꾼다.
     prepare_only는 분산 사이클 인터뷰용으로 티켓만 준비한다. 노드는 Frontier에 둔다."""
     rid = _issue_id(root_id, "Root")
@@ -2115,24 +2126,33 @@ def claim(root_id, node_id, owner="", *, prepare_only=False, project="", rm=None
         if not MB.is_planned(nid):
             return {"ok": True, "id": nid, "key": None, "created": [], "owner": n.owner,
                     "state": n.state, "log": log.lines}
-    key, created = None, []
+    key, created, reused = None, [], None
     if MB.is_planned(nid):
         planned_deps = [d for d in n.deps if MB.is_planned(d)]
         if planned_deps:                              # Frontier 면 선행은 완료 — 예정 노드는 완료일 수 없다
             return _refuse(log, f"{nid} 의 선행에 아직 일감이 없는 예정 노드가 있다: {', '.join(planned_deps)}")
-        root = _get(rm, rid)
-        basis = _registered_basis(root, nid, n.title)
-        if basis:
-            log(f"근거 {nid}: {basis['material']} — 노드 일감 본문에 남긴다(#1096)")
-        new_id, why = _create_node_issue(rm, root_id=rid, title=n.title, type_=n.type, summary=n.summary,
-                                         parent_id=rid, version=root.get("fixed_version") or "",
-                                         project=project, log=log, basis=basis)
-        if new_id is not None:
-            created.append(new_id)
+        reused, why = _reusable_issue(rm, rid, n, block, project)
         if why:
-            return _stopped(log, f"노드 생성 {nid}", why, created)
+            return _stopped(log, f"기존 일감 확인 {nid}", why, created)
+        linked = []
+        if reused:
+            new_id = reused
+            linked = _blocked_by(_relations_of(rm, new_id), new_id)
+            log(f"이어 씀 — 끊긴 선점이 남긴 일감 #{new_id} 「{n.title}」 (본문은 바꾸지 않는다)")
+        else:
+            root = _get(rm, rid)
+            basis = _registered_basis(root, nid, n.title)
+            if basis:
+                log(f"근거 {nid}: {basis['material']} — 노드 일감 본문에 남긴다(#1096)")
+            new_id, why = _create_node_issue(rm, root_id=rid, title=n.title, type_=n.type, summary=n.summary,
+                                             parent_id=rid, version=root.get("fixed_version") or "",
+                                             project=project, log=log, basis=basis)
+            if new_id is not None:
+                created.append(new_id)
+            if why:
+                return _stopped(log, f"노드 생성 {nid}", why, created)
         for d in n.deps:
-            if MB.is_fog_key(d):                    # `#1091` — 안개 키는 Redmine 관계가 아니다
+            if MB.is_fog_key(d) or d in linked:     # `#1091` — 안개 키는 Redmine 관계가 아니다
                 continue
             why = _relate(rm, d, new_id, log)
             if why:
@@ -2149,7 +2169,7 @@ def claim(root_id, node_id, owner="", *, prepare_only=False, project="", rm=None
     if not prepare_only:
         n.owner, n.state = owner, WORKING
     new = compute_states(block)
-    made = f"예정 노드 {key} → 일감 #{nid} 생성 · " if key else ""
+    made = f"예정 노드 {key} → 일감 #{nid} {'이어 씀' if reused else '생성'} · " if key else ""
     note = (f"#{nid} 분산 노드 준비 — {made}인터뷰 대기" if prepare_only else
             f"#{nid} 선점 — {made}담당 {owner} (Redmine 담당자는 바꾸지 않음)")
     try:
@@ -2157,7 +2177,7 @@ def claim(root_id, node_id, owner="", *, prepare_only=False, project="", rm=None
     except WayfinderTransportError as e:
         return _stopped(log, "Root 본문", str(e), created)
     return {"ok": True, "id": nid, "key": key, "created": created, "owner": n.owner, "state": n.state,
-            "log": log.lines}
+            **({"reused": True} if reused else {}), "log": log.lines}
 
 
 # ── 이전 작업 대조 (`#1350` T9) ─────────────────────────────────────────

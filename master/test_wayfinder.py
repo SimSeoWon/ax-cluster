@@ -126,6 +126,15 @@ class FakeRedmine:
                     return {"ok": True, "content": a["content"]}
         return {"ok": False, "why": "없음"}
 
+    def find_issues(self, text, *, project=""):
+        """`#1376` — 본문 조회 대역(읽기). 닫힌 것도 준다."""
+        self.calls.append(("find_issues", text))
+        if self._tick("find_issues"):
+            return {"error": "HTTP 500"}
+        return {"issues": [{"id": iid, "subject": i["subject"], "description": i["description"],
+                            "closed": i["status"] == "완료", "parent": i["parent"], "project_id": 3}
+                           for iid, i in self.issues.items() if text in i["description"]]}
+
     def create_issue(self, subject, description="", *, fixed_version="", parent_issue_id=None, **kw):
         self.calls.append(("create_issue", subject, {"description": description,
                                                      "fixed_version": fixed_version,
