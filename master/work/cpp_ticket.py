@@ -19,9 +19,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import PurePosixPath
 
-from master import source_text
-from master import ticket_block as TB
-
+from .. import source_text
+from .. import ticket_block as TB
 from ..graph import parse
 from . import coordinator
 

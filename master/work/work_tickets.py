@@ -444,16 +444,10 @@ def release(issue: int, work_id: str, *, rm=None) -> str:
 # ── 파견 직전 ───────────────────────────────────────────────────────────
 
 def _load_parent(rm, issue: int, work_id: str) -> tuple[TB.Parent, CB.Section]:
-    got = rm.get_issue(issue)
-    if not isinstance(got, dict) or got.get("error"):
-        raise WorkTicketError(f"부모 일감 #{issue} 을 읽지 못했다 — {(got or {}).get('error')}")
-    body = got.get("description") or ""
-    parent, section = TB.parse(body), CB.read(body)
-    if not isinstance(parent, TB.Parent) or parent.key != work_id:
-        raise WorkTicketError(f"#{issue} 은 이 작업의 부모 티켓이 아니다")
-    if section is None:
-        raise WorkTicketError(f"부모 일감 #{issue} 에 사이클 섹션이 없다")
-    return parent, section
+    try:
+        return CB.load(rm, issue, work_id)
+    except CB.ParentError as e:
+        raise WorkTicketError(str(e)) from e
 
 
 def _check_descends(paths, branch: str, start: str, base: str) -> None:

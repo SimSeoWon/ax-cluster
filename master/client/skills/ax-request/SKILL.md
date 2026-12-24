@@ -224,8 +224,7 @@ unreal-mcp 연결을 확인한다. 소스 코드 작성·빌드·로그 분석�
 🔴 [중요] **티켓 방식이 기본이다** (`#1459`). [reference/ticket-request.md](reference/ticket-request.md) 를 읽고 따른다 —
 조각마다 `items` 를 적고, 초안을 먼저 보이고, 사용자가 확정해야 일감과 브랜치가 생긴다. 골조는 만들지 않는다.
 **골조 방식은 사용자가 골조로 하자고 따로 말할 때만** 쓴다. 아래에서 `depends_on` 을 비우라는 말과 §3.5 · §3.6 ·
-§4 의 골조 확인은 골조 방식 이야기다. [주의] 티켓 작업은 끝나도 이 기계에서 **아직 머지할 수 없다** — `ax-advance` 로
-머지하지 않는다.
+§4 의 골조 확인은 골조 방식 이야기다. 끝난 티켓은 `ax-advance` 로 이 기계에서 확인하고 버리고 머지한다 (`#1461`).
 
     ax-client:register_work(title, specs, original_request)          ← `ax-client` 도구 (`#336` ④)
 

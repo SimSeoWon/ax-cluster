@@ -13,8 +13,8 @@ import re
 import sys
 from dataclasses import dataclass, replace
 
-from master import ticket_block as TB
-from master.ticket_block import TicketError
+from . import ticket_block as TB
+from .ticket_block import TicketError
 
 READY, RUNNING, MERGE_WAIT, DECISION_WAIT, DONE, CANCELLED, REVERTED = (
     "준비", "진행 중", "머지 대기", "결정 대기", "완료", "취소", "되돌림")
@@ -256,8 +256,36 @@ def put(body: str, section: Section) -> str:
     return "\n".join([*lines[:at[0]], block + end, *lines[at[1] + 1:]])
 
 
+class ParentError(RuntimeError):
+    """부모 일감에서 사이클을 읽을 수 없다. 사유는 사람이 읽는 문장이다."""
+
+
+def load(rm, issue: int, work_id: str) -> tuple[TB.Parent, Section]:
+    """부모 일감의 티켓 정보와 사이클 섹션. 읽지 못하거나 이 작업의 부모가 아니면 `ParentError`."""
+    got = rm.get_issue(issue)
+    if not isinstance(got, dict) or got.get("error"):
+        raise ParentError(f"부모 일감 #{issue} 을 읽지 못했다 — {(got or {}).get('error')}")
+    body = got.get("description") or ""
+    parent, section = TB.parse(body), read(body)
+    if not isinstance(parent, TB.Parent) or parent.key != work_id:
+        raise ParentError(f"#{issue} 은 이 작업의 부모 티켓이 아니다")
+    if section is None:
+        raise ParentError(f"부모 일감 #{issue} 에 사이클 섹션이 없다")
+    return parent, section
+
+
 def _stderr(line: str) -> None:
     print(line, file=sys.stderr, flush=True)
+
+
+def port(rm=None):
+    """Redmine 에 읽고 쓰는 쪽. 주지 않으면 이 저장소의 것이다."""
+    if rm is None:
+        try:
+            from . import redmine as rm
+        except ImportError as e:                          # 요청자 기계에는 키가 없다. 부르는 쪽이 넣는다
+            raise TicketError("이 기계에는 Redmine 연결이 없다") from e
+    return rm
 
 
 def save(issue_id: int, change, *, rm=None, logf=None) -> dict:
@@ -266,8 +294,7 @@ def save(issue_id: int, change, *, rm=None, logf=None) -> dict:
     같은 내용이면 쓰지 않는다. 쓴 뒤 다시 읽어 확인한다.
     """
     log = logf or _stderr
-    if rm is None:
-        from master import redmine as rm
+    rm = port(rm)
 
     def stop(why: str) -> dict:
         log(f"[cycles] 중단 #{issue_id} — {why}")

@@ -343,8 +343,9 @@ def test_http_route_contract() -> None:
             # Baseline captured from issue/1220 before any server changes.
             added = {"GET /api/v1/work-tickets/{issue_id}", "POST /api/v1/work-tickets/{issue_id}/start",
                      "POST /api/v1/work-tickets/{issue_id}/blocked", "POST /api/v1/work-tickets/sync",
-                     "POST /api/v1/tasks/{task_id}/ticket"}
-            check("#1386 하위 티켓 경로 5개", added <= set(routes))
+                     "POST /api/v1/tasks/{task_id}/ticket",
+                     "POST /api/v1/tasks/{task_id}/ticket/drop"}                       # `#1461` 티켓 버리기
+            check("하위 티켓 경로 6개", added <= set(routes))
             routes = [r for r in routes if r not in added]
             signature = sha256("\n".join(routes).encode()).hexdigest()
             check("실물 API 경로·메서드 스냅샷 91개",

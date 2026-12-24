@@ -13,8 +13,7 @@ import ast
 import textwrap
 from dataclasses import dataclass
 
-from master import ticket_block as TB
-
+from .. import ticket_block as TB
 from . import cpp_ticket, prefill, pyskel
 
 NODES = (*prefill.DEFS, ast.ClassDef)

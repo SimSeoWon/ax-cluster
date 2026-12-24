@@ -71,6 +71,8 @@ def _line(w: dict, detail: dict | None) -> str:
     out = f"  · {wid}\n    {w.get('title') or '(제목 없음)'}"
     if w.get("target_branch"):
         out += f"\n    브랜치 {w['target_branch']}"
+    if (w.get("tickets") or ((detail or {}).get("work") or {}).get("tickets")):
+        out += "\n    방식 티켓"
     if w.get("notification_error"):
         out += f"\n    통보 실패: {w['notification_error']}"
         if w.get("termination_required"):
@@ -205,6 +207,14 @@ def main() -> None:
             pass                     # 상세는 덤이다 — 없다고 고지를 접지 않는다
 
     out = ["[분산 작업] 머지되지 않은 work 가 있다 — 세션 시작 점검 (`#337`)"]
+    tickets = [w for w in ready if ((details.get(w.get("work_id")) or {}).get("work") or {}).get("tickets")]
+    ready = [w for w in ready if w not in tickets]
+    if tickets:
+        out.append(f"\n■ 티켓 결과 확인 대기 {len(tickets)}건 — 이 기계에서 보고 **분산작업 브랜치에 머지**하는 자리다 "
+                   f"(`main` 이 아니다)")
+        out += [_line(w, details.get(w.get("work_id"))) for w in tickets]
+        out.append("  → `ax-advance` 의 `reference/ticket-close.md`: 티켓마다 결과를 보이고 → 버릴 것을 묻고 → "
+                   "확정받아 머지한다")
     if ready:
         out.append(f"\n■ 라운드 종결 대기 {len(ready)}건 — **작업 브랜치를 한 칸 전진**"
                    f"시키는 자리다 (`main` 이 아니다)")

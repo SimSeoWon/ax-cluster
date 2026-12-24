@@ -24,12 +24,12 @@ import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from master import cycle_block as CB
-from master import ticket_block as TB
-from master import tickets as TK
-
-from . import attempt, cpp_ticket, prefill, pyskel, review, runner, ticket_check, work_tickets
+from .. import cycle_block as CB
+from .. import ticket_block as TB
+from .. import tickets as TK
+from . import coordinator, cpp_ticket, prefill, pyskel, review, ticket_check
 from .branch_names import durable_branch
+from .work_groups import rel
 
 REMOTE = "origin"
 TREE_PREFIX = "ax-cycle"
@@ -128,16 +128,16 @@ def _log(stage: str, msg: str) -> None:
 
 def _git(repo, *args: str) -> str:
     try:
-        return attempt._git(repo, *args)
-    except attempt.GitError as e:
+        return coordinator._git(repo, *args)
+    except coordinator.GitError as e:
         raise CloseError(f"git {args[0]} 실패 — {str(e)[:200]}") from e
 
 
 def _has(repo, *args: str) -> bool:
     try:
-        attempt._git(repo, *args)
+        coordinator._git(repo, *args)
         return True
-    except attempt.GitError:
+    except coordinator.GitError:
         return False
 
 
@@ -146,7 +146,7 @@ def _show(repo, rev: str, path: str) -> str | None:
     if cpp_ticket.is_cpp(path):
         try:
             return cpp_ticket.show(repo, rev, path)
-        except attempt.GitError as e:
+        except coordinator.GitError as e:
             raise CloseError(str(e)) from e
     return _git(repo, "show", f"{rev}:{path}") if _has(repo, "cat-file", "-e", f"{rev}:{path}") else None
 
@@ -185,8 +185,8 @@ def load(repo, work_id: str, *, api, rm) -> Ready:
     if not work.get("tickets") or not issue:
         raise CloseError(f"{work_id} 는 티켓으로 도는 분산 작업이 아니다")
     try:
-        section = work_tickets._load_parent(rm, issue, work_id)[1]
-    except (work_tickets.WorkTicketError, TB.TicketError) as e:
+        section = CB.load(rm, issue, work_id)[1]
+    except (CB.ParentError, TB.TicketError) as e:
         raise CloseError(str(e)) from e
     cycle = section.cycles[-1]
     zero = cycle.phase == TB.PREFILL
@@ -224,7 +224,7 @@ def load(repo, work_id: str, *, api, rm) -> Ready:
         if not head:
             pieces.append(Piece(w.issue, w.branch, task, stuck=_stuck(task)))
             continue
-        items = [{**it, "files": [work_tickets._rel(f) for f in it.get("files") or []]}
+        items = [{**it, "files": [rel(f) for f in it.get("files") or []]}
                  for it in (data.get(task["task_id"]) or {}).get("items") or []]
         if not items:
             raise CloseError(f"{w.branch} 의 작업 항목을 큐에서 읽지 못했다")
@@ -255,7 +255,10 @@ def tree_path(repo, work_id: str) -> Path:
 
 def _clean_timer(repo, r: Ready) -> None:
     """끝난 사이클에 타이머가 남긴 폴더를 지운다. 타이머가 검사 중이면 지우지 않고 알린다."""
-    from . import followup
+    try:
+        from . import followup
+    except ImportError:                                   # 요청자 기계에는 타이머가 없다
+        return
     work_id = str(r.work["work_id"])
     tree = review.advance_tree_path(Path(repo), work_id)
     if not tree.exists():
@@ -337,9 +340,10 @@ def _close_children(r: Ready, end: str, *, rm) -> list[str]:
 def _tip(repo, branch: str) -> str:
     """원격 브랜치의 지금 끝. 없으면 빈 값."""
     try:
-        return attempt.remote_tip(repo, REMOTE, branch)
-    except attempt.GitError as e:
+        got = coordinator._git(repo, "ls-remote", "--heads", REMOTE, f"refs/heads/{branch}").split()
+    except coordinator.GitError as e:
         raise CloseError(f"{branch} 를 원격에서 읽지 못했다 — {str(e)[:160]}") from e
+    return got[0] if got else ""
 
 
 def drop(repo, work_id: str, tickets, *, reason: str, seen: str, opinion: str, api=None, rm=None) -> dict:
@@ -349,8 +353,7 @@ def drop(repo, work_id: str, tickets, *, reason: str, seen: str, opinion: str, a
     모두 버리면 사이클을 「취소」로 적는다. 분산작업 브랜치는 건드리지 않는다.
     """
     api = api or review._default_api
-    if rm is None:
-        from master import redmine as rm
+    rm = CB.port(rm)
     want, reason, opinion = set(tickets), " ".join(reason.split()), opinion.strip()
     out = {"ok": False, "dropped": [], "left": 0, "why": ""}
 
@@ -376,13 +379,15 @@ def drop(repo, work_id: str, tickets, *, reason: str, seen: str, opinion: str, a
             return stop("이 사이클에 없거나 이미 버린 티켓이다 — "
                         + ", ".join(f"#{i}" for i in sorted(want - {p.issue for p in chosen})))
         rest = [p for p in r.pieces if p.issue not in want]
-        CB.render(mark(work_tickets._load_parent(rm, r.parent, work_id)[1]))      # 적지 못할 글이면 지우기 전에 멈춘다
-    except (CloseError, work_tickets.WorkTicketError, TB.TicketError) as e:
+        CB.render(mark(CB.load(rm, r.parent, work_id)[1]))      # 적지 못할 글이면 지우기 전에 멈춘다
+    except (CloseError, CB.ParentError, TB.TicketError) as e:
         return stop(str(e))
     try:
         for p in chosen:
-            # 인계 취소라야 큐가 작업 전체를 취소로 끝내지 않는다. 나머지 조각은 그대로 머지할 수 있다
-            runner.cancel(p.task["task_id"], reason=f"{DROPPED} — {reason}", requester_handoff=True, api=api)
+            got = api("POST", f"/api/v1/tasks/{p.task['task_id']}/ticket/drop",
+                      {"project": str(r.work.get("project") or ""), "reason": f"{DROPPED} — {reason}"[:300]})
+            if not (got or {}).get("ok"):
+                return stop(f"큐에서 버리지 못했다 — {got} · 같은 명령을 다시 부르면 이어서 한다")
             tip = p.head or _tip(repo, p.branch)
             tip = "" if tip == r.cycle.start_rev else tip      # 커밋하지 못한 브랜치의 끝은 시작 리비전이다
             note = "\n".join([f"{DROPPED}했다 — {reason}", "", f"- 사용자: {opinion}",
@@ -411,8 +416,7 @@ def merge(repo, work_id: str, *, seen: str, opinion: str, build_fn=None, api=Non
     `seen` 은 `show` 가 준 확인 값, `opinion` 은 사용자가 한 말이다. 이미 머지됐으면 기록만 이어서 한다.
     """
     api = api or review._default_api
-    if rm is None:
-        from master import redmine as rm
+    rm = CB.port(rm)
     out = {"ok": False, "merged": False, "end_rev": "", "recorded": False, "why": ""}
 
     def stop(why: str) -> dict:
@@ -459,7 +463,10 @@ def merge(repo, work_id: str, *, seen: str, opinion: str, build_fn=None, api=Non
 
 def _build_fn(repo, r: Ready):
     """프로젝트 종류에 맞는 통합 검사 — ⑦ 준비와 같은 것을 쓴다."""
-    from . import followup
+    try:
+        from . import followup
+    except ImportError as e:                              # 요청자 기계에서는 부르는 쪽이 검사를 넣는다
+        raise CloseError("이 기계에서 돌릴 통합 검사를 받지 못했다") from e
     project = str(r.work.get("project") or "")
     try:
         kind = followup.resolve_kind(repo, project)[0]
@@ -469,7 +476,7 @@ def _build_fn(repo, r: Ready):
         raise CloseError(f"통합 검사를 정하지 못했다 — {e}") from e
 
 
-def main(argv=None) -> int:
+def main(argv=None, *, api=None, rm=None, build_fn=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m master.work.prefill_close", description="티켓 작업의 사이클 마무리")
     ap.add_argument("step", choices=("show", "drop", "merge"))
     ap.add_argument("work_id")
@@ -480,21 +487,21 @@ def main(argv=None) -> int:
     ap.add_argument("--reason", default="", help="버리는 이유")
     ns = ap.parse_args(argv)
     if ns.step == "drop":
-        got = drop(ns.repo, ns.work_id, ns.ticket, reason=ns.reason, seen=ns.seen, opinion=ns.opinion)
+        got = drop(ns.repo, ns.work_id, ns.ticket, reason=ns.reason, seen=ns.seen, opinion=ns.opinion, api=api, rm=rm)
         print((f"버렸다 — {', '.join(f'#{i}' for i in got['dropped'])} · 남은 티켓 {got['left']}개 · "
                + ("show 로 다시 보이고 머지를 묻는다" if got["left"] else f"사이클을 「{CB.CANCELLED}」로 적었다"))
               if got["ok"] else f"멈췄다 — {got['why']}")
         return 0 if got["ok"] else 1
     if ns.step == "merge":
-        got = merge(ns.repo, ns.work_id, seen=ns.seen, opinion=ns.opinion)
+        got = merge(ns.repo, ns.work_id, seen=ns.seen, opinion=ns.opinion, build_fn=build_fn, api=api, rm=rm)
         print(f"{got['name']} 끝남 — {got['end_rev']}" if got["ok"] else f"멈췄다 — {got['why']}")
         return 0 if got["ok"] else 1
-    from master import redmine
+    rm = CB.port(rm)
     try:
-        r = load(ns.repo, ns.work_id, api=review._default_api, rm=redmine)
+        r = load(ns.repo, ns.work_id, api=api or review._default_api, rm=rm)
         print(r.text())
         if not r.merged:
-            passed, said = trial(ns.repo, r)
+            passed, said = trial(ns.repo, r, build_fn=build_fn, api=api)
             print(f"\n{said}" + ("" if passed else " · 이대로는 머지하지 않는다"))
             return 0 if passed else 1
     except CloseError as e:

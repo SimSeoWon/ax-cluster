@@ -150,7 +150,12 @@ PAYLOAD_BY_ROLE = {
                   #    임포트하고 그것은 배달하지 않는다 — 가드가 마스터 전용이라고 말하고 멈춘다.
                   _pair("work/usage.py"), _pair("work/gemini_report.py"),
                   # `#1375` — `work/review.py` 가 import 하는 원격 브랜치 공용 동작(표준 라이브러리뿐)
-                  _pair("git_branches.py")),
+                  _pair("git_branches.py"),
+                  # `#1461` — 티켓 작업의 확인·버리기·머지. 마스터와 같은 판정 코드를 그대로 보낸다
+                  _pair("clientside/ticket_close.py", "client/runtime/ticket_close.py"),
+                  _pair("work/prefill_close.py"), _pair("work/ticket_check.py"), _pair("work/cpp_ticket.py"),
+                  _pair("work/prefill.py"), _pair("work/pyskel.py"), _pair("work/work_groups.py"),
+                  _pair("graph/parse.py"), _pair("ticket_block.py"), _pair("cycle_block.py"), _pair("tickets.py")),
     # [중요] **worker 에는 폴링 상주가 없다** (`#320`, 2026-08-27 — `#317` 미결 ⑤ 상주 전폐).
     # `work/claimer.py`·`work/ax_safety.py` 가 여기 있었고 걷어냈다. 빌드·추론 둘 다 마스터가
     # SSH 로 민다(`layer3_verify.run_build_on_workshop` — 워커에 파이썬 payload 를 요구하지 않고
@@ -516,6 +521,8 @@ def config_for(project: str, facts: HostFacts) -> dict:
         #    프로필(사람 결정)에서 온다. [주의] 없으면 키를 **넣지 않는다** — `ax-advance` 가
         #    「무엇을 돌릴지 모른다」로 거절한다(빈 값을 넣으면 그 거절이 흐려진다).
         **({"tests": _tests} if (_tests := _tests_for(project)) else {}),
+        # `#1461` — 요청자가 무엇으로 합친 검사를 돌릴지. 모르면 넣지 않고, 읽는 쪽이 멈춘다
+        **({"kind": _kind} if (_kind := _kind_for(project)) else {}),
     }
 
 
@@ -534,6 +541,15 @@ def _branch_for(project: str, *, registry=None) -> str:
         return branch or "main"
     except Exception:                                                # noqa: BLE001
         return "main"
+
+
+def _kind_for(project: str) -> str:
+    """프로필의 `kind`. 못 읽으면 빈 문자열."""
+    try:
+        from ..projects import profile as _pf                        # noqa: PLC0415
+        return str(_pf.kind_of(project) or "")
+    except Exception:                                                # noqa: BLE001
+        return ""
 
 
 def _tests_for(project: str) -> dict:

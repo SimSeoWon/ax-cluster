@@ -11,17 +11,14 @@ from __future__ import annotations
 
 import sys
 
-from master import cycle_block as CB
-from master import ticket_block as TB
+from . import cycle_block as CB
+from . import ticket_block as TB
 
 CLOSED = "완료"                      # 이 Redmine 에서 닫힌 상태는 이것뿐이다 (`redmine.CLOSED_STATUS_NAME`)
 
 
 def _port(rm):
-    if rm is None:
-        from master import redmine
-        return redmine
-    return rm
+    return CB.port(rm)
 
 
 def _stderr(line: str) -> None:

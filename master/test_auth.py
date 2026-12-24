@@ -257,6 +257,11 @@ def main() -> int:
     check("[중요] work 등록(POST) 은 못 한다 — 읽기와 결정만", st == 403, str(st))
     st, _b, _ = asyncio.run(call(sapp, "/api/v1/admin/reset", headers=H, method="POST"))
     check("[중요] admin 경로는 못 연다", st == 403, str(st))
+    st, _b, _ = asyncio.run(call(sapp, "/api/v1/tasks/t1/ticket/drop", headers=H, method="POST"))
+    check("스코프 안 티켓 버리기 → 통과 (#1461)", st == 200, str(st))
+    for p_ in ("/api/v1/tasks/t1/cancel", "/api/v1/tasks/t1/ticket", "/api/v1/tasks/t1/ticket/drop/x", "/api/v1/tasks/t1/verify"):
+        st, _b, _ = asyncio.run(call(sapp, p_, headers=H, method="POST"))
+        check(f"[중요] {p_} 는 열리지 않는다 (#1461)", st == 403, str(st))
     st, _b, _ = asyncio.run(call(sapp, "/api/v1/tasks/t1", headers=H, method="DELETE"))
     check("허용 경로라도 다른 메서드는 403", st == 403, str(st))
     # 🔴 `#763` — 사용량 한 줄은 **정확 일치**로만 열린다 (하위 경로가 조용히 열리지 않는다)

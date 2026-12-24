@@ -94,6 +94,11 @@ def test_config() -> None:
     check("프로젝트 로컬 도구가 쓸 Python 경로를 저장한다",
           cfg["backends"]["python"] == "/usr/bin/python3", str(cfg["backends"]))
     check("부산물 경로를 알려준다", ".ax/work" in cfg["_layout"]["work"])
+    from unittest.mock import patch
+    with patch("master.projects.profile.kind_of", lambda project: "unreal"):
+        check("프로젝트 종류가 실린다 (#1461)", bundle.config_for("ModularStage", _facts()).get("kind") == "unreal")
+    with patch("master.projects.profile.kind_of", lambda project: ""):
+        check("종류를 모르면 넣지 않는다 (#1461)", "kind" not in bundle.config_for("ModularStage", _facts()))
 
     win = bundle.config_for("ModularStage", _facts(
         os="windows", ue5=r"C:\UE\UnrealEditor-Cmd.exe", agy=True, ollama_models=7,
@@ -250,7 +255,10 @@ def test_role_payload() -> None:
                        "work/branch_names.py", "work/coordinator.py",
                        "work/review.py", "work/skeleton_gate.py", "work/build_local.py",
                        "work/usage.py", "work/gemini_report.py",        # `#763` ax-gemini 실행부
-                       "git_branches.py"},                              # `#1375` review 의 공용 git
+                       "git_branches.py",                               # `#1375` review 의 공용 git
+                       "clientside/ticket_close.py", "work/prefill_close.py", "work/ticket_check.py",   # `#1461`
+                       "work/cpp_ticket.py", "work/prefill.py", "work/pyskel.py", "work/work_groups.py",
+                       "graph/parse.py", "ticket_block.py", "cycle_block.py", "tickets.py"},
           str(pay))
     # [주의] 이 칸은 세 번 움직였다: 옛 계약("워커에는 안 간다") → `#204` 로 claimer 폐포 추가
     #    → 2026-08-23 클라 MCP 추가(`#267`·`#261`) → **2026-08-27 claimer 폐포 제거**(`#320`,
@@ -291,7 +299,7 @@ def test_role_payload() -> None:
     check("[중요] 저장소 배치를 미러링한다 (평면이 아니다)",
           any("/" in n for n in pay) and "layer3_verify.py" in pay, str(pay))
     check("패키지 디렉토리를 빠짐없이 센다",
-          set(bundle.payload_dirs("requester")) == {"", "clientside", "work"},
+          set(bundle.payload_dirs("requester")) == {"", "clientside", "graph", "work"},
           str(bundle.payload_dirs("requester")))
     # [중요] 폐포 검사 — AST 전수. 첫 판은 `^from \.` 정규식이라 **들여쓰인 지연 임포트**를
     #    못 봤고, #197 실 구동이 그 구멍(layer3 → source_text)에서 죽었다. 어느 깊이든
@@ -299,7 +307,9 @@ def test_role_payload() -> None:
     import ast as _ast
     delivered = {n[:-3].replace("/", ".") for n in pay}          # 예: work.review
     delivered |= {d.rsplit(".", 1)[-1] for d in delivered}       # 단축명도 (from . import x)
-    GUARDED_OK = {"runner", "client.bundle", "client",           # 명시적 가드 화이트리스트
+    packages = {d for d in bundle.payload_dirs("requester") if d}
+    GUARDED_OK = {"followup", "redmine",                     # `#1461` 티켓 마무리 — 요청자는 자기 검사와 대행을 넣는다
+                  "runner", "client.bundle", "client",           # 명시적 가드 화이트리스트
                   "workmodel",   # review 재작업 판정 — 요청자에선 미지원으로 거절(사용자 승인 2026-10-11 · #815)
                   "layer2_verify"}   # usage 의 레인 호출 — 요청자는 파서만 쓴다(`#763`, 가드가 마스터 전용이라 말한다)
     # [중요] 상대 임포트는 **배달된 트리**에서 해석되므로 `n` 은 배달 경로여야 하고, 파싱할
@@ -317,7 +327,7 @@ def test_role_payload() -> None:
             if not (isinstance(node, _ast.ImportFrom) and node.level):
                 continue
             base = ".".join(filter(None, [str(node.module or "")]))
-            targets = ([base] if base else []) or [a.name for a in node.names]
+            targets = [f"{base}.{a.name}" for a in node.names] if base in packages else [base] if base else [a.name for a in node.names]
             pkg_dir = n.rsplit("/", 1)[0] if "/" in n else ""
             for tgt in targets:
                 # 상대 경로를 페이로드 기준으로 해석 (level=1 → 같은 디렉토리, 2 → 상위)
@@ -389,7 +399,11 @@ def test_payload_split() -> None:
                            # 🔴 `#763`: ax-gemini 실행부가 **끝에** 더해진다 (결정된 변경 — 기준선 이동)
                            "work/usage.py", "work/gemini_report.py",
                            # 🔴 `#1375`: review 가 쓰는 공용 git 모듈이 **끝에** (결정된 변경 — 기준선 이동)
-                           "git_branches.py")
+                           "git_branches.py",
+                           # `#1461`: 티켓 마무리 명령과 그 판정 코드가 **끝에** (결정된 변경 — 기준선 이동)
+                           "clientside/ticket_close.py", "work/prefill_close.py", "work/ticket_check.py",
+                           "work/cpp_ticket.py", "work/prefill.py", "work/pyskel.py", "work/work_groups.py",
+                           "graph/parse.py", "ticket_block.py", "cycle_block.py", "tickets.py")
     for role, want in FROZEN.items():
         got = bundle.payloads_for(role)
         check(f"[중요] {role} 의 **배달 위치**가 동결값과 순서까지 같다",
@@ -406,7 +420,8 @@ def test_payload_split() -> None:
     # [중요] **저장소 위치도 동결한다** (#263 이후). 갈린 곳은 `client/runtime/` 둘뿐이고
     #    나머지는 `master/<배달경로>` 미러링이다 — 사용자 결정 ⓒ(빌드 사슬은 `master/` 에
     #    남는다, `layer3_verify` 를 상대경로로 올려다보기 때문). 의도하지 않은 갈림도 여기서 죽는다.
-    SPLIT = {"clientside/session1_conductor.py": "client/runtime/session1_conductor.py",
+    SPLIT = {"clientside/ticket_close.py": "client/runtime/ticket_close.py",
+             "clientside/session1_conductor.py": "client/runtime/session1_conductor.py",
              "clientside/winsession.py": "client/runtime/winsession.py",
              "clientside/fix_flow.py": "client/runtime/fix_flow.py",
              "clientside/client_mcp.py": "client/runtime/client_mcp.py",
@@ -525,6 +540,46 @@ def test_deliver_removes_deprecated_skills() -> None:
     check("[중요] 오버레이로 되살린 이름은 제거 목록에서 빠진다",
           "ax-work" not in spec.removals_for("worker", revived)["skills"],
           str(spec.removals_for("worker", revived)["skills"]))
+
+
+def test_ticket_notice() -> None:
+    """`#1461` — 티켓 작업이면 고지가 티켓 순서를 가리키고, 골조 작업의 고지는 그대로다."""
+    import contextlib
+    import io
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    hooks = str(Path(__file__).resolve().parent / "client/workshop/hooks")
+    sys.path.insert(0, hooks)
+    try:
+        import pending_works as pw
+        import work_completion as wc
+    finally:
+        sys.path.remove(hooks)
+
+    def said(*works: dict) -> str:
+        fake = SimpleNamespace(
+            HTTP_TIMEOUT=0, queue_api=lambda cwd: lambda method, path, payload=None: {},
+            tool_list_works=lambda api: {"works": [{k: v for k, v in w.items() if k != "tickets"} for w in works]},
+            tool_get_work=lambda api, wid: {"work": next(w for w in works if w["work_id"] == wid), "tasks": []})
+        out = io.StringIO()
+        with patch.object(pw, "_load_client", lambda cwd: fake), patch.object(pw, "_editor_notice", lambda data: None), \
+                patch.object(sys, "stdin", io.StringIO(json.dumps({"cwd": "."}))), contextlib.redirect_stdout(out):
+            pw.main()
+        return out.getvalue()
+
+    bone = {"work_id": "bone", "title": "골조", "merge_status": "ready_for_review"}
+    ticket = {"work_id": "ticket", "title": "티켓", "merge_status": "ready_for_review", "tickets": True}
+    got = said(ticket)
+    check("#1461 티켓만 있으면 티켓 순서만 알린다", "ticket-close.md" in got and "티켓 결과 확인 대기 1건" in got
+          and "라운드 종결 대기" not in got and "방식 티켓" in got, got)
+    old = said(bone)
+    check("#1461 골조 작업의 고지는 그대로다", "라운드 종결 대기 1건" in old and "UE5 빌드" in old and "티켓" not in old.replace("골조", ""), old)
+    both = said(ticket, bone)
+    check("#1461 섞여 있으면 나눠 알린다", "티켓 결과 확인 대기 1건" in both and "라운드 종결 대기 1건" in both, both)
+    row = wc.render_result({**ticket, "round": 1}, [], {})
+    check("#1461 완료 알림은 사실만 더한다", "방식 티켓" in row and "ax-advance" not in row, row)
+    check("#1461 골조의 완료 알림은 그대로다", "방식" not in wc.render_result({**bone, "round": 1}, [], {}))
 
 
 def test_retired_payload_removed_checked_and_planned() -> None:
@@ -2957,7 +3012,7 @@ def main() -> int:
     for fn in (test_master_workspace_not_delivered_907, test_role, test_config, test_managed_block, test_merge, test_skill_is_readable,
                test_skill_bundle_files,
                test_mcp_json_merge,
-               test_role_skills, test_role_payload, test_payload_split, test_deliver_removes_deprecated_skills, test_retired_payload_removed_checked_and_planned, test_role_block, test_ue5_detection, test_init_wiring, test_scp_source_windows,
+               test_role_skills, test_role_payload, test_payload_split, test_deliver_removes_deprecated_skills, test_ticket_notice, test_retired_payload_removed_checked_and_planned, test_role_block, test_ue5_detection, test_init_wiring, test_scp_source_windows,
                test_merge_never_replaces_existing,
                test_workshop_assets_reference_only_live_tools,
                test_workshop_delivery,

@@ -15,16 +15,26 @@ from __future__ import annotations
 import threading
 
 from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel, ConfigDict
 
 from ..work.workmodel import REFUSED_REASON as REPORTED
 from .gates import ServerContext
-from .logic import submission, submit_fail
+from .logic import cancel_task, submission, submit_fail
 from .logic_persist import _save_task
 from .models import TaskTicketReq, WorkTicketBlockedReq, WorkTicketStartReq, WorkTicketSyncReq
 from .persistence import _read_md, _tq_log
 
 STARTED, DONE, BLOCKED = "진행", "해결", "검토"
 NOT_ALLOWED = "요청했으나 반영 안 됨"             # `redmine.update_issue` 의 문구 — 다시 써도 같은 답이다
+
+
+class TicketDropReq(BaseModel):
+    """`#1461` — 머지 전에 티켓 하나를 버린다. `project` 는 작업의 프로젝트와 같아야 한다."""
+    model_config = ConfigDict(extra="forbid")
+    project: str = ""
+    reason: str = ""
+
+
 _writing = threading.Lock()                     # 같은 노트를 두 번 쓰지 않게 티켓 쓰기를 한 줄로 세운다
 
 
@@ -97,7 +107,7 @@ def _mark(ctx: ServerContext, task_id: str, **fields) -> None:
 
 
 def register(app: FastAPI, ctx: ServerContext) -> None:
-    """워커의 경로 셋과 마스터의 경로 둘을 선언한다."""
+    """워커의 경로 셋, 마스터의 경로 둘, 요청자도 쓰는 버리기 하나를 선언한다."""
 
     @app.get("/api/v1/work-tickets/{issue_id}")
     def work_ticket_get_ep(request: Request, issue_id: int):
@@ -144,6 +154,27 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         if fields:
             _mark(ctx, task_id, **fields)
         return sync(ctx, task_id)
+
+    @app.post("/api/v1/tasks/{task_id}/ticket/drop")
+    def task_ticket_drop_ep(task_id: str, req: TicketDropReq):
+        """티켓으로 도는 태스크만 버린다. 골조 작업과 다른 프로젝트의 작업은 거절한다."""
+        task = ctx.idx.tasks.get(task_id)
+        if not task:
+            raise HTTPException(404, "task not found")
+        work = ctx.idx.works.get(task.get("work_id") or "") or {}
+        if not req.project.strip() or req.project.strip() != work.get("project"):
+            _tq_log(f"[ticket] {task_id} 버리기 거절 — 요청 {req.project!r} · 작업 {work.get('project')!r}", ctx.root)
+            raise HTTPException(409, f"다른 프로젝트의 작업이다 — 요청 {req.project or '없음'} · 작업 {work.get('project') or '없음'}")
+        if not work.get("tickets") or not task.get("ticket_id"):
+            raise HTTPException(409, "티켓으로 도는 작업의 태스크가 아니다")
+        if work.get("merge_status") == "merged":
+            raise HTTPException(409, "이미 메인 브랜치에 적용한 작업이다")
+        if not req.reason.strip():
+            raise HTTPException(422, "reason must not be blank")
+        # 인계 취소라야 작업 전체가 취소로 끝나지 않는다. 나머지 티켓은 그대로 머지할 수 있다
+        got = cancel_task(ctx.idx, task_id, reason=req.reason, requester_handoff=True)
+        _tq_log(f"[ticket] #{task['ticket_id']} 버림 — {task_id} · {req.reason[:160]}", ctx.root)
+        return got
 
     @app.post("/api/v1/work-tickets/sync")
     def work_ticket_sync_ep(req: WorkTicketSyncReq):

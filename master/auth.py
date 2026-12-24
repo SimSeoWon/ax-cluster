@@ -271,6 +271,8 @@ REQUESTER_SCOPE: tuple = (
     ("POST", "/control/fixes/candidates/dismiss", "", "exact"),   # #968 8103 기각 후보 일괄 기각 버튼
     ("GET", "/api/v1/works"),
     ("GET", "/api/v1/tasks"),
+    # `#1461` 티켓 버리기 — 자기 프로젝트의 티켓 작업만 서버가 받는다. 일반 취소(`/cancel`)는 열지 않는다
+    ("POST", "/api/v1/tasks/", "/ticket/drop"),
     ("PATCH", "/api/v1/works/"),
     ("POST", "/api/v1/redmine/note"),
     ("GET", "/api/v1/redmine/"),         # 조회 (#226 — 원전 redmine_tracker 이식)
