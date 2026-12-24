@@ -101,7 +101,7 @@ def main() -> int:
     need(out.get("ok"), f"다음 노드 선점 — {out}")
     print("3 표 하나로 완료로 돌아가고 다음 노드를 선점했다")
     need(all(redmine.get_issue(x)["status"] == "완료" for x in (root, a, b, c)), "시험 일감이 모두 닫힘")
-    print("K3 통과 — 막힘 · 갱신 · 재검증 · 다음 선점 · 모두 닫힘")
+    print("K3 통과 — 막힘 확인 · 지도 제목 새것 · 재검증 뒤 전부 완료 · 다음 선점 통과 · 모두 닫힘")
     return 0
 
 
