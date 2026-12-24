@@ -253,6 +253,33 @@ class TerminalTests(unittest.TestCase):
         self.assertNotIn("ax-advance", notes[0])
         self.assertEqual(self.work["noticed_status"], "rejected")
 
+    def test_1447_ticket_work_can_still_merge(self):
+        """성공한 티켓이 있을 때만 버리고 머지하는 길을 적는다."""
+        old = "작업은 실패·취소로 종결됐으며 통합·전진 대기 대상이 아니다."
+        self.tasks(2)
+        self.finish(self.claim())
+        self.fail(self.claim())
+        plain = self.notify()[0]
+        self.assertIn(old, plain)                                       # 티켓 작업이 아니면 그대로
+        self.work.update(tickets=True, noticed_round=0)
+        said = self.notify()[0]
+        self.assertNotIn("대상이 아니다", said)
+        self.assertIn("성공한 티켓 1개, 실패한 티켓 1개. 실패한 티켓을 버리면 나머지를 머지할 수 있다.", said)
+        self.assertIn(f"prefill_close show {self.wid} ", said)
+        self.assertIn("actual detail", said)
+        lines = [ln for ln in said.splitlines() if ln not in plain.splitlines()]
+        self.assertEqual(len(lines), 3)                                 # 다른 줄은 바뀌지 않는다
+        self.work.update(merge_status="cancelled", noticed_round=0)
+        self.assertIn(old, self.notify()[0])                            # 취소된 작업은 그대로
+
+    def test_1447_no_success_keeps_the_old_words(self):
+        self.tasks(1)
+        self.fail(self.claim())
+        self.work["tickets"] = True
+        said = self.notify()[0]
+        self.assertIn("통합·전진 대기 대상이 아니다", said)
+        self.assertNotIn("prefill_close", said)
+
     # ── `#780` 「즉시 통보, 나머지 계속」 ─────────────────────────────────────────
     def piece_log(self):
         return [m for m in self.log if m.startswith("[piece-fail]")]

@@ -22,6 +22,7 @@ from master import ticket_block as TB               # noqa: E402
 from master.task_queue.persistence import TaskIndex  # noqa: E402
 from master.work import branch_clean as BC          # noqa: E402
 from master.work import cycle_revert as CR          # noqa: E402
+from master.work import followup as FU              # noqa: E402
 from master.work import prefill_close as PC         # noqa: E402
 from master.work import register as R               # noqa: E402
 from master.work import work_tickets as WT          # noqa: E402
@@ -720,7 +721,12 @@ class Closer:
         return RIG.git(self.rig.bare, "show", f"{base}:pkg/{name}.py") if there else ""
 
     def folders(self) -> list[str]:
-        return [ln for ln in RIG.git(self.repo, "worktree", "list").splitlines() if "ax-advance" in ln]
+        """정본 옆에 남은 임시 폴더 — 확인·머지의 것과 타이머의 것."""
+        return [ln for ln in RIG.git(self.repo, "worktree", "list").splitlines() if "ax-cycle" in ln or "ax-advance" in ln]
+
+    def timer(self, build=passing):
+        """1분 타이머가 하는 합치기 준비."""
+        return FU.prepare_round(self.repo, self.wid, api=self.rig.api, project=RIG.PROJECT, build_fn=build)
 
     def cycles(self):
         return CB.read(body(self.rm, 101)).cycles
@@ -738,6 +744,8 @@ def test_first_cycle_close():
         check("합친 검사 뒤 폴더를 지운다", ok and "통과" in said and not c.folders() and (body(rm, 101), rig.heads()) == before, said)
         ok, said = c.trial(lambda t: {"passed": False, "summary": "깨짐"})
         check("검사가 실패하면 폴더를 남긴다", not ok and "깨짐" in said and len(c.folders()) == 1, f"{said} {c.folders()}")
+        got = c.merge(build_fn=lambda t: {"passed": False, "summary": "실패: test_x"})
+        check("머지가 멈춘 까닭에 실패한 검사를 적는다", not got["ok"] and "실패: test_x" in got["why"], str(got))
         got = c.merge()
         last = c.cycles()[-1]
         check("첫 사이클 머지", got["ok"] and last.state == CB.DONE and last.result == "하위 2개" and not c.folders()
@@ -769,6 +777,58 @@ def test_shows_what_changed():
             c = Closer(rig, rm, worked(rig, rm))
         ok, said = c.trial()
         check("지운 이름을 부르는 자리", ok and "지운 이름을 아직 부르는 자리" in said and "pkg/d.py" in said, said)
+
+
+def test_timer_folder():
+    """확인·머지와 1분 타이머가 서로의 폴더를 지우지 않는다 (`#1447`)."""
+    with running() as (rig, rm), patch.dict("os.environ", {FU.STATE_ENV: str(rig.tmp / "state")}):
+        c = Closer(rig, rm, worked(rig, rm))
+        seen = {}
+
+        def build(tree):
+            (Path(tree) / "mark").write_text("1", encoding="utf-8")
+            seen["trial"] = c.trial()
+            seen["mark"] = (Path(tree) / "mark").exists()
+            return passing(tree)
+
+        fu = c.timer(build)
+        check("타이머가 검사하는 중에 확인해도 된다", seen["trial"][0] and seen["mark"] and fu.state == "at_gate"
+              and len(c.folders()) == 1, f"{seen} {fu.reason} {c.folders()}")
+        key = FU.round_key_path(FU.state_dir(), c.repo, c.wid, 1).with_suffix(".lock")
+        lock, logs = FU.RoundLock(key), []
+        check("타이머가 잠근다", lock.acquire())
+        with patch.object(PC, "_log", lambda *a: logs.append(" ".join(a))):
+            got = c.merge()
+        check("검사 중인 타이머의 폴더는 남기고 알린다", got["ok"] and len(c.folders()) == 1
+              and any("타이머가 아직 검사 중" in s for s in logs), f"{got} {logs}")
+        lock.release()
+        check("같은 명령을 다시 부르면 지운다", c.merge()["ok"] and not c.folders() and not key.exists(), str(c.folders()))
+    with running() as (rig, rm), patch.dict("os.environ", {FU.STATE_ENV: str(rig.tmp / "state")}):
+        c = Closer(rig, rm, worked(rig, rm))
+        c.timer()
+        check("모두 버리면 타이머의 폴더도 지운다", len(c.folders()) == 1 and c.drop(102, 103)["ok"] and not c.folders())
+
+
+def test_merge_words():
+    """「머지 충돌」은 코드가 충돌했을 때만 쓴다 (`#1447`)."""
+    with running() as (rig, rm):
+        c = Closer(rig, rm, worked(rig, rm))
+        real, left = PC.review._git_rc, []
+
+        def gone(repo, *args, **kw):
+            if args[0] == "merge" and not left:
+                left.append(real(c.repo, "worktree", "remove", "--force", str(repo)))
+            return real(repo, *args, **kw)
+
+        with patch.object(PC.review, "_git_rc", gone):
+            ok, said = c.trial()
+        check("폴더가 사라진 것은 충돌이 아니다", left and not ok and "머지 명령이 실패했다" in said
+              and "머지 충돌" not in said, said)
+        RIG.git(c.repo, "checkout", "-q", "--detach", rig.main)
+        (c.repo / "pkg/a.py").write_text("def a():\n    return 9\n", encoding="utf-8")
+        rig.set_head(f"task/{c.wid}/base", rig.commit("같은 줄을 다르게"))
+        got = PC.review.advance_work(c.repo, work_id=c.wid, work=rig.work(c.wid), tasks=rig.tasks(), build_fn=passing, api=rig.api)
+        check("진짜 충돌은 파일 이름을 적는다", got.conflicts and "머지 충돌" in got.error and "pkg/a.py" in got.error, got.error)
 
 
 def test_drop_one():

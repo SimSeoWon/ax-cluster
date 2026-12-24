@@ -602,13 +602,24 @@ def _try_create_review_issue_async(idx: TaskIndex, work_id: str,
             description = "\n".join(lines)
             if merge_status in ("rejected", "cancelled"):
                 subject = f"[분산 작업 종결 — {merge_status}] {title}"
+                ending = ["작업은 실패·취소로 종결됐으며 통합·전진 대기 대상이 아니다."]
+                if merge_status == "rejected" and wmeta.get("tickets") and tasks_v:
+                    # `#1447` — 티켓 작업은 실패한 티켓만 버리고 나머지를 머지할 수 있다 (`#1412`)
+                    lost = len(tasks_f) + len(tasks_iu)
+                    ending = [
+                        f"성공한 티켓 {len(tasks_v)}개, 실패한 티켓 {lost}개. "
+                        "실패한 티켓을 버리면 나머지를 머지할 수 있다.",
+                        f"- 결과 보기: `python -m master.work.prefill_close show {work_id} --repo <정본 체크아웃>`",
+                        "- 버리고 머지하는 순서: `master/skills/ax-plan/reference/prefill.md` "
+                        "「결과를 보고, 버릴 것은 버리고 머지한다」",
+                    ]
                 description = "\n".join([
                     f"라운드 {_r} 종결 — {merge_status}",
                     f"- work_id: {work_id}",
                     f"- 완료 {len(tasks_v)} / 실패 {len(tasks_f)} / 취소 {len(tasks_c)} / 할 일 없음 {len(tasks_nw)}"
                     + (f" / 요청자 인계 {len(tasks_ho)}" if tasks_ho else "")
                     + (f" / 인프라 판단 불가 {len(tasks_iu)}" if tasks_iu else ""),
-                    "작업은 실패·취소로 종결됐으며 통합·전진 대기 대상이 아니다.",
+                    *ending,
                     "하위 태스크의 verified 이력은 보존한다.",
                     # 🔴 `#821` (사용자 결정 2026-10-13) — 반려 work 의 브랜치는 지우지 않는다.
                     #    취소(cancelled) work 은 종전대로 마스터 정리 주기(#787)가 지운다.

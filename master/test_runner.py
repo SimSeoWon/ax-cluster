@@ -898,9 +898,17 @@ def test_session1_cancellation() -> None:
             thread.join(timeout=10)
         check("#796 실행 중 취소는 제한시간까지 기다리지 않고 끝남", started and not thread.is_alive())
         if started and sys.platform.startswith("linux"):
-            pid = pidfile.read_text()
-            stat = Path(f"/proc/{pid}/stat")
-            check("#796 실제 자식 프로세스도 실행 종료", not stat.exists() or stat.read_text().split()[2] == "Z")
+            # 죽이라는 신호와 실제로 사라지는 것 사이에 틈이 있다. 컴퓨터가 바쁘면 그 틈이 보인다 (`#1447`)
+            stat, deadline = Path(f"/proc/{pidfile.read_text()}/stat"), time.monotonic() + 5
+
+            def running() -> bool:
+                try:
+                    return stat.read_text().split()[2] not in "ZX"
+                except OSError:
+                    return False
+            while running() and time.monotonic() < deadline:
+                time.sleep(.02)
+            check("#796 실제 자식 프로세스도 실행 종료", not running())
         check("#796 취소 이유 보존·relay 표시 제거", "요청자 취소" in (active / L.OUT).read_text()
               and not (root / L.AGY_ROOT / L.AGY_MARK).exists())
 

@@ -856,6 +856,7 @@ def test_failure_tail_is_kept_and_rendered():
         check("  꼬리는 FAIL 블록부터 (stdout 통과 줄이 아니다)", tail.startswith("FAIL:"), tail[:80])
         check("🔴 실패 꼬리가 로그에 찍힌다", any("실패 원문 꼬리" in m and "AssertionError" in m for m in lines))
         check("  회귀 실패 꼬리도 로그에", any("master/test_foo.py 실패 원문 꼬리" in m for m in lines))
+        check("  실패한 검사 이름이 요약에 있다", "실패: test_revise" in res["summary"], res["summary"])
         cc = F.check_counts(res)
         it = {i["name"]: i for i in cc["items"]}
         check("🔴 check_counts 가 꼬리를 싣는다", "AssertionError" in it["통합 검사"].get("tail", ""))
@@ -872,6 +873,30 @@ def test_failure_tail_is_kept_and_rendered():
               and all("tail" not in i for i in F.check_counts(res2)["items"]))
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def test_failed_names_1447():
+    """[중요] `#1447` — 항목 줄이 로그에 밀려 꼬리에 없어도 요약에 이름이 나온다."""
+    noise = "".join(f"[dispatch] 로그 {i}\n" for i in range(60))
+    err = ("FAIL: test_30_test_runner (test_axcluster.AXClusterChecks)\n" + "-" * 70 + "\nTraceback (most recent call last):\n"
+           "AssertionError: False is not true : 검사 실패: exit 1\n" + noise + "  [실패] #796 자식 종료 — 자세한 값\n" + noise
+           + "FAIL test_runner: 510/511 통과\n\n" + "=" * 70 + "\nERROR: test_31_test_x (test_axcluster.AXClusterChecks)\n"
+           + "".join(f"  FAIL 항목{i}\n" for i in range(5)) + "Ran 235 tests in 9s\n\nFAILED (failures=1, errors=1)\n")
+    check("검사와 항목", F.failed_names(err) == ["test_runner (#796 자식 종료)", "test_x (항목0 · 항목1 · 항목2 외 2개)"], str(F.failed_names(err)))
+    check("항목 줄이 없으면 검사 이름만", F.failed_names("FAIL: test_a (m.C)\nAssertionError: x\n") == ["test_a"])
+    check("실패가 없으면 비어 있다", F.failed_names("Ran 3 tests\n\nOK\n") == [] == F.failed_names(""))
+
+    class P:
+        returncode, stdout, stderr = 1, "", err
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / F.OFFICIAL_START_DIR).mkdir(parents=True)
+        res = F.code_build_fn(base_ref="b", runner=lambda a, c, t: P(), regressions=False, static=False)(td)
+    check("꼬리에는 없다", "#796" not in res["integration"]["tail"])
+    check("요약에 있다", "실패: test_runner (#796 자식 종료), test_x" in res["summary"], res["summary"])
+    fact = {"work_id": "w1", "round": 1, "state": "at_gate", "build_passed": False, "build_note": res["summary"],
+            "checks": F.check_counts(res), "merged": ["x"]}
+    text = F.render(fact)
+    check("노트에는 꼬리보다 먼저 나온다", 0 < text.find("#796 자식 종료") < text.find("실패 원문 꼬리"), text)
 
 
 # ── wait — 읽기 전용 대기 (`#798` ①) ───────────────────────────────────────
@@ -1677,6 +1702,7 @@ def main() -> int:
                test_check_counts_and_capture,
                test_resolve_kind_from_delivered_config,
                test_failure_tail_is_kept_and_rendered,
+               test_failed_names_1447,
                test_wait_at_gate_after_polls,
                test_wait_terminal_merged_and_records,
                test_wait_timeout_and_queue_errors,

@@ -404,6 +404,32 @@ def infra_undecided_lines(work_id: str, skipped, limit: int = 30) -> list:
     return out
 
 
+def _merge_ref(repo: Path, ref: str, *messages: str) -> tuple:
+    """`ref` 를 머지한다 → `(rc, 출력, 충돌한 파일들)`. 실패하면 되돌린다 (`#1447`).
+
+    충돌이 아닌 실패(폴더가 사라짐 · 잠금 등)도 rc 가 같아서, 되돌리기 전에 남은 충돌 파일로 가른다.
+    """
+    clash: list = []
+
+    def git_rc(*args):
+        rc, out = _git_rc(repo, *args)
+        if rc != 0 and args[0] == "merge" and "--abort" not in args:
+            rc_u, names = _git_rc(repo, "diff", "--name-only", "-z", "--diff-filter=U")
+            clash.extend(n for n in names.split("\0") if n and rc_u == 0)
+        return rc, out
+
+    rc, out = git_branches.merge_one(git_rc, ref, *messages)
+    return rc, out, clash
+
+
+def _merge_failed(what: str, out: str, clash: list) -> str:
+    """머지하지 못한 사유 한 줄. 「머지 충돌」은 충돌한 파일이 있을 때만 쓴다."""
+    if clash:
+        more = f" 외 {len(clash) - 5}개" if len(clash) > 5 else ""
+        return f"{what} 머지 충돌 — 통째 중단: {', '.join(clash[:5])}{more} · {out[:200]}"
+    return f"{what} 머지 명령이 실패했다 (충돌 아님) — 통째 중단: {out[:200]}"
+
+
 def integrate_durables(repo: Path, *, work_id: str, target_branch: str, tasks,
                        merge_label: str, remote: str = DEFAULT_REMOTE,
                        logf=C._noop_log, rework: bool = False,
@@ -442,19 +468,16 @@ def integrate_durables(repo: Path, *, work_id: str, target_branch: str, tasks,
     lab = merge_label or "[integrate]"
     adopt = dict(adopt or {})
 
-    def merge(ref: str, *messages: str) -> tuple:
-        return git_branches.merge_one(lambda *args: _git_rc(repo, *args), ref, *messages)
-
     if adopt and rework:
         return Integration(error="재작업 통합에는 후보 채택을 섞지 않는다 (#840)")
     # 1) feature 먼저 — durable 이 없는 완전구현 클래스는 feature 에만 있다 (원전 주석).
     rc, out = _git_rc(repo, "fetch", remote, target_branch)
     if rc != 0:
         return Integration(error=f"feature fetch 실패: {target_branch} — {out[:200]}")
-    rc, out = merge(f"{remote}/{target_branch}", f"{lab}: feature {target_branch} (골조/글루)")
+    rc, out, clash = _merge_ref(repo, f"{remote}/{target_branch}", f"{lab}: feature {target_branch} (골조/글루)")
     if rc != 0:
-        return Integration(conflict=True, conflict_branch=target_branch,
-                           error=f"feature({target_branch}) 머지 충돌 — 통째 중단: {out[:200]}")
+        return Integration(conflict=bool(clash), conflict_branch=target_branch,
+                           error=_merge_failed(f"feature({target_branch})", out, clash))
     logf("integrate", f"feature {target_branch} 머지")
 
     verified, skipped = split_push_tasks(tasks)
@@ -491,14 +514,14 @@ def integrate_durables(repo: Path, *, work_id: str, target_branch: str, tasks,
                 return Integration(merged=merged, skipped=skipped,
                                    error=f"채택 후보 `{cand}` 가 `.ax/` 밖을 바꾸지 않는다 — 머지할 것이 "
                                          f"없다, 통째 중단")
-            rc, out = merge(f"{remote}/{cand}",
-                            f"{lab}: {dur} {ADOPT_MARK} {cand} @ {want[:12]}",
-                            f"클라우드 재검증 후보 채택 (#840) — task {tid} · "
-                            f"candidate {cand} · head {want} · "
-                            f"원래 조각 브랜치 {dur} 는 머지하지 않았다 (사람의 조각별 선택)")
+            rc, out, clash = _merge_ref(repo, f"{remote}/{cand}",
+                                        f"{lab}: {dur} {ADOPT_MARK} {cand} @ {want[:12]}",
+                                        f"클라우드 재검증 후보 채택 (#840) — task {tid} · "
+                                        f"candidate {cand} · head {want} · "
+                                        f"원래 조각 브랜치 {dur} 는 머지하지 않았다 (사람의 조각별 선택)")
             if rc != 0:
-                return Integration(merged=merged, skipped=skipped, conflict=True, conflict_branch=cand,
-                                   error=f"채택 후보 `{cand}` 머지 충돌 — 통째 중단: {out[:200]}")
+                return Integration(merged=merged, skipped=skipped, conflict=bool(clash), conflict_branch=cand,
+                                   error=_merge_failed(f"채택 후보 `{cand}`", out, clash))
             merged.append(cand)
             adopted.append({"task_id": tid, "durable": dur, "candidate": cand, "head": want})
             logf("integrate", f"[중요] {tid} — 원래 {dur} 대신 후보 {cand} @ {want[:12]} 머지 (채택 · #840)")
@@ -549,10 +572,10 @@ def integrate_durables(repo: Path, *, work_id: str, target_branch: str, tasks,
                 if not _touches_outside_ax(repo, f"{remote}/{target_branch}", result):
                     ax_only.append(source)
                     continue
-                rc_s, merged_out = merge(result, f"{lab}: {source} @ {result[:12]}")
+                rc_s, merged_out, clash = _merge_ref(repo, result, f"{lab}: {source} @ {result[:12]}")
                 if rc_s != 0:
-                    return Integration(merged=merged, conflict=True, conflict_branch=source,
-                                       error=f"재작업 결과 `{source}` 머지 충돌 — 통째 중단: {merged_out[:200]}")
+                    return Integration(merged=merged, conflict=bool(clash), conflict_branch=source,
+                                       error=_merge_failed(f"재작업 결과 `{source}`", merged_out, clash))
                 merged.append(source)
             if not found:
                 missing_results.append({"task_id": tid, "status": "failed",
@@ -597,10 +620,10 @@ def integrate_durables(repo: Path, *, work_id: str, target_branch: str, tasks,
             ax_only.append(dur)
             logf("integrate", f"durable {dur} — 매니페스트 전용이라 머지하지 않는다 (#319 ⓐ)")
             continue
-        rc, out = merge(f"{remote}/{dur}", f"{lab}: {dur}")
+        rc, out, clash = _merge_ref(repo, f"{remote}/{dur}", f"{lab}: {dur}")
         if rc != 0:
-            return Integration(merged=merged, skipped=skipped, conflict=True, conflict_branch=dur,
-                               error=f"durable `{dur}` 머지 충돌 — 통째 중단: {out[:200]}")
+            return Integration(merged=merged, skipped=skipped, conflict=bool(clash), conflict_branch=dur,
+                               error=_merge_failed(f"durable `{dur}`", out, clash))
         merged.append(dur)
         logf("integrate", f"durable {dur} 머지 (`.ax/` 밖 변경 {len(outside)}건)")
 
@@ -939,11 +962,10 @@ def review_work(repo: Path, *, work_id: str, work: dict, tasks,
             if rc != 0:
                 integ = Integration(error=f"feature fetch 실패: {out[:200]}")
             else:
-                rc, out = _git_rc(tree, "merge", "--no-ff", f"{remote}/{target}", "-m", label)
+                rc, out, clash = _merge_ref(tree, f"{remote}/{target}", label)
                 if rc != 0:
-                    _git_rc(tree, "merge", "--abort")
-                    integ = Integration(conflict=True, conflict_branch=target,
-                                        error=f"머지 충돌 — {base_branch} 와 충돌: {out[:300]}")
+                    integ = Integration(conflict=bool(clash), conflict_branch=target,
+                                        error=_merge_failed(f"{target} → {base_branch}", out, clash))
                 else:
                     integ = Integration(ok=True, merged=[target])
         r.merged_durables = integ.merged
@@ -1291,11 +1313,10 @@ def finalize_work(repo: Path, *, work_id: str, work: dict, tasks, reviewer: str 
             if rc != 0:
                 integ = Integration(error=f"feature fetch 실패: {out[:200]}")
             else:
-                rc, out = _git_rc(tree, "merge", "--no-ff", f"{remote}/{target}", "-m", label)
+                rc, out, clash = _merge_ref(tree, f"{remote}/{target}", label)
                 if rc != 0:
-                    _git_rc(tree, "merge", "--abort")
-                    integ = Integration(conflict=True, conflict_branch=target,
-                                        error=f"머지 충돌 — 수동 해결 필요: {out[:300]}")
+                    integ = Integration(conflict=bool(clash), conflict_branch=target,
+                                        error=_merge_failed(f"{target} → {base_branch}", out, clash))
                 else:
                     integ = Integration(ok=True, merged=[target])
         d.merged_durables = integ.merged
@@ -1666,7 +1687,7 @@ def prune_merged_subbranches(repo: Path, *, work_id: str, round_no: int, target:
 def advance_work(repo: Path, *, work_id: str, work: dict, tasks, build_fn=None,
                  confirm: bool = False, remote: str = DEFAULT_REMOTE,
                  keep_tree: bool = False, api=None, decision_note: str = "",
-                 logf=C._noop_log, rework: bool = False, adopt=None) -> Advance:
+                 logf=C._noop_log, rework: bool = False, adopt=None, tree=None) -> Advance:
     """서브 브랜치를 **작업 브랜치에** 모아 세우고, 승인되면 그 브랜치를 전진시킨다.
 
     [중요] **`confirm=False` 가 기본이다** (fail-closed · `finalize_work` 와 같은 규약).
@@ -1674,6 +1695,7 @@ def advance_work(repo: Path, *, work_id: str, work: dict, tasks, build_fn=None,
     사람이 `question` 에 답한 뒤에야 전진한다.
 
     [중요] **사람의 워킹트리를 건드리지 않는다** — `<정본 옆>/ax-advance-<work_id>` 에서 돈다.
+    `tree` 를 주면 그 폴더를 쓴다 — 1분 타이머와 겹치는 티켓 확인·머지가 쓴다 (`#1447`).
     `main` 은 **만지지 않는다**: 그것은 작업 전체가 끝난 뒤 `finalize_work` 의 몫이다.
 
     `#840` — 이번 라운드 조각마다 로컬 생성 표지와 클라우드 재검증 후보를 `a.revalidation` 에
@@ -1724,7 +1746,7 @@ def advance_work(repo: Path, *, work_id: str, work: dict, tasks, build_fn=None,
         a.error = "재작업 결과는 분산 작업 브랜치에만 통합한다 — main 대상은 거절한다"
         return a
 
-    tree = advance_tree_path(repo, work_id)
+    tree = Path(tree) if tree else advance_tree_path(repo, work_id)
     a.tree = str(tree)
     try:
         # ── ① 기준은 **작업 브랜치**다 (`review_work` 는 여기가 main 이다 — 다른 단계다) ──

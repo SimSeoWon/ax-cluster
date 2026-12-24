@@ -337,6 +337,20 @@ def _fail_tail(stderr: str, stdout: str, lines: int = TAIL_LINES) -> str:
     return "\n".join(got)
 
 
+_re_item = _re_mod.compile(r"^\s+(?:\[실패\]|\[중요\] 실패:|FAIL)\s+(.+)$", _re_mod.M)      # 검사 스크립트들이 찍는 실패 줄
+
+
+def failed_names(stderr: str) -> list[str]:
+    """실패한 검사마다 `검사 (항목 · 항목)` 한 줄 (`#1447`). 항목 줄이 출력에 없으면 검사 이름만 준다."""
+    out, heads = [], list(_re_fail.finditer(stderr or ""))
+    for m, after in zip(heads, [h.start() for h in heads[1:]] + [len(stderr or "")]):
+        head, _, body = stderr[m.end():after].partition("\n")
+        name = _re_mod.sub(r"^test_\d+_(?=test_)", "", (head.split() or ["?"])[0])
+        items = [i.split(" — ")[0].strip()[:80] for i in _re_item.findall(body)]
+        out.append(name + (f" ({' · '.join(items[:3])}" + (f" 외 {len(items) - 3}개" if len(items) > 3 else "") + ")" if items else ""))
+    return out
+
+
 def code_build_fn(*, base_ref: str, start_dir: str = OFFICIAL_START_DIR,
                   pattern: str = OFFICIAL_PATTERN, python: str = "", timeout: int = 1800,
                   regressions: bool = True, runner=None, regression_fn=None,
@@ -390,6 +404,9 @@ def code_build_fn(*, base_ref: str, start_dir: str = OFFICIAL_START_DIR,
                 #    실패를 설명할 수 없었다. unittest 의 FAIL/ERROR·traceback 은 stderr 에 있고
                 #    `raw_tail` 은 stdout 꼬리라 그것을 놓친다 — stderr 꼬리를 따로 붙잡는다.
                 integ["tail"] = _fail_tail(se, so)
+                names = failed_names(se)
+                if names:                      # 로그에 밀려 꼬리에 없을 수 있어 요약에 먼저 적는다 (`#1447`)
+                    integ["summary"] = f"{integ.get('summary')} — 실패: {', '.join(names)}"[:190]
         except subprocess.TimeoutExpired:
             integ = {"ok": False, "passed": False, "failure": f"타임아웃 {timeout}초",
                      "summary": "BLOCKED(타임아웃)"}

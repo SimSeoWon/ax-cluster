@@ -32,6 +32,7 @@ from . import attempt, prefill, pyskel, review, runner, ticket_check, work_ticke
 from .branch_names import durable_branch
 
 REMOTE = "origin"
+TREE_PREFIX = "ax-cycle"
 DROPPED = "폐기"                      # 버린 하위 티켓의 「결과」 칸은 이 말로 시작한다
 
 
@@ -242,6 +243,29 @@ def _refusal(r: Ready) -> str:
     return "" if r.pieces else "머지할 티켓이 없다"
 
 
+def tree_path(repo, work_id: str) -> Path:
+    """합쳐 볼 임시 폴더. 1분 타이머(`ax-followup`)의 폴더와 달라야 서로 지우지 않는다 (`#1447`)."""
+    return Path(repo).parent / f"{TREE_PREFIX}-{work_id}"
+
+
+def _clean_timer(repo, r: Ready) -> None:
+    """끝난 사이클에 타이머가 남긴 폴더를 지운다. 타이머가 검사 중이면 지우지 않고 알린다."""
+    from . import followup
+    work_id = str(r.work["work_id"])
+    tree = review.advance_tree_path(Path(repo), work_id)
+    if not tree.exists():
+        return
+    key = followup.round_key_path(followup.state_dir(), repo, work_id, int(r.work.get("round") or 1))
+    lock = followup.RoundLock(key.with_suffix(".lock"), logf=_log)
+    if not lock.acquire():
+        _log("임시 폴더", f"{tree} 는 남겼다 — 타이머가 아직 검사 중이다. 끝나면 지워도 된다")
+        return
+    try:
+        _clean(repo, str(tree))
+    finally:
+        lock.release()
+
+
 def _clean(repo, tree: str) -> None:
     """합쳐 본 임시 폴더를 지운다."""
     if tree and Path(tree).exists():
@@ -273,7 +297,7 @@ def trial(repo, r: Ready, *, build_fn=None, api=None) -> tuple[bool, str]:
         return False, why
     got = review.advance_work(Path(repo), work_id=str(r.work["work_id"]), work=r.work, tasks=[p.task for p in r.pieces],
                               build_fn=build_fn or _build_fn(repo, r), confirm=False,
-                              api=api or review._default_api, logf=_log)
+                              api=api or review._default_api, logf=_log, tree=tree_path(repo, r.work["work_id"]))
     failed = not got.error and got.build_passed is not True
     try:
         if got.error:
@@ -370,6 +394,8 @@ def drop(repo, work_id: str, tickets, *, reason: str, seen: str, opinion: str, a
     saved = CB.save(r.parent, mark, rm=rm)
     if not saved["ok"]:
         return stop(f"부모 일감 #{r.parent} 에 적지 못했다 — {saved['why']} · 같은 명령을 다시 부르면 이어서 적는다")
+    if not rest:
+        _clean_timer(repo, r)
     _log("폐기", f"{work_id} 티켓 {len(chosen)}개 · 남은 티켓 {len(rest)}개" + ("" if rest else f" · 사이클 「{CB.CANCELLED}」"))
     return {**out, "ok": True, "dropped": sorted(want), "left": len(rest)}
 
@@ -403,11 +429,12 @@ def merge(repo, work_id: str, *, seen: str, opinion: str, build_fn=None, api=Non
             build_fn = build_fn or _build_fn(repo, r)
             got = review.advance_work(Path(repo), work_id=work_id, work=r.work, tasks=[p.task for p in r.pieces],
                                       build_fn=build_fn, confirm=True, api=api, decision_note=f"{r.name} 승인 — {opinion.strip()}",
-                                      logf=_log)
+                                      logf=_log, tree=tree_path(repo, work_id))
             if not got.pushed:
                 if got.build_passed is True or not got.build_note:
                     _clean(repo, got.tree)
-                return stop(f"머지하지 못했다 — {got.error or got.summary}")
+                why = f" · {got.build_note}" if got.build_passed is False else ""
+                return stop(f"머지하지 못했다 — {got.error or got.summary}{why}")
             out.update(merged=True, end_rev=got.head)
             _log("머지", got.summary)
     except CloseError as e:
@@ -420,6 +447,7 @@ def merge(repo, work_id: str, *, seen: str, opinion: str, build_fn=None, api=Non
     left = _close_children(r, out["end_rev"], rm=rm)
     if left:
         return stop(f"머지는 됐지만 하위 티켓을 닫지 못했다 — {' · '.join(left)} · 같은 명령을 다시 부르면 이어서 닫는다")
+    _clean_timer(repo, r)
     _log("끝남", f"{work_id} 부모 #{r.parent} · {r.branch} {out['end_rev'][:12]} · 하위 {len(r.pieces)}개 닫힘")
     return {**out, "ok": True, "recorded": True, "name": r.name}
 
