@@ -1,8 +1,8 @@
 # 421 — #1374 분산 작업의 지시를 Redmine 티켓으로 옮기는 설계
 
-- 일감: #1374 (Root #1314) · 첫 설계 d4b0b9e(2026-12-23) · 고친 기준 4956023(2026-12-24) · 코드 변경 없음
+- 일감: #1374 (Root #1314) · 첫 설계 d4b0b9e(2026-12-23) · 고친 기준 be40a2e(2026-12-24) · 코드 변경 없음
 - 앞선 자료: 리포트 420(#1373). 그 결론의 「등록 못 옮김」은 골조를 그대로 유지한다는 전제였고, 이 리포트가 대신한다.
-- 상태: **사용자 확정 2026-12-23** — 작업 타입과 비교 5가지를 추천대로 정했다. **2026-12-24 에 두 번 고쳤다** — 그 뒤 일감에서 바뀐 결정을 넣었다. 무엇이 바뀌었는지는 바로 아래에 있다.
+- 상태: **사용자 확정 2026-12-23** — 작업 타입과 비교 5가지를 추천대로 정했다. **2026-12-24 에 세 번 고쳤다** — 그 뒤 일감에서 바뀐 결정을 넣었다. 무엇이 바뀌었는지는 바로 아래에 있다.
 
 ## 2026-12-24 에 고친 것
 
@@ -17,7 +17,7 @@
 | 메인 브랜치 | 사이클마다 다룬다고만 적었다 | 첫 사이클에 한 번 만들고, 사이클마다 머지해 전진시킨다. 다음 사이클은 그 끝에서 시작한다 | #1405 · #1412 |
 | 확인하는 때 | 워커가 커밋하기 전에 마스터가 검사한다 | 모든 티켓이 끝난 뒤 메인 브랜치에 머지하면서 한 번 확인한다. 커밋 전에는 검사하지 않는다 | #1412 |
 | 문제 있는 조각 | 머지를 멈추고 다음 머지에 다시 쓴다 | 그 태스크 브랜치만 버리고 나머지를 머지한다 | #1412 |
-| 남은 일 | 검사와 사이클 전체 | 다음 사이클은 됐다. 머지할 때의 확인은 만드는 중이고, 취소와 다시 고치기가 남았다 | #1405 · #1412 |
+| 남은 일 | 검사와 사이클 전체 | 다음 사이클과 머지할 때의 확인은 됐다. 취소와 다시 고치기가 남았다 | #1405 · #1412 |
 
 **언리얼은 바꾸지 않았다.** `.33` 에서 골조를 만들고 UHT 로 검사하는 방식이 남을 수 있어, 언리얼 적용 노드(N8)에서 다시
 정한다. 아래에서 골조를 말하는 곳은 언리얼이거나 과거 예시다.
@@ -42,13 +42,13 @@
 순서는 이렇다.
 
 1. **요청.** 부모 일감을 만들고, 시작 리비전에서 분산작업 메인 브랜치를 만든다. 메인 브랜치는 첫 사이클에 한 번만 만든다. 골조는 올리지 않는다(언리얼은 N8 에서 정한다).
-2. **나누기.** 요청자가 넘긴 작업 항목으로 하위 일감을 발행한다. 발행하기 전에 고치거나 지울 대상이 있는지, 새 이름이 이미 있지 않은지, 적은 선언을 읽을 수 있는지 확인한다(#1412 에서 만드는 중). 서로 관계 있는 조각은 한 티켓이 되고 처리 순서를 적는다. 모두 발행된 뒤에만 파견한다.
+2. **나누기.** 요청자가 넘긴 작업 항목으로 하위 일감을 발행한다. 발행하기 전에 고치거나 지울 대상이 있는지, 새 이름이 이미 있지 않은지, 적은 선언을 읽을 수 있는지 확인한다(#1412). 서로 관계 있는 조각은 한 티켓이 되고 처리 순서를 적는다. 모두 발행된 뒤에만 파견한다.
 3. **작업.** 마스터가 메인 브랜치의 지금 끝에서 태스크 브랜치를 만들어 파견한다. 워커의 AI 는 티켓을 읽고 작업하고, 정해진 코드가 태스크 브랜치에 바로 커밋·push 한다. 마스터는 커밋 전에 파일을 가져오거나 검사하지 않는다. 결과는 티켓에 남는다.
 4. **머지.** 모든 티켓이 끝나면 요청한 곳에서 태스크 브랜치를 임시 폴더에 머지하고 한 번 확인한다. 티켓마다 된 것, 안 된 것, 티켓에 없는데 바뀐 것과 합친 검사 결과를 사용자에게 보인다. 문제 있는 태스크 브랜치는 버리고 나머지를 머지해 메인 브랜치를 전진시킨다.
 
 태스크마다 브랜치를 나누는 이유는 샌드박스로 쓰기 위해서다. 문제가 있어도 그 브랜치만 버리면 되므로, 커밋 전에 막을 필요가 없다(사용자 2026-12-24).
 
-**2026-12-24 상태.** 3번의 「검사하지 않는다」와 4번의 티켓별 확인, 브랜치 버리기는 #1412 에서 만드는 중이다. 지금 코드는 아직 커밋 전에 검사하고(`master/work/wcommit.py:398`), 조각 하나라도 끝나지 않았으면 머지하지 않는다(`master/work/prefill_close.py`).
+**2026-12-24 상태.** 1~4번이 모두 된다. 커밋은 `master/work/ticket_run.py:28`, 티켓별 확인은 `master/work/ticket_check.py:242`, 브랜치 버리기는 `master/work/prefill_close.py:324` 가 한다(#1412). 실패로 끝난 티켓이 있으면 그것을 버려야 나머지를 머지할 수 있다.
 
 이 흐름은 AXCluster 기준이다. 언리얼의 커밋 전 검사와 조각별 빌드는 그대로이고 N8 에서 정한다.
 
@@ -82,12 +82,12 @@
 
 지금 전진 함수도 승인 전에는 올리지 않고(`master/work/review.py:1820`) 빌드가 통과하지 않으면 거절한다(`master/work/review.py:1822`). 묻는 시점을 그 사이에 두면 머지 결과는 되돌릴 일이 없다. 메인 브랜치에 미리 올린 골조가 없으므로 취소할 때 되돌릴 커밋도 없다.
 
-**버리기:** 고른 태스크 브랜치를 지우고, 하위 티켓에 커밋 번호와 이유를 적어 닫는다. 코드는 따로 보관하지 않는다. 실패로 끝난 티켓도 같은 방법으로 버린다(#1412 에서 만드는 중).
+**버리기:** 고른 태스크 브랜치를 지우고, 하위 티켓에 커밋 번호와 이유를 적어 닫는다. 버린 커밋은 마스터 저장소의 `refs/ax/pruned/` 에만 남아 나중에 꺼내 볼 수 있다. 실패로 끝난 티켓도 같은 방법으로 버린다(#1412).
 
 **아직 정하지 않은 것:** 이미 머지한 사이클을 되돌리는 방법. 취소와 다시 고치기를 만들 때(N6-2)
 사용자와 정한다.
 
-부모 일감에는 사용자 의견 원문과 결정을 적는다. 다음 하위 티켓은 그 의견에서 나오고, 티켓마다 어느 의견 때문인지 적는다. 하위 티켓은 이때 닫는다. 머지했으면 완료로, 버렸으면 사유를 적고 닫는다. 취소해도 부모 일감은 그대로 쓴다. 다음 사이클은 앞 사이클이 「완료」일 때 열린다(#1405). 모두 버려 「취소」된 뒤에 여는 길은 #1412 에서 만드는 중이다. 예전에는 취소하면 새 일감으로 다시 등록해야 했다(#801 → #802).
+부모 일감에는 사용자 의견 원문과 결정을 적는다. 다음 하위 티켓은 그 의견에서 나오고, 티켓마다 어느 의견 때문인지 적는다. 하위 티켓은 이때 닫는다. 머지했으면 완료로, 버렸으면 사유를 적고 닫는다. 취소해도 부모 일감은 그대로 쓴다. 다음 사이클은 앞 사이클이 「완료」이거나(#1405) 모두 버려 「취소」됐을 때(#1412) 열린다. 예전에는 취소하면 새 일감으로 다시 등록해야 했다(#801 → #802).
 
 ## 3. 작업 항목 — 타입과 대상
 
@@ -101,9 +101,9 @@
 
 - 확인은 커밋된 내용을 Git 에서 읽어서 한다. 어긋난 것은 사용자에게 보이고, 그 브랜치를 버릴지는 사용자가 정한다.
 - 티켓에 없는데 바뀐 함수·클래스·상수도 함께 보인다.
-- 지금 되는 것은 빈 함수 검사뿐이다(#1396 · #1405). 나머지는 #1412 에서 만드는 중이다.
+- 파이썬 파일은 모두 된다(#1396 · #1405 · #1412). 파이썬이 아닌 파일은 항목과 대조하지 않는다.
 - **이름이나 인자를 바꾸는 일도 「수정」 항목으로 적는다.** 처음에는 요청자가 골조에서 바꾸기로 했으나 이제 골조를 올리지
-  않는다. 지금은 커밋 전 검사(층1)가 이런 변경을 막는다(리포트 426). #1412 에서 티켓 작업의 커밋 전 검사를 없애면 풀린다. 호출부는 같은 티켓에 넣는다.
+  않는다. 커밋 전 검사(층1)가 이런 변경을 막았으나(리포트 426) #1412 에서 티켓 작업의 커밋 전 검사를 없애 풀렸다. 호출부는 같은 티켓에 넣는다.
 - **대상 종류를 함께 적는다**: 함수 · 클래스 · 구간(import, 상수, 문서 문자열, 검사 절). 4절 예시의 항목 13개 중 10개가 함수도 클래스도 아닌 구간이었다.
 - **제거는 티켓에 적힌 이름만 한다.** 적히지 않은 삭제는 머지할 때 보인다. 지금 검사는 선언 삭제를 모두 막는다(`master/work/pyskel.py:72` · `master/work/skeleton.py:176`). 그래서 #734 첫 작업의 두 조각이 모두 막혔고, 당시에는 「삭제는 요청자가 골조에서 한다」로 피했다.
 - 제거 항목의 호출부는 같은 티켓에 넣는다. 다른 티켓과 나뉘면 합치기 전까지 코드가 깨져 있고, 하나만 버릴 때도 문제가 된다.
@@ -243,7 +243,7 @@
 | master/work/generate.py | 본문 생성 지시문 | 바꿈 | 티켓 항목을 재료로 받는다 |
 | master/work/infer.py | 추론 지시문·「할 일 없음」 판정·재시도 | 바꿈 | 판정 근거를 티켓 항목 수로 바꾼다 |
 | master/work/lanes.py | 레인 지시문 | 바꿈 | 마스터가 티켓 본문을 프롬프트에 넣는다 |
-| master/work/layer1.py | 남은 표식·선언 변경 검사 | 그대로 | 티켓 작업은 거치지 않게 한다(#1412). 티켓 없는 작업은 전과 같다 |
+| master/work/layer1.py | 남은 표식·선언 변경 검사 | 그대로 | 티켓 작업은 거치지 않는다(#1412). 티켓 없는 작업은 전과 같다 |
 | master/work/pyskel.py | 채워지지 않은 함수 검사(Python) | 바꿈 | 대상 함수를 티켓 항목에서 받는다 |
 | master/work/revise.py | 재시도 피드백을 코드 주석으로 커밋 | 바꿈 | 티켓 노트로 남기고 코드 커밋을 없앤다 |
 | master/work/runner.py | 워커 지시문 | 바꿈 | 주석 대신 티켓을 읽게 한다 |
@@ -258,7 +258,7 @@
 - 바꿨다(#1381 · #1386): 등록 도구, 워커와 `.2` 런처의 지시문, 파견과 재시도, 레인 지시문. 재시도 사유는 코드 주석이 아니라
   티켓에 적는다.
 - 거치지 않는다: 골조 만들기와 골조 검사, 「할 일 없음」 판정.
-- 티켓 작업에서 빼는 중이다(#1412): 커밋 전의 층1·층2 검사. 대신 머지할 때 티켓 항목과 대조하는 코드를 새로 둔다.
+- 티켓 작업에서 뺐다(#1412): 커밋 전의 층1·층2 검사. 대신 머지할 때 티켓 항목과 대조한다(`master/work/ticket_check.py`).
 - 아직 티켓을 모른다: `scope_check.py` · `review_gen.py` · `review_runner.py`. 자동 리뷰는 main 에 올라온 커밋만 보므로
   태스크 브랜치와 상관없고, 티켓과 이을지는 안개 F4 에서 정한다.
 
@@ -281,7 +281,7 @@
 | 상태의 기준 | **실행 상태는 큐, 작업 지시와 사람의 결정은 Redmine** | 모두 Redmine / 모두 큐, Redmine 은 사본 | 워커 배정·재시도는 짧은 시간에 여러 번 바뀌어 잠금이 필요하다. 지시와 결정은 사람이 읽고 고치는 곳이 기준이어야 한다 |
 
 - **표식:** AXCluster 는 쓰지 않는다. 언리얼에서 쓰게 되면 처음 설계대로 `// [PSEUDO] A1` 처럼 번호만 적고, 골조 검사가 표식과 티켓 항목이 1:1 인지 본다(N8).
-- **커밋:** 티켓 작업은 검사 없이 바로 커밋한다(#1412 에서 만드는 중). 지금 코드는 워커에서 브랜치를 만들고(`master/work/wcommit.py:161`) 검사(`master/work/wcommit.py:398` · `master/work/layer1.py:182`)를 통과한 뒤 커밋한다(`master/work/wcommit.py:251`). 작업 브랜치는 마스터가 먼저 만들어 두고 워커는 그것을 받아 쓴다.
+- **커밋:** 티켓 작업은 검사 없이 바로 커밋한다(`master/work/ticket_run.py:28`, #1412). 항목 없는 작업은 전처럼 워커에서 브랜치를 만들고(`master/work/wcommit.py:162`) 검사(`master/work/wcommit.py:416` · `master/work/layer1.py:182`)를 통과한 뒤 커밋한다(`master/work/wcommit.py:252`). 작업 브랜치는 마스터가 먼저 만들어 두고 워커는 그것을 받아 쓴다.
 - **상태:** 티켓 본문의 해시를 파견할 때 큐에 남기고, 작업 중에 티켓이 바뀌면 옛 지시로 한 결과임을 머지 때 알린다(아직 만들지 않았고 맡을 노드도 정하지 않았다). Redmine 을 읽지 못하면 그 조각은 파견하지 않는다.
 
 ## 8. 정본 7단계에서 바뀔 문구
@@ -307,7 +307,7 @@
 | N4 | 워커 — 하위 티켓을 읽고 일한다. 권한과 지시문, 티켓 상태 | AXCluster | N1, N3-2 | 완료 #1386 |
 | N6-1 | 0단계 — 클래스와 서로 부르는 선언만 먼저 만들고, 사용자가 보고 머지한다 | AXCluster | N4 | 완료 #1396 |
 | N6 | 다음 사이클 — 0단계가 끝난 뒤 클래스마다 하위 티켓을 나눠 함수 안쪽을 따로 채운다 | AXCluster | N6-1 | 완료 #1405 |
-| N5 | 머지할 때 확인 — 커밋 전 검사를 없애고, 모든 티켓이 끝나면 머지하면서 티켓과 한 번 대조한다. 문제 있는 태스크 브랜치는 버린다. 등록할 때 대상과 선언을 확인한다 | AXCluster | N4 | 진행 중 #1412 |
+| N5 | 머지할 때 확인 — 커밋 전 검사를 없애고, 모든 티켓이 끝나면 머지하면서 티켓과 한 번 대조한다. 문제 있는 태스크 브랜치는 버린다. 등록할 때 대상과 선언을 확인한다 | AXCluster | N4 | 완료 #1412 |
 | N6-2 | 취소와 다시 고치기 — 사용자 결정을 적고, 같은 부모에서 이어서 고치거나 이미 머지한 사이클을 되돌린다 | AXCluster | N6 | 남음 |
 | N7 | 실증 — AXCluster 실제 작업 하나를 요청부터 머지까지 돌리고, 불만족 뒤 다음 사이클까지 확인한다 | AXCluster | N5, N6-2 | 남음 |
 | N8 | 언리얼 적용 — `.33` 스킬·배달물·C++ 검사·UHT 순서를 맞추고, 골조와 표식을 남길지 정한다 | 언리얼 | N7 | 남음 |
@@ -315,7 +315,7 @@
 
 - N6-2 부터는 아직 등록하지 않았다. 다음에 무엇을 할지는 사용자가 정한다.
 - 자동 리뷰가 티켓을 보게 하는 일은 N5 에서 뺐다. Root 지도의 안개 F4 에서 정한다.
-- 다음 사이클은 개선 요청(`master/work/register.py:627`)이 작업 항목을 받아 연다. 앞 사이클이 「완료」이고 메인 브랜치가 그 끝과
+- 다음 사이클은 개선 요청(`master/work/register.py:627`)이 작업 항목을 받아 연다. 앞 사이클이 「완료」나 「취소」이고 메인 브랜치가 그 끝과
   같을 때만 열린다(`master/work/work_tickets.py`).
 - 등록 입력에는 조각별 계약 글(`master/work/register.py:162`)이 있었고, N3 이 작업 항목 목록을 더했다(`master/work/register.py:157`).
 - 골조 검사(`master/work/skeleton_gate.py:175`)는 언리얼과 항목 없는 작업에만 쓴다. 리뷰의 지시 이행 확인(`master/context_synth/review_gen.py:223`)은
@@ -325,14 +325,14 @@
 ## 10. 확인하지 못한 것
 
 - `.33` 과 언리얼 쪽은 마스터 저장소의 코드와 스킬만 읽었다. `.33` 컴퓨터에서 확인하지 않았다.
-- 워커가 하위 티켓을 읽고 일하는 것은 `.43` 의 Claude 로 확인했다(#1386 · #1396). Codex 모드와 Windows 워커로는 보내 보지 않았다.
+- 워커가 하위 티켓을 읽고 일하는 것은 `.43` 의 Claude 로 확인했다(#1386 · #1396 · #1405 · #1412). Codex 모드와 Windows 워커로는 보내 보지 않았다.
 
 최종 결과는 #1374 의 Redmine 마감 노트에 있다.
 
 ## 부록 — 검사용 데이터
 
 ```json evidence
-[{"path":"master/redmine.py","line":235,"text":"def create_issue("},{"path":"master/wayfinder.py","line":974,"text":"def _create_node_issue("},{"path":"master/task_queue/logic_cleanup.py","line":211,"text":"def create_work_issue_async("},{"path":"master/task_queue/logic_cleanup.py","line":195,"text":"def _redmine_add_note("},{"path":"master/work/subbranch.py","line":82,"text":"def create("},{"path":"master/wayfinder_branches.py","line":103,"text":"def _create("},{"path":"master/wayfinder_branches.py","line":174,"text":"def _merge("},{"path":"master/wayfinder_branches.py","line":279,"text":"def prune_remote("},{"path":"master/work/review.py","line":407,"text":"def integrate_durables("},{"path":"master/work/review.py","line":1653,"text":"def advance_work("},{"path":"master/work/review.py","line":1820,"text":"confirm=False — 전진하지 않았다"},{"path":"master/work/review.py","line":1822,"text":"if a.build_passed is not True:"},{"path":"master/work/review.py","line":1601,"text":"def prune_merged_subbranches("},{"path":"master/work/wcommit.py","line":161,"text":"def checkout_command("},{"path":"master/work/wcommit.py","line":251,"text":"def commit_command("},{"path":"master/work/wcommit.py","line":398,"text":"l1 = layer1.check("},{"path":"master/work/runner.py","line":66,"text":"NODE_TICKET_INSTRUCTION = ("},{"path":"master/work/runner.py","line":105,"text":"Read the [DOC] and [PSEUDO] comments"},{"path":"master/task_queue/gates.py","line":67,"text":"def node_ticket("},{"path":"master/task_queue/gates.py","line":89,"text":"assigned issue is not a Wayfinder node ticket"},{"path":"master/task_queue/routes_wayfinder.py","line":82,"text":"def node_ticket_submit_ep("},{"path":"master/issue_span.py","line":53,"text":"def verify_span("},{"path":"master/work/register.py","line":157,"text":"class TaskSpec:"},{"path":"master/work/register.py","line":162,"text":"contracts: str = \"\""},{"path":"master/work/register.py","line":627,"text":"def improve_work("},{"path":"master/work/layer1.py","line":182,"text":"def check("},{"path":"master/work/layer1.py","line":79,"text":"_VOLATILE = re.compile("},{"path":"master/work/pyskel.py","line":72,"text":"def violation("},{"path":"master/work/pyskel.py","line":118,"text":"def unfilled("},{"path":"master/work/skeleton.py","line":176,"text":"def violation("},{"path":"master/work/skeleton.py","line":84,"text":"PERMANENT_TAGS = ("},{"path":"master/work/decompose.py","line":358,"text":"def pseudo_in_skeleton("},{"path":"master/work/decompose.py","line":153,"text":"def split_by_depth("},{"path":"master/work/decompose.py","line":328,"text":"def complete_pairs("},{"path":"master/work/infer.py","line":561,"text":"def prescreen_nowork("},{"path":"master/work/scope_check.py","line":50,"text":"def find_pseudo_spans("},{"path":"master/work/revise.py","line":325,"text":"def embed("},{"path":"master/work/skeleton_gate.py","line":175,"text":"def run_python("},{"path":"master/work/lanes.py","line":168,"text":"def build_prompt("},{"path":"master/context_synth/review_gen.py","line":223,"text":"def removed_pseudo_lines("},{"path":"master/client/skills/ax-request/SKILL.md","line":285,"text":"골조가 워커의 유일한 지시서다"},{"path":"client/runtime/client_mcp.py","line":1640,"text":"\"name\": \"wayfinder_get_node_ticket\""},{"path":"master/client/bundle.py","line":145,"text":"_pair(\"work/review.py\")"}]
+[{"path":"master/redmine.py","line":235,"text":"def create_issue("},{"path":"master/wayfinder.py","line":974,"text":"def _create_node_issue("},{"path":"master/task_queue/logic_cleanup.py","line":211,"text":"def create_work_issue_async("},{"path":"master/task_queue/logic_cleanup.py","line":195,"text":"def _redmine_add_note("},{"path":"master/work/subbranch.py","line":82,"text":"def create("},{"path":"master/wayfinder_branches.py","line":103,"text":"def _create("},{"path":"master/wayfinder_branches.py","line":174,"text":"def _merge("},{"path":"master/wayfinder_branches.py","line":279,"text":"def prune_remote("},{"path":"master/work/review.py","line":407,"text":"def integrate_durables("},{"path":"master/work/review.py","line":1653,"text":"def advance_work("},{"path":"master/work/review.py","line":1820,"text":"confirm=False — 전진하지 않았다"},{"path":"master/work/review.py","line":1822,"text":"if a.build_passed is not True:"},{"path":"master/work/review.py","line":1601,"text":"def prune_merged_subbranches("},{"path":"master/work/wcommit.py","line":162,"text":"def checkout_command("},{"path":"master/work/wcommit.py","line":252,"text":"def commit_command("},{"path":"master/work/wcommit.py","line":416,"text":"l1 = layer1.check("},{"path":"master/work/runner.py","line":66,"text":"NODE_TICKET_INSTRUCTION = ("},{"path":"master/work/runner.py","line":105,"text":"Read the [DOC] and [PSEUDO] comments"},{"path":"master/task_queue/gates.py","line":67,"text":"def node_ticket("},{"path":"master/task_queue/gates.py","line":89,"text":"assigned issue is not a Wayfinder node ticket"},{"path":"master/task_queue/routes_wayfinder.py","line":82,"text":"def node_ticket_submit_ep("},{"path":"master/issue_span.py","line":53,"text":"def verify_span("},{"path":"master/work/register.py","line":157,"text":"class TaskSpec:"},{"path":"master/work/register.py","line":162,"text":"contracts: str = \"\""},{"path":"master/work/register.py","line":627,"text":"def improve_work("},{"path":"master/work/layer1.py","line":182,"text":"def check("},{"path":"master/work/layer1.py","line":79,"text":"_VOLATILE = re.compile("},{"path":"master/work/pyskel.py","line":72,"text":"def violation("},{"path":"master/work/pyskel.py","line":118,"text":"def unfilled("},{"path":"master/work/skeleton.py","line":176,"text":"def violation("},{"path":"master/work/skeleton.py","line":84,"text":"PERMANENT_TAGS = ("},{"path":"master/work/decompose.py","line":358,"text":"def pseudo_in_skeleton("},{"path":"master/work/decompose.py","line":153,"text":"def split_by_depth("},{"path":"master/work/decompose.py","line":328,"text":"def complete_pairs("},{"path":"master/work/infer.py","line":561,"text":"def prescreen_nowork("},{"path":"master/work/scope_check.py","line":50,"text":"def find_pseudo_spans("},{"path":"master/work/revise.py","line":325,"text":"def embed("},{"path":"master/work/skeleton_gate.py","line":175,"text":"def run_python("},{"path":"master/work/lanes.py","line":168,"text":"def build_prompt("},{"path":"master/context_synth/review_gen.py","line":223,"text":"def removed_pseudo_lines("},{"path":"master/client/skills/ax-request/SKILL.md","line":285,"text":"골조가 워커의 유일한 지시서다"},{"path":"client/runtime/client_mcp.py","line":1640,"text":"\"name\": \"wayfinder_get_node_ticket\""},{"path":"master/client/bundle.py","line":145,"text":"_pair(\"work/review.py\")"}]
 ```
 
 ```json stages
