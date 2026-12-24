@@ -300,6 +300,27 @@ def t_stop_check(root):
     check("연속 차단 상한 3 → 네 번째는 통과", blocks == [True, True, True, False], str(blocks))
     L.record_prompt(root, "계속", session="t")
     check("새 입력이면 차단 수 초기화", L.stop_check(root, active_issue=1039, verdict=res, session="t")["block"])
+    # #1431 — 그 일감으로 질문을 등록한 세션만 session_bound
+    start = L.record_prompt(root, "진행", session="w")
+    L.ask(root, 1039, "decision", "어느 쪽?", "A", ["B"], 80, prompt_id=start["id"])
+    reply = L.record_prompt(root, "1", session="w")
+    L.assess_answer(root, 1039, "decision", "1", prompt_id=reply["id"], action=L.CONFIRM,
+                    divergence=L.NONE, divergence_reason="추천 선택", option=1)
+    got = L.stop_check(root, active_issue=1039, verdict=res, session="w")
+    check("[중요] 그 일감 질문을 등록·답 기록한 세션 → 차단 + session_bound 참",
+          got["block"] and got["session_bound"], str(got))
+    L.record_prompt(root, "계속", session="v")
+    got = L.stop_check(root, active_issue=1039, verdict=res, session="v")
+    check("[중요] 다른 세션만 질문을 등록 → 차단이어도 session_bound 거짓",
+          got["block"] and not got["session_bound"], str(got))
+    other = L.record_prompt(root, "진행", session="x")
+    L.ask(root, 2000, "decision", "어느 쪽?", "A", ["B"], 80, prompt_id=other["id"])
+    reply = L.record_prompt(root, "1", session="x")
+    L.assess_answer(root, 2000, "decision", "1", prompt_id=reply["id"], action=L.CONFIRM,
+                    divergence=L.NONE, divergence_reason="추천 선택", option=1)
+    got = L.stop_check(root, active_issue=1039, verdict=res, session="x")
+    check("[중요] 이 세션이 다른 일감으로만 질문 등록 → 차단이어도 session_bound 거짓",
+          got["block"] and not got["session_bound"], str(got))
 
 
 def t_prestart_stop(root):
