@@ -31,7 +31,13 @@ class IssueStartReq(_IssueReq):
     branch: str = ""
     start_rev: str = ""
     check_only: bool = False
-    distribute_answer: str = ""      # #1474 — 분산하지 않겠다는 사용자의 말
+    prompt_id: str = ""              # #1479 — 분산하지 않겠다고 답한 턴의 입력 번호
+
+
+class IssueActiveReq(BaseModel):
+    """`#1479` — 수정 전 훅이 시작한 일감의 번호를 묻는다."""
+    model_config = ConfigDict(extra="forbid")
+    project: str = ""
 
 
 class IssueFinishReq(_IssueReq):
@@ -82,6 +88,7 @@ class PlanProposeReq(_IssueReq):
     autonomy: float | None = None
     strategy: dict | None = None     # #1107 — 코드베이스 의심 기록이 있을 때 사용자가 고른 전략
     open_decisions: list | None = None   # #1056 — 스펙 열린 결정의 미룬 줄(D1..Dn) 처리 지정
+    prompt_id: str = ""              # #1479 — 지금 턴의 입력 번호
 
 
 class PlanAutonomyReq(_IssueReq):
@@ -148,8 +155,24 @@ class InterviewAskReq(_IssueReq):
     content: str = ""                                     # #1273 — spec 질문의 스펙 본문(여섯 항목)
 
 
+class InterviewShownReq(_IssueReq):
+    """`#1479` — 결과나 초안을 사용자에게 보였다."""
+    key: str
+    session: str = ""
+    prompt_id: str = ""
+    after: str = ""
+
+
+class InterviewSaidReq(_IssueReq):
+    """`#1479` — 보인 것에 사용자가 한 말을 입력 번호로 찾는다."""
+    prompt_id: str
+    key: str
+    what: str
+    earlier: bool = False
+
+
 def register(app: FastAPI, ctx: ServerContext) -> None:
-    """Declare the fifteen issue, plan and interview routes on `app`."""
+    """Declare the seventeen issue, plan and interview routes on `app`."""
     # 옮겨 온 본문이 글자 그대로 쓰는 이름 — 로그 기록 위치(#1226)
     root = ctx.root
 
@@ -163,11 +186,24 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
     @app.post("/api/v1/issue/start")
     def issue_start_ep(req: IssueStartReq):
         """요청자 일감 시작 기록 — 플랜 판정 · 분산 제안의 답 · 잠금 · 시작 노트 (`check_only` 는 쓰기 0)."""
-        from .. import distribute_ask, issue_remote
+        from .. import distribute_ask, interview_ledger, issue_remote
         return ctx._issue_call("start", req, lambda p: distribute_ask.start(
-            req.issue_id, req.distribute_answer, req.check_only,
+            req.issue_id, req.prompt_id, req.check_only,
             lambda only: issue_remote.infra_start(p, req.issue_id, branch=req.branch, start_rev=req.start_rev, check_only=only),
-            getter=issue_remote.default_getter, noter=issue_remote.default_noter))
+            root=interview_ledger.default_root(p), getter=issue_remote.default_getter, noter=issue_remote.default_noter))
+
+    @app.post("/api/v1/issue/active")
+    def issue_active_ep(req: IssueActiveReq):
+        """시작한 일감의 번호(`#1479`, 읽기) — 요청자의 수정 전 훅이 묻는다. 없으면 0."""
+        from .. import issue_lock
+        bad, project = ctx._mount_gate(req.project, require=True)
+        if bad:
+            return bad
+        try:
+            active = issue_lock.current(issue_lock.default_root(project))
+        except issue_lock.IssueLockError as e:
+            return {"ok": False, "status": "lock_unreadable", "why": str(e)}
+        return {"ok": True, "issue_id": active["issue_id"] if active else 0}
 
     @app.post("/api/v1/issue/finish")
     def issue_finish_ep(req: IssueFinishReq):
@@ -212,7 +248,7 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         from .. import plan_proposal
         return ctx._plan_call("propose", req, lambda p: plan_proposal.propose(
             req.issue_id, req.tasks, req.checklist, req.why, autonomy=req.autonomy, project=p, strategy=req.strategy,
-            open_decisions=req.open_decisions))
+            open_decisions=req.open_decisions, prompt_id=req.prompt_id))
 
     @app.post("/api/v1/plan/autonomy")
     def plan_autonomy_ep(req: PlanAutonomyReq):
@@ -277,6 +313,28 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         _tq_log(f"[ledger] prompt project={p} source={req.source or '-'} kind={req.kind} len={len(req.text)} → ok={got.get('ok')}",
                 root)
         return got
+
+    def _said(op, req, fn):
+        from .. import interview_ledger, user_said
+
+        def run(p):
+            try:
+                return fn(user_said, interview_ledger.default_root(p))
+            except user_said.SaidError as e:
+                return {"ok": False, "issue_id": req.issue_id, "status": "said_refused", "why": str(e)}
+        return ctx._plan_call(op, req, run)
+
+    @app.post("/api/v1/interview/shown")
+    def interview_shown_ep(req: InterviewShownReq):
+        """보인 기록(`#1479`) — 그 프로젝트 트윈의 장부에 쓴다."""
+        return _said("interview_shown", req, lambda us, r: us.shown(
+            r, req.key, session=req.session, prompt_id=req.prompt_id, after=req.after))
+
+    @app.post("/api/v1/interview/said")
+    def interview_said_ep(req: InterviewSaidReq):
+        """사용자가 한 말의 원문(`#1479`). 로그에는 되고 안 된 것과 사유만 남는다."""
+        return _said("interview_said", req, lambda us, r: us.said(
+            r, req.prompt_id, req.key, req.what, earlier=req.earlier))
 
     @app.post("/api/v1/interview/stop")
     def interview_stop_ep(req: InterviewStopReq):

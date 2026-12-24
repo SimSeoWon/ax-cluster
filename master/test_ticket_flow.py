@@ -72,8 +72,17 @@ def test_propose():
 
 
 def test_start():
+    with tempfile.TemporaryDirectory(prefix="ax-1479-") as td:
+        starting(Path(td))
+
+
+def starting(root: Path):
     from master import distribute_ask as DA
+    from master import interview_ledger as IL
     notes, runs = [], []
+
+    def typed(text: str) -> str:
+        return IL.record_prompt(root, text, session="창")["id"]
 
     def start(targets, answer="", check_only=False, lock="free", ok=True):
         notes.clear()
@@ -83,14 +92,15 @@ def test_start():
         def run(only):
             runs.append(only)
             return {"ok": ok, "lock_state": lock, "why": "" if ok else "잠금"}
-        return DA.start(7, answer, check_only, run, getter=lambda i: {"description": PB.append("본문", listed)},
+        return DA.start(7, answer, check_only, run, root=root, getter=lambda i: {"description": PB.append("본문", listed)},
                         noter=lambda i, **k: notes.append(k["notes"]) or "ok")
-    got = start(TWO)
+    asked = typed("이 플랜으로 하자")
+    got = start(TWO, asked)
     check("① 묻지 않고 시작하면 거절한다", not got["ok"] and got["step"] == "distribute" and runs == [True] and not notes, str(got))
     check("① 점검에서도 미리 알린다", start(TWO, check_only=True).get("step") == "distribute" and runs == [True])
-    got = start(TWO, "아니, 여기서 하자")
+    got = start(TWO, typed("아니, 여기서 하자"))
     check("① 사용자의 답이 있으면 시작하고 그 말을 남긴다", got["ok"] and runs == [True, False] and "아니, 여기서 하자" in "".join(notes), str(notes))
-    check("① 점검은 아무것도 적지 않는다", start(TWO, "아니", check_only=True)["ok"] and runs == [True] and not notes)
+    check("① 점검은 아무것도 적지 않는다", start(TWO, typed("아니"), check_only=True)["ok"] and runs == [True] and not notes)
     check("① 클래스가 하나면 바로 시작한다", start(ONE)["ok"] and runs == [True, False] and not notes)
     check("① 하던 일감은 다시 묻지 않는다", start(TWO, lock="paused")["ok"] and start(TWO, lock="active")["ok"])
     check("① 다른 거절은 그대로 전한다", start(TWO, ok=False).get("why") == "잠금" and runs == [True])
@@ -100,13 +110,13 @@ def test_start():
 
 def test_issue_skill():
     skill = text("master/client/skills/ax-issue/SKILL.md")
-    check("① 안내가 분산을 묻고 답을 싣는다", "distribute_ask" in skill and "distribute_answer" in skill)
+    check("① 안내가 분산을 묻고 답을 싣는다", "distribute_ask" in skill and "prompt_id" in skill and "distribute_answer" not in skill)
     check("② 같은 일감을 Root 로 쓴다", "parent_issue" in skill and "ticket-request.md" in skill)
     check("③ 사본 폴더를 만들지 않는다", "worktree add" not in skill and "worktree remove" not in skill and "-issue-" not in skill)
     check("③ 로컬 브랜치를 딴다", "switch -c" in skill)
     said = text("client/runtime/client_mcp.py")
     said = said[said.index('{"name": "issue_start"'):said.index('{"name": "issue_finish"')]
-    check("③ 도구 설명도 같다", "worktree" not in said and "distribute_answer" in said)
+    check("③ 도구 설명도 같다", "worktree" not in said and "prompt_id" in said)
 
 
 # ── ④ 머지 뒤 ───────────────────────────────────────────────────────────

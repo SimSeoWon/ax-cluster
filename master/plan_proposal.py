@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 
-from master import distribute_ask
+from master import distribute_ask, interview_ledger
 from master import plan_block as PB
 from master import spec_block as SB
 
@@ -369,7 +369,7 @@ def _default_diagnose(project: str, targets: list[str]) -> dict | None:
 
 def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None, noter=None,
             project: str = "", diagnose=None, strategy: dict | None = None, open_decisions=None,
-            linked=None) -> dict:
+            linked=None, prompt_id: str = "") -> dict:
     """플랜 제안을 노트로 남긴다. `autonomy` 를 비우면 지금 플랜 값(없으면 0.5).
 
     `#1106` — 태스크 대상 파일의 기존 건강도 진단을 응답 `diagnostics` 에 싣는다(`ask` 가 있으면 사용자에게
@@ -383,6 +383,7 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
     `#1283` — `linked(project, issue_id)`(기본 `_default_linked`)가 돌려준 H 는 이 일감이 고칠 대상이라 전략 질문에서
     뺀다. 읽기 실패면 빼지 않고 지금처럼 묻는다(`diagnostics.linked_error`). 대역 호출은 `linked` 를 줄 때만 읽는다.
     `#1474` — 작업할 클래스가 둘 이상이면 응답 `distribute_ask` 가 플랜에 동의받은 뒤 물을 것을 싣는다.
+    `#1479` — `prompt_id` 를 주면 그 창에 물을 것을 줬다고 적는다. 그 뒤에 한 말이 시작할 때 쓸 답이다.
     """
     if diagnose is None and getter is None and noter is None:
         diagnose = _default_diagnose
@@ -437,6 +438,9 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
     need = distribute_ask.ask(t["target"] for t in norm)     # #1474 — 클래스가 둘 이상이면 분산 작업을 묻는다
     if need:
         res["distribute_ask"] = need
+        if prompt_id:
+            why_not = distribute_ask.shown(interview_ledger.default_root(project), issue_id, need, prompt_id)
+            res["log"] += [f"[plan_proposal] #{issue_id} 분산을 물었다고 적지 못했다 — {why_not}"] if why_not else []
     if diagnose is not None:
         if diag:
             res["diagnostics"] = diag

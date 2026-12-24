@@ -64,7 +64,7 @@ description: Redmine 일감(`#N`) 하나를 이 기계에서 진행할 때 쓴�
     ax-client:plan_set(issue_id, tasks, why, user_answer)          등록 — 최신 제안과 같은 목록 + 사용자 동의 (#963)
     ax-client:plan_transition(issue_id, task_id, to, note)         상태 전이 — 상태를 바꾸는 유일한 쓰기
     ax-client:issue_start(issue_id, check_only=true)               판정·잠금 점검만 (쓰기 0)
-    ax-client:issue_start(issue_id, branch, start_rev, distribute_answer)   시작 기록 — 잠금 · Redmine 시작 리비전 노트
+    ax-client:issue_start(issue_id, branch, start_rev, prompt_id)   시작 기록 — 잠금 · Redmine 시작 리비전 노트
     ax-client:issue_finish(issue_id)                               마감 기록 — push **뒤에**, 번호만 넘긴다
     ax-client:issue_finish(issue_id, check_only=true)              push 뒤 범위 확인만 (쓰기 0)
     ax-client:issue_pause(issue_id, end)                           보류 기록 — 잠금 보류 · 노트
@@ -163,7 +163,8 @@ PowerShell 기준 변수(체크아웃 루트에서):
 
    - 분산한다 → 이 일감을 시작하지 않는다(브랜치도 잠금도 없다). `ax-request` 스킬의 `reference/ticket-request.md` 대로
      티켓 초안을 만들고 `parent_issue=$N` 을 싣는다. 이 일감이 그대로 Root 티켓이 된다. 새 일감을 만들지 않는다.
-   - 직접 한다 → 사용자의 말을 `distribute_answer` 에 그대로 실어 5 까지 이어 간다.
+   - 직접 한다 → 사용자가 답한 턴의 입력 번호를 `prompt_id` 에 실어 5 까지 이어 간다(`#1479`). 물은 뒤 같은 창에서 한 말만
+     받고, 서버가 번호로 원문을 읽어 일감에 남긴다. 플랜을 제안할 때(`ax-client:plan_propose`)도 그 턴의 `prompt_id` 를 싣는다.
    - 목록이 없으면(클래스 하나) 묻지 않고 이어 간다.
 
 4. 로컬 브랜치를 딴다:
@@ -174,8 +175,8 @@ PowerShell 기준 변수(체크아웃 루트에서):
         git switch -c $br origin/main                         # 거절되면 출력 원문을 보이고 묻는다
         $rev = git rev-parse HEAD
 
-   `ax-client:issue_start($N, branch="issue/$N", start_rev=$rev, distribute_answer="<사용자의 말>")` 을 부른다.
-   `distribute_answer` 는 3 에서 물었을 때만 싣는다.
+   `ax-client:issue_start($N, branch="issue/$N", start_rev=$rev, prompt_id="<입력 번호>")` 을 부른다.
+   `prompt_id` 는 3 에서 물었을 때만 싣는다.
    - `ok: true` → 잠금이 잡히고 Redmine 에 시작 리비전이 남았다.
    - `ok: false` → 사유를 보고한다. 방금 딴 브랜치에는 커밋이 없다. 되돌릴지 묻고, 승인되면
      `git switch main` · `git branch -d $br`.
@@ -297,7 +298,9 @@ PowerShell 기준 변수(체크아웃 루트에서):
 | `status: not_mounted` | 마스터의 마운트가 이 프로젝트가 아니다 | 보고하고 묻는다. 마운트 전환은 사람이 정한다 |
 | `step: requester` | 이 프로젝트는 마스터가 요청자다(`requester: master`, `#931`) — 일감 시작·마감·보류·취소를 이 경로로 받지 않는다. 설정을 못 읽었을 때도 같은 단계로 거절된다 | `why` 를 그대로 보고하고 멈춘다. 다른 호출로 돌아가지 않는다 |
 | `step: plan` | 플랜 판정이 ok 가 아니다 | §3-1 로 |
-| `step: distribute` | 작업할 클래스가 둘 이상인데 분산할지 묻지 않았다(`#1474`) | `question` 을 사용자에게 묻는다(§3-3). 답을 지어내지 않는다 |
+| `step: distribute` | 작업할 클래스가 둘 이상인데 분산할지 묻지 않았다(`#1474`) | `question` 을 사용자에게 묻는다(§3-3). 답이나 입력 번호를 지어내지 않는다 |
+| `[ax-source] … 수정이 막혔다` | 시작한 일감이 없거나 브랜치가 `issue/<번호>` 가 아니다(`#1479`, `Source` · `Config` 만) | 까닭을 보인다. 일감을 시작하지 않았으면 §3 으로, 브랜치가 다르면 그 브랜치로 옮길지 묻는다. 다른 명령으로 돌아가지 않는다 |
+| `[ax-source] … 확인하지 못했다` | 마스터에 닿지 못해 막지 않고 통과시켰다 | 사용자에게 한 줄로 알리고 이어 간다 |
 | `step: lock` · `#M 작업이 진행 중이다` | 다른 일감이 활성이다 | 그 문장을 보이고 #M 를 완료·보류·취소 중 무엇으로 할지 묻는다 |
 | `step: lock` · `잠금 상태를 못 읽었다` | 마스터의 잠금 파일을 못 읽는다 | 보고 — **파일을 손으로 고치지 않는다** |
 | `step: span` | 보낸 해시·범위 형식이 어긋났다 | §5-1 명령 출력을 다시 확인하고 보고 |

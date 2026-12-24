@@ -61,7 +61,8 @@ class Applier(T.Closer):
             return str(e)
 
     def apply(self, seen: str, opinion: str = "넣자", **kw) -> dict:
-        return M.apply(self.op, self.wid, seen=seen, opinion=opinion, hooks={}, **{**self.kw, **kw})
+        said = T.typed(self.rig, opinion)
+        return M.apply(self.op, self.wid, seen=seen, said=said, hooks={}, **{**self.kw, **kw})
 
     def state(self) -> tuple:
         """바뀌면 안 되는 것 모두."""
@@ -175,7 +176,7 @@ def test_refusals():
 def test_apply():
     with ready() as a:
         seen, before = a.show()["seen"], a.state()
-        for name, args, needle in (("본 것과 다름", ("x",), "본 것과 다르다"), ("사용자의 말 없음", (seen, " "), "사용자의 말")):
+        for name, args, needle in (("본 것과 다름", ("x",), "본 것과 다르다"), ("사용자의 말 없음", (seen, " "), "입력 번호")):
             got = a.apply(*args)
             check(f"적용하지 않는다 — {name}", not got["ok"] and needle in got["why"] and a.state() == before, str(got))
         M.CP.clear(a.root, 101)

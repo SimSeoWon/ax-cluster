@@ -1371,8 +1371,9 @@ def test_hook_registration() -> None:
     #    그래서 `pending_works` 를 `UserPromptSubmit` 에도 걸어 **매 턴** 고지한다.
     #    [주의] 소음이 안 되는 근거는 스크립트에 있다 — 열린 work 이 0이면 침묵한다.
     #    `#1040` — 입력 장부(UserPromptSubmit 에 한 줄 더)·멈춤 판정(Stop)이 붙어 네 이벤트가 됐다.
-    check("[중요] 네 이벤트에 걸린다 (매 턴 고지 · #1040 Stop 포함)",
-          set(got["hooks"]) == {"PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"},
+    #    `#1479` — 수정 전 확인(PreToolUse)이 붙어 다섯이 됐다.
+    check("[중요] 다섯 이벤트에 걸린다 (매 턴 고지 · #1040 Stop · #1479 PreToolUse)",
+          set(got["hooks"]) == {"PostToolUse", "SessionStart", "UserPromptSubmit", "Stop", "PreToolUse"},
           str(set(got["hooks"])))
     _cmds = [h.get("command", "") for e in (got["hooks"].get("UserPromptSubmit") or []) for h in e.get("hooks") or []]
     check("#1040 UserPromptSubmit 에 입력 장부 훅", any("prompt_ledger.py" in c for c in _cmds), str(_cmds))

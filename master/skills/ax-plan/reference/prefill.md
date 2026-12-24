@@ -59,11 +59,17 @@
 사용자에게도 알린다.
 
 1. 클래스 하나를 조각 하나로 적는다. 서로 이어진 조각은 등록이 한 티켓으로 묶는다.
-2. `ax-projects:register_work_tool` 을 `prefill=true`, `parent_issue=<인터뷰한 일감>` 으로 부른다. `draft` 는 비운다.
-   이때는 큐 · 원격 · Redmine 에 아무것도 쓰지 않고 초안만 돌려준다.
+2. `ax-projects:register_work_tool` 을 `prefill=true`, `parent_issue=<인터뷰한 일감>` 으로 부른다. `draft` 는 비우고
+   지금 턴의 입력 번호를 `prompt_id` 에 싣는다. 이때는 큐 · 원격 · Redmine 에 아무것도 쓰지 않고 초안만 돌려준다.
 3. 응답의 `tickets` 를 티켓마다 「누가 무엇을 만드나」로 풀어 보이고 사용자와 고친다. 마음에 들지 않는 점은 여기서
    잡는다. 고쳤으면 2번을 다시 한다.
-4. 사용자가 확정하면 같은 내용에 응답의 `draft` 값을 더해 다시 부른다. 내용이 달라졌으면 거절된다.
+4. 사용자가 확정하면 같은 내용에 응답의 `draft` 값과 확정한 턴의 `prompt_id` 를 더해 다시 부른다. 내용이 달라졌으면
+   거절된다.
+
+🔴 `#1479`. 입력 번호는 훅이 `AX interview prompt_id for this user turn: <번호>` 로 알려 준다. 등록 · 다음 사이클 · 버리기 ·
+머지 · 되돌리기 · 적용 · 정리가 모두 이 번호를 받아 원문을 직접 읽고 티켓에 남긴다. 말을 옮겨 적지 않는다. 결과나 초안을
+보인 뒤 같은 창에서 채팅으로 한 가장 최근의 말만 받고, 한 번 쓴 말은 다른 승인에 쓰지 못한다. 한 화면을 보고 「2번은 버리고
+1번은 머지하자」처럼 함께 한 말은 버리기와 머지에 함께 쓴다. 거절되면 다시 보이고 새로 묻는다. 번호를 지어내지 않는다.
 
 등록은 고치거나 지울 대상이 시작 지점에 있는지, 새로 만들 이름이 거기 이미 있지 않은지 본다. 맞지 않으면 아무것도 쓰지
 않고 멈춘다(`#1412`).
@@ -96,16 +102,16 @@
 기록한다. 머지할 수 없는 티켓이 있으면 그 번호와 이유를 먼저 말한다. 사용자가 티켓을 버리자고 하면:
 
     AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -m master.work.prefill_close drop <work_id> \
-        --repo /home/sim/ax-cluster --seen <확인 값> --ticket <번호> --reason "<이유>" --opinion "<사용자의 말>"
+        --repo /home/sim/ax-cluster --seen <확인 값> --ticket <번호> --reason "<이유>" --said <입력 번호>
 
 그 태스크 브랜치를 머지에서 빼고, 하위 티켓에 커밋 번호와 이유를 적어 닫는다. 브랜치는 남는다. `--ticket` 은 여러 번 쓸 수 있다. 버린 뒤에는
 `show` 를 다시 해서 남은 것의 결과를 보이고 머지를 묻는다. 모두 버리면 사이클이 「취소」되고 분산작업 브랜치는 그대로다.
 버린 일은 다음 사이클의 새 티켓으로 다시 한다.
 
-머지를 승인하면 보인 결과의 확인 값과 사용자의 말을 그대로 싣는다.
+머지를 승인하면 보인 결과의 확인 값과 그 말의 입력 번호를 싣는다.
 
     AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -m master.work.prefill_close merge <work_id> \
-        --repo /home/sim/ax-cluster --seen <확인 값> --opinion "<사용자의 말>"
+        --repo /home/sim/ax-cluster --seen <확인 값> --said <입력 번호>
 
 분산작업 브랜치에 머지하고, 일감의 사이클을 「완료」로, 하위 티켓을 「완료」로 바꾼다. 메인 브랜치에는 올리지 않고, 태스크 브랜치도 지우지 않는다. `drop` 과
 `merge` 는 도중에 끊기면 같은 명령을 다시 부른다. 이미 한 일은 다시 하지 않고 이어서 한다.
@@ -127,10 +133,10 @@
    인자나 돌려주는 값을 바꾸면 `code` 에 새 선언을 적는다. 서로 부르는 클래스는 선언이 이미 있으므로 `separate` 에
    상대의 이름을 적어 따로 맡긴다. 같은 파일에 있는 클래스는 한 티켓이 된다.
    사용자가 앞 결과를 보고 한 말 때문에 하는 일이면 그 조각의 `opinion` 에 그 말을 적는다. 티켓의 배경에 실린다.
-2. `ax-projects:improve_work_tool` 을 `round=<지금 사이클 + 1>` 로 부른다. `draft` 는 비운다. 아무것도 쓰지 않는다.
+2. `ax-projects:improve_work_tool` 을 `round=<지금 사이클 + 1>` 로 부른다. `draft` 는 비우고 `prompt_id` 를 싣는다. 아무것도 쓰지 않는다.
 3. 응답의 `tickets` 를 티켓마다 풀어 보인다. `not_assigned` 는 비어 있는데 어느 티켓에도 없는 함수다. 하나라도 있으면
    꼭 보이고 넣을지 묻는다. 그대로 확정하면 빈 채로 남는다.
-4. 사용자가 확정하면 같은 내용에 응답의 `draft` 를 더해 다시 부른다. 도중에 끊기면 같은 요청을 다시 부른다.
+4. 사용자가 확정하면 같은 내용에 응답의 `draft` 와 확정한 턴의 `prompt_id` 를 더해 다시 부른다. 도중에 끊기면 같은 요청을 다시 부른다.
 
 워커는 항목에 없는 기존 선언을 바꾸지 않는다. 바꿔야만 하면 그 티켓만 이유를 적고 멈춘다. 끝나면 위 「결과를 보고,
 버릴 것은 버리고 머지한다」를 그대로 한다.
@@ -147,7 +153,7 @@
 승인하면:
 
     AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -m master.work.cycle_revert apply <work_id> \
-        --repo /home/sim/ax-cluster --to <사이클> --seen <확인 값> --reason "<이유>" --opinion "<사용자의 말>"
+        --repo /home/sim/ax-cluster --to <사이클> --seen <확인 값> --reason "<이유>" --said <입력 번호>
 
 분산작업 브랜치에 되돌리는 커밋을 더해 push 하고, Root 티켓의 사이클을 「되돌림」으로 바꾼다. 하위 티켓은 닫힌 채 노트가 붙는다.
 메인 브랜치와 태스크 브랜치는 그대로다. 이어서 할 일은 다음 사이클로 연다. 메인 브랜치에 적용한 작업은 되돌리지 않는다.
@@ -164,7 +170,7 @@
 묻는다. 승인하면:
 
     AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -m master.work.main_apply apply <work_id> \
-        --repo /home/sim/ax-cluster --seen <확인 값> --opinion "<사용자의 말>"
+        --repo /home/sim/ax-cluster --seen <확인 값> --said <입력 번호>
 
 메인 브랜치에 push 하고, 운영 저장소를 맞추고, 워커 커밋을 마감 추적에 올려 자동 리뷰를 잇고, Root 티켓을 닫는다. 보여 준 뒤에 메인
 브랜치나 분산작업 브랜치가 바뀌었으면 멈춘다. 그때는 `show` 부터 다시 한다. 도중에 끊기면 같은 명령을 다시 부른다. 끝나면 인수인계서에
@@ -181,7 +187,7 @@
 목록을 보이고 「모두 지울까요?」를 같은 방식으로 묻는다. 승인하면:
 
     AX_PROJECTS_ROOT=/home/sim/ax-cluster .venv/bin/python -m master.work.branch_clean apply <work_id> \
-        --repo /home/sim/ax-cluster --seen <확인 값> --opinion "<사용자의 말>"
+        --repo /home/sim/ax-cluster --seen <확인 값> --said <입력 번호>
 
 메인 브랜치에 없는 커밋은 지우기 전에 마스터의 `refs/ax/pruned` 에 보관한다. 정리한 결과는 Root 티켓에 적힌다. 되돌리기와 정리도
 도중에 끊기면 같은 명령을 다시 부른다.

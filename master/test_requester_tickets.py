@@ -22,7 +22,7 @@ from master import ticket_block as TB                         # noqa: E402
 from master.projects import register_route                    # noqa: E402
 from master.work import register as R                         # noqa: E402
 from master.work import work_tickets as WT                    # noqa: E402
-from test_work_tickets import Redmine                         # noqa: E402
+from test_work_tickets import Redmine, typed                  # noqa: E402
 
 PASS = FAIL = 0
 SHOPS = """workshops:
@@ -59,7 +59,10 @@ class Requester:
         return api
 
     def call(self, tool: str, **args) -> dict:
-        """도구를 이름으로 부른다. 도구가 보내기 전에 거절하면 그 말을 `error` 로 준다."""
+        """사용자가 한마디 한 턴에 도구를 부른다. 도구가 보내기 전에 거절하면 그 말을 `error` 로 준다."""
+        if any(s.get("items") for s in args.get("specs", ())) and "prompt_id" not in args:
+            args["prompt_id"] = typed(self.rig, "이대로 하자")
+
         def post(url, body, *, token=None, method="POST"):
             return self.rig._call(method, url.removeprefix(R.DEFAULT_QUEUE), body or None)
 
@@ -135,6 +138,7 @@ def test_draft_then_confirm():
         check("① 확정하면 일감과 브랜치가 생긴다", got.get("ok") is True and list(rm.issues) == [101]
               and rig.heads() == {"main": rig.main, f"task/{got['work_id']}/base": rig.main}, str(got))
         check("① 확정한 응답에는 기다리는 명령이 있다", got.get("wait") == f"wait {got['work_id']} 1", str(got))
+        check("① 확정한 말이 Root 티켓에 남는다", any(i == 101 and "이대로 하자" in n for i, n in rm.said), str(rm.said))
         parent = TB.parse(rm.issues[101]["description"])
         check("⑤ 요청한 곳", parent.requester == ".33", str(parent))
         check("⑤ 원문이 티켓에 남는다", parent.request == ask["original_request"], str(parent))

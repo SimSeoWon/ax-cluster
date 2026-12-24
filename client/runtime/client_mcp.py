@@ -335,7 +335,8 @@ def tool_register_work(_unused, args: dict, *, root=None) -> dict:
 
 
 def _add_draft(body: dict, args: dict) -> None:
-    """사용자가 확정한 초안의 값을 싣는다. 비었으면 초안만 받는 호출이다."""
+    """사용자가 확정한 초안의 값과 지금 턴의 입력 번호를 싣는다. 초안의 값이 비었으면 초안만 받는 호출이다."""
+    _add_prompt(body, args)
     v = args.get("draft")
     if v in (None, ""):
         return
@@ -971,11 +972,17 @@ def _str_list(v, name: str) -> list:
     return [str(x) for x in v]
 
 
+def _add_prompt(body: dict, args: dict) -> None:
+    """지금 턴의 입력 번호 (`#1479`)."""
+    if args.get("prompt_id") not in (None, ""):
+        body["prompt_id"] = str(args["prompt_id"]).strip()
+
+
 def tool_issue_start(api, args: dict) -> dict:
     payload = {"issue_id": _issue_id(args.get("issue_id"))}
     if args.get("check_only"):
         payload["check_only"] = True
-    for k in ("branch", "start_rev", "distribute_answer"):
+    for k in ("branch", "start_rev", "prompt_id"):
         v = str(args.get(k) or "").strip()
         if v:
             payload[k] = v
@@ -1087,6 +1094,7 @@ def tool_plan_propose(api, args: dict) -> dict:
         if not isinstance(args["open_decisions"], list):
             raise ClientError("open_decisions 는 배열이다 — [{id, how: plan|task, answer|task}]")
         payload["open_decisions"] = args["open_decisions"]
+    _add_prompt(payload, args)
     return api("POST", "/api/v1/plan/propose", payload)
 
 
@@ -1565,6 +1573,9 @@ TOOLS = [
                                                           "비우면 확정할 때 부모 일감을 새로 만든다")},
                          "draft": {"type": "string",
                                    "description": "사용자가 확정한 초안의 값. 초안을 받을 때는 비운다"},
+                         "prompt_id": {"type": "string", "description": (
+                             "지금 턴의 입력 번호. items 가 있으면 초안과 확정에 모두 적는다. 확정은 초안을 보인 뒤 "
+                             "같은 창에서 받은 말로만 된다")},
                          "original_request": {"type": "string",
                                               "description": "[중요] 사용자 원문 그대로"},
                          "target_repo": {"type": "string"},
@@ -2072,6 +2083,9 @@ TOOLS.append(
                          "specs": _register_specs_schema(),
                          "draft": {"type": "string",
                                    "description": "사용자가 확정한 초안의 값. 초안을 받을 때는 비운다"},
+                         "prompt_id": {"type": "string", "description": (
+                             "지금 턴의 입력 번호. items 가 있으면 초안과 확정에 모두 적는다. 확정은 초안을 보인 뒤 "
+                             "같은 창에서 받은 말로만 된다")},
                          "rework": {"type": "boolean", "default": False,
                                     "description": "골조 실패 라운드의 통합 전진 후 재작업 개선요청"},
                          "expected_base_commit": {"type": "string",
@@ -2124,6 +2138,7 @@ TOOLS.extend([
                     "응답에 distribute_ask 가 있으면 플랜 동의를 받은 뒤 분산 작업으로 할지 묻는다(#1474).",
      "inputSchema": {"type": "object", "required": ["issue_id", "tasks", "checklist", "why"], "properties": {
          "issue_id": {"type": "integer"},
+         "prompt_id": {"type": "string", "description": "지금 턴의 입력 번호 — 분산을 물을 창을 적는다(#1479)"},
          "tasks": {"type": "array", "items": {"type": "object", "required": ["id", "goal"]}},
          "checklist": {"type": "array", "description": "개발 완료 체크리스트 항목 — 문자열 또는 {id, item}"},
          "why": {"type": "string"},
@@ -2244,7 +2259,7 @@ TOOLS.extend([
          "check_only": {"type": "boolean", "default": False},
          "branch": {"type": "string", "description": "issue/<N>"},
          "start_rev": {"type": "string", "description": _SHA_DESC + " — 브랜치를 딴 origin/main"},
-         "distribute_answer": {"type": "string", "description": "분산 작업으로 하지 않겠다는 사용자의 말 그대로"}}}},
+         "prompt_id": {"type": "string", "description": "지금 턴의 입력 번호. 분산하지 않겠다고 답한 말을 이 번호로 읽는다(#1479)"}}}},
     {"name": "issue_finish",
      "description": "일감 종료를 마스터에 기록한다 — issue/<N> 을 origin main 에 push 한 뒤, 로컬 브랜치를 지우기 "
                     "전에 부른다. 일감 번호만 넘긴다: 끝 해시는 이 도구가 체크아웃의 git(issue/<N>)에서 읽고, "

@@ -9,7 +9,7 @@
 
     python -m master.work.cycle_revert show <work_id> --repo <정본 체크아웃> --to <사이클>
     python -m master.work.cycle_revert apply <work_id> --repo <정본 체크아웃> --to <사이클> --seen <확인 값> \\
-        --reason "<되돌리는 이유>" --opinion "<사용자의 말>"
+        --reason "<되돌리는 이유>" --said <입력 번호>
 """
 from __future__ import annotations
 
@@ -42,11 +42,17 @@ class Undo:
     files: tuple[str, ...]
     commit: str = ""            # 이미 push 한 되돌린 커밋. 끊긴 것을 이어서 할 때만 있다
     recorded: bool = False      # Root 티켓에는 이미 적었나
+    project: str = ""
 
     @property
     def seen(self) -> str:
         """확인 값 — 되돌리기 전의 끝과 돌아갈 사이클에서 나온다."""
         return hashlib.sha256(f"{self.work_id} {self.end} {self.to}".encode()).hexdigest()[:12]
+
+    @property
+    def key(self) -> str:
+        """보인 기록을 찾는 열쇠."""
+        return f"revert:{self.work_id}:{self.seen}"
 
     @property
     def name(self) -> str:
@@ -110,7 +116,8 @@ def load(repo, work_id: str, to: int, *, api, rm) -> Undo:
     names = _git(repo, "diff", "--name-status", "--no-renames", "-z", end, target).split("\0")
     said = {"A": "다시 생김", "D": "사라짐"}
     files = tuple(f"`{f}` {said.get(kind, '이전 내용으로')}" for kind, f in zip(names[::2], names[1::2]))
-    out = Undo(work_id, to, issue, section.main_branch, end, target, gone, files, commit, recorded)
+    out = Undo(work_id, to, issue, section.main_branch, end, target, gone, files, commit, recorded,
+               str(work.get("project") or ""))
     if recorded and not _unsaid(rm, out):
         raise CloseError(f"이미 {out.name}로 되돌렸다 — 되돌릴 것이 없다")
     return out
@@ -139,14 +146,14 @@ def _push(repo, u: Undo, reason: str) -> str:
     return commit
 
 
-def apply(repo, work_id: str, to: int, *, seen: str, reason: str, opinion: str, api=None, rm=None) -> dict:
+def apply(repo, work_id: str, to: int, *, seen: str, reason: str, said: str, api=None, rm=None) -> dict:
     """승인된 대로 되돌리고 기록한다 → `{ok, commit, cycles, why}`.
 
-    `seen` 은 `show` 가 준 확인 값, `opinion` 은 사용자가 한 말이다.
+    `seen` 은 `show` 가 준 확인 값, `said` 는 그것을 본 사용자가 한 말의 입력 번호다.
     """
     api = api or review._default_api
     rm = CB.port(rm)
-    reason, opinion = " ".join(reason.split()), opinion.strip()
+    reason, opinion = " ".join(reason.split()), ""
     out = {"ok": False, "commit": "", "cycles": [], "why": ""}
 
     def stop(why: str) -> dict:
@@ -156,12 +163,13 @@ def apply(repo, work_id: str, to: int, *, seen: str, reason: str, opinion: str, 
     def mark(old: CB.Section, commit: str) -> CB.Section:
         return CB.revert(old, to, commit, f"{u.name}로 되돌렸다 — {reason}\n사용자: {opinion}\n커밋 {commit}")
 
-    if not reason or not opinion:
-        return stop("되돌리는 이유와 사용자의 말을 모두 적는다")
+    if not reason or not said:
+        return stop("되돌리는 이유와 사용자가 한 말의 입력 번호를 모두 적는다")
     try:
         u = load(repo, work_id, to, api=api, rm=rm)
         if seen != u.seen:
             return stop(f"사용자가 본 것과 다르다 (본 것 {seen or '없음'} · 지금 {u.seen}) — 다시 보이고 승인받는다")
+        opinion = PC.heard(api, u.project, u.parent, said, u.key, "revert")
         if not u.recorded:                                    # 적지 못할 글이면 올리기 전에 멈춘다
             CB.render(mark(CB.load(rm, u.parent, work_id)[1], u.commit or u.end))
         commit = u.commit or _push(repo, u, reason)
@@ -176,9 +184,9 @@ def apply(repo, work_id: str, to: int, *, seen: str, reason: str, opinion: str, 
                       "- 태스크 브랜치는 그대로 있다"])
     try:
         for issue in _unsaid(rm, Undo(**{**vars(u), "commit": commit})):
-            said = rm.update_issue(issue, notes=note)
-            if said.startswith("[주의]"):
-                return stop(f"되돌렸지만 하위 티켓 #{issue} 에 적지 못했다 — {said[:160]} · {AGAIN}")
+            wrote = rm.update_issue(issue, notes=note)
+            if wrote.startswith("[주의]"):
+                return stop(f"되돌렸지만 하위 티켓 #{issue} 에 적지 못했다 — {wrote[:160]} · {AGAIN}")
     except CloseError as e:
         return stop(f"되돌렸지만 {e} · {AGAIN}")
     PC._log("끝남", f"{work_id} Root #{u.parent} · 되돌린 사이클 {out['cycles']} · {commit[:12]}")
@@ -193,15 +201,18 @@ def main(argv=None, *, api=None, rm=None) -> int:
     ap.add_argument("--to", type=int, required=True, help="돌아갈 사이클. 0 은 첫 사이클 전")
     ap.add_argument("--seen", default="", help="show 가 준 확인 값")
     ap.add_argument("--reason", default="", help="되돌리는 이유")
-    ap.add_argument("--opinion", default="", help="사용자의 말 그대로")
+    ap.add_argument("--said", default="", help="되돌릴 것을 본 사용자가 한 말의 입력 번호")
     ns = ap.parse_args(argv)
     if ns.step == "apply":
-        got = apply(ns.repo, ns.work_id, ns.to, seen=ns.seen, reason=ns.reason, opinion=ns.opinion, api=api, rm=rm)
+        got = apply(ns.repo, ns.work_id, ns.to, seen=ns.seen, reason=ns.reason, said=ns.said, api=api, rm=rm)
         print(f"되돌렸다 — 사이클 {', '.join(map(str, got['cycles']))} · 커밋 {got['commit']}" if got["ok"]
               else f"멈췄다 — {got['why']}")
         return 0 if got["ok"] else 1
+    api = api or review._default_api
     try:
-        print(load(ns.repo, ns.work_id, ns.to, api=api or review._default_api, rm=CB.port(rm)).text())
+        u = load(ns.repo, ns.work_id, ns.to, api=api, rm=CB.port(rm))
+        print(u.text())
+        PC.tell(api, u.project, u.parent, u.key)
     except CloseError as e:
         print(f"보일 수 없다 — {e}")
         return 1

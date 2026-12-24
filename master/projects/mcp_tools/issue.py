@@ -11,7 +11,7 @@ from .app import _fail, mcp
 # ── 일감 작업 흐름 (`#879` T5) — 본체는 `master/issue_flow.py` ─────────────────────────────
 
 @mcp.tool()
-def issue_start_tool(issue_id: int, ctx: Context) -> str:
+def issue_start_tool(issue_id: int, ctx: Context, prompt_id: str = "") -> str:
     """일감 작업을 **시작**한다 (`#879`) — 구현에 손대기 전에 부른다.
 
     `plan_start` 판정이 ok 가 아니면 거절한다(플랜 강제). 🔴 `#907` — **AXCluster(`requester: master`) 전용.**
@@ -21,13 +21,19 @@ def issue_start_tool(issue_id: int, ctx: Context) -> str:
     이미 그 worktree 가 있으면 `already`. 값이 없거나 requester 가 master 가 아니면 거절한다(추정 없음) —
     게임 프로젝트는 `.33` 의 `ax-client issue_*` 를 쓴다. `#906` — 색인 미러(push 봉인)는 거절한다.
     `#829` — Antigravity 연결은 마스터 지휘에서 제외되어 운영 시작을 거절한다. Argon은 서브 작업 전용이다.
+    `#1479` — 작업할 클래스가 둘 이상이면 `step: distribute` 로 거절하고 물을 말(`question`)을 준다. 사용자가 분산하지
+    않겠다고 답하면 그 턴의 입력 번호를 `prompt_id` 에 싣는다. 하던 일감과 보류한 일감은 묻지 않는다.
     """
-    from ... import issue_flow
+    from ... import distribute_ask, interview_ledger, issue_flow, issue_remote
     try:
         # 🔴 `#920` — 연결의 clientInfo 가 작성 계열 신호다. 인자가 아니라 스키마에 안 보인다.
         params = ctx.session.client_params
         client = params.client_info.name if params else ""
-        return json.dumps(issue_flow.start(issue_id, client=client), ensure_ascii=False)
+        got = distribute_ask.start_here(
+            issue_id, prompt_id, lambda: issue_flow.start(issue_id, client=client),
+            root=interview_ledger.default_root(issue_flow.WORKSPACE_PROJECT),
+            getter=issue_remote.default_getter, noter=issue_remote.default_noter)
+        return json.dumps(got, ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 

@@ -212,7 +212,11 @@ CODE_WORKSHOP = INDEX_ONLY_WORKSHOP + (".claude/hooks/pending_works.py",
                                        ".claude/hooks/work_completion.py",
                                        # `#1040` — 대화 장부(입력 원문)·멈춤 판정. 요청자의 일감 인터뷰·진행에 쓴다
                                        ".claude/hooks/prompt_ledger.py",
-                                       ".claude/hooks/stop_gate.py")
+                                       ".claude/hooks/stop_gate.py",
+                                       # `#1479` — 소스 수정 확인. guard_* 는 그 훅이 import 한다
+                                       ".claude/hooks/source_guard.py",
+                                       ".claude/hooks/guard_shell.py",
+                                       ".claude/hooks/guard_ledger.py")
 
 # 폐지된 스킬 — 배달 대상에서 지우는 것만으로는 **이미 놓인 기계가 정리되지 않는다**.
 # `plan` 이 제거 항목으로 들고, `deliver` 가 지운다.
@@ -431,6 +435,8 @@ MANAGED_HOOKS = (
     ("Stop", "", ".claude/hooks/stop_gate.py", 20),
     # `#1340` — 선택지 창(AskUserQuestion) 선택도 같은 입력 장부에(kind=choice). 같은 스크립트를 PostToolUse 에 건다.
     ("PostToolUse", "AskUserQuestion", ".claude/hooks/prompt_ledger.py", 8),
+    # `#1479` — 일감을 시작하지 않고 `Source`·`Config` 를 고치는 것을 막는다. 마스터에 닿지 못하면 알리고 통과한다
+    ("PreToolUse", "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit", ".claude/hooks/source_guard.py", 15),
 )
 
 # Claude's asyncRewake wakes an idle session on exit 2; ordinary async waits for another turn.

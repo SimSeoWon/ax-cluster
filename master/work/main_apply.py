@@ -9,7 +9,7 @@ apply 는 도중에 끊기면 같은 명령을 다시 불러 남은 것만 한�
 배달은 이어서 부르는 `master.issue_wrapup` 이 한다. 실행:
 
     python -m master.work.main_apply show <work_id> --repo <운영 저장소>
-    python -m master.work.main_apply apply <work_id> --repo <운영 저장소> --seen <확인 값> --opinion "<사용자의 말>"
+    python -m master.work.main_apply apply <work_id> --repo <운영 저장소> --seen <확인 값> --said <입력 번호>
 """
 from __future__ import annotations
 
@@ -71,6 +71,11 @@ class Plan:
     def key(self) -> dict:
         """통과 기록을 찾는 열쇠."""
         return {"issue_id": self.parent, "clean": True, "main_apply": self.seen}
+
+    @property
+    def shown(self) -> str:
+        """보인 기록을 찾는 열쇠."""
+        return f"apply:{self.work_id}:{self.seen}"
 
     def tickets(self) -> tuple[list[str], list[str]]:
         """들어갈 티켓과, 버리거나 되돌려 들어가지 않는 티켓."""
@@ -199,6 +204,7 @@ def show(repo, work_id: str, *, api=None, rm=None, root=None, project: str = PRO
     p = load(repo, work_id, api=api, rm=rm, place=place)
     head = f"## 메인 브랜치 적용 — Root #{p.parent}"
     if p.merge:
+        PC.tell(api, str(p.work.get("project") or ""), p.parent, p.shown)
         return {"ok": True, "seen": p.seen, "text": f"{head}\n\n확인 값 `{p.seen}`\n\n이미 메인 브랜치에 있다(`{p.merge[:12]}`). "
                                                     "apply 를 부르면 남은 일만 한다"}
     place.ready(p)
@@ -226,6 +232,8 @@ def show(repo, work_id: str, *, api=None, rm=None, root=None, project: str = PRO
     for r in results:
         if not r["ok"]:
             out += ["", f"#### {r['id']} 끝부분", "", *("    " + t for t in r["tail"])]
+    if ok:
+        PC.tell(api, str(p.work.get("project") or ""), p.parent, p.shown)
     return {"ok": ok, "seen": p.seen if ok else "", "text": "\n".join(out + place.more(p, d.tree, ok))}
 
 
@@ -338,21 +346,20 @@ class Master:
                 f"    AX_PROJECTS_ROOT={self.repo} .venv/bin/python -m master.issue_wrapup {parent} --project {self.project}")
 
 
-def apply(repo, work_id: str, *, seen: str, opinion: str, api=None, rm=None, root=None, project: str = PROJECT,
+def apply(repo, work_id: str, *, seen: str, said: str, api=None, rm=None, root=None, project: str = PROJECT,
           hooks: dict | None = None, approved=None, place=None) -> dict:
     """승인된 대로 적용한다 → `{ok, commit, parent, already, why}`.
 
-    `seen` 은 `show` 가 준 확인 값, `opinion` 은 사용자가 한 말이다.
+    `seen` 은 `show` 가 준 확인 값, `said` 는 그것을 본 사용자가 한 말의 입력 번호다.
     """
     out = {"ok": False, "commit": "", "parent": 0, "already": False, "why": ""}
-    opinion = " ".join(opinion.split())
 
     def stop(why: str) -> dict:
         _log("중단", f"{work_id} {why}")
         return {**out, "why": why}
 
-    if not opinion:
-        return stop("사용자의 말이 비었다 — 결과를 보이고 받은 답을 적는다")
+    if not said:
+        return stop("사용자가 한 말의 입력 번호가 없다 — 결과를 보이고 받은 답의 번호를 적는다")
     api, rm = api or review._default_api, CB.port(rm)
     place = place or Master(repo, rm, root, project, approved=approved, hooks=hooks)
     try:
@@ -364,6 +371,7 @@ def apply(repo, work_id: str, *, seen: str, opinion: str, api=None, rm=None, roo
             return stop(f"Root 티켓 #{p.parent} 의 플랜에 안 끝난 것이 있다 — {' · '.join(p.open)}. 사용자에게 묻고 답을 플랜에 적은 뒤 다시 한다")
         if not p.merge:
             place.allow(p)
+        opinion = " ".join(PC.heard(api, str(p.work.get("project") or ""), p.parent, said, p.shown, "apply").split())
     except CloseError as e:
         return stop(str(e))
     try:
@@ -384,7 +392,7 @@ def main(argv=None, *, api=None, rm=None, place=None) -> int:
     ap.add_argument("--repo", required=True, help="운영 저장소")
     ap.add_argument("--project", default=PROJECT)
     ap.add_argument("--seen", default="", help="show 가 준 확인 값")
-    ap.add_argument("--opinion", default="", help="결과를 본 사용자의 말 그대로")
+    ap.add_argument("--said", default="", help="결과를 본 사용자가 한 말의 입력 번호")
     ns = ap.parse_args(argv)
     if ns.step == "show":
         try:
@@ -394,7 +402,7 @@ def main(argv=None, *, api=None, rm=None, place=None) -> int:
             return 1
         print(got["text"])
         return 0 if got["ok"] else 1
-    got = apply(ns.repo, ns.work_id, seen=ns.seen, opinion=ns.opinion, project=ns.project, api=api, rm=rm, place=place)
+    got = apply(ns.repo, ns.work_id, seen=ns.seen, said=ns.said, project=ns.project, api=api, rm=rm, place=place)
     if not got["ok"]:
         print(f"멈췄다 — {got['why']}")
         return 1

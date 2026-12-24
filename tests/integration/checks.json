@@ -1535,6 +1535,16 @@
     "timeout": 180
   },
   {
+    "path": "master/test_user_said.py",
+    "count_pattern": "(?m)^OK test_user_said: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 300
+  },
+  {
+    "path": "master/test_source_guard.py",
+    "count_pattern": "(?m)^OK test_source_guard: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_requester_close.py",
     "count_pattern": "(?m)^OK test_requester_close: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180

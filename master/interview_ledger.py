@@ -112,7 +112,7 @@ def _trim_consumed(rows: list) -> list:
 
 
 def _save(root, data: dict) -> None:
-    for key in ("questions", "prompts", "failures", "guard_failures"):
+    for key in ("questions", "prompts", "failures", "guard_failures", "shown", "used"):   # 뒤의 둘은 #1479
         if isinstance(data.get(key), list) and len(data[key]) > CAP:
             del data[key][:len(data[key]) - CAP]
     if isinstance(data.get("guard_consumed"), list):

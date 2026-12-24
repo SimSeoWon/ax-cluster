@@ -24,8 +24,12 @@
 체크아웃 루트에서 `.ax/config.json` 의 `backends.python` 절대 경로로 부른다.
 
     "<backends.python>" .ax/lib/axmaster/clientside/ticket_close.py show <work_id>
-    "<backends.python>" .ax/lib/axmaster/clientside/ticket_close.py drop <work_id> --ticket <번호> --seen <확인 값> --reason "<이유>" --opinion "<사용자의 말>"
-    "<backends.python>" .ax/lib/axmaster/clientside/ticket_close.py merge <work_id> --seen <확인 값> --opinion "<사용자의 말>"
+    "<backends.python>" .ax/lib/axmaster/clientside/ticket_close.py drop <work_id> --ticket <번호> --seen <확인 값> --reason "<이유>" --said <입력 번호>
+    "<backends.python>" .ax/lib/axmaster/clientside/ticket_close.py merge <work_id> --seen <확인 값> --said <입력 번호>
+
+`--said` 는 사용자가 답한 턴의 입력 번호다(`#1479`). 훅이 그 턴에 `AX interview prompt_id for this user turn: <번호>` 로
+알려 준다. 말을 옮겨 적지 않는다. 명령이 번호로 원문을 읽어 티켓에 남긴다. `show` 를 보인 뒤 같은 창에서 채팅으로 한
+가장 최근의 말만 받고, 한 번 쓴 말은 다른 승인에 쓰지 못한다. 번호가 없으면 지어내지 말고 그 사실을 알린다.
 
 언리얼 빌드가 들어 있어 `show` 와 `merge` 는 오래 걸린다. 먼저 사용자에게 말하고 제한 시간을 넉넉히 준다.
 
@@ -41,10 +45,11 @@
 
 ## 2. 버릴 티켓이 있으면 버린다
 
-사용자가 고른 번호만 `--ticket` 에 적는다. 여러 개면 여러 번 적는다. `--reason` 에는 이유를, `--opinion` 에는
-사용자가 한 말을 그대로 적는다. 둘 다 티켓에 남는다.
+사용자가 고른 번호만 `--ticket` 에 적는다. 여러 개면 여러 번 적는다. `--reason` 에는 이유를, `--said` 에는
+그 말의 입력 번호를 적는다. 이유와 원문이 티켓에 남는다.
 
-버린 뒤에는 `show` 로 다시 보이고 새로 묻는다. 남은 것만 합쳐 다시 빌드한다. 모두 버리면 사이클은 「취소」로 끝난다.
+사용자가 「2번은 버리고 1번은 머지하자」처럼 함께 말했으면, 버린 뒤 나온 새 확인 값으로 같은 입력 번호를 써서 바로 머지한다.
+버리는 것만 말했으면 `show` 로 다시 보이고 새로 묻는다. 남은 것만 합쳐 다시 빌드한다. 모두 버리면 사이클은 「취소」로 끝난다.
 
 ## 3. 확정받고 머지한다
 
@@ -60,6 +65,8 @@
 |---|---|
 | 같은 명령을 다시 부르면 이어서 … | 같은 값으로 다시 부른다. 이미 한 일은 되풀이하지 않는다 |
 | 사용자가 본 것과 … 다르다 | `show` 로 다시 보이고 새로 확정받는다 |
+| 사용자의 말을 확인하지 못했다 | 까닭을 그대로 알린다. 보이기 전의 말이거나 이미 쓴 말이면 `show` 로 다시 보이고 새로 묻는다 |
+| 마스터에 닿지 못했다 · 어느 창인지 모른다 | 승인을 확인할 수 없어 멈춘 것이다. 연결을 확인해 달라고 알린다 |
 | 검사가 실패한 까닭 | 나온 오류 줄의 파일이 어느 티켓의 것인지 짚어 보이고, 버릴지 묻는다 |
 | 명령이 … 안에 끝나지 않았다 | 네트워크나 저장소가 느린 것이다. 같은 값으로 다시 부른다 |
 | 머지할 수 없는 티켓이 있다 | 끝내지 못한 티켓이다. 버리면 나머지를 머지할 수 있다고 알린다 |

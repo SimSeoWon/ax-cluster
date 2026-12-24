@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -17,8 +18,10 @@ sys.path[:0] = [str(REPO), str(REPO / "master"), str(REPO / "tests/e2e/1381")]
 
 import rig as RIG                                   # noqa: E402
 from master import cycle_block as CB                # noqa: E402
+from master import interview_ledger as IL           # noqa: E402
 from master import redmine                          # noqa: E402
 from master import ticket_block as TB               # noqa: E402
+from master import user_said as US                  # noqa: E402
 from master.task_queue.persistence import TaskIndex  # noqa: E402
 from master.work import branch_clean as BC          # noqa: E402
 from master.work import cycle_revert as CR          # noqa: E402
@@ -29,6 +32,8 @@ from master.work import work_tickets as WT          # noqa: E402
 from test_tickets import FakeRM                     # noqa: E402
 
 PASS = FAIL = 0
+WINDOW = "시험 창"
+os.environ["CLAUDE_CODE_SESSION_ID"] = WINDOW          # 명령이 도는 창
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -38,6 +43,17 @@ def check(name: str, cond: bool, detail: str = "") -> None:
     else:
         FAIL += 1
         print(f"  [실패] {name}" + (f" — {detail}" if detail else ""))
+
+
+def typed(rig, text: str, window: str = WINDOW) -> str:
+    """사용자가 창에 친 말을 입력 기록에 남긴다 → 입력 번호. 빈 말은 번호가 없다."""
+    return IL.record_prompt(rig.tmp / RIG.PROJECT, text, session=window).get("id", "")
+
+
+def answered(rig, key: str, kw: dict) -> dict:
+    """`key` 를 보인 뒤 `opinion` 을 치게 하고, 명령이 받는 입력 번호로 바꾼다."""
+    US.shown(rig.tmp / RIG.PROJECT, key, session=WINDOW)
+    return {**{k: v for k, v in kw.items() if k != "opinion"}, "said": typed(rig, kw["opinion"])}
 
 
 class Redmine(FakeRM):
@@ -195,7 +211,8 @@ def test_route():
     with running() as (rig, rm):
         try:
             given = {"title": "t", "specs": specs()}
-            said = str(rig.route({**given, "draft": rig.route(given)["draft"]}))
+            draft = rig.route({**given, "prompt_id": typed(rig, "나눠 줘")})["draft"]
+            said = str(rig.route({**given, "draft": draft, "prompt_id": typed(rig, "이대로 하자")}))
         except AssertionError as e:
             said = str(e)
         check("시험의 통로는 실제 Redmine 에 쓰지 않는다", "실제 Redmine 으로 티켓을 내려 했다" in said, said)
@@ -382,14 +399,15 @@ def test_first_draft():
               and "Root" not in shown.draft_reply()["note"] and rm.issues == {101: was})
         said = said_by(lambda: rig.register([RIG.spec("a")], draft="x"))
         check("작업 항목이 없으면 초안을 받지 않는다", "items" in said and not rig.idx.works, said)
-        reply = rig.route({"title": "시험 작업", "original_request": "원 요청", "specs": specs()})
+        reply = rig.route({"title": "시험 작업", "original_request": "원 요청", "specs": specs(), "prompt_id": typed(rig, "나눠 줘")})
         real = R.register_work
 
         def wired(title, given, **kw):
             return real(title, given, **{**kw, "poster": rig.post, "patch": rig.patch_, "queue_url": RIG.QUEUE, "redmine": rm})
 
         def call(given, **kw) -> dict:
-            return json.loads(M.register_work_tool("시험 작업", "Sim/demo", json.dumps(given), original_request="원 요청", **kw))
+            kw = {"original_request": "원 요청", "prompt_id": typed(rig, "이대로 하자"), **kw}
+            return json.loads(M.register_work_tool("시험 작업", "Sim/demo", json.dumps(given), **kw))
 
         with patch.object(M, "register_work", wired), patch.object(M, "resolve", lambda _p: rig.paths()):
             tool = call(specs())
@@ -476,7 +494,7 @@ def test_prefill_close():
 
         def close(**kw):
             args = {"seen": r.seen, "opinion": "이름이 맞다", "build_fn": build, "api": rig.api, "rm": rm, **kw}
-            return PC.merge(repo, wid, **args)
+            return PC.merge(repo, wid, **answered(rig, r.key, args))
 
         r = PC.load(repo, wid, api=rig.api, rm=rm)
         before = body(rm, 101), rig.heads()
@@ -484,7 +502,7 @@ def test_prefill_close():
         check("선언을 보인다", "하위 2개" in text and "새로 만든 선언 6개" in text and "`class M` — M 다." in text
               and "`def f(self) -> int` — 하나." in text and r.seen in text, text)
         for name, kw, needle in (("본 것과 다름", {"seen": "x"}, "본 것과 조각이 다르다"),
-                                 ("사용자의 말 없음", {"opinion": " "}, "사용자의 말이 비었다"),
+                                 ("사용자의 말 없음", {"opinion": " "}, "입력 번호가 없다"),
                                  ("검사 실패", {"build_fn": lambda t: {"passed": False, "summary": "깨짐"}}, "머지하지 못했다")):
             got = close(**kw)
             check(f"머지하지 않는다 — {name}", not got["ok"] and needle in got["why"] and not got["merged"]
@@ -595,7 +613,7 @@ def test_prefill_route():
             check(f"통로 — {name}", not got["ok"] and needle in got["error"], str(got))
         shown = R.Registered("", [], draft=WT.Draft("abc", 101, ({"names": ["n"]},), ()))
         with patch.object(R, "register_work", lambda *a, **kw: shown):
-            got = rig.route({"title": "t", "specs": zero(), "prefill": True, "parent_issue": 101})
+            got = rig.route({"title": "t", "specs": zero(), "prefill": True, "parent_issue": 101, "prompt_id": typed(rig, "나눠 줘")})
         check("통로가 초안을 돌려준다", (got["draft"], got["registered"]) == ("abc", False), str(got))
 
 
@@ -695,14 +713,15 @@ class Closer:
 
     def merge(self, **kw) -> dict:
         kw = {"seen": self.load().seen, "opinion": "좋다", "build_fn": passing, **kw}
-        return PC.merge(self.repo, self.wid, api=self.rig.api, rm=self.rm, **kw)
+        return PC.merge(self.repo, self.wid, api=self.rig.api, rm=self.rm, **answered(self.rig, self.load().key, kw))
 
     def drop(self, *tickets: int, **kw) -> dict:
         kw = {"seen": kw.pop("seen", None) or self.load().seen, "reason": "약속과 다르다", "opinion": "버리자", **kw}
-        return PC.drop(self.repo, self.wid, tickets, api=self.rig.api, rm=self.rm, **kw)
+        return PC.drop(self.repo, self.wid, tickets, api=self.rig.api, rm=self.rm, **answered(self.rig, self.load().key, kw))
 
     def undo(self, to: int, **kw) -> dict:
-        kw = {"seen": kw.pop("seen", None) or self.look(to).seen, "reason": "느리다", "opinion": "되돌리자", **kw}
+        seen = kw.pop("seen", None) or self.look(to).seen
+        kw = answered(self.rig, f"revert:{self.wid}:{seen}", {"seen": seen, "reason": "느리다", "opinion": "되돌리자", **kw})
         return CR.apply(self.repo, self.wid, to, api=self.rig.api, rm=self.rm, **kw)
 
     def look(self, to: int):
@@ -838,7 +857,7 @@ def test_drop_one():
         r, before = c.load(), (body(rm, 101), rig.heads(), len(rm.said))
         bad = r.blocked[0]
         for name, kw, needle in (("본 것과 다름", {"seen": "x"}, "본 것과 조각이 다르다"), ("이유 없음", {"reason": " "}, "이유"),
-                                 ("사용자의 말 없음", {"opinion": ""}, "사용자의 말"), ("없는 티켓", {"n": 999}, "#999")):
+                                 ("사용자의 말 없음", {"opinion": ""}, "입력 번호"), ("없는 티켓", {"n": 999}, "#999")):
             got = c.drop(kw.pop("n", bad.issue), **kw)
             check(f"버리지 않는다 — {name}", not got["ok"] and needle in got["why"]
                   and (body(rm, 101), rig.heads(), len(rm.said)) == before, str(got))
@@ -900,8 +919,8 @@ def built(rig, rm, **kw) -> str:
     """0단계를 머지하고 끝낸 상태까지 간다 → work_id."""
     wid = finished(rig, rm, **kw)
     r = PC.load(rig.paths().repo, wid, api=rig.api, rm=rm)
-    got = PC.merge(rig.paths().repo, wid, seen=r.seen, opinion="맞다", build_fn=lambda _t: {"passed": True, "summary": "통과"},
-                   api=rig.api, rm=rm)
+    got = PC.merge(rig.paths().repo, wid, build_fn=lambda _t: {"passed": True, "summary": "통과"}, api=rig.api, rm=rm,
+                   **answered(rig, r.key, {"seen": r.seen, "opinion": "맞다"}))
     assert got["ok"], got
     return wid
 
@@ -998,7 +1017,8 @@ def test_next_cycle_close():
         check("검사 실패를 알린다", not ok and "깨짐" in said, said)
 
         def close(**kw):
-            return PC.merge(repo, wid, **{"seen": r.seen, "opinion": "좋다", "build_fn": build, "api": rig.api, "rm": rm, **kw})
+            kw = {"seen": r.seen, "opinion": "좋다", "build_fn": build, "api": rig.api, "rm": rm, **kw}
+            return PC.merge(repo, wid, **answered(rig, r.key, kw))
 
         for name, kw in (("본 것과 다름", {"seen": "x"}), ("검사 실패", {"build_fn": lambda t: {"passed": False}})):
             got = close(**kw)
@@ -1062,7 +1082,7 @@ def test_revert_one():
         check("되돌릴 것을 보인다", "사이클 1 이 끝난 때로 되돌리기" in text and "- 사이클 2 — 하위 2개 · 티켓 #104, #105" in text
               and "바뀔 파일 2개" in text and "`pkg/a.py` 이전 내용으로" in text and r.seen in text, text)
         for name, kw, needle in (("본 것과 다름", {"seen": "x"}, "사용자가 본 것과 다르다"), ("이유 없음", {"reason": " "}, "이유"),
-                                 ("사용자의 말 없음", {"opinion": ""}, "사용자의 말"), ("적지 못할 글", {"opinion": "a<br>b"}, "달라진다")):
+                                 ("사용자의 말 없음", {"opinion": ""}, "입력 번호"), ("적지 못할 글", {"opinion": "a<br>b"}, "달라진다")):
             got = c.undo(1, **kw)
             check(f"되돌리지 않는다 — {name}", not got["ok"] and needle in got["why"], str(got))
         check("보기와 거절은 아무것도 쓰지 않는다", (body(rm, 101), rig.heads(), len(rm.said)) == before)
@@ -1172,7 +1192,8 @@ def test_opinion():
 # ── 한 번에 정리 (`#1422`) ─────────────────────────────────────────────────
 
 def cleaning(c: Closer, **kw) -> dict:
-    kw = {"seen": kw.pop("seen", None) or sweepable(c).seen, "opinion": "정리하자", **kw}
+    r = sweepable(c)
+    kw = answered(c.rig, r.key, {"seen": r.seen, "opinion": "정리하자", **kw})
     return BC.apply(c.repo, c.wid, api=c.rig.api, rm=c.rm, **kw)
 
 
@@ -1224,7 +1245,7 @@ def test_clean():
         check("지울 것을 보인다", "지울 브랜치 5개" in text and "메인 브랜치에 없음 — 커밋을 마스터에 보관한다" in text and "버림" in text
               and "되돌림" in text and extra in text.split("지우지 않는 브랜치")[1], text)
         wrote = body(rm, 101)
-        for name, kw, needle in (("본 것과 다름", {"seen": "x"}, "사용자가 본 것과 다르다"), ("사용자의 말 없음", {"opinion": " "}, "사용자의 말"),
+        for name, kw, needle in (("본 것과 다름", {"seen": "x"}, "사용자가 본 것과 다르다"), ("사용자의 말 없음", {"opinion": " "}, "입력 번호"),
                                  ("적지 못할 글", {"opinion": "a<br>b"}, "달라진다")):
             got = cleaning(c, **kw)
             check(f"정리하지 않는다 — {name}", not got["ok"] and needle in got["why"] and rig.heads() == now
@@ -1269,7 +1290,8 @@ def test_improve_tool():
                                            "getter": lambda url: rig._call("GET", url.removeprefix(RIG.QUEUE))})
 
         def call(**kw) -> dict:
-            return json.loads(M.improve_work_tool(wid, **{"round": 2, "specs_json": json.dumps(fills()), **kw}))
+            kw = {"round": 2, "specs_json": json.dumps(fills()), "prompt_id": typed(rig, "이대로 하자"), **kw}
+            return json.loads(M.improve_work_tool(wid, **kw))
 
         with patch.object(M, "improve_work", wired), patch.object(M, "resolve", lambda _p: rig.paths()):
             shown = call()

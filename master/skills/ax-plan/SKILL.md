@@ -50,7 +50,7 @@ description: AX 마스터에서 Redmine 일감을 **시작·재개·진행 마�
     ax-projects:plan_autonomy_tool(issue_id, value, why, tasks)    자율성 변경 → 대기 태스크만 재제안(스킬 ax-autonomy)
     ax-projects:plan_transition_tool(issue_id, task_id, to, note)   상태 전이 — 상태를 바꾸는 유일한 쓰기
     ax-projects:check_result_tool(issue_id, check, rc, paths, summary)   검사 결과 → 실패 장부 (#1040)
-    ax-projects:issue_start_tool(issue_id)                      작업 시작 — 로컬 issue/<N> · 시작 리비전 기록 (#879)
+    ax-projects:issue_start_tool(issue_id, prompt_id)           작업 시작 — 로컬 issue/<N> · 시작 리비전 기록 (#879)
     ax-projects:issue_finish_tool(issue_id, confirm=False)      작업 종료 — main 적용 · 마감 추적 등록 · 잠금 해제 (#879·#884)
 
 MCP 가 안 보이거나 실패하면 사유를 보고하고 묻는다. `ax-client:redmine_note` 로 본문 전체를 보내
@@ -182,7 +182,9 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
    제안과 다른 목록·빈 동의는 거절된다. 체크리스트·자율성은 제안에서 온다. 새 플랜은 스펙 영역이 없으면
    거절된다(`#960`) — 그때는 착수 전 인터뷰부터다. 제안 노트가 없는 옛 플랜의 편집은 지금처럼 된다
    `#1474` — 제안 응답에 `distribute_ask` 가 있으면 작업할 클래스가 둘 이상이다. 등록한 다음 그 `question` 을 묻는다.
-   하겠다고 하면 `distribute` 스킬로 가고 이 일감을 `parent_issue` 에 적는다. 아니면 `ax-projects:issue_start_tool` 로 시작한다.
+   하겠다고 하면 `distribute` 스킬로 가고 이 일감을 `parent_issue` 에 적는다. 아니면 그 답을 한 턴의
+   입력 번호를 `prompt_id` 에 실어 `ax-projects:issue_start_tool` 로 시작한다(`#1479`). 묻지 않았으면 `step: distribute` 로 거절되고
+   물을 말이 온다. 번호를 지어내지 않는다.
 
 `tasks` 항목: `id`·`goal` 필수, `target`·`deps`(목록)·`check`·`steps` 선택. `state`·`evidence` 는
 넣지 않는다 — 새 태스크는 「대기」로 들어간다. `steps` 는 그 태스크가 하는 **조건부 단계 번호**
