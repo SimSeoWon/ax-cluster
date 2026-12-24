@@ -552,7 +552,7 @@ def test_prefill_refusals():
     stops("항목의 클래스도 센다", "둘 이상이다(N, M, K)", lambda g, rm: [s.pop("classes") for s in g], prefill=None)
     stops("부모 일감 없음", "parent_issue", parent_issue=0)
     stops("닫힌 Root", "이미 닫혔다", lambda g, rm: rm.issues[101].update(status="완료"))
-    stops("파이썬이 아닌 파일", "파이썬 파일만", lambda g, rm: g[2].update(target_files=["pkg/k.md"]))
+    stops("파이썬도 C++ 도 아닌 파일", "파이썬과 C++ 파일만", lambda g, rm: g[2].update(target_files=["pkg/k.md"]))
     stops("약속이 비었다", "contracts 가 비었다", lambda g, rm: g[2].update(contracts=" "))
     stops("제거 항목", "선언만 만든다", each(type="제거"))
     stops("구간 항목", "선언만 만든다", each(kind="구간"))
@@ -1321,7 +1321,7 @@ def test_next_cycle_refusals():
             return said_by(lambda: improve(rig, rm, wid, given, **kw))
 
         check("사이클 번호", "다음 사이클은 2" in why(no=3), why(no=3))
-        check("파이썬이 아닌 파일", "파이썬 파일만" in why(lambda g: g[2].update(target_files=["a.txt"], items=[item("k", files=["a.txt"])])))
+        check("파이썬도 C++ 도 아닌 파일", "파이썬과 C++ 파일만" in why(lambda g: g[2].update(target_files=["a.txt"], items=[item("k", files=["a.txt"])])))
         check("메인 브랜치에 없는 대상", "수정할 N.g 이 시작 지점의" in why(lambda g: g[0]["items"][0].update(target="N.g")))
         check("항목 없는 조각", "섞였다" in why(lambda g: g[2].pop("items")))
         check("브랜치 지정", "target_branch 를 비운다" in why(target_branch="main"))

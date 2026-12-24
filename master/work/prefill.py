@@ -4,7 +4,7 @@
     기존 함수    안쪽이 그대로여야 한다. 지울 수 없다
     그 밖의 줄   import · 값 · 클래스 선언만 더할 수 있다. 원래 있던 줄은 그대로여야 한다
 
-원래 있던 선언을 바꿨는지는 `ticket_check` 가 머지하기 전에 본다. 파이썬 파일만 본다. 표준 라이브러리만 쓴다.
+원래 있던 선언을 바꿨는지는 `ticket_check` 가 머지하기 전에 본다. C++ 파일의 판정은 `cpp_ticket` 이 한다 (`#1453`).
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import ast
 import re
 from dataclasses import dataclass
 
-from . import pyskel
+from . import cpp_ticket, pyskel
 
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -22,6 +22,19 @@ RULES = """이 티켓은 0단계다. 클래스와 함수의 선언과 설명까�
 - 새 함수의 안쪽은 설명과 `raise NotImplementedError` 한 줄뿐이다. `__init__` 도 같다.
 - 설명에는 하는 일, 받는 값과 돌려주는 값, 실패했을 때 어떻게 하는지를 적는다. 사용자가 읽고 승인하는 글이라 첫 문단은
   이 티켓과 같은 언어로 쓴다.
+- 이미 있는 함수의 안쪽과 이미 있는 다른 줄은 바꾸지 않는다.
+- 다른 클래스에 요청하는 함수는 이름 · 인자 · 돌려주는 값이 양쪽에서 맞아야 한다.
+- 정보가 모자라 선언을 정할 수 없으면 짐작하지 말고 할 수 없다고 보고한다."""
+
+
+CPP_RULES = """이 티켓은 0단계다. 클래스와 함수의 선언과 설명까지만 만들고, 함수 안쪽은 비워 둔다.
+
+- 새 함수는 `.h` 에 선언하고 `.cpp` 에 임시 안쪽을 만든다. 그래야 빌드된다. 언리얼이 대신 만드는 함수는 선언만 둔다.
+- 값을 돌려주는 함수의 임시 안쪽은 `return {};` 한 줄이다. 참조를 돌려주면 `static const T Temp;` 와 `return Temp;` 두 줄이다.
+- 돌려주는 값이 없는 함수, 생성자, 소멸자는 안쪽을 비운다. 부모 함수를 불러야 하면 `Super::` 호출만 둔다.
+- 임시 안쪽에 `return false;` 나 `return nullptr;` 처럼 값을 적지 않는다. 다 만든 함수와 구별할 수 없다.
+- 설명은 선언 바로 위에 주석으로 적는다. 하는 일, 받는 값과 돌려주는 값, 실패했을 때 어떻게 하는지를 적는다. 사용자가
+  읽고 승인하는 글이라 첫 문단은 이 티켓과 같은 언어로 쓴다.
 - 이미 있는 함수의 안쪽과 이미 있는 다른 줄은 바꾸지 않는다.
 - 다른 클래스에 요청하는 함수는 이름 · 인자 · 돌려주는 값이 양쪽에서 맞아야 한다.
 - 정보가 모자라 선언을 정할 수 없으면 짐작하지 말고 할 수 없다고 보고한다."""
@@ -129,14 +142,21 @@ def _one(before: str, after: str) -> list[str]:
     return out
 
 
+def supported(path: str) -> bool:
+    """0단계와 다음 사이클이 받는 파일인가."""
+    return path.endswith(".py") or cpp_ticket.is_cpp(path)
+
+
 def check(files: dict, baseline) -> list[str]:
     """0단계 결과의 위반 문장들. 없으면 빈 목록. `baseline(파일)` 은 고치기 전 본문이고 없던 파일은 빈 값이다."""
     out = []
     for path, text in files.items():
-        if not path.endswith(".py"):
-            out.append(f"{path}: 0단계는 파이썬 파일만 받는다")
+        if not supported(path):
+            out.append(f"{path}: 0단계는 파이썬과 C++ 파일만 받는다")
         elif baseline is None:
             out.append(f"{path}: 고치기 전 본문을 구하지 못해 대조할 수 없다")
+        elif cpp_ticket.is_cpp(path):
+            out += [f"{path}: {line}" for line in cpp_ticket.zero(baseline(path) or "", text)]
         else:
             out += [f"{path}: {line}" for line in _one(baseline(path) or "", text)]
     return out
@@ -157,10 +177,24 @@ def _head(n) -> str:
     return f"{marks}{'async ' if isinstance(n, ast.AsyncFunctionDef) else ''}def {n.name}({ast.unparse(n.args)}){back}"
 
 
-def declared(files: dict, baseline) -> list[Declared]:
-    """새로 만들거나 선언 · 설명이 바뀐 클래스와 함수. 파일에 적힌 순서다."""
+def _declared_cpp(files: dict, baseline) -> list[Declared]:
+    """C++ 파일의 선언. 헤더에 있는 함수는 헤더 것만 적는다."""
+    known = {u.name for p, t in files.items() if p.endswith(cpp_ticket.HEADERS) for u in cpp_ticket.read(t).units}
     out = []
     for path, text in files.items():
+        old = baseline(path) or ""
+        had = {u.name for u in cpp_ticket.read(old).units}
+        out += [Declared(path, u.name, u.head, u.about, u.name not in had) for u in cpp_ticket.declared(old, text)
+                if path.endswith(cpp_ticket.HEADERS) or cpp_ticket._plain(u.name) not in known]
+    return out
+
+
+def declared(files: dict, baseline) -> list[Declared]:
+    """새로 만들거나 선언 · 설명이 바뀐 클래스와 함수. 파일에 적힌 순서다."""
+    out = _declared_cpp({p: t for p, t in files.items() if cpp_ticket.is_cpp(p)}, baseline)
+    for path, text in files.items():
+        if cpp_ticket.is_cpp(path):
+            continue
         trees = [pyskel.parse(t)[0] for t in (baseline(path) or "", text)]
         if None in trees:
             raise ValueError(f"{path} 를 읽지 못해 선언 목록을 만들 수 없다")
@@ -181,7 +215,7 @@ def render(items: list[Declared]) -> str:
         if d.file != last:
             out += ([""] if out else []) + [f"**{d.file}**", ""]
             last = d.file
-        depth = "  " * d.name.count(".")
+        depth = "  " * (d.name.count("::") if cpp_ticket.is_cpp(d.file) else d.name.count("."))
         out.append(f"{depth}- {'신규' if d.new else '변경'} `{d.text}`" + (f" — {d.about}" if d.about else " — 설명 없음"))
     return "\n".join(out)
 
@@ -198,6 +232,34 @@ WORK_RULES = """이 티켓은 분산작업 브랜치에 이미 있는 코드에 
 - 이 티켓에 없는 함수는 아직 비어 있을 수 있다. 채우지 말고, 선언과 설명을 믿고 부른다.
 - 항목에 없는 것을 바꿔야만 할 수 있으면 짐작하지 말고 무엇을 왜 바꿔야 하는지 적어 할 수 없다고 보고한다."""
 
+CPP_WORK_RULES = """이 티켓은 분산작업 브랜치에 이미 있는 코드에 기능을 더하거나 고친다.
+
+- 작업 항목에 적힌 것만 한다. 항목의 종류대로 새로 만들고, 고치고, 지운다. 항목에 선언이 적혀 있으면 그대로 쓴다.
+- 항목이 가리키는 함수와 새로 만든 함수는 안쪽까지 쓴다. 비워 둔 표시인 `return {};` 와 `static const T Temp;` 를 남기지
+  않는다. 정말 빈 값을 돌려줄 때는 `return false;` 나 `return TArray<UItem*>();` 처럼 값을 적는다.
+- 새 함수는 `.h` 의 선언과 `.cpp` 의 안쪽을 함께 만든다.
+- 항목에 없는 기존 클래스와 함수는 바꾸지 않는다. 다른 티켓이 그것을 보고 동시에 일한다.
+- 안에서만 쓰는 보조 함수는 더할 수 있다. 쓰는 클래스의 헤더를 `#include` 한다.
+- 이 티켓에 없는 함수는 아직 비어 있을 수 있다. 채우지 말고, 선언과 설명을 믿고 부른다.
+- 항목에 없는 것을 바꿔야만 할 수 있으면 짐작하지 말고 무엇을 왜 바꿔야 하는지 적어 할 수 없다고 보고한다."""
+
+
+def _rules(files, python: str, cpp: str) -> str:
+    """파일의 언어에 맞는 규칙. 둘이 섞였으면 둘 다 싣는다."""
+    mine = [cpp] if any(map(cpp_ticket.is_cpp, files)) else []
+    return "\n\n".join([python] * (not mine or any(f.endswith(".py") for f in files)) + mine)
+
+
+def zero_rules(files) -> str:
+    """0단계 티켓의 「지킬 것」 맨 앞에 싣는 글."""
+    return _rules(files, RULES, CPP_RULES)
+
+
+def work_rules(files) -> str:
+    """다음 사이클 티켓의 「지킬 것」 맨 앞에 싣는 글."""
+    return _rules(files, WORK_RULES, CPP_WORK_RULES)
+
+
 _BLANK_ON_PURPOSE = {"abstractmethod", "overload"}
 
 
@@ -209,9 +271,12 @@ def _last(node) -> str:
 
 
 def empty(files: dict) -> list[Declared]:
-    """안쪽이 빈 함수. 추상 함수와 Protocol 처럼 원래 비워 두는 것은 뺀다. 파이썬 파일만 본다."""
+    """안쪽이 빈 함수. 추상 함수와 Protocol 처럼 원래 비워 두는 것은 뺀다. 파이썬과 C++ 파일만 본다."""
     out = []
     for path, text in files.items():
+        if cpp_ticket.is_cpp(path):
+            out += [Declared(path, u.name, u.head, u.about, False) for u in cpp_ticket.empty(text or "")]
+            continue
         if not path.endswith(".py"):
             continue
         tree, why = pyskel.parse(text or "")
@@ -238,7 +303,10 @@ def _targets(text: str) -> set[str]:
 
 
 def assigned(d: Declared, items) -> bool:
-    """항목이 이 함수나 그 함수를 품은 클래스를 가리키나."""
+    """항목이 이 함수나 그 함수를 품은 클래스를 가리키나. C++ 은 항목이 헤더만 적었어도 그 클래스를 맡은 것으로 본다."""
+    if cpp_ticket.is_cpp(d.file):
+        return any(any(map(cpp_ticket.is_cpp, it.get("files") or [])) and it.get("kind") != "구간"
+                   and cpp_ticket.covers(cpp_ticket.targets(it.get("target")), d.name) for it in items)
     parts = d.name.split(".")
     mine = {".".join(parts[:i]) for i in range(1, len(parts) + 1)}
     return any(d.file in (it.get("files") or []) and mine & _targets(it.get("target")) for it in items)
@@ -263,5 +331,6 @@ def filled(files: dict, baseline) -> list[Declared]:
     """고치기 전에는 비어 있었고 지금은 채운 함수."""
     left = {(d.file, d.name) for d in empty(files)}
     here = {path: set(_named(_scopes(pyskel.parse(text)[0]), DEFS)) for path, text in files.items() if path.endswith(".py")}
+    here |= {path: {u.name for u in cpp_ticket.read(text).units} for path, text in files.items() if cpp_ticket.is_cpp(path)}
     return [d for d in empty({p: baseline(p) or "" for p in files})
             if (d.file, d.name) not in left and d.name in here[d.file]]

@@ -127,7 +127,7 @@ def test_existing_file():
 
 
 def test_cannot_compare():
-    check("파이썬이 아님", "파이썬 파일만" in judge("x", path="a.h")[0])
+    check("파이썬도 C++ 도 아님", "파이썬과 C++ 파일만" in judge("x", path="a.md")[0])
     check("원본을 못 구함", "대조할 수 없다" in P.check({"a.py": NEW}, None)[0])
     check("원본이 깨짐", "고치기 전 파일을 읽지 못해" in judge(NEW, "def (")[0])
     check("새 파일의 원본은 없다", P.check({"a.py": NEW}, lambda _p: None) == [])

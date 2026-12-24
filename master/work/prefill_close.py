@@ -28,7 +28,7 @@ from master import cycle_block as CB
 from master import ticket_block as TB
 from master import tickets as TK
 
-from . import attempt, prefill, pyskel, review, runner, ticket_check, work_tickets
+from . import attempt, cpp_ticket, prefill, pyskel, review, runner, ticket_check, work_tickets
 from .branch_names import durable_branch
 
 REMOTE = "origin"
@@ -143,6 +143,11 @@ def _has(repo, *args: str) -> bool:
 
 def _show(repo, rev: str, path: str) -> str | None:
     """그 리비전의 본문. 없는 파일이면 None."""
+    if cpp_ticket.is_cpp(path):
+        try:
+            return cpp_ticket.show(repo, rev, path)
+        except attempt.GitError as e:
+            raise CloseError(str(e)) from e
     return _git(repo, "show", f"{rev}:{path}") if _has(repo, "cat-file", "-e", f"{rev}:{path}") else None
 
 
@@ -225,8 +230,8 @@ def load(repo, work_id: str, *, api, rm) -> Ready:
             raise CloseError(f"{w.branch} 의 작업 항목을 큐에서 읽지 못했다")
         files = _files(repo, cycle.start_rev, head, [f for it in items for f in it["files"]])
         pieces.append(Piece(w.issue, w.branch, task, head, ticket_check.compare(files, items, before, zero=zero)))
-        code = {f: t for f, t in files.items() if t is not None and f.endswith(".py")
-                and None not in (pyskel.parse(t)[0], pyskel.parse(before(f))[0])}
+        code = {f: t for f, t in files.items() if t is not None and (cpp_ticket.is_cpp(f) or f.endswith(".py")
+                and None not in (pyskel.parse(t)[0], pyskel.parse(before(f))[0]))}
         declared += prefill.declared(code, before)
         filled += [] if zero else prefill.filled(code, before)
     marks = sorted(head or f"{branch} 커밋 없음" for branch, head in commits.items())   # 버리다 끊겨도 값이 같다

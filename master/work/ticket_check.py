@@ -5,7 +5,7 @@
     unusable  등록하는 항목의 대상이 시작 지점과 맞지 않는 이유
 
 「구간」의 대상은 파일에 있는 글 한 토막이고, 함수와 클래스의 대상은 이름이다. 새로 더한 것은 티켓에 없어도 적지 않는다.
-파이썬 파일만 본다. 표준 라이브러리만 쓴다.
+파이썬 파일은 여기서 보고, C++ 파일은 `cpp_ticket` 이 읽는다 (`#1453`).
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from master import ticket_block as TB
 
-from . import prefill, pyskel
+from . import cpp_ticket, prefill, pyskel
 
 NODES = (*prefill.DEFS, ast.ClassDef)
 SPAN = "구간"
@@ -41,6 +41,7 @@ class Found:
     extra: tuple[str, ...] = ()
     gone: tuple[tuple[str, str], ...] = ()      # (파일, 지운 이름)
     unread: tuple[str, ...] = ()                # 파이썬이 아니라 대조하지 않은 파일
+    look: tuple[str, ...] = ()                  # 도구가 읽지 못해 사람이 볼 C++ 의 줄
 
 
 # ── 읽기 ────────────────────────────────────────────────────────────────
@@ -81,6 +82,10 @@ def _where(text: str, piece: str) -> list[tuple[int, int]]:
 
 def _python(item: dict) -> list[str]:
     return [f for f in item.get("files") or [] if f.endswith(".py")]
+
+
+def _cpp(item: dict) -> list[str]:
+    return [f for f in item.get("files") or [] if cpp_ticket.is_cpp(f)]
 
 
 def _wanted(item: dict) -> set[str]:
@@ -150,6 +155,14 @@ def _owner(text: str, first: int, last: int) -> str:
     return max(held)[1] if held else ""
 
 
+def _owner_changed(path: str, old: str, new: str, spot: tuple[int, int]) -> bool:
+    """그 줄들을 품은 정의가 바뀌었나."""
+    if cpp_ticket.is_cpp(path):
+        return cpp_ticket.owner_changed(old, new, *spot)
+    name = _owner(old, *spot)
+    return bool(name) and _dumps(_names(old)[name]) != _dumps(_names(new).get(name, []))
+
+
 def _by_text(item: dict, old: dict, new: dict) -> tuple[bool | None, str]:
     """구간을 가리키는 항목. `old` 와 `new` 는 파일 → 본문."""
     kind, target = item.get("type"), str(item.get("target") or "")
@@ -166,18 +179,18 @@ def _by_text(item: dict, old: dict, new: dict) -> tuple[bool | None, str]:
     if all(old[f] == new.get(f, "") for f in old):
         return False, "파일이 그대로다"
     for f, spots in had.items():
-        for spot in spots:
-            name = _owner(old[f], *spot)
-            if name and _dumps(_names(old[f])[name]) != _dumps(_names(new.get(f, "")).get(name, [])):
-                return True, ""
+        if any(_owner_changed(f, old[f], new.get(f, ""), spot) for spot in spots):
+            return True, ""
     return None, "그 글은 그대로 있고 파일의 다른 곳이 바뀌었다"
 
 
-def _judge(item: dict, before: dict, after: dict) -> Line:
-    files = _python(item)
+def _judge(item: dict, before: dict, after: dict, lacking=()) -> Line:
+    files = _python(item) or _cpp(item)
     old, new = {f: before.get(f, "") for f in files}, {f: after.get(f, "") for f in files}
     if not files:
         ok, why = None, "파이썬 파일이 아니라 대조하지 않는다"
+    elif not _python(item):
+        ok, why = _by_text(item, old, new) if item.get("kind") == SPAN else cpp_ticket.judge(item, old, new, lacking)
     elif any(_tree(t) is None for t in (*old.values(), *new.values())):
         ok, why = None, "파일을 읽지 못해 대조할 수 없다"
     elif item.get("kind") == SPAN:
@@ -239,6 +252,28 @@ def _extra(path: str, old_text: str, new_text: str, items) -> tuple[list[str], l
     return out, gone
 
 
+def _compare_cpp(before: dict, after: dict, items, *, zero: bool) -> tuple[list[str], list[str], list[str], list[str]]:
+    """C++ 파일들 → (막는 문제, 티켓에 없는 변경, 사람이 볼 줄, 헤더에 선언만 한 함수)."""
+    mine = [it for it in items if _cpp(it)]
+    want = set().union(*(cpp_ticket.targets(it.get("target")) for it in mine if it.get("kind") != SPAN))
+    named = {f for it in items for f in it.get("files") or []}
+    lacking = cpp_ticket.bodiless(before, after)
+    problems, extra, look = [], [], []
+    for f, text in after.items():
+        old = before[f]
+        if f not in named and text != old:
+            extra.append(f"{f}: 티켓에 없는 파일이다")
+        spots = [s for it in mine if it.get("kind") == SPAN and f in it["files"] for s in _where(old, str(it.get("target") or ""))]
+        said, blur = cpp_ticket.untold(old, text, want, spots)
+        extra += [f"{f}: {row}" for row in said]
+        look += [f"{f}\n{row}" for row in blur]
+        if not zero:
+            problems += [f"{f}: {row}" for row in cpp_ticket.unfilled(old, text, want)]
+            look += [f"{f}: {row}" for row in cpp_ticket.hollow(old, text, want)]
+    extra += [f"{n} 은 선언만 있고 .cpp 에 없다" for n in lacking if not cpp_ticket.covers(want, n)]
+    return problems, extra, look, lacking
+
+
 def compare(files: dict, items, baseline, *, zero: bool = False) -> Found:
     """티켓 하나를 대조한다.
 
@@ -265,8 +300,10 @@ def compare(files: dict, items, baseline, *, zero: bool = False) -> Found:
         said, lost = _extra(f, before[f], text, items)
         extra += said
         gone += [(f, name) for name in lost]
-    return Found(tuple(_judge(it, before, after) for it in items), tuple(problems), tuple(extra), tuple(gone),
-                 tuple(f for f in after if f not in code))
+    cpp = {f: t for f, t in after.items() if cpp_ticket.is_cpp(f)}
+    bad, more, look, lacking = _compare_cpp(before, cpp, items, zero=zero)
+    return Found(tuple(_judge(it, before, after, lacking) for it in items), (*problems, *bad), (*extra, *more), tuple(gone),
+                 tuple(f for f in after if f not in code and f not in cpp), tuple(look))
 
 
 # ── 지운 이름을 부르는 자리 ──────────────────────────────────────────────
@@ -325,11 +362,12 @@ def unusable(items, baseline) -> list[str]:
     """항목의 대상이 시작 지점과 맞지 않는 이유들. 없으면 빈 목록. `baseline(파일)` 은 시작 지점의 본문이다."""
     out = []
     for it in items:
-        files, kind, at = _python(it), it.get("type"), str(it.get("id") or "")
+        python, kind, at = _python(it), it.get("type"), str(it.get("id") or "")
+        files = python or _cpp(it)
         if not files:
             continue
         texts = {f: baseline(f) or "" for f in files}
-        broken = [f for f, t in texts.items() if _tree(t) is None]
+        broken = [f for f, t in texts.items() if _tree(t) is None] if python else []
         if broken:
             out.append(f"{at}: 시작 지점의 {', '.join(broken)} 을 읽지 못한다")
             continue
@@ -339,6 +377,9 @@ def unusable(items, baseline) -> list[str]:
                 out.append(f"{at}: 새로 넣을 글이 시작 지점에 이미 있다")
             elif kind != TB.NEW and not there:
                 out.append(f"{at}: {kind}할 글이 시작 지점의 {', '.join(files)} 에 없다")
+            continue
+        if not python:
+            out += [f"{at}: {why}" for why in cpp_ticket.unusable(it, texts)]
             continue
         want = _wanted(it)
         if not want:
@@ -364,7 +405,13 @@ def render(found: Found) -> str:
     out = [f"- {ln.id} {marks[ln.ok]} — {ln.type} `{ln.target.replace('`', '')}`" + (f": {ln.why}" if ln.why else "")
            for ln in found.lines]
     for title, rows in (("이대로는 머지할 수 없는 것", found.problems), ("티켓에 없는데 바뀐 것", found.extra),
-                        ("파이썬이 아니라 대조하지 않은 파일", found.unread)):
+                        ("파이썬이 아니라 대조하지 않은 파일", found.unread), ("직접 확인할 줄", found.look)):
         if rows:
-            out += ["", f"{title}:", *(f"- {r}" for r in rows)]
+            out += ["", f"{title}:", *map(_row, rows)]
     return "\n".join(out)
+
+
+def _row(text: str) -> str:
+    """목록 한 줄. 뒤에 붙은 바뀐 줄들은 코드로 보인다."""
+    head, _, body = text.partition("\n")
+    return f"- {head}\n\n```diff\n{body}\n```\n" if body.startswith("@@ ") else f"- {text}"

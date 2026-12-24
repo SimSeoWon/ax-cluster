@@ -27,7 +27,7 @@ from master import tickets as TK
 
 from ..graph import dependency
 from ..projects.config import ProjectConfig
-from . import attempt, prefill, ticket_check, twin_base, work_groups
+from . import attempt, cpp_ticket, prefill, ticket_check, twin_base, work_groups
 from .branch_names import durable_branch
 from .work_groups import rel as _rel
 
@@ -138,6 +138,9 @@ def classes_of(specs) -> tuple[str, ...]:
     for s in specs:
         for d in s.items:
             if d.get("kind") == "클래스" and d.get("type") != TB.REMOVE:
+                if any(map(cpp_ticket.is_cpp, d.get("files") or [])):
+                    names += [n.split("::")[-1] for n in sorted(cpp_ticket.targets(d.get("target")))]
+                    continue
                 hit = re.search(r"(?:class\s+)?([^\W\d]\w*)", str(d.get("target") or ""))
                 names.append(hit.group(1) if hit else "")
     return tuple(dict.fromkeys(n for n in names if n))
@@ -156,9 +159,9 @@ def _check_phase(specs, want: bool | None, parent: int) -> str:
     if not parent:
         raise WorkTicketError("0단계에는 인터뷰한 일감 번호(parent_issue)가 필요하다")
     for s in specs:
-        other = [f for f in work_groups.files_of(s) if not f.endswith(".py")]
+        other = [f for f in work_groups.files_of(s) if not prefill.supported(f)]
         if other:
-            raise WorkTicketError(f"{s.stem}: 0단계는 파이썬 파일만 받는다 — {', '.join(other)}")
+            raise WorkTicketError(f"{s.stem}: 0단계는 파이썬과 C++ 파일만 받는다 — {', '.join(other)}")
         if not (s.contracts or "").strip():
             raise WorkTicketError(f"{s.stem}: contracts 가 비었다 — 다른 클래스에 요청하는 값과 돌려주는 값, 실패했을 때, "
                                   "하지 않을 것을 적는다")
@@ -193,7 +196,7 @@ def prepare(paths, specs, request: str, target_branch: str = "", *, want_prefill
     rev = twin_base.remote_heads(paths).get(cfg.branch, "")
     if not rev:
         raise WorkTicketError(f"원격에 `{cfg.branch}` 이 없어 시작 리비전을 정할 수 없다")
-    groups, merged = _grouped(specs, rev, rules=prefill.RULES if phase else "", phase=phase)
+    groups, merged = _grouped(specs, rev, rules=prefill.zero_rules if phase else None, phase=phase)
     try:
         TB.render(_parent("check", request, paths.name, rev, groups, merged))
     except TB.TicketError as e:
@@ -226,13 +229,14 @@ def _queue_state(work_id: str, no: int, *, get) -> tuple[dict, dict[str, dict]]:
 
 
 def _base_files(paths, branch: str, end: str, names, *, start: str = "") -> dict[str, str]:
-    """원격 브랜치 `branch` 의 끝 `end` 에 있는 파이썬 본문 — 이번 조각의 파일과, `start` 부터 바뀐 파일."""
+    """원격 브랜치 `branch` 의 끝 `end` 에 있는 파이썬과 C++ 본문 — 이번 조각의 파일과, `start` 부터 바뀐 파일."""
     try:
         attempt._git(paths.repo, "fetch", "origin", f"refs/heads/{branch}")
         changed = attempt._git(paths.repo, "diff", "--name-only", "--no-renames", "-z", start, end).split("\0") if start else []
         there = set(attempt._git(paths.repo, "ls-tree", "-r", "--name-only", "-z", end).split("\0"))
-        want = [f for f in dict.fromkeys([*changed, *names]) if f in there and f.endswith(".py")]
-        return {f: attempt._git(paths.repo, "show", f"{end}:{f}") for f in want}
+        want = [f for f in dict.fromkeys([*changed, *names]) if f in there and prefill.supported(f)]
+        return {f: cpp_ticket.show(paths.repo, end, f) if cpp_ticket.is_cpp(f)
+                else attempt._git(paths.repo, "show", f"{end}:{f}") for f in want}
     except attempt.GitError as e:
         raise WorkTicketError(f"`{branch}` 의 파일을 읽지 못했다 — {str(e)[:200]}") from e
 
@@ -270,10 +274,10 @@ def prepare_next(paths, specs, work_id: str, no: int, *, target_branch: str = ""
     tip = twin_base.remote_heads(paths).get(section.main_branch, "")
     if tip != end:
         raise WorkTicketError(f"분산작업 브랜치가 사이클 {last.no} 을 끝낸 뒤에 바뀌었다 — 끝 {end[:8]} · 지금 {tip[:8] or '없음'}")
-    other = [f for s in specs for f in work_groups.files_of(s) if not f.endswith(".py")]
+    other = [f for s in specs for f in work_groups.files_of(s) if not prefill.supported(f)]
     if other:
-        raise WorkTicketError(f"다음 사이클은 파이썬 파일만 받는다 — {', '.join(other)}")
-    groups, merged = _grouped([_with_opinion(s) for s in specs], tip, rules=prefill.WORK_RULES)
+        raise WorkTicketError(f"다음 사이클은 파이썬과 C++ 파일만 받는다 — {', '.join(other)}")
+    groups, merged = _grouped([_with_opinion(s) for s in specs], tip, rules=prefill.work_rules)
     changed = [s.stem for s in merged if s.stem in have and have[s.stem].get("items") != s.items]
     extra = [n for n in have if n not in {s.stem for s in merged}]
     if changed or extra:
@@ -309,8 +313,11 @@ def _usable(paths, specs, target_branch: str) -> ProjectConfig:
     return cfg
 
 
-def _grouped(specs, rev: str, *, rules: str = "", phase: str = "") -> tuple[list, list]:
-    """조각을 티켓으로 묶고, 티켓으로 쓸 수 있는 글인지 본다 → (묶음, 묶음마다 명세 하나)."""
+def _grouped(specs, rev: str, *, rules=None, phase: str = "") -> tuple[list, list]:
+    """조각을 티켓으로 묶고, 티켓으로 쓸 수 있는 글인지 본다 → (묶음, 묶음마다 명세 하나).
+
+    `rules` 는 파일들을 받아 「지킬 것」 맨 앞에 실을 글을 주는 함수다.
+    """
     for s in specs:
         files = work_groups.files_of(s)
         for it in items_of(s.stem, s.items):
@@ -323,7 +330,7 @@ def _grouped(specs, rev: str, *, rules: str = "", phase: str = "") -> tuple[list
         raise WorkTicketError(str(e)) from e
     merged = [work_groups.merge(g) for g in groups]
     if rules:
-        merged = [replace(s, contracts=f"{rules}\n\n{s.contracts}".rstrip()) for s in merged]
+        merged = [replace(s, contracts=f"{rules(work_groups.files_of(s))}\n\n{s.contracts}".rstrip()) for s in merged]
         for s in merged:
             s.phase = phase
     for s in [*specs, *merged]:                           # 조각마다 먼저 본다 — 합친 글에서는 어느 조각인지 모른다
