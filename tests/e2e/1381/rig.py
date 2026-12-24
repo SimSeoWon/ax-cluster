@@ -150,7 +150,15 @@ class Rig:
         from master.context_search.paths import resolve
         return resolve(PROJECT)
 
-    def register(self, specs: list[dict], title: str = "시험 작업", **kw):
+    def register(self, specs: list[dict], title: str = "시험 작업", *, confirm: bool | None = None, **kw):
+        """등록한다. 0단계가 아니면 초안을 받아 바로 확정한다(`#1443`). `confirm=False` 면 초안에서 멈춘다."""
+        got = self._register(specs, title, **kw)
+        if confirm is None:
+            confirm = not kw.get("prefill")
+        shown = getattr(got, "draft", None)
+        return self._register(specs, title, **{**kw, "draft": shown.id}) if shown and confirm else got
+
+    def _register(self, specs: list[dict], title: str, **kw):
         from master.work.register import TaskSpec, register_work
         return register_work(title, [TaskSpec(**s) for s in specs], paths=self.paths(), target_repo="Sim/demo",
                              queue_url=QUEUE, poster=self.post, patch=self.patch_, **{"original_request": "원 요청", **kw})

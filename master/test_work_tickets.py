@@ -192,7 +192,8 @@ def test_links_and_notices():
 def test_route():
     with running() as (rig, rm):
         try:
-            said = str(rig.route({"title": "t", "specs": specs()}))
+            given = {"title": "t", "specs": specs()}
+            said = str(rig.route({**given, "draft": rig.route(given)["draft"]}))
         except AssertionError as e:
             said = str(e)
         check("시험의 통로는 실제 Redmine 에 쓰지 않는다", "실제 Redmine 으로 티켓을 내려 했다" in said, said)
@@ -351,6 +352,65 @@ def test_prefill_draft():
         check("확정한 뒤 내용이 바뀌면 거절", "확정한 초안과 내용이 다르다" in said and not rig.idx.works, said)
 
 
+def test_first_draft():
+    """0단계 없이 처음 등록해도 초안부터 보이고, 확정한 것과 같을 때만 만든다 (`#1443`)."""
+    from master.projects.mcp_tools import registry as M
+    for name, given, tickets in (("여럿", specs(), [["a", "b"], ["c"]]), ("하나", specs()[2:], [["c"]])):
+        with running() as (rig, rm):
+            shown = rig.register(given, redmine=rm, confirm=False)
+            d = shown.draft
+            check(f"초안은 아무것도 쓰지 않는다 — {name}", not rig.idx.works and not rig.calls and not rm.issues
+                  and list(rig.heads()) == ["main"], str(rig.calls))
+            check(f"초안의 티켓 — {name}", [t["names"] for t in d.tickets] == tickets and not shown.work_id, str(d))
+            check(f"새 Root 를 만든다고 알린다 — {name}", "Root 티켓도 새로 만든다" in shown.draft_reply()["note"])
+            for what, change in (("할 일", lambda g: g[-1]["items"][0].update(todo="다르게 고친다.")),
+                                 ("티켓 수", lambda g: g.append(RIG.spec("z", items=[item("z", type="신규")])))):
+                other = json.loads(json.dumps(given))
+                change(other)
+                said = said_by(lambda: rig.register(other, redmine=rm, draft=d.id))
+                check(f"확정한 뒤 {what} 가 바뀌면 거절 — {name}", "초안을 다시 보이고" in said and not rig.idx.works
+                      and not rm.issues, said)
+            got = rig.register(given, redmine=rm, draft=d.id)
+            check(f"확정하면 만든다 — {name}", got.ok and not got.draft and len(got.tasks) == len(tickets)
+                  and list(rm.issues) == [101] and got.base_branch in rig.heads(), str(got))
+    with running() as (rig, rm):
+        args, was = {**rooted(rm), "prefill": False}, dict(rm.issues[101])
+        shown = rig.register(specs(), **args, confirm=False)
+        check("쓸 일감이 있으면 새로 만든다고 하지 않는다", shown.draft.parent == 101
+              and "Root" not in shown.draft_reply()["note"] and rm.issues == {101: was})
+        said = said_by(lambda: rig.register([RIG.spec("a")], draft="x"))
+        check("작업 항목이 없으면 초안을 받지 않는다", "items" in said and not rig.idx.works, said)
+        reply = rig.route({"title": "시험 작업", "original_request": "원 요청", "specs": specs()})
+        real = R.register_work
+
+        def wired(title, given, **kw):
+            return real(title, given, **{**kw, "poster": rig.post, "patch": rig.patch_, "queue_url": RIG.QUEUE, "redmine": rm})
+
+        def call(given, **kw) -> dict:
+            return json.loads(M.register_work_tool("시험 작업", "Sim/demo", json.dumps(given), original_request="원 요청", **kw))
+
+        with patch.object(M, "register_work", wired), patch.object(M, "resolve", lambda _p: rig.paths()):
+            tool = call(specs())
+            check("도구와 통로가 같은 초안을 답한다", tool == reply and not tool["registered"] and not rig.idx.works, f"{tool} {reply}")
+            done = call(specs(), draft=tool["draft"])
+            check("도구 — 확정", done["ok"] and len(done["tasks"]) == 2 and done["work_id"] in done["wait"], str(done))
+            check("도구 — 작업 항목 없는 등록은 바로 한다", call([RIG.spec("c")])["work_id"])
+
+
+def test_first_draft_main_moved():
+    """초안을 보인 뒤 메인 브랜치가 바뀌면 고칠 대상을 다시 본다."""
+    for name, files, needle in (("다른 파일", {"pkg/other.py": "x = 1\n"}, ""), ("대상이 사라짐", {"pkg/c.py": "y = 1\n"}, "맞지 않는다")):
+        with running() as (rig, rm):
+            given = specs()[2:]
+            d = rig.register(given, redmine=rm, confirm=False).draft
+            for path, text in files.items():
+                (rig.repo / path).write_text(text, encoding="utf-8")
+            rig.set_head("main", rig.commit("메인 브랜치가 앞서 나간다"))
+            said = said_by(lambda: rig.register(given, redmine=rm, draft=d.id))
+            check(f"메인 브랜치가 바뀜 — {name}", (needle in said and not rig.idx.works and not rm.issues) if needle
+                  else len(rm.issues) == 1, said)
+
+
 def test_prefill_register():
     with running() as (rig, rm):
         args = rooted(rm)
@@ -496,7 +556,7 @@ def test_prefill_refusals():
     stops("제거 항목", "선언만 만든다", each(type="제거"))
     stops("구간 항목", "선언만 만든다", each(kind="구간"))
     stops("항목이 없는 등록", "items", lambda g, rm: [s.pop("items") for s in g])
-    stops("0단계가 아닌데 초안", "0단계 등록에서만", prefill=False, draft="x")
+    stops("확정하지 않은 초안", "확정한 초안과 내용이 다르다", prefill=False, draft="x")
     stops("시험 큐에 실제 Redmine", "시험용 Redmine", redmine=None)
     with running() as (rig, rm):
         one = [zero()[0]]

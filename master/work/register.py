@@ -218,15 +218,16 @@ class Registered:
     notices: list = field(default_factory=list)     # 티켓 작업의 묶음과 관계 확인에서 알릴 것 (`#1387`)
     # 🔴 라운드 — 등록은 1, 개선요청은 큐가 열어 준 값 (사용자 결정 2026-09-05)
     round: int = 1
-    draft: object = None                            # 0단계 초안 — 있으면 아직 등록하지 않은 것이다 (`#1396`)
+    draft: object = None                            # 티켓 초안 — 있으면 아직 등록하지 않은 것이다 (`#1396`·`#1443`)
 
     def draft_reply(self) -> dict:
         """초안만 만든 호출의 응답 — 등록 도구와 통로가 같이 쓴다 (`#1396`)."""
         d = self.draft
         more = {"cycle": d.cycle, "not_assigned": list(d.left)} if d.cycle > 1 else {}
+        root = "" if d.parent else ". 부모로 쓸 일감을 정하지 않아 Root 티켓도 새로 만든다"
         return {"ok": True, "registered": False, "draft": d.id, "parent_issue": d.parent, "tickets": list(d.tickets),
                 "notices": list(d.notices), **more,
-                "note": "아직 아무것도 등록하지 않았다. 확정한 뒤 같은 내용에 draft 를 더해 다시 부르면 등록한다"}
+                "note": f"아직 아무것도 등록하지 않았다. 확정한 뒤 같은 내용에 draft 를 더해 다시 부르면 등록한다{root}"}
 
     @property
     def gate_checked(self) -> bool:
@@ -491,8 +492,8 @@ def register_work(
 ) -> Registered:
     """work 를 만들고 태스크를 등록한다.
 
-    0단계(`prefill=True`)는 두 번 부른다. `draft` 없이 부르면 아무것도 쓰지 않고 초안만 돌려주고, 확정한 초안의
-    id 를 주면 내용이 같을 때만 등록한다 (`#1396`).
+    작업 항목(`items`)이 있는 등록은 두 번 부른다. `draft` 없이 부르면 아무것도 쓰지 않고 초안만 돌려주고, 확정한
+    초안의 id 를 주면 내용이 같을 때만 등록한다. 0단계도, 티켓이 하나여도 같다 (`#1396`·`#1443`).
 
     `poster` 를 주입할 수 있는 이유는 테스트다 — 큐를 띄우지 않고 등록 규칙을 검증한다.
 
@@ -558,11 +559,11 @@ def register_work(
     try:
         plan = work_tickets.prepare(paths, specs, request, target_branch, want_prefill=prefill,
                                     parent_issue=parent_issue, rm=redmine)
-        shown = work_tickets.draft(title, request, plan) if plan and plan.phase else None
+        shown = work_tickets.draft(title, request, plan) if plan else None
     except (work_tickets.WorkTicketError, twin_base.TwinBaseError) as e:
         raise RegisterError(str(e)) from e
     if draft and not shown:
-        raise RegisterError("draft 는 0단계 등록에서만 쓴다")
+        raise RegisterError("draft 는 작업 항목(items)이 있는 등록에서만 쓴다")
     if shown and not draft:
         return Registered(work_id="", tasks=[], notices=plan.notices, draft=shown)
     if shown and draft != shown.id:

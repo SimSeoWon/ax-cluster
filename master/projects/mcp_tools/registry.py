@@ -255,7 +255,7 @@ def register_work_tool(
             "skeleton": "골조 텍스트", "target_file": "", "header_file": "",
             "depends_on": [], "requires": ["ue5"], "priority": 0}`
             `"items"` 를 모든 조각에 주면 Redmine 티켓으로 나간다(요청자가 마스터인 프로젝트만, `#1381`):
-            부모 일감과 분산작업 브랜치는 지금, 태스크마다 하위 티켓은 파견 직전에 생긴다. 골조는 올리지 않는다.
+            부모 일감과 분산작업 브랜치는 `draft` 로 확정할 때, 태스크마다 하위 티켓은 파견 직전에 생긴다. 골조는 올리지 않는다.
             `depends_on`(먼저 끝낼 조각의 stem)으로 이어졌거나 같은 파일을 맡은 조각은 한 태스크로 묶이고 그 순서로
             처리한다(`#1387`) — 새로 만들 클래스의 관계는 코드가 찾지 못하니 반드시 적는다. 기존 파일이 이어져 있는데
             관계가 없으면 등록을 멈춘다. 따로 해도 되면 `"separate": ["상대 stem"]` 을 적는다. 묶을 때 항목 번호를
@@ -270,8 +270,8 @@ def register_work_tool(
             둘 이상이면 사용자에게 물어 true 나 false 를 적는다. 비우면 등록을 멈춘다. 만들거나 고치는 클래스는
             조각의 `classes` 에 모두 적는다.
         parent_issue: 부모로 쓸 일감 번호. 인터뷰한 Root 일감을 적는다. 0단계에는 꼭 필요하고, 비우면 부모를 새로 만든다.
-        draft: 사용자가 확정한 초안의 값. 0단계는 이 칸 없이 먼저 불러 초안(`tickets`)을 받고, 사용자가 확정하면 같은
-            내용에 이 값을 더해 다시 부른다. 내용이 달라졌으면 거절한다.
+        draft: 사용자가 확정한 초안의 값. `items` 가 있는 등록은 이 칸 없이 먼저 불러 초안(`tickets`)을 받고, 사용자가
+            확정하면 같은 내용에 이 값을 더해 다시 부른다(`#1443`). 내용이 달라졌으면 거절한다.
     """
     try:
         raw = json.loads(specs_json)
@@ -284,7 +284,7 @@ def register_work_tool(
                             prefill=prefill, parent_issue=parent_issue, draft=draft)
     except (RegisterError, ConfigError, ValueError, TypeError) as e:
         return _fail(e)
-    if prefill and got.draft:
+    if any(s.items for s in specs) and got.draft:
         return json.dumps(got.draft_reply(), ensure_ascii=False)
     out = {
         "ok": got.ok,
