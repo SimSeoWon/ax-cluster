@@ -87,7 +87,7 @@ are NOT work.**
 
 🔴 [중요] **The pipeline's canonical shape is the user's 7 steps — 사용자 확정 2026-09-02.**
 Read them before planning anything in this area: memory `distributed-pipeline-intended-shape`.
-**In them the worker commits to its own sub-branch; the master assigns the next piece** (user 2026-10-31, `#860`). Every record
+**In them the worker commits to its own task branch; the master assigns the next piece** (user 2026-10-31, `#860`). Every record
 that says otherwise lost to those 7 steps on that date.
 
 The origin's "single writer" is the **verifying worker** (an epoch-fencing invariant), not the server.
@@ -99,17 +99,22 @@ The integrator is gone — `master/test_no_integrator.py` blocks its return.
 
 Workers return to `main`; branches are deleted only when reachable from `origin/main` (pre-push hook).
 
-🔴 **The pipeline — 정본 7단계 (사용자 확정 2026-09-02).** This is the shape to build toward;
-where today's code differs, that difference is a defect, not a variant:
+🔴 **The pipeline — 정본 7단계 (사용자 확정 2026-09-02 · 티켓 방식으로 갱신 2026-12-25 `#1474`).** This is
+the shape to build toward; where today's code differs, that difference is a defect, not a variant.
+지시서는 골조 주석이 아니라 **하위 티켓**이다 (`#1374`·`#1452`, AXCluster·언리얼 같음).
+브랜치 이름은 셋뿐이다: **메인 브랜치**(`main`) · **분산작업 브랜치**(`task/<work>/base`, Root 티켓이 관리) ·
+**태스크 브랜치**(`task/<work>/r<N>/<조각>`, 워커가 커밋).
 
-    1 요청(`.33`) → 마스터에 **컨텍스트 문서 요청**
-    2 `.33` 이 **모든 클래스의 동작을 계획**하고 **골조**를 만든다
-          골조 = 프로퍼티·메서드의 기본 정의 + 내용물은 **주석 작업지시서**(`[DOC]`·`[PSEUDO]`)
-    3 `.33` 이 골조를 **작업 브랜치 `task/<work>/base` 에 커밋**하고 마스터에 요청 (UHT 게이트)
-    4 마스터가 **골조 파일 기준으로** 서브태스크를 만들고
-          **작업 브랜치에서 갈라진 서브 브랜치를 조각마다 만들어**   [완료] 라이브 2026-09-03
-          워커에게 **브랜치 + 작업할 클래스**를 전달 · **병렬이 기본**  [완료] `.2`+`.43` 동시
-    5 워커가 🔴 **제미나이·로컬 LLM 까지 써서** 본문을 코드로 바꾸고  [완료] `work/lanes.py`
+    0 레드마인 일감을 정하고 → 인터뷰 → 스펙·플랜 (사용자 2026-12-25)
+          작업할 클래스가 **둘 이상**이면 분산을 묻는다. 허락하면 1로, 아니면 `.33` 에서 바로 작업한다
+          (`.33` 의 NS 체크아웃에서 로컬 브랜치 `issue/<번호>`). 묻지 않은 시작은 코드가 거절한다
+    1 요청자가 마스터에 **컨텍스트 문서 요청**
+    2 요청자가 할 일을 **작업 항목**으로 적는다. 클래스가 둘 이상이면 선언만 먼저 만드는 0단계를 쓸지 묻는다
+    3 **티켓 초안을 사용자에게 보이고** 확정하면 등록한다 (`parent_issue` = 그 일감이 Root 티켓)
+          → Root 티켓에 시작 리비전이 적히고 **분산작업 브랜치**가 만들어진다
+    4 마스터가 관계 있는 조각을 묶어 **하위 티켓**을 발행하고
+          분산작업 브랜치에서 갈라진 **태스크 브랜치**를 만들어 워커에게 티켓과 함께 전달 · **병렬이 기본**
+    5 워커가 🔴 **하위 티켓을 읽고** 제미나이·로컬 LLM 까지 써서 항목을 처리하고  [완료] `work/lanes.py`
           🔴 레인 순서의 정본은 `work/lanes.py` `DEFAULT_LANES` — 문서에 옮겨 적지 않는다
           (사용자 결정 2026-10-10 `#788`·`#840`: 클라우드 1차 · 로컬은 클라우드 전부 한도 소진 때만 ·
            09-06 의 「codex 1차 · claude 체인 밖」을 뒤집었다.
@@ -166,39 +171,32 @@ where today's code differs, that difference is a defect, not a variant:
                     부트스트랩이 `CodexSandboxUsers` 수정 ACE도 건다(`#698`, `906fe60`).
                     [주의] 첫 Kimodo 실증에서 실패 통보와 work 종결이 각각 누락됐다(`#700`·`#701`).
                     완료 훅 기록만 믿지 말고 큐의 terminal 상태를 함께 대조한다.
-          **자기 서브 브랜치에 커밋**하고                            [완료] 라이브 2026-09-03
+          **태스크 브랜치에 바로 커밋**하고 결과를 티켓에 남긴다 — 커밋 전에는 검사하지 않는다
           (끝나면 `main` 복귀 — 체크아웃된 브랜치는 정리에서 빠진다)  [완료] 실측
           🔴 **서버가 끝난 것을 확인하고 다음 조각을 배정한다** (사용자 확정 2026-10-31 —
                  종전 「워커가 다음 작업을 요청」(pull)은 폐기). 워커·요청자에는 **상주 데몬이
                  없다** — 서버(.57)가 SSH 로 총괄한다(`#860`). [주의] `#404`(09-12)가 `.2` 에
                  되살린 빌드 상주는 철회됐다 — 리포트 63 은 이력이다
-    6 모든 서브태스크가 끝나면 **요청한 `.33` 에 전달**               [완료] Redmine `[리뷰 요청]`
-          이슈가 실제로 발행된다 (`#350`·`#352`·`#354`) · `.33` 훅이 **세션 시작과 매 턴** 고지
+    6 모든 티켓이 끝나면 **요청자에게 전달** — Root 티켓에 노트 · `.33` 훅이 **세션 시작과 매 턴** 고지
           🔴 [완료] **라이브 완주 2026-09-10 23:12** — `work_completion.py` 훅(`asyncRewake`)이
                  `.33` 세션을 **사람 입력 없이 깨웠고 결과가 닿았다**. 등재→완주 7분 16초 ·
                  3/3 · 재시도 0 · 개입 0. 훅이 7분간 백그라운드로 큐를 따라간다 (리포트 60)
                  알림 채널은 **이 훅 하나로 확정**(`#356` 종결, 사용자 2026-10-05 — SMTP·n8n 안 씀)
-    7 🔴 **`.33` 이 서브 브랜치를 전부 「작업 브랜치」에 머지하고 한 번 검사한 뒤,
-          「버그냐 구조 수정이냐」를 묻고 그 브랜치를 한 칸 전진시킨다**  [완료] 라이브 2026-09-05
-          (8db9826→7c3e472 · 통합 빌드가 워커 산출물 버그 4건을 잡았다 · 결정은 이슈 노트로)
-          → `ax-advance` (`review.advance_work`) · `confirm=False` 기본 · 빌드 미측정도 거절
-          🔴 [중요] **요청자가 부르는 것은 셋이고, 갈래를 고르는 것은 `.33` 이다**
-            (사용자 확정 2026-09-05 — 마스터는 추론하지 않고 **입력으로** 받는다):
-              ① 등록      `register_work(title, specs)`             새 분산 작업 · round = 1
-              ② 개선요청   `improve_work(work_id, round=현재+1, …)`   ⑺ 전진 뒤 더 고칠 때
-              ③ 마감      `ax-review` → `finalize`                  작업 전체가 끝났을 때만
-            [중요] **`round` 는 명령이 아니라 확인이다** — 큐가 아는 값(현재+1)과 다르면 거절한다
-            [주의] 종전에는 ①에 `work_id` 를 실으면 ②였다. 한 입구에 두 뜻이라 라운드를
-              **상태로 추론**했고, 상태가 예상 밖이면 조용히 틀렸다(도는 중이면 지난 라운드에
-              섞이고, 마감된 work 엔 조각이 pending 으로 박힌다). 지금은 ①이 **거절**한다
-            → 다음 라운드 골조는 전진분의 `.h`/`.cpp` 에 지시 주석을 남겨 올린다
-              (`target_branch` 는 비운다 — 저장된 값이 이긴다)
-          [중요] **`main` 은 그보다 뒤다** — 작업 전체가 끝났을 때만 `ax-review` → `finalize`
-          [주의] 그 둘을 섞어 오지시를 냈다 (2026-09-04) — 라운드 직후 공지가 `main` 머지를
-            권했다. 사용자: *"리뷰 요청은 왜한건데? 전혀 다른 스킬을 요청한거 같은데"*
+    7 🔴 **요청자가 태스크 브랜치를 분산작업 브랜치에 머지하면서 한 번 확인한다** (언리얼 빌드는 `.33`)
+          티켓마다 결과를 보이고 → 문제 있는 티켓은 버리고 → 사용자가 확정하면 머지한다 → **만족했는지 묻는다**
+          · `.33` 은 `ax-advance` 의 `ticket-close.md` · 마스터는 `ax-plan/reference/prefill.md`
+          다음 셋 중 하나를 사용자가 고른다. 요청자가 입력으로 말하고 마스터는 추론하지 않는다:
+              다음 사이클   `improve_work(work_id, round=현재+1, …)` — 값이 큐와 다르면 거절한다
+              되돌림        그 사이클을 되돌리는 커밋 (`ax-review` 의 `ticket-apply.md`)
+              메인 브랜치 적용   안 끝난 플랜 태스크·완료 조건을 먼저 묻고, 합쳐 빌드해 보인 뒤 적용한다
+          원격 브랜치는 적용 뒤 사용자가 시킬 때 한 번에 정리한다
+
+[주의] **항목 없이 골조로 등록하는 길은 옛 방식이다** — 코드에 아직 남아 있고, 티켓 방식 언리얼 실증이 통과하면
+지운다(`#1452` U6). 그 길의 명령은 `ax-advance`(라운드 전진) · `ax-review` → `finalize` 다. 새 작업에 쓰지 않는다.
 
 [주의] **The four deterministic gates stay** (층1 · 층2 grounding · 조각별 UE5 빌드 · RunTests —
-detail in `3-work-pipeline.md`). 정본이 바꾸는 것은 **누가 쓰고 누가 묻는가**이고, 게이트가
+detail in `3-work-pipeline.md`). They belong to the old skeleton path; ticket works are checked once, at merge (`#1412`).
+정본이 바꾸는 것은 **누가 쓰고 누가 묻는가**이고, 게이트가
 판정한다는 원칙은 그대로다. The origin agrees: its per-task verify is static-only and a
 **통합 빌드** on the feature branch is what catches cross-file breakage.
 

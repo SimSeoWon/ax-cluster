@@ -83,7 +83,7 @@ def test_unchanged() -> None:
     # 🔴 2026-09-04 — `ax-advance` 추가 (정본 ⑺ 라운드 종결 · `ax-review` 와 다른 단계)
     # 🔴 2026-09-16 — `ax-fix` 추가 (`#630` · 리뷰·플랜 수정 항목)
     # 2026-10-09 — `ax-gemini` 추가 (대화형 리서치·보고서 위임 · 사용자 결정)
-    # 🔴 2026-11-05 — `ax-issue` 추가 (`#884` T6 · Redmine 일감을 worktree 에서 · 마스터와 같은 흐름)
+    # 🔴 2026-11-05 — `ax-issue` 추가 (`#884` T6 · Redmine 일감을 로컬 브랜치에서 · 마스터와 같은 규칙)
     check("요청자 스킬 불변",
           bundle.skills_for("requester")
           == ("ax-request", "ax-ontology", "ax-advance", "ax-review", "ax-fix", "ax-gemini", "ax-issue",

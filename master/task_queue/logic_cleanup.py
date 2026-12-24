@@ -287,6 +287,41 @@ def create_work_issue_async(idx: TaskIndex, work_id: str):
     _spawn_redmine_job(idx.root, _job)
 
 
+def _ticket_note(work: dict, prof: dict, branch: str, done: list, lost: list, more: list) -> str:
+    """티켓으로 도는 작업의 사이클이 끝났을 때 Root 티켓에 적는 글 (`#1474`).
+
+    `done` 은 `(태스크 브랜치, 파일)`, `lost` 는 `(파일, 사유)` 다. 자동 경로로 세션에 닿으므로 사실만 적는다.
+    """
+    wid, failed = work.get("work_id"), len(lost)
+    here = f'"<backends.python>" .ax/lib/axmaster/clientside/ticket_close.py show {wid}'
+    there = f"python -m master.work.prefill_close show {wid} --repo <운영 저장소>"
+    on_master = f"- 결과 보기: `{there}` · 순서는 `master/skills/ax-plan/reference/prefill.md`"
+    on_shop = f"- 결과 보기: 체크아웃에서 `{here}` · 순서는 `ax-advance` 스킬의 `reference/ticket-close.md`"
+    if prof["kind"] == "master":
+        where = ["요청자는 마스터다.", on_master]
+    elif prof["kind"] == "workshop":
+        where = [f"요청자는 {' · '.join(f'`{_host_label(h)}`' for h in prof['hosts'])} 다.", on_shop]
+    else:
+        where = [_unset_reason_line(prof), f"{on_master} (마스터가 요청자일 때)", f"{on_shop} (작업 PC 가 요청자일 때)"]
+    lines = [
+        f"사이클 {int(work.get('round') or 1)} 의 티켓이 모두 끝났다" + (" — 일부는 실패했다" if failed else ""),
+        "",
+        f"- work_id: {wid}",
+        f"- 분산작업 브랜치: `{branch}`",
+        f"- 성공한 티켓 {len(done)}개, 실패한 티켓 {failed}개." + (" 실패한 티켓을 버리면 나머지를 머지할 수 있다." if failed else ""),
+        "",
+        "커밋은 태스크 브랜치에만 있다. 티켓과 맞는지와 합친 상태의 검사는 분산작업 브랜치에 머지하기 전에 한 번에 본다.",
+        "메인 브랜치는 바뀌지 않았다.",
+        "",
+        "## 태스크 브랜치",
+        "",
+        *(f"- `{name}` — `{path}`" for name, path in done),
+    ]
+    if lost:
+        lines += ["", "## 실패 사유", "", *(f"- {path}: {why or '사유 없음'}" for path, why in lost)]
+    return "\n".join([*lines, *more, "", "## 결과를 보는 곳", "", *where])
+
+
 def _try_create_review_issue_async(idx: TaskIndex, work_id: str,
                                     build_status: str = "passed",
                                     build_log_tail: str = "",
@@ -602,24 +637,13 @@ def _try_create_review_issue_async(idx: TaskIndex, work_id: str,
             description = "\n".join(lines)
             if merge_status in ("rejected", "cancelled"):
                 subject = f"[분산 작업 종결 — {merge_status}] {title}"
-                ending = ["작업은 실패·취소로 종결됐으며 통합·전진 대기 대상이 아니다."]
-                if merge_status == "rejected" and wmeta.get("tickets") and tasks_v:
-                    # `#1447` — 티켓 작업은 실패한 티켓만 버리고 나머지를 머지할 수 있다 (`#1412`)
-                    lost = len(tasks_f) + len(tasks_iu)
-                    ending = [
-                        f"성공한 티켓 {len(tasks_v)}개, 실패한 티켓 {lost}개. "
-                        "실패한 티켓을 버리면 나머지를 머지할 수 있다.",
-                        f"- 결과 보기: `python -m master.work.prefill_close show {work_id} --repo <정본 체크아웃>`",
-                        "- 버리고 머지하는 순서: `master/skills/ax-plan/reference/prefill.md` "
-                        "「결과를 보고, 버릴 것은 버리고 머지한다」",
-                    ]
                 description = "\n".join([
                     f"라운드 {_r} 종결 — {merge_status}",
                     f"- work_id: {work_id}",
                     f"- 완료 {len(tasks_v)} / 실패 {len(tasks_f)} / 취소 {len(tasks_c)} / 할 일 없음 {len(tasks_nw)}"
                     + (f" / 요청자 인계 {len(tasks_ho)}" if tasks_ho else "")
                     + (f" / 인프라 판단 불가 {len(tasks_iu)}" if tasks_iu else ""),
-                    *ending,
+                    "작업은 실패·취소로 종결됐으며 통합·전진 대기 대상이 아니다.",
                     "하위 태스크의 verified 이력은 보존한다.",
                     # 🔴 `#821` (사용자 결정 2026-10-13) — 반려 work 의 브랜치는 지우지 않는다.
                     #    취소(cancelled) work 은 종전대로 마스터 정리 주기(#787)가 지운다.
@@ -637,7 +661,18 @@ def _try_create_review_issue_async(idx: TaskIndex, work_id: str,
                     *iu_section,
                 ])
 
-            if execution["rework_required"]:
+            # `#1474` — 티켓 작업은 골조 방식과 머지하는 곳도 명령도 다르다. 성공한 티켓이 없거나 취소된 작업은 위의 글 그대로다
+            tickets = wmeta.get("tickets") and tasks_v and merge_status != "cancelled"
+            if tickets:
+                more = iu_section
+                if build_failed:
+                    more = [*more, "", "## 합친 상태의 검사 실패", "", build_error or "사유 기록 없음", "```", build_log_tail[-2500:], "```"]
+                description = _ticket_note(
+                    {**wmeta, "work_id": work_id}, prof, target_branch,
+                    [(_branch_of(t), t.get("target_file", "")) for t in tasks_v],
+                    [*fail_details, *((files, why) for _, files, why, _ in iu_details)], more)
+
+            if execution["rework_required"] and not tickets:
                 description += "\n\n" + "\n".join([
                     "## 골조 수정 후 재작업 필요",
                     "할당 가능한 조각과 실행 중인 조각이 없다. 골조 실패 조각의 재작업 판단이 필요하다.",

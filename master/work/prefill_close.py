@@ -461,6 +461,16 @@ def merge(repo, work_id: str, *, seen: str, opinion: str, build_fn=None, api=Non
     return {**out, "ok": True, "recorded": True, "name": r.name}
 
 
+def merged_text(got: dict) -> str:
+    """머지한 뒤 보일 글 — 사용자에게 물을 것까지 (`#1474`)."""
+    return "\n".join([
+        f"{got['name']} 끝남 — {got['end_rev']}", "",
+        "이어서 사용자에게 묻는다: 결과에 만족하나?",
+        "- 더 할 일이 있으면 다음 사이클을 연다",
+        "- 다 끝났으면 메인 브랜치에 적용한다",
+        "- 마음에 안 들면 이 사이클을 되돌린다"])
+
+
 def _build_fn(repo, r: Ready):
     """프로젝트 종류에 맞는 통합 검사 — ⑦ 준비와 같은 것을 쓴다."""
     try:
@@ -494,7 +504,7 @@ def main(argv=None, *, api=None, rm=None, build_fn=None) -> int:
         return 0 if got["ok"] else 1
     if ns.step == "merge":
         got = merge(ns.repo, ns.work_id, seen=ns.seen, opinion=ns.opinion, build_fn=build_fn, api=api, rm=rm)
-        print(f"{got['name']} 끝남 — {got['end_rev']}" if got["ok"] else f"멈췄다 — {got['why']}")
+        print(merged_text(got) if got["ok"] else f"멈췄다 — {got['why']}")
         return 0 if got["ok"] else 1
     rm = CB.port(rm)
     try:

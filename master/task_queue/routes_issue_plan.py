@@ -31,6 +31,7 @@ class IssueStartReq(_IssueReq):
     branch: str = ""
     start_rev: str = ""
     check_only: bool = False
+    distribute_answer: str = ""      # #1474 — 분산하지 않겠다는 사용자의 말
 
 
 class IssueFinishReq(_IssueReq):
@@ -161,10 +162,12 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
     #    (200 + ok:false · `step: requester`). 작성 계열은 `ax-projects` 도구에서만 기록된다. plan 셋은 그대로다.
     @app.post("/api/v1/issue/start")
     def issue_start_ep(req: IssueStartReq):
-        """요청자 일감 시작 기록 — 플랜 판정 · 잠금 · 시작 노트 (`check_only` 는 쓰기 0)."""
-        from .. import issue_infra as INF
-        return ctx._issue_call("start", req, lambda p: INF.infra_start(
-            p, req.issue_id, branch=req.branch, start_rev=req.start_rev, check_only=req.check_only))
+        """요청자 일감 시작 기록 — 플랜 판정 · 분산 제안의 답 · 잠금 · 시작 노트 (`check_only` 는 쓰기 0)."""
+        from .. import distribute_ask, issue_remote
+        return ctx._issue_call("start", req, lambda p: distribute_ask.start(
+            req.issue_id, req.distribute_answer, req.check_only,
+            lambda only: issue_remote.infra_start(p, req.issue_id, branch=req.branch, start_rev=req.start_rev, check_only=only),
+            getter=issue_remote.default_getter, noter=issue_remote.default_noter))
 
     @app.post("/api/v1/issue/finish")
     def issue_finish_ep(req: IssueFinishReq):

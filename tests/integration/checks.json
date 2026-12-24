@@ -1540,6 +1540,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_ticket_flow.py",
+    "count_pattern": "(?m)^OK test_ticket_flow: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_pre_tool_guard.py",
     "count_pattern": "(?m)^OK test_pre_tool_guard: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 120

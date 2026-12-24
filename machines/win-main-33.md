@@ -57,9 +57,14 @@ Cluster-wide rules live in [`sim-desktop.md`](sim-desktop.md); repo rules in
 (사용자 결정 2026-09-05: *"당연히 .33 메인 작업 컴퓨터에서 스스로 분리해서 요청해야 하니까"*).
 셋은 **서로 다른 호출**이고, 라운드 값은 **확인용**이다(큐가 아는 현재+1 과 다르면 거절된다):
 
-    ① 등록      `register_work(title, specs)`                  새 분산 작업 · round = 1
-    ② 개선요청   `improve_work(work_id, round=현재+1, specs)`    ⑺ 전진 뒤 더 고칠 것이 있을 때
-    ③ 마감      `ax-review` → `finalize_work(confirm=True)`     `main` 머지 · 이슈 「완료」
+    ① 등록        `register_work(title, specs)`                  새 분산 작업 · 티켓 초안을 보이고 확정받는다
+    ② 다음 사이클   `improve_work(work_id, round=현재+1, specs)`    머지한 뒤 더 고칠 것이 있을 때
+    ③ 적용        `ax-review` 의 `reference/ticket-apply.md`      메인 브랜치에 적용 · Root 티켓 「완료」
+
+순서는 `#1474` 에서 정했다: 일감 → 인터뷰 → 스펙·플랜 → 작업할 클래스가 둘 이상이면 분산을 묻는다 → 허락하면 위 ①,
+아니면 이 기계에서 로컬 브랜치 `issue/<번호>` 로 바로 작업한다. 분산하면 하위 티켓이 끝난 뒤 `ax-advance` 의
+`reference/ticket-close.md` 로 분산작업 브랜치에 머지하고 만족했는지 묻는다. 골조로 등록하고 `finalize_work` 로
+닫는 길은 옛 방식이다.
 
 [주의] 종전에는 ①에 `work_id` 를 실으면 ②가 됐다 — 한 입구에 두 뜻이라 라운드를 **상태로
 추론**했고, 상태가 예상 밖이면(도는 중 · 마감됨) 조각이 지난 라운드에 섞이거나 pending 에 박혀

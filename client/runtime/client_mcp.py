@@ -285,7 +285,7 @@ def tool_list_works(api, status: str = "") -> dict:
         works = [w for w in works if w.get("merge_status") == status]
     slim = [{"work_id": w.get("work_id"), "title": w.get("title"),
              "merge_status": w.get("merge_status"), "target_branch": w.get("target_branch"),
-             "total": w.get("total"), "created": w.get("created")} for w in works]
+             "total": w.get("total"), "created": w.get("created"), "tickets": bool(w.get("tickets"))} for w in works]
     return {"count": len(slim), "works": slim}
 
 
@@ -946,7 +946,7 @@ def tool_create_review_tickets(api, args: dict) -> dict:
 
 
 # ── 일감 흐름·플랜 (`#884` T6) — 8101 `/api/v1/issue/*`·`/api/v1/plan/*` 대행 ─────────────────
-# [중요] **git 은 이 기계(요청자 worktree)가 하고 인프라는 기록만 한다** — 잠금·마감 추적·Redmine 노트.
+# [중요] **git 은 이 기계(요청자 체크아웃)가 하고 인프라는 기록만 한다** — 잠금·마감 추적·Redmine 노트.
 #    마스터 로컬 흐름(`issue_flow`)과 같은 함수(`master/issue_infra.py`)가 서버에서 돈다.
 #    🔴 `#933` — 마감(`issue_finish`)의 끝 해시만은 이 파일이 체크아웃 git 에서 **읽는다**(`issue_branch_end`).
 #    세션이 해시를 적어 넣는 자리를 없앤 것이다. 서버도 Gitea 저장소에서 범위를 다시 확인한다.
@@ -975,7 +975,7 @@ def tool_issue_start(api, args: dict) -> dict:
     payload = {"issue_id": _issue_id(args.get("issue_id"))}
     if args.get("check_only"):
         payload["check_only"] = True
-    for k in ("branch", "start_rev"):
+    for k in ("branch", "start_rev", "distribute_answer"):
         v = str(args.get(k) or "").strip()
         if v:
             payload[k] = v
@@ -2120,7 +2120,8 @@ TOOLS.extend([
                     "plan_set 을 부른다. 고치면 다시 제안하고 최신 제안이 기준이다. 응답에 diagnostics.strategy_ask "
                     "가 있으면 사용자에게 묻고 고른 전략을 strategy 로 실어 다시 제안한다. 응답에 open_decisions_ask "
                     "가 있으면 스펙 열린 결정에서 플랜·구현으로 미룬 줄(D1..Dn)이다 — 줄마다 이 플랜에서 정할지(답) "
-                    "어느 태스크에서 정할지 사용자에게 묻고 open_decisions 로 실어 다시 제안한다(없으면 새 플랜 등록 거절).",
+                    "어느 태스크에서 정할지 사용자에게 묻고 open_decisions 로 실어 다시 제안한다(없으면 새 플랜 등록 거절). "
+                    "응답에 distribute_ask 가 있으면 플랜 동의를 받은 뒤 분산 작업으로 할지 묻는다(#1474).",
      "inputSchema": {"type": "object", "required": ["issue_id", "tasks", "checklist", "why"], "properties": {
          "issue_id": {"type": "integer"},
          "tasks": {"type": "array", "items": {"type": "object", "required": ["id", "goal"]}},
@@ -2234,14 +2235,16 @@ TOOLS.extend([
                     "check_only=true 는 판정과 잠금 상태만 돌려주고 아무것도 쓰지 않는다. 기록 호출은 "
                     "branch=issue/<N> 과 그 브랜치의 시작 리비전(start_rev, origin/main 해시)을 싣는다. "
                     "같은 일감이 보류 중이면 잠금을 재개하고 「재개」 노트를 남긴다(resumed). "
-                    "git(worktree·브랜치)은 이 도구가 만지지 않는다. "
+                    "작업할 클래스가 둘 이상인데 사용자에게 분산 작업을 묻지 않았으면 step=distribute 와 물을 말로 거절한다(#1474). "
+                    "git 브랜치는 이 도구가 만지지 않는다. "
                     "마스터가 요청자인 프로젝트(requester: master)는 issue_start·issue_finish·issue_pause·"
                     "issue_cancel 이 step=requester 로 거절된다(#931).",
      "inputSchema": {"type": "object", "required": ["issue_id"], "properties": {
          "issue_id": {"type": "integer"},
          "check_only": {"type": "boolean", "default": False},
          "branch": {"type": "string", "description": "issue/<N>"},
-         "start_rev": {"type": "string", "description": _SHA_DESC + " — worktree 를 만든 origin/main"}}}},
+         "start_rev": {"type": "string", "description": _SHA_DESC + " — 브랜치를 딴 origin/main"},
+         "distribute_answer": {"type": "string", "description": "분산 작업으로 하지 않겠다는 사용자의 말 그대로"}}}},
     {"name": "issue_finish",
      "description": "일감 종료를 마스터에 기록한다 — issue/<N> 을 origin main 에 push 한 뒤, 로컬 브랜치를 지우기 "
                     "전에 부른다. 일감 번호만 넘긴다: 끝 해시는 이 도구가 체크아웃의 git(issue/<N>)에서 읽고, "
@@ -2265,7 +2268,7 @@ TOOLS.extend([
                       "description": "생략한다 — 제목은 서버가 git 에서 구한다"}}}},
     {"name": "issue_pause",
      "description": "진행 중인 일감을 보류로 기록한다 — 프로젝트 트윈의 잠금을 보류로 옮기고 Redmine 「보류」 "
-                    "노트를 남긴다. 브랜치·worktree 는 그대로 남는다. 재개는 issue_start 다.",
+                    "노트를 남긴다. 로컬 브랜치는 그대로 남는다. 재개는 issue_start 다.",
      "inputSchema": {"type": "object", "required": ["issue_id"], "properties": {
          "issue_id": {"type": "integer"},
          "end": {"type": "string", "description": _SHA_DESC + " — 보류 시점의 issue/<N> 끝"}}}},
@@ -2273,7 +2276,7 @@ TOOLS.extend([
      "description": "일감 작업 취소. confirm=false(기본)는 잠금 상태와 보낸 커밋 목록으로 미리보기만 한다(쓰기 0). "
                     "confirm=true 는 잠금 해제 → Redmine 「취소」 노트(커밋 목록·브랜치 운명)를 남긴다. "
                     "응답의 branch_delete_allowed 가 참일 때만 브랜치 삭제가 노트와 일치한다. "
-                    "git(worktree·브랜치)은 이 도구가 만지지 않는다.",
+                    "git(로컬 브랜치)은 이 도구가 만지지 않는다.",
      "inputSchema": {"type": "object", "required": ["issue_id"], "properties": {
          "issue_id": {"type": "integer"},
          "confirm": {"type": "boolean", "default": False},

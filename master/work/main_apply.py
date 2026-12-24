@@ -1,8 +1,8 @@
 """분산작업 브랜치를 메인 브랜치에 적용한다 — 합친 결과를 검사해 보이고, 사용자가 승인하면 마감 기록까지 잇는다 (`#1439`).
 
     show    메인 브랜치와 옆의 임시 폴더에서 합쳐, 들어갈 티켓과 파일을 보이고 전수 검사와 Root 티켓의 실측 케이스를 돌린다
-            → 모두 통과했을 때만 확인 값을 준다. 메인 브랜치와 티켓은 바꾸지 않는다
-    apply   두 브랜치가 사용자가 본 것과 같을 때만 메인 브랜치에 push 한다
+            → 모두 통과했을 때만 확인 값을 준다. 메인 브랜치와 티켓은 바꾸지 않는다. Root 의 플랜에 안 끝난 것이 있으면 함께 보인다
+    apply   두 브랜치가 사용자가 본 것과 같고 플랜이 끝났을 때만 메인 브랜치에 push 한다 (`#1474`)
             → 운영 저장소를 맞추고, 마감 추적에 올려 자동 리뷰를 잇고, Root 티켓을 닫는다
 
 apply 는 도중에 끊기면 같은 명령을 다시 불러 남은 것만 한다. 원격 브랜치는 지우지 않는다(`branch_clean`). 재기동 · 실물 시험 ·
@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import cycle_block as CB
+from .. import plan_block as PB
 from .. import ticket_block as TB
 from .. import tickets as TK
 from . import prefill_close as PC
@@ -55,6 +56,7 @@ class Plan:
     main: str                   # 넣기 전의 메인 브랜치
     end: str                    # 분산작업 브랜치의 끝
     merge: str = ""             # 이미 들어갔으면 그 머지 커밋
+    open: tuple = ()            # Root 의 플랜에서 안 끝난 태스크와 확인하지 않은 완료 조건
 
     @property
     def work_id(self) -> str:
@@ -133,8 +135,12 @@ def load(repo, work_id: str, *, api, rm, place) -> Plan:
         if tip != end:
             raise CloseError(f"분산작업 브랜치가 마지막 사이클 뒤에 바뀌었다 — 끝 {end[:12]} · 지금 {tip[:12] or '없음'}")
     got = rm.get_issue(issue)
+    try:
+        left = () if merge else tuple(PB.open_items(PB.parse(got.get("description") or "")))
+    except PB.PlanError as e:
+        raise CloseError(f"Root 티켓 #{issue} 의 플랜을 읽지 못했다 — {e}") from e
     cases, mark = place.cases(issue, got, bool(merge))
-    return Plan(work, tuple(tasks), issue, section, got, tuple(cases), mark, before or main, end, merge)
+    return Plan(work, tuple(tasks), issue, section, got, tuple(cases), mark, before or main, end, merge, left)
 
 
 def _approved(issue: int, body: str, journals) -> str:
@@ -214,6 +220,9 @@ def show(repo, work_id: str, *, api=None, rm=None, root=None, project: str = PRO
     out = [head, "", f"확인 값 `{p.seen}`" if ok else "검사가 실패해 적용할 수 없다", "", "### 들어갈 티켓", "", *go,
            *(["", "### 들어가지 않는 티켓", "", *left] if left else []), "", f"### 바뀌는 파일 {len(files)}개", "", *(f"- {f}" for f in files),
            "", "### 합친 상태의 검사", "", *map(_line, results)]
+    if p.open:
+        out += ["", "### 플랜에서 안 끝난 것", "", *(f"- {line}" for line in p.open), "",
+                "사용자에게 하나씩 묻고 답을 플랜에 적은 뒤에 적용할 수 있다. 적어도 확인 값은 그대로다."]
     for r in results:
         if not r["ok"]:
             out += ["", f"#### {r['id']} 끝부분", "", *("    " + t for t in r["tail"])]
@@ -351,6 +360,8 @@ def apply(repo, work_id: str, *, seen: str, opinion: str, api=None, rm=None, roo
         out["parent"] = p.parent
         if seen != p.seen:
             return stop(f"사용자가 본 것과 다르다 (본 것 {seen or '없음'} · 지금 {p.seen}) — 다시 보이고 승인받는다")
+        if p.open:
+            return stop(f"Root 티켓 #{p.parent} 의 플랜에 안 끝난 것이 있다 — {' · '.join(p.open)}. 사용자에게 묻고 답을 플랜에 적은 뒤 다시 한다")
         if not p.merge:
             place.allow(p)
     except CloseError as e:

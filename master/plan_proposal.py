@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 
+from master import distribute_ask
 from master import plan_block as PB
 from master import spec_block as SB
 
@@ -381,6 +382,7 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
     응답 `open_decisions_ask` 로 묻는다. 이미 플랜이 있는 일감의 재제안은 지정을 기록만 한다(소급 없음).
     `#1283` — `linked(project, issue_id)`(기본 `_default_linked`)가 돌려준 H 는 이 일감이 고칠 대상이라 전략 질문에서
     뺀다. 읽기 실패면 빼지 않고 지금처럼 묻는다(`diagnostics.linked_error`). 대역 호출은 `linked` 를 줄 때만 읽는다.
+    `#1474` — 작업할 클래스가 둘 이상이면 응답 `distribute_ask` 가 플랜에 동의받은 뒤 물을 것을 싣는다.
     """
     if diagnose is None and getter is None and noter is None:
         diagnose = _default_diagnose
@@ -432,6 +434,9 @@ def propose(issue_id, tasks, checklist, why: str, *, autonomy=None, getter=None,
     res = {"ok": True, "issue_id": issue_id, "tasks": [t["id"] for t in norm],
            "checklist": [c["id"] for c in cl], "autonomy": value, "next": "동의를 받아 plan_set(user_answer=…)",
            "log": [f"[plan_proposal] #{issue_id} 제안 — 태스크 {len(norm)} · 체크리스트 {len(cl)} · 자율성 {value:g}"]}
+    need = distribute_ask.ask(t["target"] for t in norm)     # #1474 — 클래스가 둘 이상이면 분산 작업을 묻는다
+    if need:
+        res["distribute_ask"] = need
     if diagnose is not None:
         if diag:
             res["diagnostics"] = diag

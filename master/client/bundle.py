@@ -156,6 +156,7 @@ PAYLOAD_BY_ROLE = {
                   _pair("work/prefill_close.py"), _pair("work/ticket_check.py"), _pair("work/cpp_ticket.py"),
                   _pair("work/prefill.py"), _pair("work/pyskel.py"), _pair("work/work_groups.py"),
                   _pair("graph/parse.py"), _pair("ticket_block.py"), _pair("cycle_block.py"), _pair("tickets.py"),
+                  _pair("plan_block.py"),
                   # `#1467` — 되돌리기·메인 브랜치 적용·브랜치 정리
                   _pair("clientside/ticket_apply.py", "client/runtime/ticket_apply.py"),
                   _pair("work/cycle_revert.py"), _pair("work/main_apply.py"), _pair("work/branch_clean.py")),
@@ -939,16 +940,15 @@ def managed_block(project: str, facts: HostFacts) -> str:
          "있을 수 있고 `.uasset` 은 되살릴 수 없다. 작업은 `attempt/<task_id>/<workshop>/<ts>` 에서."
          if facts.role == "worker" else
          "\n".join([
-             "[중요] **분기 — 직접 처리 vs 분해·분배** (원전 규칙 그대로 이식 · 사용자 재확인 2026-08-20).",
-             "**결정은 사용자다. 시스템 규모는 자동 트리거가 아니다.**",
+             "[중요] **분기 — 직접 처리 vs 분해·분배** (기준은 클래스 수 · 사용자 2026-12-25, `#1474`).",
+             "**결정은 사용자다.** Redmine 일감이면 `ax-issue` 로 플랜까지 마친 다음에 묻는다.",
              "",
              "| 요청 | 어디서 |",
              "|---|---|",
-             "| 「X 기능 구현해줘」·「이 코드 리팩터링」 — **단일 클래스·기존 클래스 미세 수정** "
+             "| 「X 기능 구현해줘」·「이 코드 리팩터링」 — **작업할 클래스가 하나** "
              "| **여기서 직접 처리한다** — 요청한 기계가 하는 것이 빠르다 |",
-             "| 「X 시스템 추가」·「Y 기능 만들어줘」 — **신규 파일 3개 이상 + 클래스 간 상속/포함/"
-             "import 관계**, 또는 **여러 클래스가 묶이는 신규 시스템** | 마스터에 등재(`ax-request`)해 "
-             "분해·분배 |",
+             "| 「X 시스템 추가」·「Y 기능 만들어줘」 — **작업할 클래스가 둘 이상**"
+             "(새로 만들든 고치든) | 분산 작업을 제안하고, 하겠다고 하면 마스터에 등재(`ax-request`)한다 |",
              "",
              "애매하면 **a/b/c 를 모두 제시하고 사용자가 고른다** — a) 마스터 등재로 분산 · "
              "b) 여기서 직접 작성(브랜치 격리 없이 즉시, `main` 또는 사용자 지정 브랜치) · "

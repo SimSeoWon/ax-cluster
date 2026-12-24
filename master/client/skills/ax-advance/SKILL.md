@@ -39,7 +39,7 @@ description: 분산 작업 한 라운드를 종결하고 작업 브랜치를 한
 ## 0. [중요] 먼저 — 이 스킬인지 `ax-review` 인지 가른다
 
 🔴 **티켓으로 요청한 작업이면 아래 절차를 쓰지 않는다** (`#1461`). `ax-client:get_work` 의 `work.tickets` 가 true 면
-[reference/ticket-close.md](reference/ticket-close.md) 를 읽고 그대로 한다 — 티켓마다 결과를 보이고, 고른 것을 버리고, 확정받아 머지한다.
+[reference/ticket-close.md](reference/ticket-close.md) 를 읽고 그대로 한다 — 티켓마다 결과를 보이고, 고른 것을 버리고, 확정받아 머지한 뒤 만족했는지 묻는다.
 1절부터 7절까지는 골조 방식 이야기다.
 
 **오늘(2026-09-04) 내가 그 둘을 섞어 오지시를 냈다.** 라운드가 끝났는데 공지가

@@ -456,6 +456,8 @@ def test_issue_tools_queue_delegation():
              {"issue_id": 7, "check_only": True}),
             ("issue_start", {"issue_id": 7, "branch": "issue/7", "start_rev": a}, "/api/v1/issue/start",
              {"issue_id": 7, "branch": "issue/7", "start_rev": a}),
+            ("issue_start", {"issue_id": 7, "check_only": True, "distribute_answer": " 여기서 하자 "}, "/api/v1/issue/start",
+             {"issue_id": 7, "check_only": True, "distribute_answer": "여기서 하자"}),              # #1474
             ("issue_finish", {"issue_id": 7}, "/api/v1/issue/finish", {"issue_id": 7, "end": tip}),
             ("issue_finish", {"issue_id": 7, "check_only": True, "base": a, "end": tip.upper(), "hashes": [tip],
                               "subjects": ["수정"]},

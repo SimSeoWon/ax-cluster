@@ -262,13 +262,16 @@ class TerminalTests(unittest.TestCase):
         plain = self.notify()[0]
         self.assertIn(old, plain)                                       # 티켓 작업이 아니면 그대로
         self.work.update(tickets=True, noticed_round=0)
-        said = self.notify()[0]
-        self.assertNotIn("대상이 아니다", said)
-        self.assertIn("성공한 티켓 1개, 실패한 티켓 1개. 실패한 티켓을 버리면 나머지를 머지할 수 있다.", said)
-        self.assertIn(f"prefill_close show {self.wid} ", said)
-        self.assertIn("actual detail", said)
-        lines = [ln for ln in said.splitlines() if ln not in plain.splitlines()]
-        self.assertEqual(len(lines), 3)                                 # 다른 줄은 바뀌지 않는다
+        on_master, on_shop = f"prefill_close show {self.wid} ", f"ticket_close.py show {self.wid}"
+        for kind, want in (("master", (True, False)), ("workshop", (False, True)), ("unset", (True, True))):
+            prof = {"kind": kind, "hosts": ["192.168.0.33"], "why": "missing", "value": ""}
+            self.work.update(noticed_round=0)
+            with patch.object(C, "_requester_profile", lambda *a: prof):    # 실제 설정을 읽지 않는다
+                said = self.notify()[0]
+            self.assertNotIn("대상이 아니다", said)
+            self.assertIn("성공한 티켓 1개, 실패한 티켓 1개. 실패한 티켓을 버리면 나머지를 머지할 수 있다.", said)
+            self.assertEqual((on_master in said, on_shop in said), want)    # 그 기계의 명령만 적는다 (#1474)
+            self.assertIn("actual detail", said)
         self.work.update(merge_status="cancelled", noticed_round=0)
         self.assertIn(old, self.notify()[0])                            # 취소된 작업은 그대로
 
