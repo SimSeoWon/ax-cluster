@@ -119,10 +119,11 @@ class Committed:
     #    비어 있으면 **모른다**는 뜻이고, 0 이 아니다.
     usage: dict = field(default_factory=dict)
     seconds: float = 0.0                            # 본문 작성에 걸린 시간
+    read: bool = True                               # 본문을 되읽었나 — 티켓 작업은 읽지 않는다 (`#1412`)
 
     @property
     def missing(self) -> list:
-        return [w for w in self.want if not (self.files.get(w) or "").strip()]
+        return [w for w in self.want if not (self.files.get(w) or "").strip()] if self.read else []
 
     @property
     def ok(self) -> bool:
@@ -142,7 +143,7 @@ class Committed:
             return (f"[완료] 할 일이 없는 조각이었다 — 골조에 `[PSEUDO]` 가 0개다 "
                     f"({self.branch} · 파일 {len(self.files)}). 커밋 없음이 정상이다")
         if self.ok:
-            return f"[완료] {self.branch} ← {self.head[:8]} · 파일 {len(self.files)}"
+            return f"[완료] {self.branch} ← {self.head[:8]} · 파일 {len(self.files if self.read else self.want)}"
         bits = [f"[중요] {self.stage or '미상'}"]
         if self.reason:
             bits.append(self.reason)
@@ -248,11 +249,12 @@ def return_home_command(facts, home: str = HOME_BRANCH, branch: str = "",
     return f'{cd} && git reset --hard -q HEAD && git clean -fdq && ' + " && ".join(steps)
 
 
-def commit_command(facts, branch: str, task_id: str, targets, message: str = "") -> str:
+def commit_command(facts, branch: str, task_id: str, targets, message: str = "", *, absent_ok: bool = False) -> str:
     """원전 `git_ops.commit_and_push` 의 한 줄판. **명시 add — `add -A` 는 쓰지 않는다.**
 
     [중요] 전수 add 를 금지하는 이유는 원전과 같다 — 사람의 WIP 를 삼킨다. 대상은 큐 레코드가
     준 목록뿐이고, 그 목록은 판정(`want`)과 **같은 하나**에서 나온다.
+    `absent_ok` 면 만들지 않은 파일을 건너뛴다 — 티켓 작업은 머지할 때 그것을 본다 (`#1412`).
     """
     if not targets:
         raise DispatchError(f"{task_id}: 커밋할 대상 파일이 없다 — 빈 커밋을 만들지 않는다")
@@ -267,7 +269,8 @@ def commit_command(facts, branch: str, task_id: str, targets, message: str = "")
     #    한국어로 답한다 — *"커밋할 사항 없음, 작업 폴더 깨끗함"*. 영어 문구만 보면 못 잡는다.
     #    관용하고 `rev-parse` 를 항상 돌리면 판정이 **`HEAD == base` 하나**로 끝난다(지역화 무관).
     tolerate = "ver >nul" if facts.windows else "true"
-    return (f'{cd} && git add {adds} && (git commit -q -m "{msg}" || {tolerate}) && '
+    add = " && ".join(f'(git add "{_q(t, facts.windows)}" || {tolerate})' for t in targets) if absent_ok else f"git add {adds}"
+    return (f'{cd} && {add} && (git commit -q -m "{msg}" || {tolerate}) && '
             f'git push --quiet --force-with-lease -u origin "{branch}" && '
             f'git rev-parse HEAD')
 
@@ -284,15 +287,22 @@ def _last_sha(out: str) -> str:
 
 
 def run(facts, task, *, work_id: str, base_commit: str, want, llm,
-        ssh=None, reader=None, baseline=None, branch: str = "", verifier=None, extra_check=None) -> Committed:
+        ssh=None, reader=None, baseline=None, branch: str = "", verifier=None) -> Committed:
     """워커 한 대에서 ⑸-a 사이클을 한 바퀴 돈다. **예외를 던지지 않고 사유를 담아 돌려준다.**
 
     `llm(facts, task_id, files)` — 본문을 쓰게 하는 호출(주입). 반환은 `(rc, stdout)`.
     `ssh(facts, cmd, timeout)` · `reader(facts, abs_path)` — 주입 자리(테스트·오프라인).
     `baseline(path)` — 동결 대조용 원본 본문(층1). 없으면 동결 검사는 **미검사로 기록**된다.
     `verifier(files)` — 층2 Verdict. 누락·예외·승인되지 않은 판정이면 커밋하지 않는다.
-    `extra_check(files)` — 층1 과 함께 보는 검사(`#1396` 0단계). 위반 문장이 있으면 층1 위반과 같이 다룬다.
     """
+    return session(facts, task, lambda tid, c, base, do_ssh, do_read: _cycle(
+        facts, tid, c, base, llm, do_ssh, do_read, baseline, verifier),
+        work_id=work_id, base_commit=base_commit, want=want, ssh=ssh, reader=reader, branch=branch)
+
+
+def session(facts, task, cycle, *, work_id: str, base_commit: str, want, ssh=None, reader=None,
+            branch: str = "") -> Committed:
+    """서브 브랜치를 세우고 `cycle(task_id, c, base, do_ssh, do_read)` 을 돌린 뒤 워커를 원래대로 돌려놓는다."""
     task_id = str(task.get("task_id") or task.get("id") or "")
     c = Committed(task_id=task_id, want=[str(w) for w in (want or [])])
     if not task_id:
@@ -326,15 +336,14 @@ def run(facts, task, *, work_id: str, base_commit: str, want, llm,
     #    막힌 조각이 브랜치에 체크아웃된 채 남았고, 테스트가 그것을 잡았다. **잔재가 남는
     #    것은 성공/실패와 무관하다** — 체크아웃을 옮긴 쪽이 되돌릴 책임을 진다.
     try:
-        return _cycle(facts, task_id, c, base, llm, do_ssh, do_read, baseline, verifier, extra_check)
+        return cycle(task_id, c, base, do_ssh, do_read)
     finally:
         collect_delegations(facts, do_ssh, do_read, c, work_id)    # `#764` — 복귀가 지우기 전에
         _return_home(facts, do_ssh, c)
 
 
-def _cycle(facts, task_id: str, c: "Committed", base: str, llm, do_ssh, do_read,
-           baseline, verifier, extra_check=None) -> "Committed":
-    """체크아웃이 선 뒤의 사이클 — 본문 → 되읽기 → 층1 → 층2 → 커밋·push."""
+def write_body(facts, task_id: str, c: "Committed", llm) -> str | None:
+    """본문을 쓰게 하고 계측을 남긴다 → 지휘자의 출력. 실패하면 사유를 `c` 에 적고 None."""
     # ② LLM — [중요] **본문만 쓴다.** git 은 만지지 않는다
     c.stage = STAGE_LLM
     _t0 = time.time()
@@ -343,7 +352,7 @@ def _cycle(facts, task_id: str, c: "Committed", base: str, llm, do_ssh, do_read,
     except Exception as e:                                   # noqa: BLE001
         c.seconds = time.time() - _t0
         c.reason = f"{type(e).__name__}: {e}"
-        return c
+        return None
     c.seconds = time.time() - _t0
     # 🔴 **계측을 여기서 받는다** (`#387`). 종전에는 `out` 을 rc≠0 일 때 **사유 문자열로만**
     #    쓰고 버렸다 — 성공해도 계측이 사라졌다. `_unwrap` 이 claude JSON·codex JSONL·레인
@@ -377,6 +386,15 @@ def _cycle(facts, task_id: str, c: "Committed", base: str, llm, do_ssh, do_read,
         errors = c.usage.get("errors", [])
         detail = errors[0][:300] if errors else (_body or '').strip()[-300:]
         c.reason = f"본문 작성이 실패했다 (rc={rc}) — {detail}"
+        return None
+    return out or ""
+
+
+def _cycle(facts, task_id: str, c: "Committed", base: str, llm, do_ssh, do_read,
+           baseline, verifier) -> "Committed":
+    """체크아웃이 선 뒤의 사이클 — 본문 → 되읽기 → 층1 → 층2 → 커밋·push."""
+    out = write_body(facts, task_id, c, llm)
+    if out is None:
         return c
 
     # ③ 되읽기 — [중요] **판정은 디스크 상태로 한다** (원전 `_validate_disk_after_agent` 와 같은 논지)
@@ -400,9 +418,8 @@ def _cycle(facts, task_id: str, c: "Committed", base: str, llm, do_ssh, do_read,
     #    「통과」와 구분되지 않았다(파견 로그에 층1 통과·동결 미검사 0건 — 안 본 것이 안 보였다).
     c.notes.append(f"[층1] {l1.summary}"
                    + (f" — 동결 미검사: {', '.join(l1.skipped[:5])}" if l1.skipped else ""))
-    extra = extra_check(c.files) if extra_check else []
-    if not l1.ok or extra:
-        c.layer1_violations = list(l1.problems) + extra
+    if not l1.ok:
+        c.layer1_violations = list(l1.problems)
         c.reason = "층1 이 막았다 — 커밋하지 않는다"
         # 🔴 [중요] **층1 이 막았을 때가 지휘자의 말이 가장 필요한 순간이다** (`#391`).
         #    「`[PSEUDO]` 가 남아 있다」는 **증상**이고, 왜 안 채웠는지는 지휘자만 안다.
@@ -411,7 +428,7 @@ def _cycle(facts, task_id: str, c: "Committed", base: str, llm, do_ssh, do_read,
         #    [주의] 기록(task md)에 남긴다 — 저널만으로는 `.33` 이 못 본다.
         try:
             from . import runner as _R                       # noqa: PLC0415
-            c.notes.extend(f"[지휘자] {ln}" for ln in _R.agent_report(out, rc=rc))
+            c.notes.extend(f"[지휘자] {ln}" for ln in _R.agent_report(out, rc=0))
         except Exception as e:                                # noqa: BLE001
             c.notes.append(f"[주의] 지휘자 출력을 못 뽑았다 — {type(e).__name__}: {e}")
         return c

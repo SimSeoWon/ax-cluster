@@ -1,14 +1,18 @@
-"""티켓 작업의 사이클을 마무리한다 — 결과를 보이고, 사용자가 승인하면 머지하고 끝났다고 적는다.
+"""티켓 작업의 사이클을 마무리한다 — 커밋된 결과를 보이고, 사용자가 고르고 승인한 대로 버리거나 머지한다.
 
-0단계(`#1396`)는 만든 선언을, 다음 사이클(`#1405`)은 채운 함수와 합쳐서 검사한 결과를 보인다.
+태스크 브랜치에는 검사 없이 커밋돼 있다. 조각이 모두 끝나면 여기서 한 번에 대조한다 (`#1412`).
 
-    show    조각들의 결과를 모아 보인다. 원격과 일감은 바꾸지 않는다
-    merge   사용자가 본 것과 같은 커밋일 때만 메인 작업 브랜치에 머지한다
+    show    티켓마다 항목이 됐는지, 티켓에 없는 것이 바뀌었는지 보이고, 임시 폴더에서 합쳐 검사한다. 아무것도 바꾸지 않는다
+    drop    고른 티켓의 태스크 브랜치를 지우고 하위 티켓에 커밋 번호와 이유를 적어 닫는다
+            → 모두 버리면 사이클이 「취소」되고 메인 작업 브랜치는 그대로다
+    merge   사용자가 본 것과 같은 커밋일 때만 남은 브랜치를 메인 작업 브랜치에 머지한다
             → 부모 일감의 사이클을 「완료」로, 하위 티켓을 「완료」로 바꾼다
 
-머지는 되돌리지 않는다. 머지 뒤의 기록이 실패하면 같은 명령을 다시 불러 기록만 이어서 한다. 실행:
+머지는 되돌리지 않는다. drop 과 merge 는 도중에 끊기면 같은 명령을 다시 불러 이어서 한다. 실행:
 
     python -m master.work.prefill_close show <work_id> --repo <정본 체크아웃>
+    python -m master.work.prefill_close drop <work_id> --repo <정본 체크아웃> --seen <확인 값> \\
+        --ticket <번호> [--ticket <번호>] --reason "<버리는 이유>" --opinion "<사용자의 말>"
     python -m master.work.prefill_close merge <work_id> --repo <정본 체크아웃> --seen <확인 값> --opinion "<사용자의 말>"
 """
 from __future__ import annotations
@@ -16,17 +20,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from master import cycle_block as CB
 from master import ticket_block as TB
 from master import tickets as TK
 
-from . import attempt, prefill, review, work_tickets
+from . import attempt, cleanup, prefill, pyskel, review, runner, ticket_check, work_tickets
 from .branch_names import durable_branch
 
 REMOTE = "origin"
+DROPPED = "폐기"                      # 버린 하위 티켓의 「결과」 칸은 이 말로 시작한다
 
 
 class CloseError(RuntimeError):
@@ -34,17 +39,38 @@ class CloseError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class Piece:
+    """아직 버리지 않은 하위 티켓 하나."""
+
+    issue: int
+    branch: str
+    task: dict
+    head: str = ""                              # 커밋. 실패한 조각은 빈 값
+    found: ticket_check.Found | None = None
+    stuck: str = ""                             # 커밋 없이 끝난 사유
+
+    @property
+    def blocked(self) -> bool:
+        """이대로는 머지할 수 없나."""
+        return bool(self.stuck) or bool(self.found and self.found.problems)
+
+    def text(self) -> str:
+        head = f"### #{self.issue} `{self.branch}`" + (f" · 커밋 `{self.head[:12]}`" if self.head else "")
+        return f"{head}\n\n" + (self.stuck or ticket_check.render(self.found))
+
+
+@dataclass(frozen=True)
 class Ready:
     """마무리할 수 있는 사이클 하나."""
 
     work: dict
-    tasks: tuple[dict, ...]
+    pieces: tuple[Piece, ...]
     parent: int
     cycle: CB.Cycle
     branch: str                 # 메인 작업 브랜치
     tip: str                    # 그 브랜치의 지금 끝
-    merged: bool                # 조각이 모두 들어가 있나
-    seen: str                   # 확인 값 — 시작 리비전과 조각 커밋에서 나온다
+    merged: bool                # 남은 조각이 모두 들어가 있나
+    seen: str                   # 확인 값 — 시작 리비전과 남은 조각의 커밋에서 나온다
     declared: tuple[prefill.Declared, ...]
     filled: tuple[prefill.Declared, ...] = ()
 
@@ -53,27 +79,45 @@ class Ready:
         return "0단계" if self.cycle.phase == TB.PREFILL else f"사이클 {self.cycle.no}"
 
     @property
-    def result(self) -> str:
-        made = f"선언 {len(self.declared)}개" if self.cycle.phase == TB.PREFILL else f"채운 함수 {len(self.filled)}개"
-        return f"하위 {len(self.cycle.works)}개 · {made}"
+    def dropped(self) -> tuple[CB.Work, ...]:
+        return tuple(w for w in self.cycle.works if w.result.startswith(DROPPED))
 
-    def _filled_text(self) -> str:
-        out = [f"## {self.name} 결과 — 부모 #{self.parent} · 하위 {len(self.cycle.works)}개", "",
-               f"채운 함수 {len(self.filled)}개 · 확인 값 `{self.seen}`" + (" · 이미 머지됨" if self.merged else "")]
+    @property
+    def blocked(self) -> tuple[Piece, ...]:
+        return tuple(p for p in self.pieces if p.blocked)
+
+    @property
+    def result(self) -> str:
+        out = [f"하위 {len(self.cycle.works)}개"] + ([f"{DROPPED} {len(self.dropped)}개"] if self.dropped else [])
+        if self.cycle.phase == TB.PREFILL:
+            out.append(f"선언 {len(self.declared)}개")
+        elif self.filled:
+            out.append(f"채운 함수 {len(self.filled)}개")
+        return " · ".join(out)
+
+    def _made(self) -> list[str]:
+        """만들거나 채운 것의 목록."""
+        if self.cycle.phase == TB.PREFILL:
+            new = sum(d.new for d in self.declared)
+            return [f"새로 만든 선언 {new}개 · 바뀐 선언 {len(self.declared) - new}개", "",
+                    prefill.render(list(self.declared))] if self.declared else []
+        out = [f"채운 함수 {len(self.filled)}개"] if self.filled else []
         for path in dict.fromkeys(d.file for d in self.filled):
             out += ["", f"`{path}`", *(f"- `{d.name}`" + (f" — {d.about}" if d.about else "")
                                        for d in self.filled if d.file == path)]
         more = [d for d in self.declared if d.new]
-        return "\n".join(out + (["", "새로 더한 것", "", prefill.render(more)] if more else []))
+        return out + ([""] * bool(out) + ["새로 더한 것", "", prefill.render(more)] if more else [])
 
     def text(self) -> str:
         """사용자에게 보일 글."""
-        if self.cycle.phase != TB.PREFILL:
-            return self._filled_text()
-        new = sum(d.new for d in self.declared)
-        return "\n".join([f"## 0단계 선언 — 부모 #{self.parent} · 하위 {len(self.cycle.works)}개", "",
-                          f"새로 만든 선언 {new}개 · 바뀐 선언 {len(self.declared) - new}개 · 확인 값 `{self.seen}`"
-                          + (" · 이미 머지됨" if self.merged else ""), "", prefill.render(list(self.declared))])
+        out = [f"## {self.name} 결과 — 부모 #{self.parent} · 하위 {len(self.cycle.works)}개", "",
+               f"확인 값 `{self.seen}`" + (" · 이미 머지됨" if self.merged else "")]
+        for p in self.pieces:
+            out += ["", p.text()]
+        if self.dropped:
+            out += ["", "### 버린 티켓", "", *(f"- #{w.issue} `{w.branch}` — {w.result}" for w in self.dropped)]
+        made = self._made()
+        return "\n".join(out + (["", "### 만든 것", "", *made] if made else []))
 
 
 def _log(stage: str, msg: str) -> None:
@@ -95,18 +139,40 @@ def _has(repo, *args: str) -> bool:
         return False
 
 
-def _files(repo, start: str, head: str, more=()) -> dict[str, str]:
-    """조각이 바꾼 파일과 `more` 의 본문."""
+def _show(repo, rev: str, path: str) -> str | None:
+    """그 리비전의 본문. 없는 파일이면 None."""
+    return _git(repo, "show", f"{rev}:{path}") if _has(repo, "cat-file", "-e", f"{rev}:{path}") else None
+
+
+def _files(repo, start: str, head: str, more=()) -> dict[str, str | None]:
+    """조각이 바꾼 파일과 `more` 의 본문. 지운 파일은 None."""
     names = [f for f in _git(repo, "diff", "--name-only", "--no-renames", "-z", start, head).split("\0") if f]
-    names = list(dict.fromkeys([*names, *more]))
-    gone = [f for f in names if not _has(repo, "cat-file", "-e", f"{head}:{f}")]
-    if gone:
-        raise CloseError(f"조각이 파일을 지웠다 — {', '.join(gone)}")
-    return {f: _git(repo, "show", f"{head}:{f}") for f in names}
+    return {f: _show(repo, head, f) for f in dict.fromkeys([*names, *more])}
+
+
+def _stuck(task: dict) -> str:
+    """커밋 없이 끝난 조각의 사유. 커밋했으면 빈 값."""
+    if task.get("status") == "failed":
+        why = " · ".join(str(task[k]) for k in ("fail_reason", "fail_detail") if task.get(k))
+        return f"실패로 끝나 머지할 커밋이 없다 — {why or '사유 없음'}"
+    return "큐에서 취소돼 머지할 수 없다" if task.get("status") == "cancelled" else ""
+
+
+def _pieces(cycle: CB.Cycle, tasks: dict[str, dict]) -> list[tuple[CB.Work, dict]]:
+    """버리지 않은 하위 티켓과 그 조각. 덜 끝났거나 큐와 다르면 `CloseError`."""
+    known = {w.branch for w in cycle.works}
+    if known - set(tasks) or any(b not in known and t.get("status") != "cancelled" for b, t in tasks.items()):
+        raise CloseError("아직 끝나지 않은 조각이 있다 — 큐의 조각과 하위 티켓이 다르다")
+    now = [(w, tasks[w.branch]) for w in cycle.works if not w.result.startswith(DROPPED)]
+    left = [f"{t.get('stem') or t['task_id']}({t.get('status')})" for _, t in now
+            if t.get("status") not in ("verified", "failed", "cancelled")]
+    if left:
+        raise CloseError("아직 끝나지 않은 조각이 있다 — " + ", ".join(left))
+    return now
 
 
 def load(repo, work_id: str, *, api, rm) -> Ready:
-    """큐 · 부모 일감 · 원격을 읽어 마무리할 수 있는지 본다. 못 하면 `CloseError`."""
+    """큐 · 부모 일감 · 원격을 읽어 티켓마다 대조한다. 마무리할 수 없으면 `CloseError`."""
     work, tasks = review.fetch_work(work_id, api=api)
     issue, no = int(work.get("redmine_issue_id") or 0), int(work.get("round") or 1)
     if not work.get("tickets") or not issue:
@@ -117,17 +183,14 @@ def load(repo, work_id: str, *, api, rm) -> Ready:
         raise CloseError(str(e)) from e
     cycle = section.cycles[-1]
     zero = cycle.phase == TB.PREFILL
-    if not zero and cycle.no < 2:
-        raise CloseError(f"부모 일감 #{issue} 의 사이클 {cycle.no} 은 0단계가 아니다")
     if cycle.state not in (CB.RUNNING, CB.DONE):
         raise CloseError(f"{'0단계가' if zero else f'사이클 {cycle.no} 이'} 「{cycle.state}」다 — 마무리할 수 있는 상태가 아니다")
-    now = {durable_branch(work_id, t["task_id"], no): t for t in tasks
-           if int(t.get("round") or 1) == no and t.get("status") != "cancelled"}
-    left = [f"{t.get('stem') or t['task_id']}({t.get('status')})" for t in now.values() if t.get("status") != "verified"]
-    if left or set(now) != {w.branch for w in cycle.works}:
-        raise CloseError("아직 끝나지 않은 조각이 있다 — " + (", ".join(left) or "큐의 조각과 하위 티켓이 다르다"))
-    heads = {b: str((api("GET", f"/api/v1/tasks/{t['task_id']}/submission") or {}).get("head_commit") or "")
-             for b, t in now.items()}
+    if cycle.no != no:
+        raise CloseError(f"부모 일감 #{issue} 은 사이클 {cycle.no}, 큐는 {no} 다")
+    now = _pieces(cycle, {durable_branch(work_id, t["task_id"], no): t for t in tasks if int(t.get("round") or 1) == no})
+    commits = {w.branch: str((api("GET", f"/api/v1/tasks/{t['task_id']}/submission") or {}).get("head_commit") or "")
+               for w, t in now}
+    heads = {w.branch: commits[w.branch] for w, t in now if t.get("status") == "verified"}
     if not all(heads.values()):
         raise CloseError("커밋을 확인하지 못한 조각이 있다 — " + ", ".join(b for b, h in heads.items() if not h))
     _git(repo, "fetch", "-q", REMOTE, f"refs/heads/{section.main_branch}")
@@ -135,7 +198,7 @@ def load(repo, work_id: str, *, api, rm) -> Ready:
     for branch, head in heads.items():
         if not _has(repo, "cat-file", "-e", f"{head}^{{commit}}"):
             _git(repo, "fetch", "-q", REMOTE, f"refs/heads/{branch}")
-    merged = all(_has(repo, "merge-base", "--is-ancestor", h, tip) for h in heads.values())
+    merged = len(heads) == len(now) > 0 and all(_has(repo, "merge-base", "--is-ancestor", h, tip) for h in heads.values())
     if not merged:
         if tip != cycle.start_rev:
             raise CloseError(f"메인 작업 브랜치가 티켓을 만든 뒤에 바뀌었다 — 티켓 {cycle.start_rev[:8]} · 지금 {tip[:8]}")
@@ -145,55 +208,178 @@ def load(repo, work_id: str, *, api, rm) -> Ready:
                 raise CloseError(f"{branch} 가 검사한 커밋 {head[:8]} 뒤에 바뀌었다")
 
     def before(path: str) -> str:
-        at = f"{cycle.start_rev}:{path}"
-        return _git(repo, "show", at) if _has(repo, "cat-file", "-e", at) else ""
+        return _show(repo, cycle.start_rev, path) or ""
 
-    data = {} if zero else (api("GET", f"/api/v1/works/{work_id}") or {}).get("task_data") or {}
-    declared, filled = [], []
-    for branch, head in sorted(heads.items()):
-        if zero:
-            files = _files(repo, cycle.start_rev, head)
-            bad = prefill.check(files, before)
-        else:
-            items = (data.get(now[branch]["task_id"]) or {}).get("items") or []
-            if not items:
-                raise CloseError(f"{branch} 의 작업 항목을 큐에서 읽지 못했다")
-            files = _files(repo, cycle.start_rev, head, [f for it in items for f in it.get("files") or []])
-            bad = prefill.unfilled(files, items, before)
-        if bad:
-            raise CloseError(f"{branch} 가 {'0단계' if zero else '채우기'} 검사를 통과하지 못한다 — " + " · ".join(bad[:3]))
-        if not zero:
-            filled += prefill.filled(files, before)
-        declared += prefill.declared(files, before)
-    seen = hashlib.sha256("\n".join([cycle.start_rev, *sorted(heads.values())]).encode()).hexdigest()[:12]
-    return Ready(work, tuple(tasks), issue, cycle, section.main_branch, tip, merged, seen, tuple(declared), tuple(filled))
+    data = (api("GET", f"/api/v1/works/{work_id}") or {}).get("task_data") or {}
+    pieces, declared, filled = [], [], []
+    for w, task in now:
+        head = heads.get(w.branch, "")
+        if not head:
+            pieces.append(Piece(w.issue, w.branch, task, stuck=_stuck(task)))
+            continue
+        items = [{**it, "files": [work_tickets._rel(f) for f in it.get("files") or []]}
+                 for it in (data.get(task["task_id"]) or {}).get("items") or []]
+        if not items:
+            raise CloseError(f"{w.branch} 의 작업 항목을 큐에서 읽지 못했다")
+        files = _files(repo, cycle.start_rev, head, [f for it in items for f in it["files"]])
+        pieces.append(Piece(w.issue, w.branch, task, head, ticket_check.compare(files, items, before, zero=zero)))
+        code = {f: t for f, t in files.items() if t is not None and f.endswith(".py")
+                and None not in (pyskel.parse(t)[0], pyskel.parse(before(f))[0])}
+        declared += prefill.declared(code, before)
+        filled += [] if zero else prefill.filled(code, before)
+    marks = sorted(head or f"{branch} 커밋 없음" for branch, head in commits.items())   # 버리다 끊겨도 값이 같다
+    seen = hashlib.sha256("\n".join([cycle.start_rev, *marks]).encode()).hexdigest()[:12]
+    _log("대조", f"{work_id} {cycle.no}번 사이클 · 조각 {len(pieces)}개 · 머지할 수 없는 것 {sum(p.blocked for p in pieces)}개")
+    return Ready(work, tuple(pieces), issue, cycle, section.main_branch, tip, merged, seen, tuple(declared), tuple(filled))
+
+
+def _refusal(r: Ready) -> str:
+    """머지할 수 없는 사유. 없으면 빈 값."""
+    if r.blocked:
+        return ("이대로는 머지할 수 없는 티켓이 있다 — " + ", ".join(f"#{p.issue}" for p in r.blocked)
+                + " · 그 티켓을 버리면(drop) 나머지를 머지할 수 있다")
+    return "" if r.pieces else "머지할 티켓이 없다"
+
+
+def _clean(repo, tree: str) -> None:
+    """합쳐 본 임시 폴더를 지운다."""
+    if tree and Path(tree).exists():
+        rc, said = review._git_rc(Path(repo), "worktree", "remove", "--force", tree)
+        _log("임시 폴더", f"{tree} " + ("지웠다" if rc == 0 else f"지우지 못했다 — {said[:160]}"))
+
+
+def _callers(r: Ready, tree: str) -> list[str]:
+    """지운 이름을 합친 뒤에도 부르는 자리."""
+    gone = [g for p in r.pieces if p.found for g in p.found.gone]
+    if not gone:
+        return []
+    last, files = {name.rpartition(".")[2] for _, name in gone}, {}
+    for f in filter(None, _git(tree, "ls-files", "-z", "*.py").split("\0")):
+        path = Path(tree) / f
+        text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        if any(n in text for n in last):
+            files[f] = text
+    return ticket_check.callers(files, gone)
 
 
 def trial(repo, r: Ready, *, build_fn=None, api=None) -> tuple[bool, str]:
-    """옆의 임시 폴더에서 조각을 합쳐 검사한다 → (통과했나, 보일 문장). 원격에는 올리지 않는다."""
-    got = review.advance_work(Path(repo), work_id=str(r.work["work_id"]), work=r.work, tasks=list(r.tasks),
+    """옆의 임시 폴더에서 남은 조각을 합쳐 검사한다 → (통과했나, 보일 문장). 원격에는 올리지 않는다.
+
+    폴더는 합친 검사가 실패했을 때만 남긴다.
+    """
+    why = _refusal(r)
+    if why:
+        return False, why
+    got = review.advance_work(Path(repo), work_id=str(r.work["work_id"]), work=r.work, tasks=[p.task for p in r.pieces],
                               build_fn=build_fn or _build_fn(repo, r), confirm=False,
                               api=api or review._default_api, logf=_log)
-    if got.error:
-        return False, f"합치지 못했다 — {got.error}"
-    if got.build_passed is not True:
-        return False, f"합친 검사가 통과하지 못했다 — {got.build_note} · 폴더 {got.tree}"
-    return True, f"합친 검사 통과 — {got.build_note}"
+    failed = not got.error and got.build_passed is not True
+    try:
+        if got.error:
+            return False, f"합치지 못했다 — {got.error}"
+        calls = _callers(r, got.tree)
+        said = "\n".join(["지운 이름을 아직 부르는 자리:", *(f"- {c}" for c in calls), "", ""]) if calls else ""
+        if failed:
+            return False, f"{said}합친 검사가 통과하지 못했다 — {got.build_note} · 폴더 {got.tree}"
+        return True, f"{said}합친 검사 통과 — {got.build_note}"
+    finally:
+        if not failed:
+            _clean(repo, got.tree)
+
+
+def _close_child(rm, issue: int, note: str) -> str:
+    """하위 티켓을 「완료」로 바꾼다 → 못 바꾼 사유. 이미 닫혔으면 아무것도 쓰지 않는다."""
+    got = rm.get_issue(issue)
+    if got.get("error"):
+        return f"#{issue}: {str(got['error'])[:160]}"
+    if got.get("status") == TK.CLOSED:
+        return ""
+    said = rm.update_issue(issue, status_name=TK.CLOSED, done_ratio=100, notes=note)
+    return f"#{issue}: {said[:160]}" if said.startswith("[주의]") else ""
 
 
 def _close_children(r: Ready, end: str, *, rm) -> list[str]:
-    """하위 티켓을 「완료」로 바꾼다 → 못 바꾼 것."""
-    left = []
-    for w in r.cycle.works:
-        got = rm.get_issue(w.issue)
-        if got.get("status") == TK.CLOSED:
-            continue
-        said = "" if not got.get("error") else str(got["error"])
-        said = said or rm.update_issue(w.issue, status_name=TK.CLOSED, done_ratio=100,
-                                       notes=f"{r.name} 머지 — `{r.branch}` {end[:12]}")
-        if got.get("error") or said.startswith("[주의]"):
-            left.append(f"#{w.issue}: {said[:160]}")
-    return left
+    """머지한 하위 티켓을 「완료」로 바꾼다 → 못 바꾼 것."""
+    said = [_close_child(rm, p.issue, f"{r.name} 머지 — `{r.branch}` {end[:12]}") for p in r.pieces]
+    return [s for s in said if s]
+
+
+def _delete_branch(repo, work_id: str, branch: str) -> str:
+    """태스크 브랜치를 원격에서 지운다 → 지운 커밋. 커밋은 `refs/ax/pruned` 에 남긴다. 이미 없으면 남긴 것을 읽는다."""
+    kept = f"{cleanup.PRUNED_NS}/{branch}"
+    try:
+        tip = attempt.remote_tip(repo, REMOTE, branch)
+    except attempt.GitError as e:
+        raise CloseError(f"{branch} 를 원격에서 읽지 못했다 — {str(e)[:160]}") from e
+    if not tip:
+        return _git(repo, "rev-parse", kept).strip() if _has(repo, "rev-parse", "--verify", kept) else ""
+    _git(repo, "fetch", "-q", "--no-tags", REMOTE, f"+refs/heads/{branch}:{kept}")
+    rc, said = cleanup._push_delete(Path(repo), REMOTE, branch, tip, allow_work=work_id)
+    if rc != 0:
+        raise CloseError(f"{branch} 를 지우지 못했다 — {said[:200]}")
+    _log("폐기", f"{branch} {tip} 삭제 · {kept} 에 남김")
+    return tip
+
+
+def drop(repo, work_id: str, tickets, *, reason: str, seen: str, opinion: str, api=None, rm=None) -> dict:
+    """고른 티켓을 버린다 → `{ok, dropped, left, why}`. 도중에 끊기면 같은 값으로 다시 불러 이어서 한다.
+
+    `tickets` 는 하위 티켓 번호들, `seen` 은 `show` 가 준 확인 값, `opinion` 은 사용자가 한 말이다.
+    모두 버리면 사이클을 「취소」로 적는다. 메인 작업 브랜치는 건드리지 않는다.
+    """
+    api = api or review._default_api
+    if rm is None:
+        from master import redmine as rm
+    want, reason, opinion = set(tickets), " ".join(reason.split()), opinion.strip()
+    out = {"ok": False, "dropped": [], "left": 0, "why": ""}
+
+    def stop(why: str) -> dict:
+        _log("중단", f"{work_id} {why}")
+        return {**out, "why": why}
+
+    if not want or not reason or not opinion:
+        return stop("버릴 티켓 번호와 이유, 사용자의 말을 모두 적는다")
+    def mark(old: CB.Section) -> CB.Section:
+        works = tuple(replace(w, result=f"{DROPPED} — {reason}") if w.issue in want else w for w in old.cycles[-1].works)
+        end = {} if rest else {"state": CB.CANCELLED, "result": f"모두 {DROPPED}", "opinion": opinion}
+        return CB.revise(old, works=works, **end)
+
+    try:
+        r = load(repo, work_id, api=api, rm=rm)
+        if seen != r.seen:
+            return stop(f"사용자가 본 것과 조각이 다르다 (본 것 {seen or '없음'} · 지금 {r.seen}) — 결과를 다시 보이고 승인받는다")
+        if r.merged or r.cycle.state == CB.DONE:
+            return stop("이미 머지한 사이클이다 — 버릴 수 없다")
+        chosen = [p for p in r.pieces if p.issue in want]
+        if len(chosen) != len(want):
+            return stop("이 사이클에 없거나 이미 버린 티켓이다 — "
+                        + ", ".join(f"#{i}" for i in sorted(want - {p.issue for p in chosen})))
+        rest = [p for p in r.pieces if p.issue not in want]
+        CB.render(mark(work_tickets._load_parent(rm, r.parent, work_id)[1]))      # 적지 못할 글이면 지우기 전에 멈춘다
+    except (CloseError, work_tickets.WorkTicketError, TB.TicketError) as e:
+        return stop(str(e))
+    try:
+        for p in chosen:
+            # 인계 취소라야 큐가 작업 전체를 취소로 끝내지 않는다. 나머지 조각은 그대로 머지할 수 있다
+            runner.cancel(p.task["task_id"], reason=f"{DROPPED} — {reason}", requester_handoff=True, api=api)
+            tip = _delete_branch(repo, work_id, p.branch) or p.head
+            tip = "" if tip == r.cycle.start_rev else tip      # 커밋하지 못한 브랜치의 끝은 시작 리비전이다
+            note = "\n".join([f"{DROPPED}했다 — {reason}", "", f"- 사용자: {opinion}",
+                              f"- 브랜치 `{p.branch}` 를 지웠다 · 커밋 " + (f"`{tip}`" if tip else "없음")])
+            why = _close_child(rm, p.issue, note)
+            if why:
+                return stop(f"하위 티켓을 닫지 못했다 — {why} · 같은 명령을 다시 부르면 이어서 한다")
+        if r.work.get("merge_status") in ("rejected", "cancelled") and not any(p.stuck for p in rest):
+            got = api("PATCH", f"/api/v1/works/{work_id}", {"merge_status": "ready_for_review"})
+            if not (got or {}).get("ok"):
+                return stop(f"큐의 작업 상태를 되돌리지 못했다 — {got} · 같은 명령을 다시 부르면 이어서 한다")
+    except (RuntimeError, OSError) as e:                  # CloseError 도 RuntimeError 다
+        return stop(f"{e} · 같은 명령을 다시 부르면 이어서 한다")
+    saved = CB.save(r.parent, mark, rm=rm)
+    if not saved["ok"]:
+        return stop(f"부모 일감 #{r.parent} 에 적지 못했다 — {saved['why']} · 같은 명령을 다시 부르면 이어서 적는다")
+    _log("폐기", f"{work_id} 티켓 {len(chosen)}개 · 남은 티켓 {len(rest)}개" + ("" if rest else f" · 사이클 「{CB.CANCELLED}」"))
+    return {**out, "ok": True, "dropped": sorted(want), "left": len(rest)}
 
 
 def merge(repo, work_id: str, *, seen: str, opinion: str, build_fn=None, api=None, rm=None) -> dict:
@@ -211,19 +397,24 @@ def merge(repo, work_id: str, *, seen: str, opinion: str, build_fn=None, api=Non
         return {**out, "why": why}
 
     if not opinion.strip():
-        return stop("사용자의 말이 비었다 — 선언을 보이고 받은 답을 적는다")
+        return stop("사용자의 말이 비었다 — 결과를 보이고 받은 답을 적는다")
     try:
         r = load(repo, work_id, api=api, rm=rm)
         if seen != r.seen:
-            return stop(f"사용자가 본 것과 조각이 다르다 (본 것 {seen or '없음'} · 지금 {r.seen}) — 선언을 다시 보이고 승인받는다")
+            return stop(f"사용자가 본 것과 조각이 다르다 (본 것 {seen or '없음'} · 지금 {r.seen}) — 결과를 다시 보이고 승인받는다")
         out.update(merged=r.merged, end_rev=r.cycle.end_rev or (r.tip if r.merged else ""))
         if not r.merged:
-            _log("머지", f"{work_id} 조각 {len(r.cycle.works)}개 → {r.branch}")
+            why = _refusal(r)
+            if why:
+                return stop(why)
+            _log("머지", f"{work_id} 조각 {len(r.pieces)}개 → {r.branch}")
             build_fn = build_fn or _build_fn(repo, r)
-            got = review.advance_work(Path(repo), work_id=work_id, work=r.work, tasks=list(r.tasks), build_fn=build_fn,
-                                      confirm=True, api=api, decision_note=f"{r.name} 승인 — {opinion.strip()}",
+            got = review.advance_work(Path(repo), work_id=work_id, work=r.work, tasks=[p.task for p in r.pieces],
+                                      build_fn=build_fn, confirm=True, api=api, decision_note=f"{r.name} 승인 — {opinion.strip()}",
                                       logf=_log)
             if not got.pushed:
+                if got.build_passed is True or not got.build_note:
+                    _clean(repo, got.tree)
                 return stop(f"머지하지 못했다 — {got.error or got.summary}")
             out.update(merged=True, end_rev=got.head)
             _log("머지", got.summary)
@@ -237,7 +428,7 @@ def merge(repo, work_id: str, *, seen: str, opinion: str, build_fn=None, api=Non
     left = _close_children(r, out["end_rev"], rm=rm)
     if left:
         return stop(f"머지는 됐지만 하위 티켓을 닫지 못했다 — {' · '.join(left)} · 같은 명령을 다시 부르면 이어서 닫는다")
-    _log("끝남", f"{work_id} 부모 #{r.parent} · {r.branch} {out['end_rev'][:12]} · 하위 {len(r.cycle.works)}개 닫힘")
+    _log("끝남", f"{work_id} 부모 #{r.parent} · {r.branch} {out['end_rev'][:12]} · 하위 {len(r.pieces)}개 닫힘")
     return {**out, "ok": True, "recorded": True, "name": r.name}
 
 
@@ -255,12 +446,20 @@ def _build_fn(repo, r: Ready):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m master.work.prefill_close", description="티켓 작업의 사이클 마무리")
-    ap.add_argument("step", choices=("show", "merge"))
+    ap.add_argument("step", choices=("show", "drop", "merge"))
     ap.add_argument("work_id")
     ap.add_argument("--repo", required=True, help="정본 체크아웃. 머지는 그 옆의 임시 폴더에서 한다")
     ap.add_argument("--seen", default="", help="show 가 준 확인 값")
     ap.add_argument("--opinion", default="", help="결과를 본 사용자의 말 그대로")
+    ap.add_argument("--ticket", type=int, action="append", default=[], help="버릴 하위 티켓 번호. 여러 번 쓸 수 있다")
+    ap.add_argument("--reason", default="", help="버리는 이유")
     ns = ap.parse_args(argv)
+    if ns.step == "drop":
+        got = drop(ns.repo, ns.work_id, ns.ticket, reason=ns.reason, seen=ns.seen, opinion=ns.opinion)
+        print((f"버렸다 — {', '.join(f'#{i}' for i in got['dropped'])} · 남은 티켓 {got['left']}개 · "
+               + ("show 로 다시 보이고 머지를 묻는다" if got["left"] else f"사이클을 「{CB.CANCELLED}」로 적었다"))
+              if got["ok"] else f"멈췄다 — {got['why']}")
+        return 0 if got["ok"] else 1
     if ns.step == "merge":
         got = merge(ns.repo, ns.work_id, seen=ns.seen, opinion=ns.opinion)
         print(f"{got['name']} 끝남 — {got['end_rev']}" if got["ok"] else f"멈췄다 — {got['why']}")
@@ -269,7 +468,7 @@ def main(argv=None) -> int:
     try:
         r = load(ns.repo, ns.work_id, api=review._default_api, rm=redmine)
         print(r.text())
-        if r.cycle.phase != TB.PREFILL and not r.merged:
+        if not r.merged:
             passed, said = trial(ns.repo, r)
             print(f"\n{said}" + ("" if passed else " · 이대로는 머지하지 않는다"))
             return 0 if passed else 1

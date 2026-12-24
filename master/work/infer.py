@@ -1041,6 +1041,26 @@ def usage_line(task_id: str, rec: dict, mode: str, meta: dict | None = None) -> 
     return line
 
 
+def _frozen_source(paths, base: str, task_id: str):
+    """동결 대조 원본을 읽는 함수. 못 구하면 None 이다."""
+    # 동결 대조 원본 — 마스터의 색인 클론이 같은 커밋이면 그것을 쓴다(왕복 0).
+    # [주의] 없으면 `None` 이라 층1 이 **동결 미검사로 기록**한다 — 통과로 접지 않는다.
+    # 🔴 `#695` P3 — 색인 클론이 기준 커밋과 다르면(골조 커밋이라 **늘** 다르다) 미러에서
+    #    기준 커밋을 읽는다. 종전에는 여기서 `None` 이 되어 동결 대조가 실전에서 돌지 않았다.
+    _src = "색인 클론"
+    try:
+        from .twin_base import commit_baseline, local_baseline
+        baseline = local_baseline(paths, base)
+        if baseline is None:
+            baseline, _src = commit_baseline(paths, base), "기준 커밋(미러)"
+    except Exception as e:                                   # noqa: BLE001
+        _log(f"[wcommit] {task_id} 동결 원본을 못 잡았다 — {type(e).__name__}: {e}")
+        baseline = None
+    _log(f"[layer1] {task_id} 동결 원본 — "
+         + (f"{_src} @ {str(base)[:10]}" if baseline is not None else "없음 (동결 미검사로 기록된다)"))
+    return baseline
+
+
 def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: str,
                 api=runner._api, runner_=None, reader=None, ssh=None, mode: str = "",
                 timeout: int = runner.DEFAULT_TIMEOUT, checkout: str = "", watch=None) -> Response:
@@ -1057,13 +1077,12 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
     [주의] 실패도 **반납한다**(`submit_fail`) — 집은 채로 죽으면 리스 1200초를 태운다.
     `watch` (`#1372`) 는 워커 예약의 `on_start`·`on_exit` 다 — 원격 지휘자 실행에만 쓰인다.
     """
-    from . import prefill, wcommit
+    from . import wcommit
     from . import revise as _RV
 
     task_id = str(task.get("task_id") or task.get("id") or "")
     epoch = task.get("epoch")
     ticket = ticket_run.ticket_id(task)
-    zero = ticket_run.is_prefill(task)                       # `#1396` 0단계 — 선언만 만들고 안쪽은 비운다
     author = {"lane": ""}
     from . import llm_policy as _LP
     # #840 ② — 앞 시도들에서 형식·사실 검사에 진 클라우드(누적 표지, `last_feedback`)
@@ -1157,21 +1176,7 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
             return 0, _U.envelope(f"RESULT: DONE (lane={got.lane})",
                                   _U.meta_from_usage(got.usage))
 
-    # 동결 대조 원본 — 마스터의 색인 클론이 같은 커밋이면 그것을 쓴다(왕복 0).
-    # [주의] 없으면 `None` 이라 층1 이 **동결 미검사로 기록**한다 — 통과로 접지 않는다.
-    # 🔴 `#695` P3 — 색인 클론이 기준 커밋과 다르면(골조 커밋이라 **늘** 다르다) 미러에서
-    #    기준 커밋을 읽는다. 종전에는 여기서 `None` 이 되어 동결 대조가 실전에서 돌지 않았다.
-    _src = "색인 클론"
-    try:
-        from .twin_base import commit_baseline, local_baseline
-        baseline = local_baseline(paths, base)
-        if baseline is None:
-            baseline, _src = commit_baseline(paths, base), "기준 커밋(미러)"
-    except Exception as e:                                   # noqa: BLE001
-        _log(f"[wcommit] {task_id} 동결 원본을 못 잡았다 — {type(e).__name__}: {e}")
-        baseline = None
-    _log(f"[layer1] {task_id} 동결 원본 — "
-         + (f"{_src} @ {str(base)[:10]}" if baseline is not None else "없음 (동결 미검사로 기록된다)"))
+    baseline = None if ticket else _frozen_source(paths, base, task_id)
 
     def _base_files(files):
         """🔴 층2 에 같은 파일의 기준(골조) 원본을 싣는다 (`#757`, 실측 2026-10-09).
@@ -1234,8 +1239,7 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
             return _skip(Verdict(False, "unsupported_target",
                                  warnings=["프로필 work_exts 밖 검증 대상"]))
         decl = D.from_commit(paths, base, kind=kind, work_exts=prof.get("work_exts"),
-                             target_files=list(files), per_class=None, total=None,
-                             written=dict(files) if ticket else None)
+                             target_files=list(files), per_class=None, total=None)
         # 🔴 층2 판정자는 클라우드(agy·claude)라 **글자 예산을 두지 않는다** (`#780`, 사용자 결정
         #    2026-10-10). 종전 16000/64000 은 로컬 LLM 예산을 물려받은 숫자였고, `client_mcp.TOOLS`
         #    (17,905자) 하나가 잘려 #777 의 두 조각이 판정 생략 → 차단됐다.
@@ -1252,8 +1256,7 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
             selected_mode = _MODE.current(mode)[0]
             v = L2.verify_files(list(files.items()), declarations=decl.render(for_verification=True),
                                 author_lane=author["lane"], kind=kind, base_files=base_files,
-                                orchestrator=selected_mode if selected_mode in ("codex", "claude") else "",
-                                **({"note": prefill.REVIEW_NOTE} if zero else {}))
+                                orchestrator=selected_mode if selected_mode in ("codex", "claude") else "")
         # 🔴 **누가 판정했는지 남긴다** (`#757`, 사용자 2026-10-09) — 성공·차단 모두.
         backend = next((w.split("=", 1)[1] for w in v.warnings
                         if isinstance(w, str) and w.startswith("backend=")), "?")
@@ -1265,15 +1268,18 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
 
     # 🔴 `#809` — 워커 체크아웃만 `checkout` 이다. `wcommit` 이 `HEAD == base_commit` 을
     #    대조하므로 여기 넘기는 값이 곧 체크아웃 커밋이어야 한다. 비었으면 골조 기준이다.
-    c = wcommit.run(facts, task, work_id=work_id, base_commit=(checkout or base), want=want,
-                    llm=llm, ssh=ssh, reader=reader, baseline=baseline, branch=branch,
-                    verifier=verifier,
-                    extra_check=ticket_run.commit_check(task, baseline, log=_log))
     if ticket:
-        ticket_run.unchanged(c)
+        c = ticket_run.commit(facts, task, work_id=work_id, base_commit=(checkout or base), want=want,
+                              llm=llm, ssh=ssh, reader=reader, branch=branch, log=_log)
+    else:
+        c = wcommit.run(facts, task, work_id=work_id, base_commit=(checkout or base), want=want,
+                        llm=llm, ssh=ssh, reader=reader, baseline=baseline, branch=branch,
+                        verifier=verifier)
 
     res = Response(task_id=task_id, worker=facts.host, want=list(c.want),
-                   files=dict(c.files), base_commit=base, epoch=epoch)
+                   # 되읽지 않은 본문은 빈 글이다 — 가진 척하지 않는다
+                   files=dict(c.files) if c.read else dict.fromkeys(c.want, "") if c.ok else {},
+                   base_commit=base, epoch=epoch)
     # 🔴 **계측을 스풀까지 옮기고 집계 로그에 한 줄 남긴다** (`#387`).
     #    [중요] **성공·실패 갈래보다 위에 둔다** — 실패한 실행도 토큰은 태웠고, 갈래 안에
     #    두면 한쪽이 빠진다(그것이 이 일감의 증상이었다: 계측이 조용히 사라졌다).
@@ -1308,7 +1314,7 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
             from . import revalidation
 
             round_no = int(task.get("round") or 0)
-            identity = dict(base_commit=base, round=round_no, files=dict(c.files),
+            identity = dict(base_commit=base, round=round_no, files=dict(c.files) or c.head,
                             want=sorted(c.want))
             fingerprint = hashlib.sha256(json.dumps(
                 identity, sort_keys=True, ensure_ascii=False,

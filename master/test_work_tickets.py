@@ -152,6 +152,9 @@ def test_refusals():
     refuse("겹친 번호", "항목 번호가 겹친다", lambda g: g[1]["items"].append(item("b")))
     refuse("구획과 겹치는 글", "구획 제목", lambda g: g[1].update(contracts="## 배경"))
     refuse("부모로 못 쓰는 요청", "부모 티켓으로 쓸 수 없다", original_request="## 요청")
+    refuse("없는 대상", "A2: 수정할 zz 이 시작 지점의 pkg/b.py 에 없다", each(target="def zz()", code=""))
+    refuse("이미 있는 새 이름", "새로 만들 b 이 시작 지점에 이미 있다", each(type="신규"))
+    refuse("읽을 수 없는 선언", "적힌 선언을 파이썬으로 읽지 못한다", each(code="def b(("))
     refuse("요청자가 마스터 아님", "요청자가 마스터인", rig_kw={"requester": ""})
     refuse("Redmine 프로젝트 없음", "redmine.project", setup=no_project)
     refuse("시험 큐에 실제 Redmine", "시험용 Redmine", redmine=None)
@@ -455,10 +458,6 @@ def test_prefill_close_refusals():
         dispatched(rig, rm, wid)
         check("끝나지 않은 조각", "끝나지 않은 조각" in why(rig, rm, wid), why(rig, rm, wid))
     with running() as (rig, rm):
-        wid = rig.register(specs(), redmine=rm).work_id
-        dispatched(rig, rm, wid)
-        check("0단계가 아니다", "0단계가 아니다" in why(rig, rm, wid))
-    with running() as (rig, rm):
         wid = finished(rig, rm)
         rig.push_base(wid)
         check("작업 브랜치가 바뀌었다", "뒤에 바뀌었다" in why(rig, rm, wid), why(rig, rm, wid))
@@ -589,6 +588,164 @@ def test_cancelled_piece():
               str(rig.tasks()))
 
 
+# ── 머지 전에 보기와 폐기 (`#1412`) ──────────────────────────────────────
+
+def worked(rig, rm, **bodies) -> str:
+    """0단계 없이 a+b 와 c 두 티켓을 등록하고, 준 본문대로 커밋한 상태까지 간다. 본문이 None 이면 실패로 끝낸다."""
+    wid = rig.register(specs(), redmine=rm).work_id
+
+    def agent(home, _cmd):
+        task = next(t for t in rig.tasks() if t["status"] == "claimed")
+        for f in task["target_files"]:
+            text = bodies.get(Path(f).stem, f"def {Path(f).stem}():\n    return 1\n")
+            if text is None:
+                return "할 수 없다\nRESULT: BLOCKED"
+            (home / f).write_text(text, encoding="utf-8")
+        return "RESULT: DONE"
+
+    with patch("master.auth.load_token", return_value=RIG.TOKEN):
+        rig.execute(wid, agent, redmine=rm)
+        while any(t["status"] == "needs_revision" for t in rig.tasks()):      # 바뀐 것이 없으면 세 번까지 다시 맡긴다
+            rig.execute(wid, agent, redmine=rm)
+    return wid
+
+
+def passing(_tree) -> dict:
+    return {"passed": True, "summary": "통과"}
+
+
+class Closer:
+    """시험 틀에 맞춘 마무리 명령."""
+
+    def __init__(self, rig, rm, wid: str):
+        self.rig, self.rm, self.wid, self.repo = rig, rm, wid, rig.paths().repo
+
+    def load(self):
+        return PC.load(self.repo, self.wid, api=self.rig.api, rm=self.rm)
+
+    def trial(self, build=passing):
+        return PC.trial(self.repo, self.load(), build_fn=build, api=self.rig.api)
+
+    def merge(self, **kw) -> dict:
+        kw = {"seen": self.load().seen, "opinion": "좋다", "build_fn": passing, **kw}
+        return PC.merge(self.repo, self.wid, api=self.rig.api, rm=self.rm, **kw)
+
+    def drop(self, *tickets: int, **kw) -> dict:
+        kw = {"seen": kw.pop("seen", None) or self.load().seen, "reason": "약속과 다르다", "opinion": "버리자", **kw}
+        return PC.drop(self.repo, self.wid, tickets, api=self.rig.api, rm=self.rm, **kw)
+
+    def folders(self) -> list[str]:
+        return [ln for ln in RIG.git(self.repo, "worktree", "list").splitlines() if "ax-advance" in ln]
+
+    def cycles(self):
+        return CB.read(body(self.rm, 101)).cycles
+
+
+def test_first_cycle_close():
+    """0단계 없이 시작한 첫 사이클도 보고 머지한다."""
+    with running() as (rig, rm):
+        c = Closer(rig, rm, worked(rig, rm))
+        r, before = c.load(), (body(rm, 101), rig.heads())
+        text = r.text()
+        check("첫 사이클 보기", "사이클 1 결과" in text and "A1 됨 — 수정 `def a()`" in text and "A2 됨" in text
+              and text.count("### #10") == 2 and not r.blocked, text)
+        ok, said = c.trial()
+        check("합친 검사 뒤 폴더를 지운다", ok and "통과" in said and not c.folders() and (body(rm, 101), rig.heads()) == before, said)
+        ok, said = c.trial(lambda t: {"passed": False, "summary": "깨짐"})
+        check("검사가 실패하면 폴더를 남긴다", not ok and "깨짐" in said and len(c.folders()) == 1, f"{said} {c.folders()}")
+        got = c.merge()
+        last = c.cycles()[-1]
+        check("첫 사이클 머지", got["ok"] and last.state == CB.DONE and last.result == "하위 2개" and not c.folders()
+              and "return 1" in RIG.git(rig.bare, "show", f"{last.end_rev}:pkg/a.py"), f"{got} {last}")
+
+
+def test_shows_what_changed():
+    """검사 없이 커밋된 것을 머지 전에 티켓과 대조해 보인다."""
+    with running() as (rig, rm):
+        c = Closer(rig, rm, worked(rig, rm, a="def a(x):\n    return 1\n", c="def c(:\n"))
+        r = c.load()
+        text = r.text()
+        check("적힌 선언과 다르다", "A1 안 됨" in text and "적힌 선언과 다르다" in text, text)
+        check("구문 오류는 머지할 수 없다", "이대로는 머지할 수 없는 것" in text and "구문 오류" in text
+              and [p.issue for p in r.blocked] == [103], text)
+        with patch.object(PC.review, "advance_work", side_effect=AssertionError("합쳤다")):
+            ok, said = c.trial()
+            got = c.merge()
+        check("막힌 티켓이 있으면 합치지 않는다", not ok and "#103" in said and "#103" in got["why"] and not got["merged"], said)
+    with running() as (rig, rm):
+        given = specs()
+        given[0]["items"].append(item("a", id="A2", type="제거", target="def old()", code=""))
+        (rig.repo / "pkg/a.py").write_text("def a():\n    return None\n\n\ndef old():\n    return 2\n", encoding="utf-8")
+        (rig.repo / "pkg/d.py").write_text("from pkg.a import old\n\nX = old()\n", encoding="utf-8")
+        rig.main = rig.commit("old 를 쓴다")
+        rig.set_head("main", rig.main)
+        rig.graph()
+        with patch.dict(globals(), specs=lambda: given):
+            c = Closer(rig, rm, worked(rig, rm))
+        ok, said = c.trial()
+        check("지운 이름을 부르는 자리", ok and "지운 이름을 아직 부르는 자리" in said and "pkg/d.py" in said, said)
+
+
+def test_drop_one():
+    with running() as (rig, rm):
+        c = Closer(rig, rm, worked(rig, rm, c="def c(:\n"))
+        r, before = c.load(), (body(rm, 101), rig.heads(), len(rm.said))
+        bad = r.blocked[0]
+        for name, kw, needle in (("본 것과 다름", {"seen": "x"}, "본 것과 조각이 다르다"), ("이유 없음", {"reason": " "}, "이유"),
+                                 ("사용자의 말 없음", {"opinion": ""}, "사용자의 말"), ("없는 티켓", {"n": 999}, "#999")):
+            got = c.drop(kw.pop("n", bad.issue), **kw)
+            check(f"버리지 않는다 — {name}", not got["ok"] and needle in got["why"]
+                  and (body(rm, 101), rig.heads(), len(rm.said)) == before, str(got))
+        rm.broken = True
+        got = c.drop(bad.issue)
+        check("기록이 끊기면 알린다", not got["ok"] and "다시 부르면" in got["why"] and bad.branch not in rig.heads(), str(got))
+        rm.broken = False
+        check("끊긴 뒤에도 확인 값이 같다", c.load().seen == r.seen)
+        got = c.drop(bad.issue, seen=r.seen)
+        check("하나만 버린다", got["ok"] and got["left"] == 1 and set(rig.heads()) == set(before[1]) - {bad.branch}, str(got))
+        note = [n for i, n in rm.said if i == bad.issue][-1]
+        check("티켓에 커밋과 이유", bad.head in note and "약속과 다르다" in note and "버리자" in note
+              and rm.issues[bad.issue]["closed"], note)
+        check("커밋은 로컬에 남는다", RIG.git(c.repo, "rev-parse", f"refs/ax/pruned/{bad.branch}") == bad.head)
+        check("사이클은 계속된다", c.cycles()[-1].state == CB.RUNNING and rig.work(c.wid)["merge_status"] == "ready_for_review",
+              str(rig.work(c.wid)))
+        check("다시 보면 버린 티켓", "버린 티켓" in c.load().text() and c.load().seen != r.seen, c.load().text())
+        got, last = c.merge(), c.cycles()[-1]
+        check("나머지를 머지한다", got["ok"] and last.state == CB.DONE and last.result == "하위 2개 · 폐기 1개"
+              and "return 1" in RIG.git(rig.bare, "show", f"{last.end_rev}:pkg/a.py")
+              and "return None" in RIG.git(rig.bare, "show", f"{last.end_rev}:pkg/c.py"), f"{got} {last}")
+        check("머지한 것은 버릴 수 없다", "이미 머지한" in c.drop(102)["why"])
+
+
+def test_drop_failed():
+    """실패로 끝난 티켓도 버리고 나머지를 머지한다."""
+    with running() as (rig, rm):
+        c = Closer(rig, rm, worked(rig, rm, c=None))
+        r = c.load()
+        check("실패한 티켓을 보인다", rig.work(c.wid)["merge_status"] == "rejected" and "실패로 끝나" in r.text()
+              and len(r.blocked) == 1, r.text())
+        got = c.drop(r.blocked[0].issue)
+        check("실패한 티켓을 버린다", got["ok"] and rig.work(c.wid)["merge_status"] == "ready_for_review", f"{got} {rig.work(c.wid)}")
+        check("나머지 머지", c.merge()["ok"])
+
+
+def test_drop_all():
+    """모두 버리면 사이클을 취소하고, 다음 사이클은 메인 작업 브랜치의 끝에서 연다."""
+    with running() as (rig, rm):
+        c = Closer(rig, rm, worked(rig, rm))
+        base = f"task/{c.wid}/base"
+        got, last = c.drop(102, 103), c.cycles()[-1]
+        check("모두 버리면 취소", got["ok"] and got["left"] == 0 and last.state == CB.CANCELLED and last.opinion == "버리자"
+              and rig.heads() == {"main": rig.main, base: rig.main}, f"{got} {last} {rig.heads()}")
+        again = specs()
+        d = improve(rig, rm, c.wid, again).draft
+        got = improve(rig, rm, c.wid, again, draft=d.id)
+        dispatched(rig, rm, c.wid)
+        now = c.cycles()
+        check("다음 사이클을 연다", got.ok and len(now) == 2 and now[0] == last and now[1].start_rev == rig.main
+              and now[1].state == CB.RUNNING, str(now))
+
+
 # ── 다음 사이클 (`#1405`) ────────────────────────────────────────────────
 
 def built(rig, rm, **kw) -> str:
@@ -630,7 +787,7 @@ def test_next_cycle():
         d = improve(rig, rm, wid).draft
         check("초안은 아무것도 쓰지 않는다", (dict(rm.issues[101]), rig.heads(), len(rig.idx.tasks), dict(rig.work(wid))) == before)
         check("클래스마다 티켓 하나", [t["names"] for t in d.tickets] == [["n"], ["m"], ["k"]] and d.parent == 101, str(d.tickets))
-        check("티켓에 채우는 규칙", all("앞 사이클에서 비워 둔 함수" in t["body"] and "이 티켓은 0단계다" not in t["body"]
+        check("티켓에 다음 사이클 규칙", all("이미 있는 코드에 기능을 더하거나 고친다" in t["body"] and "이 티켓은 0단계다" not in t["body"]
                                   for t in d.tickets), d.tickets[0]["body"])
         reply = improve(rig, rm, wid).draft_reply()
         check("응답에 사이클과 빠진 함수", (reply["cycle"], reply["not_assigned"], reply["draft"]) == (2, [], d.id), str(reply))
@@ -779,12 +936,13 @@ def test_next_cycle_refusals():
 
         check("사이클 번호", "다음 사이클은 2" in why(no=3), why(no=3))
         check("파이썬이 아닌 파일", "파이썬 파일만" in why(lambda g: g[2].update(target_files=["a.txt"], items=[item("k", files=["a.txt"])])))
+        check("메인 브랜치에 없는 대상", "수정할 N.g 이 시작 지점의" in why(lambda g: g[0]["items"][0].update(target="N.g")))
         check("항목 없는 조각", "섞였다" in why(lambda g: g[2].pop("items")))
         check("브랜치 지정", "target_branch 를 비운다" in why(target_branch="main"))
         check("rework", "rework 로 열지 않는다" in why(rework=True))
         check("시험용 큐에 실제 Redmine", "시험용 Redmine" in why(redmine=None))
         check("같은 파일의 두 조각은 한 티켓", [t["names"] for t in improve(rig, rm, wid, [
-            fills()[0], RIG.spec("x", target_files=["pkg/n.py"], items=[item("n", target="def g()")])]).draft.tickets] == [["n", "x"]])
+            fills()[0], RIG.spec("x", target_files=["pkg/n.py"], items=[item("n", type="신규", target="def g()")])]).draft.tickets] == [["n", "x"]])
         rig.set_head(f"task/{wid}/base", rig.main)
         check("머지한 뒤 브랜치가 바뀜", "끝낸 뒤에 바뀌었다" in why(), why())
         check("아무것도 쓰지 않았다", rig.work(wid)["round"] == 1 and len(CB.read(body(rm, 101)).cycles) == 1)

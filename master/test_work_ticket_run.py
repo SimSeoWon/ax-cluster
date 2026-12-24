@@ -21,8 +21,7 @@ from master import cycle_block as CB                # noqa: E402
 from master import redmine                          # noqa: E402
 from master import ticket_block as TB               # noqa: E402
 from master.client import bundle                    # noqa: E402
-from master.verdict import Verdict                  # noqa: E402
-from master.work import followup, infer, lanes, runner  # noqa: E402
+from master.work import followup, infer, lanes, layer1, runner, wcommit  # noqa: E402
 from test_work_tickets import Redmine, item         # noqa: E402
 
 PASS = FAIL = 0
@@ -134,119 +133,63 @@ def test_run():
         check("사이클 진행 중", cycle.state == CB.RUNNING and len(cycle.works) == 2, str(cycle))
 
 
-def test_grounding():
-    """새 파일은 기준 선언이 없어도 층2 를 거치고, 그 파일이 쓰는 모듈의 선언이 실린다."""
-    with running() as (rig, rm):
-        wid = register(rig, rm, new("n"))
-        told = []
+def test_no_check():
+    """워커가 쓴 것은 검사하지 않고 태스크 브랜치에 커밋한다 — 0단계 티켓도 같다."""
+    def never(*_a, **_kw):
+        raise AssertionError("커밋 전에 검사했다")
 
-        def agent(home, _cmd):
-            write(home, "n", "from pkg.a import a\n\n\ndef n():\n    return a()\n")
-            return DONE
-
-        def judge(files):
-            told.append(sorted(files))
-            return Verdict(True, None)
-
-        with patch("master.work.declarations.Declarations.render",
-                   lambda d, **kw: told.append([rel for _, rel, _ in d.blocks]) or "x"):
-            got = rig.execute(wid, agent, judge=judge, redmine=rm)
-        check("층2 까지 갔다", got["ok"] == 1 and told == [["pkg/a.py", "pkg/n.py"], ["pkg/n.py"]], f"{got} {told}")
-
-
-def test_prefill():
-    """0단계 — 안쪽을 채우면 커밋하지 않고 사유와 함께 다시 맡긴다. 비우면 커밋한다."""
-    root = "## 문제\n\n클래스 둘"
-
-    def job(name: str) -> dict:
-        return RIG.spec(name, classes=[name.upper()], items=[item(name, type=TB.NEW, kind="클래스", target=f"class {name.upper()}")])
-
-    with running() as (rig, rm):
-        args = {"redmine": rm, "prefill": True, "parent_issue": rm.root(root)}
-        given = [job("n"), job("k")]
-        d = rig.register(given, **args).draft.id
-        wid = rig.register(given, draft=d, **args).work_id
-        seen, notes, judged = [], [], []
+    made = {"a": "def a(count):\n    return count\n", "c": "def c(:\n", "n": "from pkg.a import a\n"}
+    with running() as (rig, rm), patch.object(layer1, "check", never), \
+            patch("master.work.declarations.from_commit", never), patch.object(wcommit, "_cycle", never):
+        wid = register(rig, rm, one("a"), one("c"), new("n"))
+        read, notes = [], []
 
         def agent(home, _cmd):
             no = ticket_no(rig)
-            seen.append((no, str(tool(rig, "work_get_ticket", issue_id=no))))
-            tool(rig, "work_start_ticket", issue_id=no)
-            name = "n" if no == 102 else "k"
-            again = [i for i, _ in seen].count(no) > 1
-            body = "return 1" if no == 102 and not again else "raise NotImplementedError"
-            write(home, name, f'class {name.upper()}:\n    """설명."""\n\n    def f(self) -> int:\n        """하나."""\n        {body}\n')
+            name = {102: "a", 103: "c", 104: "n"}[no]
+            write(home, name, made[name])
             return DONE
 
-        def judge(files):
-            judged.append(sorted(files))
-            return Verdict(True, None)
+        with patch.object(infer, "_log", lambda m: notes.append(m)), \
+                patch.object(bundle, "_remote_read", lambda f, p: read.append(p) or ""):
+            got = rig.execute(wid, agent, judge=never, redmine=rm)
+        check("인자 변경 · 구문 오류 · 새 파일이 모두 커밋된다", got["ok"] == 3
+              and {t["status"] for t in rig.tasks()} == {"verified"}, f"{got} {notes[-3:]}")
+        heads = rig.heads()
+        texts = [RIG.git(rig.bare, "show", heads[f"task/{wid}/r1/" + t["task_id"]] + ":" + t["target_files"][0]) + "\n"
+                 for t in rig.tasks()]
+        check("쓴 그대로다", texts == [made["a"], made["c"], made["n"]], str(texts))
+        check("파일을 가져오지 않는다", not [p for p in read if p.endswith(".py")], str(read))
+        check("로그에 남는다", sum("검사 없이 커밋" in m for m in notes) == 3 and not any("[layer1]" in m for m in notes), str(notes))
 
-        with patch.object(infer, "_log", lambda m: notes.append(m)):
-            for _ in range(3):
-                if any(t["status"] in ("pending", "needs_revision") for t in rig.tasks()):
-                    rig.execute(wid, agent, judge=judge, redmine=rm)
-        tasks = {t["ticket_id"]: t for t in rig.tasks()}
-        check("0단계 — 둘 다 끝난다", {t["status"] for t in tasks.values()} == {"verified"}, str(tasks))
-        check("채운 것은 다시 맡긴다", tasks[102]["attempt_count"] == 2 and tasks[103]["attempt_count"] == 1, str(tasks[102]))
-        check("워커가 규칙과 사유를 읽는다", "이 티켓은 0단계다" in seen[0][1]
-              and any(n == 102 and "N.f: 안쪽을 비우지 않았다" in s for n, s in seen), seen[-1][1])
-        check("막힌 것은 층2 에 가지 않는다", judged.count(["pkg/n.py"]) == 1, str(judged))
-        check("검사가 로그에 남는다", any("[prefill]" in m and "위반 1건" in m for m in notes)
-              and any("0단계 검사 — 통과" in m for m in notes), str(notes))
-        rev = rig.heads()[f"task/{wid}/r1/{tasks[102]['task_id']}"]
-        text = RIG.git(rig.bare, "show", f"{rev}:pkg/n.py")
-        check("커밋에는 빈 함수만 있다", "raise NotImplementedError" in text and "return 1" not in text
-              and RIG.git(rig.bare, "rev-list", "--count", f"{rig.main}..{rev}") == "1", text)
+    with running() as (rig, rm):
+        given = [RIG.spec("n", classes=["N"], items=[item("n", type=TB.NEW, kind="클래스", target="class N")])]
+        args = {"redmine": rm, "prefill": True, "parent_issue": rm.root("## 문제\n\n클래스 하나")}
+        wid = rig.register(given, draft=rig.register(given, **args).draft.id, **args).work_id
+        seen = []
 
+        def filled(home, _cmd):
+            seen.append(str(tool(rig, "work_get_ticket", issue_id=ticket_no(rig))))
+            write(home, "n", "class N:\n    def f(self):\n        return 1\n")
+            return DONE
 
-def test_commit_check():
-    """다음 사이클 티켓은 맡은 함수가 비면 커밋하지 않는다. 1사이클의 보통 티켓에는 걸지 않는다."""
-    from master.work import ticket_run
-    was = 'class N:\n    """설명."""\n\n    def f(self):\n        """하나."""\n        raise NotImplementedError\n\n' \
-          '    def g(self):\n        """둘."""\n        raise NotImplementedError\n'
-    task = {"task_id": "t", "ticket_id": 5, "round": 2, "task_data": {"items": [item("n", target="N.f")]}}
-    notes = []
-
-    def look(text: str) -> list[str]:
-        return ticket_run.commit_check(task, lambda _p: was, log=notes.append)({"pkg/n.py": text})
-
-    done = was.replace("raise NotImplementedError", "return self._h()", 1)
-    check("맡은 함수가 비었다", look(was) == ["pkg/n.py: N.f: 안쪽이 비어 있다 — 이 티켓에서 채운다"], str(look(was)))
-    check("맡지 않은 함수는 비어도 된다", look(done) == [], str(look(done)))
-    check("보조 함수를 더해도 된다", look(done + "\n    def _h(self):\n        return 1\n") == [])
-    check("비운 보조 함수", len(look(done + "\n    def _h(self):\n        ...\n")) == 1)
-    check("로그", "채우기 검사 — 위반 1건" in notes[0] and "채우기 검사 — 통과" in "".join(notes), str(notes))
-    for name, change in (("사이클 1", {"round": 1}), ("티켓 없음", {"ticket_id": None})):
-        check(f"걸지 않는다 — {name}", ticket_run.commit_check({**task, **change}, None, log=notes.append) is None)
+        got = rig.execute(wid, filled, redmine=rm)
+        check("0단계도 커밋한다", got["ok"] == 1 and "이 티켓은 0단계다" in seen[0], str(got))
 
 
-def test_prefill_note():
-    """층2 를 부를 때 0단계 안내가 실린다. 0단계가 아니면 싣지 않는다."""
-    from master import layer2_verify
-    from master.work import prefill
-    job = RIG.spec("n", classes=["N"], items=[item("n", type=TB.NEW, kind="클래스", target="class N")])
-    for zero in (True, False):
-        with running() as (rig, rm):
-            sent = []
-            args = {"redmine": rm, "prefill": zero, "parent_issue": rm.root("## 문제")}
-            got = rig.register([job], **args)
-            if zero:
-                got = rig.register([job], draft=got.draft.id, **args)
+def test_missing_file():
+    """맡은 파일 하나를 만들지 않아도 나머지는 커밋한다. 머지할 때 그것을 본다."""
+    with running() as (rig, rm):
+        wid = register(rig, rm, RIG.spec("n", target_files=["pkg/n.py", "pkg/m.py"], items=[item("n", type=TB.NEW)]))
 
-            def agent(home, _cmd):
-                write(home, "n", 'class N:\n    """설명."""\n')
-                # rig 가 바꿔 둔 층2 대역을 다시 바꾼다 — 끝나면 rig 가 되돌린다
-                layer2_verify.verify_files = lambda files, **kw: sent.append(kw.get("note", "")) or Verdict(True, None)
-                return DONE
+        def agent(home, _cmd):
+            write(home, "n", "def n():\n    return 1\n")
+            return DONE
 
-            rig.execute(got.work_id, agent, redmine=rm)
-            check(f"층2 안내 — 0단계 {zero}", sent == [prefill.REVIEW_NOTE if zero else ""], str(sent))
-    files = [("a.py", "")]
-    with_note = layer2_verify.build_prompt(files, kind="code", note=prefill.REVIEW_NOTE)
-    check("안내가 없으면 지시문은 그대로", "일부러 비워 두었다" in with_note
-          and layer2_verify.build_prompt(files, kind="code") == with_note.replace(
-              f"=== ABOUT THIS CHANGE ===\n{prefill.REVIEW_NOTE}\n=== END ABOUT THIS CHANGE ===\n\n", ""))
+        got = rig.execute(wid, agent, redmine=rm)
+        head = rig.heads()[f"task/{wid}/r1/{rig.tasks()[0]['task_id']}"]
+        names = RIG.git(rig.bare, "diff", "--name-only", "-z", rig.main, head).split("\0")
+        check("만든 것만 커밋", got["ok"] == 1 and names == ["pkg/n.py", ""], f"{got} {names}")
 
 
 def test_unchanged():
@@ -260,28 +203,25 @@ def test_unchanged():
 
 
 def test_retry():
-    """층2 가 막으면 사유를 티켓에 적고, 다시 맡은 워커가 그것을 읽는다."""
+    """바뀐 것이 없으면 사유를 티켓에 적고, 다시 맡은 워커가 그것을 읽는다."""
     with running() as (rig, rm):
         wid = register(rig, rm, one("a"))
-        seen, verdicts = [], [Verdict(False, None, findings=["없는 함수 zz 를 부른다"])]
+        seen = []
 
         def agent(home, _cmd):
             no = ticket_no(rig)
             seen.append(str(tool(rig, "work_get_ticket", issue_id=no)))
             tool(rig, "work_start_ticket", issue_id=no)
-            write(home, "a", f"def a():\n    return {len(seen)}\n")
+            if len(seen) == 2:
+                write(home, "a", "def a():\n    return 2\n")
             return DONE
 
-        def judge(_files):
-            return verdicts.pop() if verdicts else Verdict(True, None)
-
-        rig.execute(wid, agent, judge=judge, redmine=rm)
+        rig.execute(wid, agent, redmine=rm)
         if rig.tasks()[0]["status"] == "needs_revision":
-            rig.execute(wid, agent, judge=judge, redmine=rm)
+            rig.execute(wid, agent, redmine=rm)
         task = rig.tasks()[0]
         check("두 번째에 끝난다", len(seen) == 2 and task["status"] == "verified" and task["attempt_count"] == 2, str(task))
-        check("다시 맡은 워커가 사유를 읽는다", "zz" not in seen[0] and "없는 함수 zz" in seen[1], seen[-1])
-        check("사유가 노트에 남는다", any("없는 함수 zz" in n for _, _, n in rm.log), str(rm.log))
+        check("다시 맡은 워커가 사유를 읽는다", "바뀐 파일이 없다" not in seen[0] and "바뀐 파일이 없다" in seen[1], seen[-1])
         rev = rig.heads()[f"task/{wid}/r1/{task['task_id']}"]
         text = RIG.git(rig.bare, "show", f"{rev}:pkg/a.py")
         check("파일에는 사유를 적지 않는다", text == "def a():\n    return 2"

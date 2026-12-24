@@ -26,7 +26,7 @@ from master import tickets as TK
 
 from ..graph import dependency
 from ..projects.config import ProjectConfig
-from . import attempt, prefill, twin_base, work_groups
+from . import attempt, prefill, ticket_check, twin_base, work_groups
 from .branch_names import durable_branch
 from .work_groups import rel as _rel
 
@@ -193,6 +193,7 @@ def prepare(paths, specs, request: str, target_branch: str = "", *, want_prefill
         TB.render(_parent("check", request, paths.name, rev, groups, merged))
     except TB.TicketError as e:
         raise WorkTicketError(f"부모 티켓으로 쓸 수 없다 — {e}") from e
+    _check_targets(merged, _base_files(paths, cfg.branch, rev, [f for g in groups for f in g.files]))
     notices = _check_links(paths, groups)
     if cfg.last_indexed_commit != rev:
         notices.append(f"의존 그래프는 {(cfg.last_indexed_commit or '모르는 리비전')[:8]} 기준이고 시작 리비전은 {rev[:8]} 이다")
@@ -219,22 +220,31 @@ def _queue_state(work_id: str, no: int, *, get) -> tuple[dict, dict[str, dict]]:
     return work, {}
 
 
-def _base_files(paths, section: CB.Section, start: str, end: str, names) -> dict[str, str]:
-    """메인 작업 브랜치 끝의 파이썬 본문 — 이 작업이 지금까지 바꾼 파일과 이번 조각의 파일."""
+def _base_files(paths, branch: str, end: str, names, *, start: str = "") -> dict[str, str]:
+    """원격 브랜치 `branch` 의 끝 `end` 에 있는 파이썬 본문 — 이번 조각의 파일과, `start` 부터 바뀐 파일."""
     try:
-        attempt._git(paths.repo, "fetch", "origin", f"refs/heads/{section.main_branch}")
-        changed = attempt._git(paths.repo, "diff", "--name-only", "--no-renames", "-z", start, end).split("\0")
+        attempt._git(paths.repo, "fetch", "origin", f"refs/heads/{branch}")
+        changed = attempt._git(paths.repo, "diff", "--name-only", "--no-renames", "-z", start, end).split("\0") if start else []
         there = set(attempt._git(paths.repo, "ls-tree", "-r", "--name-only", "-z", end).split("\0"))
         want = [f for f in dict.fromkeys([*changed, *names]) if f in there and f.endswith(".py")]
         return {f: attempt._git(paths.repo, "show", f"{end}:{f}") for f in want}
     except attempt.GitError as e:
-        raise WorkTicketError(f"메인 작업 브랜치의 파일을 읽지 못했다 — {str(e)[:200]}") from e
+        raise WorkTicketError(f"`{branch}` 의 파일을 읽지 못했다 — {str(e)[:200]}") from e
+
+
+def _check_targets(merged, files: dict[str, str]) -> None:
+    """고치거나 지울 대상이 시작 지점에 있고, 새로 만들 이름이 거기 없는지 본다 (`#1412`)."""
+    bad = [f"{s.stem} {why}" for s in merged
+           for why in ticket_check.unusable([{**d, "files": [_rel(f) for f in d["files"]]} for d in s.items],
+                                            lambda f: files.get(f, ""))]
+    if bad:
+        raise WorkTicketError("작업 항목이 시작 지점의 코드와 맞지 않는다 — " + " · ".join(bad))
 
 
 def prepare_next(paths, specs, work_id: str, no: int, *, target_branch: str = "", get, rm=None) -> tuple[dict, Plan]:
     """다음 사이클 요청을 쓰기 전에 검사하고 묶는다 (`#1405`) → (큐의 작업 레코드, 계획).
 
-    앞 사이클이 「완료」이고 메인 작업 브랜치가 그 끝 리비전 그대로일 때만 연다.
+    앞 사이클이 끝났고(「완료」나 「취소」) 메인 작업 브랜치가 마지막으로 머지한 자리 그대로일 때만 연다. 그 끝에서 시작한다.
     """
     if rm is None:
         from master import redmine as rm
@@ -248,20 +258,22 @@ def prepare_next(paths, specs, work_id: str, no: int, *, target_branch: str = ""
     if opened and section.cycles[-1].no == no:
         raise WorkTicketError(f"사이클 {no} 은 이미 열려 있다 — 부모 일감 #{issue}")
     last = section.cycles[-1]
-    if last.no != no - 1 or last.state != CB.DONE:
-        raise WorkTicketError(f"사이클 {last.no} 이 「{last.state}」다 — 「{CB.DONE}」된 뒤에 다음 사이클을 연다")
+    if last.no != no - 1 or last.state not in CB.FINISHED:
+        raise WorkTicketError(f"사이클 {last.no} 이 「{last.state}」다 — 끝난 뒤에 다음 사이클을 연다")
+    end = next((c.end_rev for c in reversed(section.cycles) if c.state == CB.DONE), parent.start_rev)
     tip = twin_base.remote_heads(paths).get(section.main_branch, "")
-    if tip != last.end_rev:
-        raise WorkTicketError(f"메인 작업 브랜치가 사이클 {last.no} 을 끝낸 뒤에 바뀌었다 — 끝 {last.end_rev[:8]} · 지금 {tip[:8] or '없음'}")
+    if tip != end:
+        raise WorkTicketError(f"메인 작업 브랜치가 사이클 {last.no} 을 끝낸 뒤에 바뀌었다 — 끝 {end[:8]} · 지금 {tip[:8] or '없음'}")
     other = [f for s in specs for f in work_groups.files_of(s) if not f.endswith(".py")]
     if other:
         raise WorkTicketError(f"다음 사이클은 파이썬 파일만 받는다 — {', '.join(other)}")
-    groups, merged = _grouped(specs, tip, rules=prefill.FILL_RULES)
+    groups, merged = _grouped(specs, tip, rules=prefill.WORK_RULES)
     changed = [s.stem for s in merged if s.stem in have and have[s.stem].get("items") != s.items]
     extra = [n for n in have if n not in {s.stem for s in merged}]
     if changed or extra:
         raise WorkTicketError("이미 등록된 조각과 내용이 다르다 — " + ", ".join(changed + extra))
-    files = _base_files(paths, section, parent.start_rev, tip, [f for g in groups for f in g.files])
+    files = _base_files(paths, section.main_branch, tip, [f for g in groups for f in g.files], start=parent.start_rev)
+    _check_targets(merged, files)
     try:
         left = prefill.missed(files, [{**d, "files": [_rel(f) for f in d["files"]]} for s in merged for d in s.items])
     except ValueError as e:

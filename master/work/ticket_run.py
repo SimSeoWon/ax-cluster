@@ -5,7 +5,8 @@
     워커의 AI (claude · codex)   티켓 권한을 받아 도구로 직접 읽고, 착수와 「할 수 없다」를 직접 알린다
     레인                         글을 만드는 AI 가 마스터에서 돌아 도구가 없다 — 마스터가 읽어 지시문에 넣는다
 
-커밋은 티켓 없는 작업과 같이 검사를 통과한 뒤 정해진 코드가 한다(`wcommit`). 티켓 상태는 큐 서버가 큐 상태에
+커밋은 정해진 코드가 하고, 검사하지 않는다 (`#1412`). 태스크 브랜치는 문제가 있으면 버리는 자리라서, 머지하기 전에 한 번
+본다(`prefill_close`). 티켓 상태는 큐 서버가 큐 상태에
 맞춰 쓴다(`task_queue/routes_work_ticket.py`). 여기서는 맞추라고 부르기만 하고, 실패는 후속 타이머에 맡긴다.
 """
 from __future__ import annotations
@@ -15,7 +16,7 @@ import time
 from master import auth, redmine
 from master import ticket_block as TB
 
-from . import prefill
+from . import wcommit
 from .workmodel import REFUSED_REASON
 
 
@@ -24,37 +25,32 @@ def ticket_id(task: dict) -> int:
     return int(task.get("ticket_id") or 0)
 
 
-def is_prefill(task: dict) -> bool:
-    """0단계 티켓인가 (`#1396`)."""
-    return bool(ticket_id(task)) and (task.get("task_data") or {}).get("phase") == TB.PREFILL
+def commit(facts, task, *, work_id: str, base_commit: str, want, llm, log, ssh=None, reader=None, branch: str = ""):
+    """본문을 쓰게 하고 검사 없이 태스크 브랜치에 커밋한다 (`#1412`) → `wcommit.Committed`.
 
+    결과는 마스터가 되읽지 않는다. 머지하기 전에 커밋된 것을 티켓과 대조한다(`prefill_close`).
+    """
+    def cycle(task_id, c, base, do_ssh, _do_read):
+        c.read = False
+        if wcommit.write_body(facts, task_id, c, llm) is None:
+            return c
+        c.stage = "커밋"
+        command = wcommit.commit_command(facts, c.branch, task_id, c.want, absent_ok=True)
+        rc, out = do_ssh(facts, command, wcommit.PUSH_TIMEOUT)
+        head, tail = wcommit._last_sha(out), (out or "").strip()[-300:]
+        if rc != 0 or not head:
+            c.reason = f"커밋·push 가 실패했다 (rc={rc}) — {tail}"
+        elif head == base:
+            c.stage, c.reason = "변경 확인", "티켓의 항목이 있는데 바뀐 파일이 없다"
+            log(f"[ticket] {task_id} 바뀐 파일이 없다 — {tail}")
+        else:
+            c.head, c.stage = head, ""
+            c.notes.append("[티켓] 검사하지 않고 커밋했다 — 머지하기 전에 티켓과 대조한다")
+            log(f"[ticket] {task_id} 검사 없이 커밋 — {c.branch} ← {head[:8]}")
+        return c
 
-def prefill_check(task_id: str, baseline, *, log):
-    """커밋 전에 0단계 결과를 보는 검사 — `wcommit.run(extra_check=)` 에 준다."""
-    def look(files: dict) -> list[str]:
-        bad = prefill.check(files, baseline)
-        log(f"[prefill] {task_id} 0단계 검사 — " + (f"위반 {len(bad)}건: {'; '.join(bad[:3])}" if bad else "통과"))
-        return bad
-    return look
-
-
-def fill_check(task_id: str, items, baseline, *, log):
-    """커밋 전에 맡은 함수를 다 채웠나 보는 검사 (`#1405`)."""
-    def look(files: dict) -> list[str]:
-        bad = prefill.unfilled(files, items, baseline)
-        log(f"[prefill] {task_id} 채우기 검사 — " + (f"위반 {len(bad)}건: {'; '.join(bad[:3])}" if bad else "통과"))
-        return bad
-    return look
-
-
-def commit_check(task: dict, baseline, *, log):
-    """이 태스크에 맞는 커밋 전 검사. 0단계도 다음 사이클 티켓도 아니면 None."""
-    task_id = str(task.get("task_id") or task.get("id") or "")
-    if is_prefill(task):
-        return prefill_check(task_id, baseline, log=log)
-    if ticket_id(task) and int(task.get("round") or 1) > 1:
-        return fill_check(task_id, (task.get("task_data") or {}).get("items") or [], baseline, log=log)
-    return None
+    return wcommit.session(facts, task, cycle, work_id=work_id, base_commit=base_commit, want=want, ssh=ssh,
+                           reader=reader, branch=branch)
 
 
 def _path(task_id: str) -> str:
@@ -85,13 +81,6 @@ def reported(api, task_id: str) -> str:
     if now.get("status") == "failed" and now.get("fail_reason") == REFUSED_REASON:
         return f"{REFUSED_REASON} — {now.get('fail_detail') or ''}"
     return ""
-
-
-def unchanged(c) -> None:
-    """바뀐 것이 없는 티켓 작업은 실패다 — 할 일이 티켓에 있는데 하지 않았다."""
-    if c.no_op:
-        c.no_op, c.head, c.stage = False, "", "변경 확인"
-        c.reason = "티켓의 항목이 있는데 바뀐 파일이 없다"
 
 
 def feedback(detail: str, issues) -> str:
