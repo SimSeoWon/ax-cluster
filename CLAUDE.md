@@ -314,7 +314,7 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update
 .venv/bin/python -m master.ontology log-candidates     # 태깅 권장 리포트 (#169, LLM 0)
 ```
 
-`review.finalize_work(confirm=True)` is one call: `main` `--no-ff` merge+push → Redmine note + close as 완료 → delete reachable branches → `merge_status=merged` (cleanup only after the merge). `confirm=False` (default) integrates and stops.
+`review.finalize_work(confirm=True)` is one call: `main` `--no-ff` merge+push → Redmine note + close as 완료 → delete reachable branches → `merge_status=merged` (cleanup only after the merge). `confirm=False` (default) integrates and stops. Ticket works use `master.work.main_apply` instead: it closes the Root ticket and keeps every branch (`#1439`).
 
 No resident daemon on workers/requesters — the master drives them over SSH (`#860`,
 `master/test_no_worker_daemon.py`). Human gates are ⑺ advance and finalize: `advance_work`/`finalize_work`
