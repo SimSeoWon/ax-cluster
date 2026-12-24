@@ -154,6 +154,80 @@ def test_grounding():
         check("층2 까지 갔다", got["ok"] == 1 and told == [["pkg/a.py", "pkg/n.py"], ["pkg/n.py"]], f"{got} {told}")
 
 
+def test_prefill():
+    """0단계 — 안쪽을 채우면 커밋하지 않고 사유와 함께 다시 맡긴다. 비우면 커밋한다."""
+    root = "## 문제\n\n클래스 둘"
+
+    def job(name: str) -> dict:
+        return RIG.spec(name, classes=[name.upper()], items=[item(name, type=TB.NEW, kind="클래스", target=f"class {name.upper()}")])
+
+    with running() as (rig, rm):
+        args = {"redmine": rm, "prefill": True, "parent_issue": rm.root(root)}
+        given = [job("n"), job("k")]
+        d = rig.register(given, **args).draft.id
+        wid = rig.register(given, draft=d, **args).work_id
+        seen, notes, judged = [], [], []
+
+        def agent(home, _cmd):
+            no = ticket_no(rig)
+            seen.append((no, str(tool(rig, "work_get_ticket", issue_id=no))))
+            tool(rig, "work_start_ticket", issue_id=no)
+            name = "n" if no == 102 else "k"
+            again = [i for i, _ in seen].count(no) > 1
+            body = "return 1" if no == 102 and not again else "raise NotImplementedError"
+            write(home, name, f'class {name.upper()}:\n    """설명."""\n\n    def f(self) -> int:\n        """하나."""\n        {body}\n')
+            return DONE
+
+        def judge(files):
+            judged.append(sorted(files))
+            return Verdict(True, None)
+
+        with patch.object(infer, "_log", lambda m: notes.append(m)):
+            for _ in range(3):
+                if any(t["status"] in ("pending", "needs_revision") for t in rig.tasks()):
+                    rig.execute(wid, agent, judge=judge, redmine=rm)
+        tasks = {t["ticket_id"]: t for t in rig.tasks()}
+        check("0단계 — 둘 다 끝난다", {t["status"] for t in tasks.values()} == {"verified"}, str(tasks))
+        check("채운 것은 다시 맡긴다", tasks[102]["attempt_count"] == 2 and tasks[103]["attempt_count"] == 1, str(tasks[102]))
+        check("워커가 규칙과 사유를 읽는다", "이 티켓은 0단계다" in seen[0][1]
+              and any(n == 102 and "N.f: 안쪽을 비우지 않았다" in s for n, s in seen), seen[-1][1])
+        check("막힌 것은 층2 에 가지 않는다", judged.count(["pkg/n.py"]) == 1, str(judged))
+        check("검사가 로그에 남는다", any("[prefill]" in m and "위반 1건" in m for m in notes)
+              and any("0단계 검사 — 통과" in m for m in notes), str(notes))
+        rev = rig.heads()[f"task/{wid}/r1/{tasks[102]['task_id']}"]
+        text = RIG.git(rig.bare, "show", f"{rev}:pkg/n.py")
+        check("커밋에는 빈 함수만 있다", "raise NotImplementedError" in text and "return 1" not in text
+              and RIG.git(rig.bare, "rev-list", "--count", f"{rig.main}..{rev}") == "1", text)
+
+
+def test_prefill_note():
+    """층2 를 부를 때 0단계 안내가 실린다. 0단계가 아니면 싣지 않는다."""
+    from master import layer2_verify
+    from master.work import prefill
+    job = RIG.spec("n", classes=["N"], items=[item("n", type=TB.NEW, kind="클래스", target="class N")])
+    for zero in (True, False):
+        with running() as (rig, rm):
+            sent = []
+            args = {"redmine": rm, "prefill": zero, "parent_issue": rm.root("## 문제")}
+            got = rig.register([job], **args)
+            if zero:
+                got = rig.register([job], draft=got.draft.id, **args)
+
+            def agent(home, _cmd):
+                write(home, "n", 'class N:\n    """설명."""\n')
+                # rig 가 바꿔 둔 층2 대역을 다시 바꾼다 — 끝나면 rig 가 되돌린다
+                layer2_verify.verify_files = lambda files, **kw: sent.append(kw.get("note", "")) or Verdict(True, None)
+                return DONE
+
+            rig.execute(got.work_id, agent, redmine=rm)
+            check(f"층2 안내 — 0단계 {zero}", sent == [prefill.REVIEW_NOTE if zero else ""], str(sent))
+    files = [("a.py", "")]
+    with_note = layer2_verify.build_prompt(files, kind="code", note=prefill.REVIEW_NOTE)
+    check("안내가 없으면 지시문은 그대로", "일부러 비워 두었다" in with_note
+          and layer2_verify.build_prompt(files, kind="code") == with_note.replace(
+              f"=== ABOUT THIS CHANGE ===\n{prefill.REVIEW_NOTE}\n=== END ABOUT THIS CHANGE ===\n\n", ""))
+
+
 def test_unchanged():
     with running() as (rig, rm):
         wid = register(rig, rm, one("a"))

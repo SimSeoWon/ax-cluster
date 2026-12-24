@@ -168,7 +168,7 @@ def _run(payload: dict, *, improve: bool = False) -> dict:
             #    이 저장소 관례다 — *"거부도 200 + ok:false 로 말한다"* 는 **사유와 조치**를
             #    준다는 뜻이지 예외 문자열을 전달한다는 뜻이 아니다.
             import dataclasses
-            valid = [f.name for f in dataclasses.fields(TaskSpec)]
+            valid = [f.name for f in dataclasses.fields(TaskSpec) if f.init]
             unknown = sorted(set(s) - set(valid))
             return {"ok": False, "reason": "bad_specs",
                     "error": f"specs[{i}]: {e}",
@@ -176,6 +176,13 @@ def _run(payload: dict, *, improve: bool = False) -> dict:
                     "valid_fields": valid,
                     "hint": (f"모르는 필드를 빼라: {', '.join(unknown)}" if unknown
                              else "필드 이름은 맞는데 형이 틀리다 — 값 타입을 확인하라")}
+
+    # `#1396` 0단계 — 쓸지는 요청자가 정한다. 형이 다르면 짐작하지 않는다
+    want, parent = payload.get("prefill"), payload.get("parent_issue", 0)
+    if want is not None and not isinstance(want, bool):
+        return {"ok": False, "reason": "bad_prefill", "error": "prefill 은 true 나 false 여야 한다"}
+    if type(parent) is not int or parent < 0:
+        return {"ok": False, "reason": "bad_parent_issue", "error": "parent_issue 는 일감 번호여야 한다"}
 
     paths = resolve(project)
     from ..work.register import RegisterError
@@ -199,12 +206,15 @@ def _run(payload: dict, *, improve: bool = False) -> dict:
                 worker_mode=str(payload.get("worker_mode") or ""),
                 # 🔴 **마일스톤** (`#652`) — 안 주면 등재 이슈가 무버전으로 떨어진다.
                 fixed_version=str(payload.get("fixed_version") or ""),
+                prefill=want, parent_issue=parent, draft=str(payload.get("draft") or ""),
             )
     except RegisterError as e:
         # [중요] **거절은 200 + `ok:false`** 다 — 큐가 낸 사유(라운드 불일치 · 상태 불가)를
         #    그대로 요청자에게 넘긴다. 이 저장소의 거절 관례이고, `.33` 이 읽고 고치는 자리다.
         return {"ok": False, "reason": "improve_refused" if improve else "register_refused",
                 "work_id": work_id, "error": str(e)}
+    if want and got.draft:
+        return got.draft_reply()
     return {"ok": bool(got.ok), "work_id": got.work_id, "summary": got.summary(),
             "round": got.round, "improved": bool(improve),
             "tasks": [{"stem": t.stem, "task_id": t.task_id, "error": t.error}
@@ -257,7 +267,9 @@ class RegisterApp:
             print("[register] 예외:\n" + traceback.format_exc(), flush=True)
             return await _send_json(send, {"ok": False, "reason": "server_error",
                                            "error": f"{type(e).__name__}: {e}"})
-        if got.get("ok"):
+        if got.get("draft"):
+            _log(scope, f"[초안] {got['draft']} 부모=#{got.get('parent_issue')} 티켓={len(got.get('tickets') or [])}")
+        elif got.get("ok"):
             _log(scope, f"[완료] work={got.get('work_id')} "
                         f"라운드={got.get('round')} "
                         f"태스크={len(got.get('tasks') or [])}")

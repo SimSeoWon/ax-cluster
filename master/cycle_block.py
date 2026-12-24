@@ -48,6 +48,7 @@ class Cycle:
     result: str = ""
     opinion: str = ""
     decision: str = ""
+    phase: str = ""             # 0단계면 `TB.PREFILL`. 보통 사이클은 비운다 (`#1396`)
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,8 @@ def _check(s: Section) -> None:
         at = f"사이클 {c.no}"
         if c.state not in STATES:
             raise TicketError(f"{at}: 모르는 상태 {c.state!r} (허용 {' · '.join(STATES)})")
+        if c.phase not in TB.PHASES:
+            raise TicketError(f"{at}: 모르는 {TB.PHASE_FIELD} {c.phase!r} (허용 {TB.PREFILL})")
         if c.state not in FINISHED and c.no != len(s.cycles):
             raise TicketError(f"{at}: 끝나지 않은 사이클 뒤에 다음 사이클이 있다")
         for name, rev in (("시작", c.start_rev), ("끝", c.end_rev)):
@@ -99,8 +102,9 @@ def render(section: Section) -> str:
     parts = [TB.CYCLES_BEGIN, HEAD, _line(MAIN_FIELD, TB._span(s.main_branch))]
     for c in s.cycles:
         revs = [TB._span(r) if r else "" for r in (c.start_rev, c.end_rev)]
+        phase = [_line(TB.PHASE_FIELD, c.phase)] if c.phase else []
         parts += [f"### 사이클 {c.no}",
-                  "\n".join(map(_line, FIELDS, (c.state, *revs, c.result, c.opinion, c.decision))),
+                  "\n".join([*phase, *map(_line, FIELDS, (c.state, *revs, c.result, c.opinion, c.decision))]),
                   TB._table(WORK_COLUMNS, [(f"#{w.issue}", TB._span(w.branch), w.result or _EMPTY) for w in c.works])]
     text = "\n\n".join([*parts, TB.CYCLES_END])
     if read(text) != s:
@@ -119,13 +123,17 @@ def _values(lines: list[str], names) -> list[str]:
 
 def _cycle(no: str, lines: list[str]) -> Cycle:
     split = next((i for i, ln in enumerate(lines) if ln.lstrip().startswith("|")), len(lines))
-    state, start, end, *said = _values(lines[:split], FIELDS)
+    head, phase = lines[:split], ""
+    first = next((i for i, ln in enumerate(head) if ln.strip()), None)
+    if first is not None and head[first].startswith(f"- {TB.PHASE_FIELD}:"):
+        phase = _values([head.pop(first)], (TB.PHASE_FIELD,))[0]
+    state, start, end, *said = _values(head, FIELDS)
     works = []
     for issue, branch, result in TB._rows(lines[split:], WORK_COLUMNS, f"사이클 {no} 하위 일감"):
         if not re.fullmatch(r"#[1-9]\d*", issue):
             raise TicketError(f"사이클 {no}: 하위 일감 번호가 아니다: {issue!r}")
         works.append(Work(int(issue[1:]), TB._unspan(branch), "" if result == _EMPTY else result))
-    return Cycle(int(no), state, TB._unspan(start), TB._unspan(end), tuple(works), *said)
+    return Cycle(int(no), state, TB._unspan(start), TB._unspan(end), tuple(works), *said, phase)
 
 
 def read(body: str) -> Section | None:

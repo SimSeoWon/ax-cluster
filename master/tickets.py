@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import sys
 
+from master import cycle_block as CB
 from master import ticket_block as TB
+
+CLOSED = "완료"                      # 이 Redmine 에서 닫힌 상태는 이것뿐이다 (`redmine.CLOSED_STATUS_NAME`)
 
 
 def _port(rm):
@@ -125,6 +128,68 @@ def publish(ticket: TB.Parent | TB.Child, *, title: str, project: str, version: 
         return stop("확인", "만든 일감의 본문이 보낸 것과 다르다", iid)
     log(f"[tickets] 생성 #{iid} — {kind} {ticket.key}" + (f" · 생략 {'; '.join(skipped)}" if skipped else ""))
     return {"ok": True, "id": iid, "reused": False, "skipped": skipped}
+
+
+def usable_parent(issue_id: int, *, project: str, key: str = "", rm=None) -> tuple[dict, str]:
+    """이미 있는 일감을 부모로 쓸 수 있나 → (읽은 일감, 못 쓰는 사유). 쓰지 않는다 (`#1396`).
+
+    분산 작업이 이미 있으면 거절한다. 같은 `key` 이거나, 시작하기 전에 취소돼 하위 일감이 없으면 쓸 수 있다.
+    """
+    rm = _port(rm)
+    got = rm.get_issue(issue_id)
+    if not isinstance(got, dict) or got.get("error"):
+        return {}, f"#{issue_id} 을 읽지 못했다 — {(got or {}).get('error') or '응답 형식이 아니다'}"
+    body = got.get("description") or ""
+    if got.get("status") == CLOSED:
+        return got, f"#{issue_id} 은 이미 닫혔다"
+    where = rm.project_identifier(got.get("project_id"))
+    if where != project:
+        return got, f"#{issue_id} 의 Redmine 프로젝트가 다르다 — 지금 {where or '모름'}, 필요 {project}"
+    try:
+        mark, section = TB.marker(body), CB.read(body)
+        own = TB.work_at(TB._lf(body).split("\n")) is not None
+    except TB.TicketError as e:
+        return got, f"#{issue_id} 의 분산 작업 영역이 깨졌다 — {e}"
+    if mark is None and section is None:
+        return got, ""
+    if not own:
+        return got, f"#{issue_id} 은 이미 다른 분산 작업의 티켓이다"
+    if key and mark == TB.Marker("parent", key):
+        return got, ""
+    if section and any(c.works or c.state != CB.CANCELLED for c in section.cycles):
+        return got, f"#{issue_id} 에 이미 분산 작업이 있다 — 사이클 {section.cycles[-1].no} 「{section.cycles[-1].state}」"
+    return got, ""
+
+
+def adopt(ticket: TB.Parent, issue_id: int, *, project: str, rm=None, logf=None) -> dict:
+    """이미 있는 일감의 본문에 부모 티켓 영역만 더한다 → `publish` 와 같은 모양 (`#1396`)."""
+    log = logf or _stderr
+    rm = _port(rm)
+
+    def stop(step: str, why: str) -> dict:
+        log(f"[tickets] 중단 {step} — parent {ticket.key} → #{issue_id}: {why}")
+        return {"ok": False, "step": step, "why": why, "id": None, "candidates": []}
+
+    issue, why = usable_parent(issue_id, project=project, key=ticket.key, rm=rm)
+    if why:
+        return stop("부모", why)
+    before = issue.get("description") or ""
+    done = {"ok": True, "id": issue_id, "reused": True, "skipped": []}
+    try:
+        if TB.marker(before) == TB.Marker("parent", ticket.key):
+            log(f"[tickets] 이어 씀 #{issue_id} — parent {ticket.key}")
+            return done
+        after = TB.embed(before, ticket)
+    except TB.TicketError as e:
+        return stop("양식", str(e))
+    said = str(rm.update_issue(issue_id, description=after))
+    if said.startswith("[주의]"):
+        return stop("쓰기", said)
+    now = rm.get_issue(issue_id)
+    if not isinstance(now, dict) or TB._lf(now.get("description") or "").strip() != TB._lf(after).strip():
+        return stop("확인", "쓴 뒤 다시 읽은 본문이 다르다")
+    log(f"[tickets] 부모로 씀 #{issue_id} — parent {ticket.key}")
+    return {**done, "reused": False}
 
 
 def note(issue_id: int, text: str, *, rm=None, logf=None) -> dict:

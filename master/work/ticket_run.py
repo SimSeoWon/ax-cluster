@@ -15,12 +15,27 @@ import time
 from master import auth, redmine
 from master import ticket_block as TB
 
+from . import prefill
 from .workmodel import REFUSED_REASON
 
 
 def ticket_id(task: dict) -> int:
     """이 태스크의 하위 티켓 번호. 티켓 없는 작업이면 0."""
     return int(task.get("ticket_id") or 0)
+
+
+def is_prefill(task: dict) -> bool:
+    """0단계 티켓인가 (`#1396`)."""
+    return bool(ticket_id(task)) and (task.get("task_data") or {}).get("phase") == TB.PREFILL
+
+
+def prefill_check(task_id: str, baseline, *, log):
+    """커밋 전에 0단계 결과를 보는 검사 — `wcommit.run(extra_check=)` 에 준다."""
+    def look(files: dict) -> list[str]:
+        bad = prefill.check(files, baseline)
+        log(f"[prefill] {task_id} 0단계 검사 — " + (f"위반 {len(bad)}건: {'; '.join(bad[:3])}" if bad else "통과"))
+        return bad
+    return look
 
 
 def _path(task_id: str) -> str:

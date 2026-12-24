@@ -645,6 +645,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_work_prefill.py",
+    "count_pattern": "(?m)^OK test_work_prefill: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_work_ticket_access.py",
     "count_pattern": "(?m)^OK test_work_ticket_access: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180

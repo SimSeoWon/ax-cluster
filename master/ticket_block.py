@@ -1,6 +1,7 @@
 """분산 작업 티켓 양식 (`#1376`) — Redmine 일감 본문을 쓰고 읽는다.
 
-부모 티켓은 작업 전체를, 하위 티켓은 워커 한 명이 할 일을 담는다(리포트 421 3·4절).
+부모 티켓은 작업 전체를, 하위 티켓은 워커 한 명이 할 일을 담는다(리포트 421 3·4절). 부모는 새 일감의 본문 전체이거나,
+이미 있는 일감의 본문에 더한 영역 하나다(`embed`, `#1396`). 영역 밖의 글은 읽지도 고치지도 않는다.
 **사람이 보는 글이 곧 지시다** — 숨은 사본을 두지 않고 본문을 그대로 읽는다. 구획은 정해진 제목 줄로 나누며,
 코드 블록 안의 제목은 세지 않는다. 형식이 어긋나면 짐작하지 않고 `TicketError` 로 거절한다.
 발행은 `tickets.py`, 부모 본문에 쌓는 사이클 섹션은 `cycle_block.py` 몫이다(`#1381`). 표준 라이브러리만 쓴다.
@@ -19,10 +20,14 @@ PARENT_HEADS = ("## 요청", "## 작업 정보", "## 전체 계획")
 CHILD_HEADS = ("## 작업 위치", "## 작업 항목", "## 지킬 것", "## 배경")
 PARENT_FIELDS = ("프로젝트", "요청한 곳", "시작 리비전")
 CHILD_FIELDS = ("사이클", "기준 원격 브랜치", "기준 리비전", "작업 브랜치")
+PREFILL = "0단계"                    # 클래스와 선언만 만들고 함수 안쪽은 비우는 단계 (`#1396`)
+PHASES = ("", PREFILL)
+PHASE_FIELD = "종류"                 # 0단계일 때만 적는 줄
 
 KEY_RE = re.compile(r"(?!.*--)[A-Za-z0-9_][A-Za-z0-9_./:-]{0,199}")
 MARKER_RE = re.compile(r"<!-- ax:ticket v=(\d+) kind=(parent|child) key=(\S+) -->")
 CYCLES_BEGIN, CYCLES_END = "<!-- ax:cycles:begin v=1 -->", "<!-- ax:cycles:end -->"
+WORK_BEGIN, WORK_END = "<!-- ax:work:begin v=1 -->", "<!-- ax:work:end -->"
 _ID_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 _FULL_REV_RE = re.compile(r"[0-9a-f]{40}")
 _FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
@@ -71,6 +76,7 @@ class Child:
     items: tuple[Item, ...]
     keep: str = ""
     background: str = ""
+    phase: str = ""
 
 
 # ── 글 조각 ─────────────────────────────────────────────────────────────
@@ -160,13 +166,13 @@ def _sections(lines: list[str], heads) -> dict[str, list[str]]:
     return {h: lines[i + 1:end] for (i, h), end in zip(at, ends)}
 
 
-def _fields(lines: list[str], names) -> dict[str, str]:
+def _fields(lines: list[str], names, optional=()) -> dict[str, str]:
     got: dict[str, str] = {}
     for ln in lines:
         if not ln.strip():
             continue
         m = _FIELD_RE.fullmatch(ln.strip())
-        if not m or m.group(1) not in names:
+        if not m or m.group(1) not in (*names, *optional):
             raise TicketError(f"모르는 줄이다: {ln.strip()[:80]!r} (필요 {' · '.join(names)})")
         if m.group(1) in got:
             raise TicketError(f"{m.group(1)} 줄이 겹친다")
@@ -200,15 +206,24 @@ def _marker_at(lines: list[str]) -> tuple[int, Marker] | None:
     return hits[0], Marker(m.group(2), m.group(3))
 
 
-def cycles_at(lines: list[str]) -> tuple[int, int] | None:
-    """사이클 섹션(`cycle_block`)의 시작·끝 표지 줄. 없으면 None, 짝이 안 맞으면 `TicketError`."""
+def _pair_at(lines: list[str], prefix: str, pair, what: str) -> tuple[int, int] | None:
     outside = _outside_fences(lines)
-    hits = [(i, ln.strip()) for i, ln in enumerate(lines) if outside[i] and ln.lstrip().startswith("<!-- ax:cycles")]
+    hits = [(i, ln.strip()) for i, ln in enumerate(lines) if outside[i] and ln.lstrip().startswith(prefix)]
     if not hits:
         return None
-    if [mark for _, mark in hits] != [CYCLES_BEGIN, CYCLES_END]:
-        raise TicketError("사이클 섹션의 시작·끝 표지가 한 쌍이 아니다")
+    if [mark for _, mark in hits] != list(pair):
+        raise TicketError(f"{what}의 시작·끝 표지가 한 쌍이 아니다")
     return hits[0][0], hits[1][0]
+
+
+def cycles_at(lines: list[str]) -> tuple[int, int] | None:
+    """사이클 섹션(`cycle_block`)의 시작·끝 표지 줄. 없으면 None, 짝이 안 맞으면 `TicketError`."""
+    return _pair_at(lines, "<!-- ax:cycles", (CYCLES_BEGIN, CYCLES_END), "사이클 섹션")
+
+
+def work_at(lines: list[str]) -> tuple[int, int] | None:
+    """이미 있던 일감에 더한 부모 티켓 영역의 시작·끝 표지 줄. 없으면 None."""
+    return _pair_at(lines, "<!-- ax:work:", (WORK_BEGIN, WORK_END), "분산 작업 영역")
 
 
 def marker(body: str) -> Marker | None:
@@ -271,6 +286,8 @@ def _check(t) -> None:
         return
     if not _FULL_REV_RE.fullmatch(t.base_rev):
         raise TicketError(f"기준 리비전은 40자리 해시다: {t.base_rev!r}")
+    if t.phase not in PHASES:
+        raise TicketError(f"모르는 {PHASE_FIELD} {t.phase!r} (허용 {PREFILL})")
     if not t.items:
         raise TicketError("작업 항목이 없다")
     if len({i.id for i in t.items}) != len(t.items):
@@ -289,10 +306,17 @@ def _check(t) -> None:
 def parse(body: str) -> Parent | Child | None:
     """본문을 티켓으로 읽는다. 티켓 표지가 없으면 None, 형식이 어긋나면 `TicketError`."""
     lines = _lf(body).split("\n")
+    area = work_at(lines)
+    if area:                                    # 영역 안만 티켓이다. 밖은 그 일감의 원래 글이다
+        lines = lines[area[0] + 1:area[1]]
     hit = _marker_at(lines)
     if hit is None:
+        if area:
+            raise TicketError("분산 작업 영역에 티켓 표지가 없다")
         return None
     at, mark = hit
+    if area and mark.kind != "parent":
+        raise TicketError("분산 작업 영역에는 부모 티켓만 둔다")
     rest, cycles = lines[at + 1:], cycles_at(lines) if mark.kind == "parent" else None
     if cycles and cycles[0] > at:
         rest = lines[at + 1:cycles[0]] + lines[cycles[1] + 1:]
@@ -305,10 +329,10 @@ def parse(body: str) -> Parent | Child | None:
                    _prose("\n".join(s["## 전체 계획"])))
     else:
         s = _sections(lines[:at], CHILD_HEADS)
-        f = _fields(s["## 작업 위치"], CHILD_FIELDS)
+        f = _fields(s["## 작업 위치"], CHILD_FIELDS, (PHASE_FIELD,))
         t = Child(mark.key, _number(f["사이클"], "사이클"), *(f[n] for n in CHILD_FIELDS[1:]),
                   _parse_items(s["## 작업 항목"]), _prose("\n".join(s["## 지킬 것"])),
-                  _prose("\n".join(s["## 배경"])))
+                  _prose("\n".join(s["## 배경"])), f.get(PHASE_FIELD, ""))
     _check(t)
     return t
 
@@ -342,6 +366,7 @@ def render(ticket: Parent | Child) -> str:
         parts = [PARENT_HEADS[0], t.request, PARENT_HEADS[1], "\n".join(info), PARENT_HEADS[2], t.plan]
     else:
         info = _named(CHILD_FIELDS, (str(t.cycle), t.base_branch, t.base_rev, t.work_branch))
+        info += _named((PHASE_FIELD,), (t.phase,)) if t.phase else []
         rows = [(i.id, i.type, i.kind, ", ".join(map(_span, i.files)), _span(i.target)) for i in t.items]
         parts = [CHILD_HEADS[0], "\n".join(info), CHILD_HEADS[1], _table(ITEM_COLUMNS, rows)]
         for i in t.items:
@@ -355,3 +380,31 @@ def render(ticket: Parent | Child) -> str:
     if parse(body) != t:
         raise TicketError("쓴 티켓을 다시 읽으면 내용이 달라진다 — 구획 제목 · 코드 블록 · 표 기호와 겹치는 글이 있다")
     return body
+
+
+def _cut(lines: list[str], at: tuple[int, int] | None) -> list[str]:
+    """영역과 그 앞의 빈 줄을 뺀다."""
+    if at is None:
+        return lines
+    start = at[0]
+    while start and not lines[start - 1].strip():
+        start -= 1
+    return lines[:start] + lines[at[1] + 1:]
+
+
+def embed(body: str, ticket: Parent) -> str:
+    """이미 있는 일감의 본문 끝에 부모 티켓 영역을 더한다. 옛 영역과 사이클 섹션이 있으면 새 것으로 바꾼다.
+
+    바꿔도 되는지는 부르는 쪽이 판단한다(`tickets.adopt`). 영역 밖의 글은 그대로 둔다.
+    """
+    nl = "\r\n" if "\r\n" in body else "\n"
+    lines = _lf(body).split("\n")
+    for find in (cycles_at, work_at):
+        lines = _cut(lines, find(lines))
+    if _marker_at(lines):
+        raise TicketError("이 일감은 이미 다른 티켓이다")
+    rest = "\n".join(lines).rstrip("\n")
+    out = (f"{rest}\n\n" if rest.strip() else "") + f"{WORK_BEGIN}\n{render(ticket)}{WORK_END}\n"
+    if parse(out) != _normal(ticket):
+        raise TicketError("더한 영역을 다시 읽으면 내용이 다르다 — 본문에 닫지 않은 코드 블록이 있는지 본다")
+    return out.replace("\n", nl)

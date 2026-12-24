@@ -66,6 +66,11 @@ def test_round_trip():
         text = CB.render(s)
         check(f"왕복 — {name}", CB.read(text) == s)
         check(f"CRLF 왕복 — {name}", CB.read(text.replace("\n", "\r\n")) == s)
+    zero = CB.Section("b", (replace(ONE, phase=TB.PREFILL), TWO))
+    text = CB.render(zero)
+    check("0단계 왕복", CB.read(text) == zero and text.count("- 종류: 0단계\n- 상태: 완료") == 1, text)
+    check("보통 사이클에는 그 줄이 없다", "종류:" not in CB.render(BOTH))
+    refused("모르는 종류", lambda: CB.read(text.replace("종류: 0단계", "종류: x")), "모르는 종류")
     check("섹션 없음", CB.read("보통 본문") is None and CB.read("") is None)
     check("사람이 고친 글을 읽는다",
           CB.read(CB.render(BOTH).replace("로그: 부족하다", "사람이 고침")).cycles[0].opinion == "사람이 고침")

@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from master import cycle_block as CB    # noqa: E402
 from master import redmine as RM        # noqa: E402
 from master import ticket_block as TB   # noqa: E402
 from master import tickets as TK        # noqa: E402
@@ -63,14 +64,28 @@ class FakeRM:
             return {"error": "HTTP 500"}
         iid = 100 + self.created
         self.issues[iid] = {"id": iid, "subject": title, "description": body.replace("\n", "\r\n"),
-                            "parent": None if self.skip else parent_issue_id, "project": project, "closed": False}
+                            "parent": None if self.skip else parent_issue_id, "project": project, "closed": False,
+                            "status": "신규"}
         return {"id": iid, "skipped": [self.skip]} if self.skip else {"id": iid}
 
     def get_issue(self, iid):
-        return dict(self.issues[iid])
+        return {k: v for k, v in self.issues[iid].items() if k != "closed"}     # 실물의 상세 조회에는 이 칸이 없다
 
-    def update_issue(self, iid, *, notes=""):
+    def update_issue(self, iid, *, notes="", description=""):
+        if description and not self.update:
+            self.issues[iid]["description"] = TB._lf(description).replace("\n", "\r\n")
         return self.update or f"레드마인 #{iid} 갱신 (notes)"
+
+    def project_identifier(self, numeric_id):
+        return numeric_id or ""
+
+    def root(self, body: str, **kw) -> int:
+        """사람이 만든 보통 일감 하나."""
+        self.created += 1
+        iid = 100 + self.created
+        self.issues[iid] = {"id": iid, "subject": "Root", "description": body.replace("\n", "\r\n"), "parent": None,
+                            "project": "ax-cluster", "project_id": "ax-cluster", "closed": False, "status": "진행", **kw}
+        return iid
 
 
 def publish(rm, ticket=CHILD, **kw):
@@ -87,6 +102,58 @@ def test_round_trip():
     check("사람이 고친 글을 읽는다", TB.parse(edited).keep == "사람이 고친 글")
     check("티켓 아님", TB.parse("보통 본문") is None and TB.marker("") is None)
     check("인용한 표지는 표지가 아니다", TB.marker("```\n<!-- ax:ticket v=1 kind=child key=x -->\n```") is None)
+
+
+def test_phase():
+    zero = replace(CHILD, phase=TB.PREFILL)
+    body = TB.render(zero)
+    check("0단계 왕복", TB.parse(body) == zero and "- 종류: `0단계`" in body)
+    check("보통 티켓에는 그 줄이 없다", "종류:" not in TB.render(CHILD))
+    refused("모르는 종류", lambda: TB.parse(body.replace("`0단계`", "`9단계`")), "모르는 종류")
+
+
+ROOT = "## 요청\n\n사람이 쓴 글  \n\n```\n<!-- ax:work:begin v=1 -->\n```\n\n## 작업 정보\n\n- 아무 줄"
+
+
+def test_adopt():
+    logs: list[str] = []
+
+    def adopt(rm, iid, ticket=PARENT, project="ax-cluster"):
+        return TK.adopt(ticket, iid, project=project, rm=rm, logf=logs.append)
+
+    rm = FakeRM()
+    iid = rm.root(ROOT)
+    out = adopt(rm, iid)
+    body = rm.issues[iid]["description"]
+    check("원래 글 뒤에 더한다", out["ok"] and not out["reused"] and TB._lf(body).startswith(ROOT + "\n\n<!-- ax:work:"), body)
+    check("영역만 티켓으로 읽는다", TB.parse(body) == PARENT and TB.marker(body) == TB.Marker("parent", "w1"))
+    check("같은 작업이면 쓰지 않는다", adopt(rm, iid)["reused"] and rm.issues[iid]["description"] == body)
+    CB.save(iid, lambda old: CB.Section("task/w1/base", (CB.Cycle(1),)), rm=rm, logf=logs.append)
+    other = replace(PARENT, key="w2")
+    body = rm.issues[iid]["description"]
+    check("섹션과 함께 읽힌다", TB.parse(body) == PARENT and CB.read(body).main_branch == "task/w1/base")
+    check("진행 중인 분산 작업", "이미 분산 작업이 있다" in adopt(rm, iid, other)["why"]
+          and rm.issues[iid]["description"] == body)
+    CB.save(iid, lambda old: CB.revise(old, state=CB.CANCELLED), rm=rm, logf=logs.append)
+    out = adopt(rm, iid, other)
+    body = TB._lf(rm.issues[iid]["description"])
+    check("시작 전에 취소됐으면 바꾼다", out["ok"] and TB.parse(body) == other and CB.read(body) is None
+          and body.startswith(ROOT + "\n\n<!-- ax:work:") and body.count("ax:work:end") == 1, body)
+
+    for name, text, kw, needle in (
+            ("닫힌 일감", "글", {"status": "완료"}, "이미 닫혔다"),
+            ("다른 프로젝트", "글", {"project_id": "ns"}, "프로젝트가 다르다"),
+            ("하위 티켓", TB.render(CHILD), {}, "이미 다른 분산 작업의 티켓"),
+            ("깨진 영역", "글\n\n" + TB.WORK_BEGIN, {}, "깨졌다"),
+            ("닫지 않은 코드 블록", "```\n글", {}, "코드 블록")):
+        rm = FakeRM()
+        iid = rm.root(text, **kw)
+        was, out = rm.issues[iid]["description"], adopt(rm, iid)
+        check(f"거절 — {name}", not out["ok"] and needle in out["why"] and rm.issues[iid]["description"] == was, str(out))
+    rm = FakeRM()
+    iid = rm.root("글")
+    rm.update = "[주의] HTTP 500"
+    check("쓰기 실패", adopt(rm, iid)["step"] == "쓰기")
 
 
 def test_refusals():
@@ -207,8 +274,8 @@ def test_find_issues():
 
 
 def main() -> int:
-    for fn in (test_round_trip, test_refusals, test_publish_resume, test_publish_stops, test_publish_verifies,
-               test_note, test_find_issues):
+    for fn in (test_round_trip, test_phase, test_adopt, test_refusals, test_publish_resume, test_publish_stops,
+               test_publish_verifies, test_note, test_find_issues):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_tickets: {PASS}/{total} 통과")

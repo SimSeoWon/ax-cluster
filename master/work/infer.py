@@ -1057,12 +1057,13 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
     [주의] 실패도 **반납한다**(`submit_fail`) — 집은 채로 죽으면 리스 1200초를 태운다.
     `watch` (`#1372`) 는 워커 예약의 `on_start`·`on_exit` 다 — 원격 지휘자 실행에만 쓰인다.
     """
-    from . import wcommit
+    from . import prefill, wcommit
     from . import revise as _RV
 
     task_id = str(task.get("task_id") or task.get("id") or "")
     epoch = task.get("epoch")
     ticket = ticket_run.ticket_id(task)
+    zero = ticket_run.is_prefill(task)                       # `#1396` 0단계 — 선언만 만들고 안쪽은 비운다
     author = {"lane": ""}
     from . import llm_policy as _LP
     # #840 ② — 앞 시도들에서 형식·사실 검사에 진 클라우드(누적 표지, `last_feedback`)
@@ -1251,7 +1252,8 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
             selected_mode = _MODE.current(mode)[0]
             v = L2.verify_files(list(files.items()), declarations=decl.render(for_verification=True),
                                 author_lane=author["lane"], kind=kind, base_files=base_files,
-                                orchestrator=selected_mode if selected_mode in ("codex", "claude") else "")
+                                orchestrator=selected_mode if selected_mode in ("codex", "claude") else "",
+                                **({"note": prefill.REVIEW_NOTE} if zero else {}))
         # 🔴 **누가 판정했는지 남긴다** (`#757`, 사용자 2026-10-09) — 성공·차단 모두.
         backend = next((w.split("=", 1)[1] for w in v.warnings
                         if isinstance(w, str) and w.startswith("backend=")), "?")
@@ -1265,7 +1267,8 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
     #    대조하므로 여기 넘기는 값이 곧 체크아웃 커밋이어야 한다. 비었으면 골조 기준이다.
     c = wcommit.run(facts, task, work_id=work_id, base_commit=(checkout or base), want=want,
                     llm=llm, ssh=ssh, reader=reader, baseline=baseline, branch=branch,
-                    verifier=verifier)
+                    verifier=verifier,
+                    extra_check=ticket_run.prefill_check(task_id, baseline, log=_log) if zero else None)
     if ticket:
         ticket_run.unchanged(c)
 

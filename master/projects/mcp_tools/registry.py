@@ -238,6 +238,9 @@ def register_work_tool(
     original_request: str = "",
     target_branch: str = "",
     project: str = "",
+    prefill: bool | None = None,
+    parent_issue: int = 0,
+    draft: str = "",
 ) -> str:
     """일감을 큐에 등록하고 태스크마다 컨텍스트 매니페스트를 1회 수집한다.
 
@@ -263,6 +266,12 @@ def register_work_tool(
         original_request: 사용자 원문 (비우면 title)
         target_branch: 통합 대상 브랜치
         project: 비우면 지금 마운트된 프로젝트
+        prefill: 0단계를 쓸지(`#1396`). 0단계는 클래스와 서로 부르는 함수의 선언만 만들고 안쪽은 비운다. 작업할 클래스가
+            둘 이상이면 사용자에게 물어 true 나 false 를 적는다. 비우면 등록을 멈춘다. 만들거나 고치는 클래스는
+            조각의 `classes` 에 모두 적는다.
+        parent_issue: 부모로 쓸 일감 번호. 인터뷰한 Root 일감을 적는다. 0단계에는 꼭 필요하고, 비우면 부모를 새로 만든다.
+        draft: 사용자가 확정한 초안의 값. 0단계는 이 칸 없이 먼저 불러 초안(`tickets`)을 받고, 사용자가 확정하면 같은
+            내용에 이 값을 더해 다시 부른다. 내용이 달라졌으면 거절한다.
     """
     try:
         raw = json.loads(specs_json)
@@ -271,9 +280,12 @@ def register_work_tool(
         specs = [TaskSpec(**s) for s in raw]
         paths = resolve(project)
         got = register_work(title, specs, paths=paths, target_repo=target_repo,
-                            original_request=original_request, target_branch=target_branch)
+                            original_request=original_request, target_branch=target_branch,
+                            prefill=prefill, parent_issue=parent_issue, draft=draft)
     except (RegisterError, ConfigError, ValueError, TypeError) as e:
         return _fail(e)
+    if prefill and got.draft:
+        return json.dumps(got.draft_reply(), ensure_ascii=False)
     out = {
         "ok": got.ok,
         "work_id": got.work_id,

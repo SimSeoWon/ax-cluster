@@ -141,10 +141,17 @@ Claude에서는 제공된 위임 도구와 실제 등록 에이전트 역할을 
 경로도 있으므로, `work_id`를 만들기 위해 임의 값을 쓰거나 오래된 CLI의 자동 골조 생성을
 정본으로 사용하지 않는다. **골조 기준의 원격 존재와 게이트 통과를 확인하기 전 파견하지 않는다.**
 
+### 티켓 작업의 0단계 (`#1396`)
+
+작업 항목(`items`)이 있는 등록에서 새로 만들거나 고칠 클래스가 둘 이상이면, 클래스와 서로 부르는 선언만 먼저 만드는
+0단계를 쓸지 사용자에게 묻고 `prefill` 에 답을 적는다. 비우면 등록이 멈춘다. 초안 확정 · 선언 확인 · 머지 순서는
+[`ax-plan/reference/prefill.md`](../ax-plan/reference/prefill.md) 를 읽고 따른다. 0단계는 아래 `advance_work` 를 직접 부르지
+않고 그 문서의 마무리 명령을 쓴다.
+
 ### 실제 호출 표면
 
 - 마스터 현재 MCP: `ax-projects:register_work_tool(title, target_repo, specs_json, original_request,
-  target_branch, project)`. `specs_json`은 `TaskSpec` 배열이며 target/header 파일, 골조,
+  target_branch, project, prefill, parent_issue, draft)`. `specs_json`은 `TaskSpec` 배열이며 target/header 파일, 골조,
   동결 계약, 의존 관계, 필요한 능력을 명시한다. code에 `requires=["ue5"]`를 붙이지 않는다.
 - 등재 서비스는 Git 브랜치 생성·골조 커밋을 하지 않는다. 요청자 역할이 수행한다.
 - 최초 등재와 개선 요청을 구분한다. 개선은 `master.work.register.improve_work`의

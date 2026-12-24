@@ -16,8 +16,10 @@ sys.path[:0] = [str(REPO), str(REPO / "master"), str(REPO / "tests/e2e/1381")]
 
 import rig as RIG                                   # noqa: E402
 from master import cycle_block as CB                # noqa: E402
+from master import redmine                          # noqa: E402
 from master import ticket_block as TB               # noqa: E402
 from master.task_queue.persistence import TaskIndex  # noqa: E402
+from master.work import prefill_close as PC         # noqa: E402
 from master.work import register as R               # noqa: E402
 from master.work import work_tickets as WT          # noqa: E402
 from test_tickets import FakeRM                     # noqa: E402
@@ -39,12 +41,18 @@ class Redmine(FakeRM):
 
     broken = False
 
-    def update_issue(self, iid, *, notes="", description=""):
+    def __init__(self):
+        super().__init__()
+        self.said = []
+
+    def update_issue(self, iid, *, notes="", description="", status_name="", **_kw):
+        if notes:
+            self.said.append((iid, notes))
         if self.broken:
             return "[주의] HTTP 500"
-        if description:
-            self.issues[iid]["description"] = TB._lf(description).replace("\n", "\r\n")
-        return f"레드마인 #{iid} 갱신"
+        if status_name:
+            self.issues[iid].update(status=status_name, closed=status_name == "완료")
+        return super().update_issue(iid, notes=notes, description=description)
 
 
 def item(name: str, **kw) -> dict:
@@ -60,8 +68,13 @@ def specs() -> list[dict]:
 
 @contextmanager
 def running(**kw):
-    with tempfile.TemporaryDirectory(prefix="ax-1381-") as td, RIG.Rig(Path(td), **kw).running() as rig:
-        yield rig, Redmine()
+    rm = Redmine()
+    # 큐 서버도 이 모듈로 Redmine 에 쓴다. 바꿔 두지 않으면 시험 노트가 실제 일감에 남는다 (`#1396` 에서 겪었다)
+    with tempfile.TemporaryDirectory(prefix="ax-1381-") as td, RIG.Rig(Path(td), **kw).running() as rig, \
+            patch.object(redmine, "get_issue", lambda iid, **_kw: rm.get_issue(iid)), \
+            patch.object(redmine, "update_issue", lambda iid, **kw: rm.update_issue(iid, **kw)), \
+            patch.object(redmine, "create_issue", side_effect=AssertionError("실제 Redmine 에 일감을 만들려 했다")):
+        yield rig, rm
 
 
 def body(rm, iid: int) -> str:
@@ -288,6 +301,235 @@ def test_dispatch():
         rig.push_base(wid)
         got = dispatched(rig, rm, wid)
         check("브랜치가 바뀌면 알린다", "뒤에 바뀌었다" in got["reason"] and len(rig.ran) == 2, str(got))
+
+
+ROOT = "## 문제\n\n클래스 셋이 서로 부른다.\n\n<!-- ax:spec:begin v=1 -->\n스펙\n<!-- ax:spec:end -->"
+
+
+def zero() -> list[dict]:
+    """n 과 n 을 쓰는 m 은 한 티켓, k 는 따로다. 셋 다 새 클래스다."""
+    def one(name, **kw):
+        it = item(name, type="신규", kind="클래스", target=f"class {name.upper()}")
+        return RIG.spec(name, classes=[name.upper()], items=[it], **kw)
+    return [one("n"), one("m", depends_on=["n"]), one("k")]
+
+
+def rooted(rm, **kw) -> dict:
+    return {"redmine": rm, "prefill": True, "parent_issue": rm.root(ROOT, fixed_version="M10", **kw)}
+
+
+def test_prefill_draft():
+    with running() as (rig, rm):
+        args = rooted(rm)
+        before = dict(rm.issues[101])
+        got = rig.register(zero(), **args)
+        d = got.draft
+        check("초안은 아무것도 쓰지 않는다", not rig.idx.works and not rig.calls and rm.issues == {101: before}
+              and list(rig.heads()) == ["main"], str(rig.calls))
+        check("묶은 티켓 둘", [t["names"] for t in d.tickets] == [["n", "m"], ["k"]] and d.parent == 101, str(d))
+        check("티켓에 규칙과 항목이 있다", all("이 티켓은 0단계다" in t["body"] for t in d.tickets)
+              and "class M" in d.tickets[0]["body"] and "ax:ticket" not in d.tickets[0]["body"], d.tickets[0]["body"])
+        reply = got.draft_reply()
+        check("응답은 등록 전이라고 말한다", (reply["registered"], reply["draft"]) == (False, d.id), str(reply))
+        check("같은 내용이면 같은 초안", rig.register(zero(), **args).draft.id == d.id)
+        changed = zero()
+        changed[2]["contracts"] += " 하나 더"
+        try:
+            rig.register(changed, draft=d.id, **args)
+            said = "거절하지 않았다"
+        except R.RegisterError as e:
+            said = str(e)
+        check("확정한 뒤 내용이 바뀌면 거절", "확정한 초안과 내용이 다르다" in said and not rig.idx.works, said)
+
+
+def test_prefill_register():
+    with running() as (rig, rm):
+        args = rooted(rm)
+        got = rig.register(zero(), draft=rig.register(zero(), **args).draft.id, **args)
+        text = TB._lf(body(rm, 101))
+        check("새 부모를 만들지 않는다", got.ok and list(rm.issues) == [101] and rm.issues[101]["subject"] == "Root")
+        check("Root 의 글은 그대로", text.startswith(ROOT + "\n\n"), text)
+        check("사이클에 0단계", CB.read(text).cycles == (CB.Cycle(1, phase=TB.PREFILL),), text)
+        check("Root 의 마일스톤을 따른다", rig.work(got.work_id)["fixed_version"] == "M10", str(rig.work(got.work_id)))
+        done = dispatched(rig, rm, got.work_id)
+        kids = {i: TB.parse(body(rm, i)) for i in rm.issues if i != 101}
+        check("하위 티켓은 Root 바로 아래", done["dispatched"] and {rm.issues[i]["parent"] for i in kids} == {101}
+              and len(kids) == 2, str(done))
+        check("하위 티켓에 0단계와 규칙", all(k.phase == TB.PREFILL and k.keep.startswith("이 티켓은 0단계다") for k in kids.values()),
+              str(kids))
+        check("제목에 0단계", all(rm.issues[i]["subject"].startswith("[분산 작업 0단계] ") for i in kids))
+        cycle = CB.read(body(rm, 101)).cycles[0]
+        check("파견 뒤에도 0단계", (cycle.phase, cycle.state) == (TB.PREFILL, CB.RUNNING), str(cycle))
+        try:
+            rig.register(zero(), title="다른 작업", **{**args})
+            said = "거절하지 않았다"
+        except R.RegisterError as e:
+            said = str(e)
+        check("진행 중인 Root 는 거절", "이미 분산 작업이 있다 — 사이클 1 「진행 중」" in said, said)
+
+
+def test_root_without_prefill():
+    with running() as (rig, rm):
+        args = {**rooted(rm), "prefill": False}
+        got = rig.register(zero(), **args)
+        check("0단계가 아니어도 Root 를 부모로 쓴다", got.ok and list(rm.issues) == [101]
+              and CB.read(body(rm, 101)).cycles == (CB.Cycle(1),))
+
+
+BODY = 'class {0}:\n    """{0} 다."""\n\n    def f(self) -> int:\n        """하나."""\n        raise NotImplementedError\n'
+
+
+def finished(rig, rm, *, fill=BODY):
+    """0단계를 등록하고 조각을 모두 커밋한 상태까지 간다 → work_id."""
+    args = rooted(rm)
+    wid = rig.register(zero(), draft=rig.register(zero(), **args).draft.id, **args).work_id
+
+    def agent(home, _cmd):
+        task = next(t for t in rig.tasks() if t["status"] == "claimed")
+        for f in task["target_files"]:
+            (home / f).write_text(fill.format(Path(f).stem.upper()), encoding="utf-8")
+        return "RESULT: DONE"
+
+    with patch("master.auth.load_token", return_value=RIG.TOKEN):
+        rig.execute(wid, agent, redmine=rm)
+    return wid
+
+
+def test_prefill_close():
+    def build(_tree):
+        return {"passed": True, "summary": "통과"}
+
+    with running() as (rig, rm):
+        wid = finished(rig, rm)
+        repo, base = rig.paths().repo, f"task/{wid}/base"
+
+        def close(**kw):
+            args = {"seen": r.seen, "opinion": "이름이 맞다", "build_fn": build, "api": rig.api, "rm": rm, **kw}
+            return PC.merge(repo, wid, **args)
+
+        r = PC.load(repo, wid, api=rig.api, rm=rm)
+        before = body(rm, 101), rig.heads()
+        text = r.text()
+        check("선언을 보인다", "하위 2개" in text and "새로 만든 선언 6개" in text and "`class M` — M 다." in text
+              and "`def f(self) -> int` — 하나." in text and r.seen in text, text)
+        for name, kw, needle in (("본 것과 다름", {"seen": "x"}, "본 것과 조각이 다르다"),
+                                 ("사용자의 말 없음", {"opinion": " "}, "사용자의 말이 비었다"),
+                                 ("검사 실패", {"build_fn": lambda t: {"passed": False, "summary": "깨짐"}}, "머지하지 못했다")):
+            got = close(**kw)
+            check(f"머지하지 않는다 — {name}", not got["ok"] and needle in got["why"] and not got["merged"]
+                  and (body(rm, 101), rig.heads()) == before, str(got))
+        rm.broken = True
+        got = close()
+        tip = rig.heads()[base]
+        check("기록이 실패해도 머지는 남는다", not got["ok"] and got["merged"] and got["end_rev"] == tip != rig.main
+              and "다시 부르면" in got["why"] and CB.read(body(rm, 101)).cycles[0].state == CB.RUNNING, str(got))
+        rm.broken = False
+        with patch.object(PC.review, "advance_work", side_effect=AssertionError("다시 머지했다")):
+            got = close()
+            cycle = CB.read(body(rm, 101)).cycles[0]
+            check("다시 부르면 기록만", got["ok"] and rig.heads()[base] == tip and (cycle.state, cycle.end_rev, cycle.opinion)
+                  == (CB.DONE, tip, "이름이 맞다"), f"{got} {cycle}")
+            check("하위 티켓이 닫힌다", all(rm.issues[w.issue]["closed"] for w in cycle.works) and len(cycle.works) == 2)
+            check("Root 는 닫지 않고 글도 그대로", not rm.issues[101]["closed"]
+                  and TB._lf(body(rm, 101)).startswith(ROOT + "\n\n"))
+            was = body(rm, 101)
+            check("한 번 더 불러도 그대로", close()["ok"] and body(rm, 101) == was)
+        check("머지한 브랜치에 선언이 다 있다", all("raise NotImplementedError" in RIG.git(rig.bare, "show", f"{tip}:pkg/{n}.py")
+                                          for n in "nmk"))
+        check("노트에 사용자의 말", any("0단계 승인 — 이름이 맞다" in n for i, n in rm.said if i == 101), str(rm.said))
+
+
+def test_prefill_close_refusals():
+    def why(rig, rm, wid) -> str:
+        try:
+            PC.load(rig.paths().repo, wid, api=rig.api, rm=rm)
+            return "거절하지 않았다"
+        except PC.CloseError as e:
+            return str(e)
+
+    with running() as (rig, rm):
+        args = rooted(rm)
+        wid = rig.register(zero(), draft=rig.register(zero(), **args).draft.id, **args).work_id
+        check("파견 전", "「준비」다" in why(rig, rm, wid))
+        dispatched(rig, rm, wid)
+        check("끝나지 않은 조각", "끝나지 않은 조각" in why(rig, rm, wid), why(rig, rm, wid))
+    with running() as (rig, rm):
+        wid = rig.register(specs(), redmine=rm).work_id
+        dispatched(rig, rm, wid)
+        check("0단계가 아니다", "0단계가 아니다" in why(rig, rm, wid))
+    with running() as (rig, rm):
+        wid = finished(rig, rm)
+        rig.push_base(wid)
+        check("작업 브랜치가 바뀌었다", "뒤에 바뀌었다" in why(rig, rm, wid), why(rig, rm, wid))
+
+
+def test_prefill_refusals():
+    def stops(name: str, needle: str, change=None, **kw):
+        with running() as (rig, rm):
+            args, given = {**rooted(rm), **kw}, zero()
+            was = body(rm, 101)
+            if change:
+                change(given, rm)
+            now = body(rm, 101)
+            try:
+                rig.register(given, **args)
+                said = "거절하지 않았다"
+            except R.RegisterError as e:
+                said = str(e)
+            check(f"0단계 거절 — {name}", needle in said and not rig.idx.works and len(rm.issues) == 1
+                  and body(rm, 101) in (was, now), said)
+
+    def each(**kw):
+        return lambda given, rm: given[2]["items"][0].update(kw)
+
+    stops("클래스가 둘 이상인데 정하지 않음", "작업할 클래스가 둘 이상이다(N, M, K)", prefill=None)
+    stops("항목의 클래스도 센다", "둘 이상이다(N, M, K)", lambda g, rm: [s.pop("classes") for s in g], prefill=None)
+    stops("부모 일감 없음", "parent_issue", parent_issue=0)
+    stops("닫힌 Root", "이미 닫혔다", lambda g, rm: rm.issues[101].update(status="완료"))
+    stops("파이썬이 아닌 파일", "파이썬 파일만", lambda g, rm: g[2].update(target_files=["pkg/k.md"]))
+    stops("약속이 비었다", "contracts 가 비었다", lambda g, rm: g[2].update(contracts=" "))
+    stops("제거 항목", "선언만 만든다", each(type="제거"))
+    stops("구간 항목", "선언만 만든다", each(kind="구간"))
+    stops("항목이 없는 등록", "items", lambda g, rm: [s.pop("items") for s in g])
+    stops("0단계가 아닌데 초안", "0단계 등록에서만", prefill=False, draft="x")
+    stops("시험 큐에 실제 Redmine", "시험용 Redmine", redmine=None)
+    with running() as (rig, rm):
+        one = [zero()[0]]
+        check("클래스가 하나면 묻지 않는다", rig.register(one, redmine=rm).ok)
+
+
+def test_prefill_failed_register():
+    with running() as (rig, rm):
+        args = rooted(rm)
+        d = rig.register(zero(), **args).draft.id
+        post = rig.post
+        rig.post = lambda url, payload: {} if url.endswith("/tasks") else post(url, payload)
+        try:
+            rig.register(zero(), draft=d, **args)
+            said = "거절하지 않았다"
+        except R.RegisterError as e:
+            said = str(e)
+        rig.post = post
+        check("실패하면 Root 의 사이클을 취소로", "「취소」로 적었다" in said
+              and CB.read(body(rm, 101)).cycles[0].state == CB.CANCELLED, said)
+        got = rig.register(zero(), draft=d, **args)
+        text = TB._lf(body(rm, 101))
+        check("같은 Root 로 다시 등록한다", got.ok and CB.read(text).cycles[0].state == CB.READY
+              and TB.parse(text).key == got.work_id and text.startswith(ROOT + "\n\n") and text.count("ax:work:end") == 1, text)
+
+
+def test_prefill_route():
+    with running() as (rig, rm):
+        for name, extra, needle in (("prefill 형", {"prefill": "yes"}, "true 나 false"),
+                                    ("일감 번호 형", {"parent_issue": "101"}, "일감 번호"),
+                                    ("phase 는 받지 않는다", {"specs": [{**zero()[0], "phase": "0단계"}]}, "phase"),
+                                    ("정하지 않은 0단계", {}, "prefill 에 true 나 false")):
+            got = rig.route({"title": "t", "specs": zero(), **extra})
+            check(f"통로 — {name}", not got["ok"] and needle in got["error"], str(got))
+        shown = R.Registered("", [], draft=WT.Draft("abc", 101, ({"names": ["n"]},), ()))
+        with patch.object(R, "register_work", lambda *a, **kw: shown):
+            got = rig.route({"title": "t", "specs": zero(), "prefill": True, "parent_issue": 101})
+        check("통로가 초안을 돌려준다", (got["draft"], got["registered"]) == ("abc", False), str(got))
 
 
 def test_dispatch_resume():

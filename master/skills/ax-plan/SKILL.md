@@ -107,6 +107,8 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 - 분류 응답에 `wayfinder_ask` 가 실려 오면(머리말 `wayfinder_ask: true` 인 분류 — 지금은 신규 기능) 조사 단계 전에
   그 `question` 을 사용자에게 그대로 묻는다(`#982`). 수락이면 `ax-wayfinder` 스킬로 넘어가고 지금 일감이 맵의
   Root 가 된다. 거절이면 이 인터뷰를 이어 간다. 버그·수정·검증 분류에는 실리지 않는다 — 묻지 않는다.
+- 🔴 `#1396` — 새로 만들거나 고칠 **클래스가 둘 이상**이면 명세 단계에서 0단계(클래스와 서로 부르는 선언을 먼저 만드는
+  사이클)를 제안한다. 쓸지는 사용자가 정한다. 물을 것과 진행 순서는 [`reference/prefill.md`](reference/prefill.md) 를 읽고 따른다.
 - 분류 문서: [`reference/category-bug.md`](reference/category-bug.md) ·
   [`reference/category-modify.md`](reference/category-modify.md) ·
   [`reference/category-feature.md`](reference/category-feature.md) ·

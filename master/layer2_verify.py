@@ -41,7 +41,7 @@ MAX_FILE_CHARS = 16000
 
 def build_prompt(files: list[tuple[str, str]], *, declarations: str = "",
                  kind: str = "unreal",
-                 base_files: list[tuple[str, str]] | None = None) -> str:
+                 base_files: list[tuple[str, str]] | None = None, note: str = "") -> str:
     """UE5/C++ 문법 검사 프롬프트 + 판정 계약.
 
     AgentTest 와 같은 범위를 본다 — **컴파일을 깨뜨리는 것만**. 로직·스타일·설계는 보지 않는다
@@ -64,6 +64,8 @@ def build_prompt(files: list[tuple[str, str]], *, declarations: str = "",
     그래서 기준 원본을 선언부 **뒤**, 판정 대상 **앞**에 두고 *"바뀐 부분만 판정하라 · 기준에 이미
     있는 구문은 유효하다"* 를 함께 준다. [주의] 비었거나 `None` 이면 프롬프트는 종전과 **바이트
     단위로 같다.** 잘라 내지 않는다 — 판정 대상 파일도 자르지 않으므로(대칭이 우선이다).
+
+    `note` (`#1396`) — 이 변경을 볼 때 알아야 할 사실. 비면 프롬프트는 종전과 같다.
     """
     parts = [
         "You are a strict C++/Unreal Engine 5 SYNTAX checker.",
@@ -84,6 +86,8 @@ def build_prompt(files: list[tuple[str, str]], *, declarations: str = "",
             "- Python: indentation, syntax, missing declared imports/members, invalid call signatures",
             "- Other languages: syntax, malformed declarations, definite type/member errors",
         ]
+    if note:
+        parts += ["=== ABOUT THIS CHANGE ===", note, "=== END ABOUT THIS CHANGE ===", ""]
     if (declarations or "").strip():
         # [중요] **선언부를 파일보다 앞에** 둔다 — 뒤에 둘 이유가 없다. 판정 대상(파일)이 지시에
         #    가까워야 하고, 선언부는 *대조표*라서 먼저 읽혀야 한다.
@@ -794,10 +798,10 @@ def verify_files(files: list[tuple[str, str]], *, timeout: int = TIMEOUT_SEC,
                  backends=None, declarations: str = "", author_lane: str = "",
                  cooldown_sec: int = COOLDOWN_SEC, kind: str = "unreal",
                  base_files: list[tuple[str, str]] | None = None,
-                 orchestrator: str = "") -> Verdict:
+                 orchestrator: str = "", note: str = "") -> Verdict:
     """층2 검증 실행. `files=[(상대경로, 내용)]`.
 
-    `base_files` — 같은 파일의 기준 원본 `[(상대경로, 내용)]` (`#757`). `build_prompt` 로 그대로 넘긴다.
+    `base_files` — 같은 파일의 기준 원본 `[(상대경로, 내용)]` (`#757`). `note` 와 함께 `build_prompt` 로 그대로 넘긴다.
 
     `author_lane` — **누가 썼는가**. 같은 계열은 백엔드에서 빠진다(`#379`). 남는 것이
     없으면 **차단**이다 — 이 게이트의 기존 계약 그대로(백엔드 부재 = fail-closed).
@@ -808,7 +812,7 @@ def verify_files(files: list[tuple[str, str]], *, timeout: int = TIMEOUT_SEC,
     """
     if not files:
         return Verdict(approved=False, failure="empty_input", warnings=["검증 대상 없음"])
-    prompt = build_prompt(files, declarations=declarations, kind=kind, base_files=base_files)
+    prompt = build_prompt(files, declarations=declarations, kind=kind, base_files=base_files, note=note)
     if orchestrator:
         return _verify_with_orchestrator(prompt, orchestrator, timeout=timeout,
                                          cooldown_sec=cooldown_sec)

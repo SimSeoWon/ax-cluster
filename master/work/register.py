@@ -174,6 +174,7 @@ class TaskSpec:
     depth_set: list = field(default_factory=list)      # `[PSEUDO:N]` — 소 1.2.4 가 소비
     items: list = field(default_factory=list)          # 작업 항목 — 있으면 티켓을 만든다 (`work_tickets`)
     separate: list = field(default_factory=list)       # 이어진 파일이 있어도 따로 해도 되는 조각 이름 (`#1387`)
+    phase: str = field(default="", init=False)         # 0단계 표시 — `work_tickets.prepare` 만 적는다 (`#1396`)
 
     def validate(self) -> None:
         if not (self.stem or "").strip():
@@ -216,6 +217,14 @@ class Registered:
     notices: list = field(default_factory=list)     # 티켓 작업의 묶음과 관계 확인에서 알릴 것 (`#1387`)
     # 🔴 라운드 — 등록은 1, 개선요청은 큐가 열어 준 값 (사용자 결정 2026-09-05)
     round: int = 1
+    draft: object = None                            # 0단계 초안 — 있으면 아직 등록하지 않은 것이다 (`#1396`)
+
+    def draft_reply(self) -> dict:
+        """초안만 만든 호출의 응답 — 등록 도구와 통로가 같이 쓴다 (`#1396`)."""
+        d = self.draft
+        return {"ok": True, "registered": False, "draft": d.id, "parent_issue": d.parent, "tickets": list(d.tickets),
+                "notices": list(d.notices),
+                "note": "아직 아무것도 등록하지 않았다. 확정한 뒤 같은 내용에 draft 를 더해 다시 부르면 등록한다"}
 
     @property
     def gate_checked(self) -> bool:
@@ -474,8 +483,14 @@ def register_work(
     # `#695` 확장자 게이트 — 주입 관례는 `profile_blockers` 와 같다. 기본은 실물.
     target_check=None,
     redmine=None,                       # `#1381` 티켓을 쓸 Redmine. 큐를 주입하면 이것도 주입한다
+    prefill: bool | None = None,        # `#1396` 0단계를 쓸지. 클래스가 둘 이상이면 정해야 한다
+    parent_issue: int = 0,              # `#1396` 부모로 쓸 일감. 비우면 새로 만든다
+    draft: str = "",                    # `#1396` 사용자가 확정한 초안의 id
 ) -> Registered:
     """work 를 만들고 태스크를 등록한다.
+
+    0단계(`prefill=True`)는 두 번 부른다. `draft` 없이 부르면 아무것도 쓰지 않고 초안만 돌려주고, 확정한 초안의
+    id 를 주면 내용이 같을 때만 등록한다 (`#1396`).
 
     `poster` 를 주입할 수 있는 이유는 테스트다 — 큐를 띄우지 않고 등록 규칙을 검증한다.
 
@@ -536,14 +551,24 @@ def register_work(
         _prep = _prepare_specs(specs, paths=paths, make_skeleton=make_skeleton,
                                gate=gate, heuristics=heuristics)
     request = original_request or title
+    if parent_issue and poster is not None and redmine is None:
+        raise RegisterError("시험용 큐에는 시험용 Redmine 을 함께 준다")
     try:
-        plan = work_tickets.prepare(paths, specs, request, target_branch)
+        plan = work_tickets.prepare(paths, specs, request, target_branch, want_prefill=prefill,
+                                    parent_issue=parent_issue, rm=redmine)
+        shown = work_tickets.draft(title, request, plan) if plan and plan.phase else None
     except (work_tickets.WorkTicketError, twin_base.TwinBaseError) as e:
         raise RegisterError(str(e)) from e
+    if draft and not shown:
+        raise RegisterError("draft 는 0단계 등록에서만 쓴다")
+    if shown and not draft:
+        return Registered(work_id="", tasks=[], notices=plan.notices, draft=shown)
+    if shown and draft != shown.id:
+        raise RegisterError(f"확정한 초안과 내용이 다르다 (확정 {draft} · 지금 {shown.id}) — 초안을 다시 보이고 확정받는다")
     if plan and poster is not None and redmine is None:
         raise RegisterError("시험용 큐에는 시험용 Redmine 을 함께 준다")
-    ticket = {"title": title, "request": request, "plan": plan, "version": (fixed_version or "").strip(),
-              "rm": redmine} if plan else None
+    fixed_version = (fixed_version or "").strip() or (plan.version if plan else "")
+    ticket = {"title": title, "request": request, "plan": plan, "version": fixed_version, "rm": redmine} if plan else None
     specs = plan.specs if plan else specs                # 여기부터는 묶은 태스크가 조각이다 (`#1387`)
     post = poster or (lambda u, p: _post(u, p, token=token))
     # [중요] **주입된 큐가 PATCH 도 받는다** — `carrier="AUTO"` 와 같은 관례다. poster 를 주입한
@@ -593,6 +618,8 @@ def register_work(
         #    여기서 닫아도 남의 산출물이 죽지 않는다. 개선요청(`improve_work`)은 **닫지 않는다.**
         note = _abandon_work(work_id, paths=paths, queue_url=queue_url,
                              patcher=patcher, reason=f"{type(e).__name__}: {e}")
+        if plan and plan.parent:                            # 사람의 일감이라 다시 쓸 수 있게 풀어 둔다 (`#1396`)
+            note = " · ".join(filter(None, (note, work_tickets.release(plan.parent, work_id, rm=redmine))))
         raise RegisterError(f"{e}\n[중요] work {work_id} 는 {note}") from e
 
 
@@ -947,6 +974,7 @@ def register_tasks(work_id: str, specs: list[TaskSpec], *, paths: ProjectPaths,
                     #    브랜치에서 골조를 읽는다.
                     "skeleton": spec.skeleton,
                     **({"instruction": spec.instruction, "items": spec.items} if spec.items else {}),
+                    **({"phase": spec.phase} if spec.phase else {}),
                 },
             })
             r.task_id = str(reg.get("task_id") or reg.get("id") or "")

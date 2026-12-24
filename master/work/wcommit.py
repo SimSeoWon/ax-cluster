@@ -284,13 +284,14 @@ def _last_sha(out: str) -> str:
 
 
 def run(facts, task, *, work_id: str, base_commit: str, want, llm,
-        ssh=None, reader=None, baseline=None, branch: str = "", verifier=None) -> Committed:
+        ssh=None, reader=None, baseline=None, branch: str = "", verifier=None, extra_check=None) -> Committed:
     """워커 한 대에서 ⑸-a 사이클을 한 바퀴 돈다. **예외를 던지지 않고 사유를 담아 돌려준다.**
 
     `llm(facts, task_id, files)` — 본문을 쓰게 하는 호출(주입). 반환은 `(rc, stdout)`.
     `ssh(facts, cmd, timeout)` · `reader(facts, abs_path)` — 주입 자리(테스트·오프라인).
     `baseline(path)` — 동결 대조용 원본 본문(층1). 없으면 동결 검사는 **미검사로 기록**된다.
     `verifier(files)` — 층2 Verdict. 누락·예외·승인되지 않은 판정이면 커밋하지 않는다.
+    `extra_check(files)` — 층1 과 함께 보는 검사(`#1396` 0단계). 위반 문장이 있으면 층1 위반과 같이 다룬다.
     """
     task_id = str(task.get("task_id") or task.get("id") or "")
     c = Committed(task_id=task_id, want=[str(w) for w in (want or [])])
@@ -325,14 +326,14 @@ def run(facts, task, *, work_id: str, base_commit: str, want, llm,
     #    막힌 조각이 브랜치에 체크아웃된 채 남았고, 테스트가 그것을 잡았다. **잔재가 남는
     #    것은 성공/실패와 무관하다** — 체크아웃을 옮긴 쪽이 되돌릴 책임을 진다.
     try:
-        return _cycle(facts, task_id, c, base, llm, do_ssh, do_read, baseline, verifier)
+        return _cycle(facts, task_id, c, base, llm, do_ssh, do_read, baseline, verifier, extra_check)
     finally:
         collect_delegations(facts, do_ssh, do_read, c, work_id)    # `#764` — 복귀가 지우기 전에
         _return_home(facts, do_ssh, c)
 
 
 def _cycle(facts, task_id: str, c: "Committed", base: str, llm, do_ssh, do_read,
-           baseline, verifier) -> "Committed":
+           baseline, verifier, extra_check=None) -> "Committed":
     """체크아웃이 선 뒤의 사이클 — 본문 → 되읽기 → 층1 → 층2 → 커밋·push."""
     # ② LLM — [중요] **본문만 쓴다.** git 은 만지지 않는다
     c.stage = STAGE_LLM
@@ -399,8 +400,9 @@ def _cycle(facts, task_id: str, c: "Committed", base: str, llm, do_ssh, do_read,
     #    「통과」와 구분되지 않았다(파견 로그에 층1 통과·동결 미검사 0건 — 안 본 것이 안 보였다).
     c.notes.append(f"[층1] {l1.summary}"
                    + (f" — 동결 미검사: {', '.join(l1.skipped[:5])}" if l1.skipped else ""))
-    if not l1.ok:
-        c.layer1_violations = list(l1.problems)
+    extra = extra_check(c.files) if extra_check else []
+    if not l1.ok or extra:
+        c.layer1_violations = list(l1.problems) + extra
         c.reason = "층1 이 막았다 — 커밋하지 않는다"
         # 🔴 [중요] **층1 이 막았을 때가 지휘자의 말이 가장 필요한 순간이다** (`#391`).
         #    「`[PSEUDO]` 가 남아 있다」는 **증상**이고, 왜 안 채웠는지는 지휘자만 안다.

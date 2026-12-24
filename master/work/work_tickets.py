@@ -1,9 +1,10 @@
 """분산 작업의 티켓 (`#1381` · `#1387`) — 등록이 부모 일감을, 파견 직전이 태스크마다 하위 티켓을 만든다.
 
-조각 명세에 작업 항목(`items`)이 있는 등록만 쓴다. 부모 일감 하나가 분산작업용 Root 이고, 그 본문의 전용
+조각 명세에 작업 항목(`items`)이 있는 등록만 쓴다. 부모 일감 하나가 분산작업용 Root 이고(새로 만들거나, 인터뷰한 일감을 그대로 쓴다), 그 본문의 전용
 섹션(`cycle_block`)에 사이클의 상태 · 시작 리비전 · 하위 일감 · 작업 브랜치가 쌓인다.
 
     등록        관계 있는 조각을 한 태스크로 묶음 → 부모 일감 → 사이클 1 「준비」 → 태스크 → 메인 작업 브랜치
+    0단계       초안만 보인다 → 확정한 초안과 같으면 등록한다 (`#1396`, 판정은 `prefill`)
     파견 직전   하위 티켓 → 섹션에 시작 리비전과 하위 일감 → 태스크에 티켓 번호 → 사이클 「진행 중」
 
 [중요] 티켓을 못 만들면 파견하지 않는다. 다시 부르면 이미 만든 티켓을 쓰고 이어 간다.
@@ -11,8 +12,12 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 import sqlite3
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, replace
 
 from master import cycle_block as CB
 from master import git_branches
@@ -21,7 +26,7 @@ from master import tickets as TK
 
 from ..graph import dependency
 from ..projects.config import ProjectConfig
-from . import attempt, twin_base, work_groups
+from . import attempt, prefill, twin_base, work_groups
 from .branch_names import durable_branch
 from .work_groups import rel as _rel
 
@@ -43,6 +48,19 @@ class Plan:
     groups: list
     specs: list
     notices: list
+    phase: str = ""             # 0단계면 `TB.PREFILL`
+    parent: int = 0             # 부모로 쓸 이미 있는 일감. 0 이면 새로 만든다
+    version: str = ""           # 그 일감의 마일스톤
+
+
+@dataclass(frozen=True)
+class Draft:
+    """발행하기 전에 사람이 볼 하위 티켓들. `id` 는 내용에서 나온 값이라 내용이 바뀌면 달라진다."""
+
+    id: str
+    parent: int
+    tickets: tuple[dict, ...]
+    notices: tuple[str, ...]
 
 
 def items_of(stem: str, raw) -> tuple[TB.Item, ...]:
@@ -70,7 +88,7 @@ def items_of(stem: str, raw) -> tuple[TB.Item, ...]:
 
 def _child(key: str, no: int, base: str, rev: str, branch: str, data: dict) -> TB.Child:
     return TB.Child(key, no, base, rev, branch, items_of(str(data.get("stem") or key), data.get("items") or []),
-                    data.get("contracts") or "", data.get("instruction") or "")
+                    data.get("contracts") or "", data.get("instruction") or "", data.get("phase") or "")
 
 
 def _parent(work_id: str, request: str, project: str, rev: str, groups, specs) -> TB.Parent:
@@ -106,10 +124,50 @@ def _check_links(paths, groups) -> list[str]:
     return [f"의존 그래프에 없어 관계를 확인하지 못한 파일: {', '.join(unknown)}"] if unknown else []
 
 
-def prepare(paths, specs, request: str, target_branch: str = "") -> Plan | None:
+def classes_of(specs) -> tuple[str, ...]:
+    """이 등록이 만들거나 고치는 클래스 이름. 조각의 `classes` 와 종류가 클래스인 항목에서 모은다."""
+    names = [str(c).split(".")[-1].split("::")[-1].strip() for s in specs for c in s.classes]
+    for s in specs:
+        for d in s.items:
+            if d.get("kind") == "클래스" and d.get("type") != TB.REMOVE:
+                hit = re.search(r"(?:class\s+)?([^\W\d]\w*)", str(d.get("target") or ""))
+                names.append(hit.group(1) if hit else "")
+    return tuple(dict.fromkeys(n for n in names if n))
+
+
+def _check_phase(specs, want: bool | None, parent: int) -> str:
+    """0단계를 할지 정해졌나, 할 수 있는 등록인가 → 종류."""
+    if want is None:
+        names = classes_of(specs)
+        if len(names) >= 2:
+            raise WorkTicketError(f"작업할 클래스가 둘 이상이다({', '.join(names)}). 클래스와 서로 부르는 선언을 먼저 "
+                                  "만드는 0단계를 쓸지 사용자와 정해 prefill 에 true 나 false 를 적는다")
+        return ""
+    if not want:
+        return ""
+    if not parent:
+        raise WorkTicketError("0단계에는 인터뷰한 일감 번호(parent_issue)가 필요하다")
+    for s in specs:
+        other = [f for f in work_groups.files_of(s) if not f.endswith(".py")]
+        if other:
+            raise WorkTicketError(f"{s.stem}: 0단계는 파이썬 파일만 받는다 — {', '.join(other)}")
+        if not (s.contracts or "").strip():
+            raise WorkTicketError(f"{s.stem}: contracts 가 비었다 — 다른 클래스에 요청하는 값과 돌려주는 값, 실패했을 때, "
+                                  "하지 않을 것을 적는다")
+        bad = [str(d.get("id")) for d in s.items if d.get("type") == TB.REMOVE or d.get("kind") == "구간"]
+        if bad:
+            raise WorkTicketError(f"{s.stem}: 0단계는 클래스와 함수의 선언만 만든다 — 제거와 구간 항목은 받지 않는다: "
+                                  + ", ".join(bad))
+    return TB.PREFILL
+
+
+def prepare(paths, specs, request: str, target_branch: str = "", *, want_prefill: bool | None = None,
+            parent_issue: int = 0, rm=None) -> Plan | None:
     """항목이 있는 등록을 큐 · 원격 · Redmine 에 쓰기 전에 검사하고 묶는다. 항목이 없으면 None."""
     having = [s for s in specs if s.items]
     if not having:
+        if want_prefill or parent_issue:
+            raise WorkTicketError("prefill 과 parent_issue 는 작업 항목(items)이 있는 등록에서만 쓴다")
         lone = [s.stem for s in specs if s.separate]
         if lone:
             raise WorkTicketError(f"separate 는 작업 항목이 있는 등록에서만 쓴다 — {', '.join(lone)}")
@@ -124,6 +182,12 @@ def prepare(paths, specs, request: str, target_branch: str = "") -> Plan | None:
         raise WorkTicketError(f"작업 항목은 요청자가 마스터인 프로젝트만 받는다 — `{paths.name}` 은 아니다")
     if not cfg.redmine_project:
         raise WorkTicketError(f"`{paths.name}` 의 `redmine.project` 가 비었다 — 다른 프로젝트로 대신하지 않는다")
+    phase, version = _check_phase(specs, want_prefill, parent_issue), ""
+    if parent_issue:
+        issue, why = TK.usable_parent(parent_issue, project=cfg.redmine_project, rm=rm)
+        if why:
+            raise WorkTicketError(f"이 일감을 부모로 쓸 수 없다 — {why}")
+        version = issue.get("fixed_version") or ""
     rev = twin_base.remote_heads(paths).get(cfg.branch, "")
     if not rev:
         raise WorkTicketError(f"원격에 `{cfg.branch}` 이 없어 시작 리비전을 정할 수 없다")
@@ -138,6 +202,10 @@ def prepare(paths, specs, request: str, target_branch: str = "") -> Plan | None:
     except work_groups.GroupError as e:
         raise WorkTicketError(str(e)) from e
     merged = [work_groups.merge(g) for g in groups]
+    if phase:
+        merged = [replace(s, contracts=f"{prefill.RULES}\n\n{s.contracts}") for s in merged]
+        for s in merged:
+            s.phase = phase
     for s in [*specs, *merged]:                           # 조각마다 먼저 본다 — 합친 글에서는 어느 조각인지 모른다
         try:                                              # 파견 때 깨질 글을 등록 때 거절한다
             TB.render(_child("check", 1, "base", rev, "work", vars(s)))
@@ -152,7 +220,18 @@ def prepare(paths, specs, request: str, target_branch: str = "") -> Plan | None:
         notices.append(f"의존 그래프는 {(cfg.last_indexed_commit or '모르는 리비전')[:8]} 기준이고 시작 리비전은 {rev[:8]} 이다")
     notices += [f"{s.stem}: 파일이 {len(g.files)}개다. 비용을 재 본 묶음은 {work_groups.MEASURED_FILES}개까지다"
                 for g, s in zip(groups, merged) if len(g.files) > work_groups.MEASURED_FILES]
-    return Plan(rev, groups, merged, notices)
+    return Plan(rev, groups, merged, notices, phase, parent_issue, version)
+
+
+def draft(title: str, request: str, plan: Plan) -> Draft:
+    """확정받을 하위 티켓 초안. 작업 위치는 발행할 때 정해지므로 뺀다."""
+    tickets = []
+    for g, s in zip(plan.groups, plan.specs):
+        body = TB.render(_child("draft", 1, "base", plan.start_rev, "work", vars(s)))
+        body = body[body.index(TB.CHILD_HEADS[1]):body.rindex("<!-- ax:ticket")].rstrip()
+        tickets.append({"names": list(g.names), "files": list(g.files), "body": body})
+    seen = json.dumps([title, request, plan.parent, tickets], ensure_ascii=False, sort_keys=True)
+    return Draft(hashlib.sha256(seen.encode()).hexdigest()[:12], plan.parent, tuple(tickets), tuple(plan.notices))
 
 
 def open_branch(paths, branch: str, rev: str) -> None:
@@ -182,16 +261,38 @@ def open_work(paths, work_id: str, *, title: str, request: str, plan: Plan, main
               version: str = "", rm=None) -> int:
     """부모 일감을 만들고 섹션에 사이클 1 「준비」를 적는다 → 일감 번호."""
     parent = _parent(work_id, request, paths.name, plan.start_rev, plan.groups, plan.specs)
-    got = TK.publish(parent, title=f"[분산 작업] {title}",
-                     project=ProjectConfig.load(paths.config).redmine_project, version=version, rm=rm)
+    project = ProjectConfig.load(paths.config).redmine_project
+    if plan.parent:
+        got = TK.adopt(parent, plan.parent, project=project, rm=rm)
+    else:
+        got = TK.publish(parent, title=f"[분산 작업] {title}", project=project, version=version, rm=rm)
     if not got["ok"]:
         raise WorkTicketError(f"부모 일감을 만들지 못했다 ({got['step']}) — {got['why']}"
                               + (f" · 이미 생긴 일감 #{got['id']}" if got["id"] else ""))
-    first = CB.Section(main_branch, (CB.Cycle(1),))
+    first = CB.Section(main_branch, (CB.Cycle(1, phase=plan.phase),))
     saved = CB.save(got["id"], lambda old: old or first, rm=rm)
     if not saved["ok"]:
         raise WorkTicketError(f"부모 일감 #{got['id']} 에 사이클 섹션을 쓰지 못했다 — {saved['why']}")
     return got["id"]
+
+
+def release(issue: int, work_id: str, *, rm=None) -> str:
+    """등록이 실패한 뒤 이미 있던 일감을 다시 쓸 수 있게 사이클을 「취소」로 적는다 → 알릴 말."""
+    if rm is None:
+        from master import redmine as rm
+    try:
+        body = rm.get_issue(issue).get("description") or ""
+        section = CB.read(body)
+        if TB.marker(body) != TB.Marker("parent", work_id) or section is None:
+            return ""
+        saved = CB.save(issue, lambda old: CB.revise(old, state=CB.CANCELLED), rm=rm)
+        why = "" if saved["ok"] else saved["why"]
+    except Exception as e:                                # noqa: BLE001 — 등록 실패의 원래 사유를 가리지 않는다
+        why = f"{type(e).__name__}: {e}"
+    if not why:
+        return f"부모 일감 #{issue} 의 사이클은 「{CB.CANCELLED}」로 적었다"
+    print(f"[work_tickets] #{issue} 사이클을 취소로 적지 못했다 — {why}", file=sys.stderr, flush=True)
+    return f"부모 일감 #{issue} 의 사이클을 「{CB.CANCELLED}」로 적지 못했다 — {why}"
 
 
 # ── 파견 직전 ───────────────────────────────────────────────────────────
@@ -283,7 +384,8 @@ def open_cycle(paths, work_id: str, *, call, rm) -> str | None:
     for branch, t in tasks.items():
         d = data.get(t["task_id"]) or {}
         child = _child(f"{work_id}:r{no}:{t['task_id']}", no, base.branch, base.commit, branch, d)
-        iid = _publish_child(rm, child, title=f"[분산 작업] {work.get('title') or work_id} · {d.get('stem') or ''}",
+        head = f"[분산 작업 {cycle.phase}]" if cycle.phase else "[분산 작업]"
+        iid = _publish_child(rm, child, title=f"{head} {work.get('title') or work_id} · {d.get('stem') or ''}",
                              project=project, version=str(work.get("fixed_version") or ""), parent=issue)
         works.append(CB.Work(iid, branch))
     saved = CB.save(issue, lambda old: CB.revise(old, start_rev=base.commit, works=tuple(works)), rm=rm)
