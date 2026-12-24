@@ -2967,7 +2967,7 @@ def test_piece_reservation_1372():
         check("#1372 가용 확인은 조각이 쓰는 워커를 건너뛴다", got["ok"] and got["worker"].host == "w-b", str(got))
         got = dispatch.reserve_worker(tmp, 1008, 1037, both[:1], mode="codex")
         check("#1372 조각이 쓰는 워커뿐이면 예약하지 않는다", not got["ok"] and IL.node_assignments(tmp) == {}, str(got))
-        block = SimpleNamespace(pending=[], node=lambda n: SimpleNamespace(title="노드", state=WF.FRONTIER, deps=[]))
+        block = SimpleNamespace(pending=[], nodes=[], node=lambda n: SimpleNamespace(title="노드", state=WF.FRONTIER, deps=[]))
         with patch.object(WF, "load", lambda *a, **k: block), patch.object(WF, "compute_states", lambda b: b), \
                 patch.object(WF, "_differences", lambda *a: []), patch.object(WF, "restart_gate_why", lambda b: ""), \
                 patch.object(WF, "_get", lambda *a: {"status": "신규"}), patch.object(dispatch, "plan_problem",

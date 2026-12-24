@@ -831,14 +831,57 @@ def _differences(rm, root_id: int, block: MB.MapBlock) -> list[str]:
     return diffs
 
 
+RENEW_SKILL = "ax-wayfinder-renew"
+
+
+def title_gaps(rm, block: MB.MapBlock) -> list[dict]:
+    """`#1400` — 일감 제목과 지도 제목이 다른 노드: [{"id", "issue", "map"}]. 읽기만 한다.
+
+    `_differences` 에 넣지 않는다 — 거기 있으면 마감 갱신까지 거절된다. 등록·선점·발주만 이것으로 막는다.
+    """
+    out = []
+    for n in sorted(block.nodes, key=lambda x: MB.id_key(x.id)):
+        if MB.is_planned(n.id):
+            continue
+        subject = str(_get(rm, n.id).get("subject") or "").strip()
+        if subject[:250] != n.title.strip()[:250]:              # Redmine 제목은 250자에서 잘린다
+            out.append({"id": n.id, "issue": subject, "map": n.title})
+    return out
+
+
+def title_gap_why(gaps: list[dict]) -> str:
+    """제목 차이를 사람에게 보일 글 — 무엇이 다르고 어떤 스킬로 맞추는지."""
+    rows = " / ".join(f"{MB.label(g['id'])} 일감 「{g['issue']}」 ≠ 지도 「{g['map']}」" for g in gaps)
+    return (f"일감과 지도의 제목이 다르다 — {rows}. 옛 내용으로 다음 노드를 정하지 않도록 {RENEW_SKILL} 스킬로 "
+            "노드를 갱신한 뒤 등록·선점·발주한다")
+
+
+def with_title_gaps(nxt: dict, gaps: list[dict]) -> dict:
+    """제목 차이가 있으면 다음 행동을 갱신으로 바꾼다. 정지·재시작 중에는 그 절차가 먼저라 알리기만 한다."""
+    if not gaps:
+        return nxt
+    if nxt["kind"] in ("halted", "restart"):
+        return {**nxt, "title_gaps": gaps, "say": f"{nxt['say']} · 알림: {title_gap_why(gaps)}"}
+    return {**nxt, "kind": "renew", "title_gaps": gaps, "options": ["wayfinder_renew_propose_tool"],
+            "say": f"{title_gap_why(gaps)}. 갱신한 다음 할 일: {nxt['say']}"}
+
+
+def _title_gate(rm, block: MB.MapBlock, log: _Log) -> dict | None:
+    gaps = title_gaps(rm, block)
+    return _refuse(log, title_gap_why(gaps), title_gaps=gaps) if gaps else None
+
+
 def check(root_id, *, rm=None, logf=None) -> dict:
-    """지도와 Redmine 부모·`blocks` 관계·노드 표지를 대조한다. 읽기만 한다."""
+    """지도와 Redmine 부모·`blocks` 관계·노드 표지·제목을 대조한다. 읽기만 한다.
+
+    `#1400` — 제목 차이는 `title_gaps` 에 따로 준다(`differences` 와 달리 마감 갱신을 막지 않는다).
+    """
     log, rm = _log_of(logf), _port(rm)
     rid = _issue_id(root_id, "Root")
     _, block = _load(rm, rid)
-    diffs = _differences(rm, rid, block)
-    log(f"대조 Root #{rid} — 노드 {len(block.nodes)}개 · 차이 {len(diffs)}건")
-    return {"ok": not diffs, "differences": diffs, "log": log.lines}
+    diffs, gaps = _differences(rm, rid, block), title_gaps(rm, block)
+    log(f"대조 Root #{rid} — 노드 {len(block.nodes)}개 · 차이 {len(diffs)}건 · 제목 차이 {len(gaps)}건")
+    return {"ok": not diffs and not gaps, "differences": diffs, "title_gaps": gaps, "log": log.lines}
 
 
 def _distributed_nodes(root_id, rm, lock_root) -> dict:
@@ -905,6 +948,15 @@ def frontier(root_id, *, rm=None, lock_root=None) -> dict:
         out["restart"] = list(block.restart)
     if view:
         out["assignments"] = view
+    return out
+
+
+def status(root_id) -> dict:
+    """`frontier` 와 `check` 를 합친 지금 상태. 제목 차이가 있으면 `next` 가 갱신을 안내한다(`#1400`, 읽기만)."""
+    out = {"ok": True, "root_id": root_id, **frontier(root_id), "check": check(root_id)}
+    gaps = out["check"].get("title_gaps")
+    if gaps:
+        out["next"] = with_title_gaps(out["next"], gaps)
     return out
 
 
@@ -1231,6 +1283,10 @@ def _sync(rid: int, closed_node, note: str, rm, log: _Log) -> dict:
             nxt["say"] += (" · 판정표 후보 — 「현재 문제점 수정」 노드: " + (", ".join(cand["fix"]) or "없음")
                            + " / 안개: " + (", ".join(cand["fog"]) or "없음")
                            + " (등록은 제안·동의 뒤, wayfinder_propose_tool·wayfinder_edit_propose_tool fog_add)")
+    try:                                           # `#1400` — 마감은 막지 않고 알린다(지도는 이미 썼다)
+        nxt = with_title_gaps(nxt, title_gaps(rm, new))
+    except WayfinderTransportError as e:
+        log(f"[주의] 제목 대조를 못 했다 — {e}")
     log(f"다음 행동({nxt['kind']}) — {nxt['say']}")
     return {"ok": True, "changed": changed, "frontier": _frontier_list(new), "next": nxt, "log": log.lines}
 
@@ -1526,6 +1582,9 @@ def register_node(root_id, proposal, *, user_answer, prompt_id="", prompts=None,
     if diffs:
         return _refuse(log, f"Root #{rid} 지도와 Redmine 이 어긋난다 — 등록하지 않는다 ({len(diffs)}건)",
                        differences=diffs)
+    refusal = _title_gate(rm, block, log)          # `#1400`
+    if refusal:
+        return refusal
     try:
         p = _proposal(compute_states(block), rid, proposal.get("title"), proposal.get("type"),
                       proposal.get("parent"), proposal.get("deps"), proposal.get("summary", ""),
@@ -2119,6 +2178,9 @@ def claim(root_id, node_id, owner="", *, prepare_only=False, project="", rm=None
         return _refuse(log, gate)
     if n.state != FRONTIER:
         return _refuse(log, f"{MB.label(nid)} 는 Frontier 가 아니다 (지금 {n.state}) — 선점하지 않는다")
+    refusal = _title_gate(rm, block, log)          # `#1400`
+    if refusal:
+        return refusal
     if prepare_only:
         differences = _differences(rm, rid, block)
         if differences:
@@ -2636,10 +2698,10 @@ def main(argv=None) -> int:
 
     ap = argparse.ArgumentParser(prog="python -m master.wayfinder", description="웨이파인더 지도 읽기(쓰기 없음)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    st = sub.add_parser("status", help="Frontier·상태 개수·다음 행동·정지·재시작 (frontier 와 같은 값)")
+    st = sub.add_parser("status", help="Frontier·상태 개수·다음 행동·정지·재시작·지도 대조 (상태 도구와 같은 값)")
     st.add_argument("root", type=int)
     args = ap.parse_args(argv)
-    out = frontier(args.root)
+    out = status(args.root)
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0
 

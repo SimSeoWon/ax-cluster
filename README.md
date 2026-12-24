@@ -496,6 +496,7 @@ LLM 사용량을 기록하며, `--out`에는 이미 존재하는 디렉터리 �
 | `wayfinder_impact_tool` | 영향 판정 대기 기록 및 선택한 노드의 재검증 전환(`#1096`) |
 | `wayfinder_verdict_tool` | 바닥 쪽 프리필 일감 본문의 판정표 기록·교체(`#1174`) |
 | `wayfinder_compare_tool` · `wayfinder_rework_tool` | 골 재지정 뒤 이전 작업 대조·사용자 동의에 따른 재작업(`#1350`·`#1352`) |
+| `wayfinder_renew_propose_tool` · `wayfinder_renew_apply_tool` · `wayfinder_renew_review_tool` | 노드 내용을 일감과 지도에 함께 반영 · 완료 노드 전부를 표 하나로 재검증(`ax-wayfinder-renew`, `#1400`) |
 | `wayfinder_dispatch_preview` · `wayfinder_dispatch` | 웨이파인더 분산 사이클의 발주 미리보기와 사용자 승인 발주 |
 | `wayfinder_review` · `wayfinder_cycle` | 분산 노드의 요청자 검수·Root 반영 및 다음 사이클·main 반영 판정 |
 | `rag_label` · `rag_labels` | RAG 검색 유용성 평가 라벨 기록·조회(`#855`·`#980`) |

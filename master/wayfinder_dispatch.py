@@ -92,6 +92,9 @@ def candidates(root_id: int, node_ids, *, rm=None, lock_root=None, registered_wo
     gate = wayfinder.restart_gate_why(block)      # 🔴 #1350 — 정지·재시작 중에는 발주하지 않는다
     if gate:
         return {"ok": False, "root_id": root_id, "why": gate}
+    gaps = wayfinder.title_gaps(rm, block)        # `#1400` — 옛 제목이 남은 지도로 발주하지 않는다
+    if gaps:
+        return {"ok": False, "root_id": root_id, "why": wayfinder.title_gap_why(gaps), "title_gaps": gaps}
 
     active, paused, assignments = issue_lock.snapshot(lock_root)
     cycle = issue_lock.wayfinder_cycle(lock_root, root_id)

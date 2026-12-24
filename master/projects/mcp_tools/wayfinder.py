@@ -53,11 +53,12 @@ def wayfinder_status_tool(root_id: int) -> str:
     `next`(`#1075`) — 지금 지도의 다음 행동 `{kind, say, nodes, fog, options}`. kind 는 reverify·frontier·working·
     blocked·decide(열린 노드 0 — 다음 노드 제안 또는 Root 마감 미리보기를 사람에게 묻는다). `say` 를 사용자에게 보인다.
     frontier 면 `recommend{id, why}`(`#1091` — 골 리서치 → 바닥 상태 판정 순 추천).
+    `#1400` — 일감과 지도의 제목이 다르면 `check.title_gaps` 에 실리고 `next.kind` 가 renew 다. 등록·선점·분산 발주가
+    막혀 있으니 ax-wayfinder-renew 스킬로 노드를 갱신한다.
     """
     from ... import wayfinder
     try:
-        out = {"ok": True, "root_id": root_id, **wayfinder.frontier(root_id), "check": wayfinder.check(root_id)}
-        return json.dumps(out, ensure_ascii=False)
+        return json.dumps(wayfinder.status(root_id), ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 
@@ -214,6 +215,60 @@ def wayfinder_edit_apply_tool(root_id: int, proposal: dict, user_answer: str) ->
     from ... import wayfinder
     try:
         return json.dumps(wayfinder.apply_edit(root_id, proposal, user_answer=user_answer), ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
+def wayfinder_renew_propose_tool(root_id: int, node_id: int | str, title: str = "", summary: str | None = None,
+                                 description: str | None = None, reason: str = "") -> str:
+    """노드 갱신의 전후 보기 (`#1400`). Redmine 쓰기 0건.
+
+    노드의 일감이 원하던 것과 달라 내용을 바꿀 때 쓴다. `title` 을 비우면 지금 일감 제목을 지도에 맞춘다.
+    `summary` 는 지도 요약, `description` 은 일감 본문에서 사람이 쓴 앞부분이다(노드 표지·스펙·플랜은 그대로).
+    둘은 주지 않으면 바꾸지 않는다. `reason` 은 바꾸는 이유(필수, 한 줄)다. 응답 `proposal` 의 `issue`·`map` 전후와
+    `reverify`(재검증으로 돌아갈 완료 노드 전부)를 사용자에게 보인다. 분산으로 작업 중인 노드와 정지·재시작 중인
+    지도는 거절한다.
+    """
+    from ... import wayfinder_renew
+    try:
+        return json.dumps(wayfinder_renew.propose_renew(root_id, _wf_node_ref(node_id), title=title, summary=summary,
+                                                        description=description, reason=reason), ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
+def wayfinder_renew_apply_tool(root_id: int, proposal: dict, user_answer: str) -> str:
+    """노드 갱신 적용 (`#1400`) — 사람 게이트.
+
+    `proposal` 은 wayfinder_renew_propose_tool 응답 그대로, `user_answer` 는 동의 원문(필수)이다. 일감 제목·본문을 쓴
+    뒤 Root 의 제목·요약·다이어그램을 쓰고, 지도의 완료 노드를 모두 재검증으로 돌린다. 닫힌 일감은 다시 열지 않는다.
+    이유와 전후는 Root 노트에 남는다. 중간에 실패하면 `step` 과 `issue_written` 으로 어디까지 됐는지 알리며, 같은
+    proposal 로 다시 부르면 남은 쓰기만 한다. 제안 뒤 일감이나 지도가 바뀌었으면 쓰지 않는다.
+    """
+    from ... import wayfinder_renew
+    try:
+        return json.dumps(wayfinder_renew.apply_renew(root_id, proposal, user_answer=user_answer), ensure_ascii=False)
+    except Exception as e:                               # noqa: BLE001
+        return _fail(e)
+
+
+@mcp.tool()
+def wayfinder_renew_review_tool(root_id: int, rows: list[dict] | None = None, confirm: bool = False,
+                                user_answer: str = "") -> str:
+    """재검증 노드를 표 하나로 확인한다 (`#1400`).
+
+    `rows` 없이 부르면 볼 노드 목록을 준다. `rows` 는 재검증 노드 전부의 `{"node", "verdict": "맞음"|"틀림",
+    "evidence"}` 이고 근거는 필수다. `confirm=False`(기본)는 미리보기(쓰기 0)다. 사용자에게 표를 보이고 동의를 받은 뒤
+    `confirm=True` 와 `user_answer`(동의 원문)를 주면 맞음은 한 번에 완료로 돌아간다. 틀림은 재검증에 남으며
+    wayfinder_rework_tool 로 그 일감을 다시 연다.
+    """
+    from ... import wayfinder_renew
+    try:
+        rows = [{**r, "node": _wf_node_ref(r.get("node"))} if isinstance(r, dict) else r for r in rows or ()]
+        return json.dumps(wayfinder_renew.review_table(root_id, rows, confirm=confirm, user_answer=user_answer),
+                          ensure_ascii=False)
     except Exception as e:                               # noqa: BLE001
         return _fail(e)
 
