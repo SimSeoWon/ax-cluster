@@ -102,7 +102,8 @@ MCP가 없으면 같은 정본 `work.conductor.snapshot()`·`set_worker()`를 �
 | `work/revalidation.py` | **로컬 산출물 재검증** (#788·#840) — 표시 기록(`<트윈>/revalidation/records.json`) · 문서 재합성(`run_documents`) · 조각 정산(`settle_tasks`, LLM 0) · 조각 후보 생성(`run_tasks` — 클라우드만, 층1 통과분을 `task/<W>/r<N>/<T>-cloud` 로 push, 표시 유지). 매일 00시 `cloud_revalidation` 배치(`batch/run.py`)가 이 순서로 돈다. 채택은 ⑦ `advance_work(adopt=[…])` 의 사람 선택뿐 · 미채택 후보는 지우지 않고 cleanup·finalize 보고에 따로 나온다. 머리말을 못 읽는 문서는 「표시 없음」 + 요약 한 줄 |
 | `work/register.py` | 작업 등록 — `/distribute` 의 마스터 몫(원전 `executor_work_register.py` 이식) |
 | `work/review.py` | 요청자 검수·⑺ 전진(`advance_work`)·마감(`finalize_work`)·반려(`reject_work`). 기본은 `confirm=False` — 승인 발화가 트리거 · 티켓 작업이면 마감이 Root 를 닫지 않는다(`work/main_apply.py` 의 몫, `#1439`) · ⑺ 은 로컬 생성 조각·클라우드 후보를 보이고 `adopt=[…]` 로 조각별 채택(#840, 기본은 원래 조각) |
-| `work/main_apply.py` | 티켓 작업의 분산작업 브랜치를 메인 브랜치에 적용(`#1439`) — `show` 는 합쳐서 전수 검사와 Root 의 실측 케이스를 돌리고 확인 값을 준다 · `apply` 는 push → 운영 저장소 맞추기 → 마감 추적 등록 → Root 닫기를 잇고, 끊기면 다시 불러 이어 한다 · 이어서 `issue_wrapup` |
+| `work/ticket_finish.py` | `.33` 이 메인 브랜치에 적용한 티켓 작업의 마감을 대신 적는다(`#1467`, `POST /api/v1/works/{work_id}/ticket/finish`) — 머지 커밋은 Gitea 저장소에서 직접 찾아 대조한다 |
+| `work/main_apply.py` | 티켓 작업의 분산작업 브랜치를 메인 브랜치에 적용(`#1439`, `.33` 은 `client/runtime/ticket_apply.py` 로 같은 코드를 쓴다 `#1467`) — `show` 는 합쳐서 전수 검사와 Root 의 실측 케이스를 돌리고 확인 값을 준다 · `apply` 는 push → 운영 저장소 맞추기 → 마감 추적 등록 → Root 닫기를 잇고, 끊기면 다시 불러 이어 한다 · 이어서 `issue_wrapup` |
 | `work/revise.py` | **상한 있는 재시도** (`#388`) — 층1 이 막은 조각에 고칠 기회를 준다. 인증 실패(`#721`)·한도는 재시도에서 뺀다 |
 | `work/handover.py` | 마운트 전환 인계 조사 (`#253`) — 남은 것을 다섯 부류 전부 이름으로 낸다 |
 | `work/conductor_auth.py` | **워커 Claude 로그인 확인** (`#721`·`#1435`) — 성공만 24시간 재사용하고 실패는 다시 확인한다. `split_by_login` 이 맡길 워커에서 풀린 워커를 뺀다 — `claude auth status` 결과를 워커 홈 `.cache/ax-dispatch/claude-auth.json` 에. 자격 정보는 읽거나 저장하지 않는다. 절차: `docs/14-onboarding-runbook.md` §14.2-4 |

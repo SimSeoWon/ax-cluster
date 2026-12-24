@@ -259,6 +259,11 @@ def main() -> int:
     check("[중요] admin 경로는 못 연다", st == 403, str(st))
     st, _b, _ = asyncio.run(call(sapp, "/api/v1/tasks/t1/ticket/drop", headers=H, method="POST"))
     check("스코프 안 티켓 버리기 → 통과 (#1461)", st == 200, str(st))
+    st, _b, _ = asyncio.run(call(sapp, "/api/v1/works/w1/ticket/finish", headers=H, method="POST"))
+    check("스코프 안 티켓 작업 마감 → 통과 (#1467)", st == 200, str(st))
+    for p_ in ("/api/v1/works/w1", "/api/v1/works/w1/reopen", "/api/v1/works/w1/ticket/finish/x"):
+        st, _b, _ = asyncio.run(call(sapp, p_, headers=H, method="POST"))
+        check(f"[중요] {p_} 는 열리지 않는다 (#1467)", st == 403, str(st))
     for p_ in ("/api/v1/tasks/t1/cancel", "/api/v1/tasks/t1/ticket", "/api/v1/tasks/t1/ticket/drop/x", "/api/v1/tasks/t1/verify"):
         st, _b, _ = asyncio.run(call(sapp, p_, headers=H, method="POST"))
         check(f"[중요] {p_} 는 열리지 않는다 (#1461)", st == 403, str(st))

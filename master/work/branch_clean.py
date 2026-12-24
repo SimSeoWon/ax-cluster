@@ -6,7 +6,7 @@ Root 티켓에 적힌 브랜치를 버린 것까지 모두 지운다.
     show     지울 브랜치를 보인다. 아무것도 바꾸지 않는다
     apply    사용자가 본 것과 같을 때만 지우고 Root 티켓에 적는다
 
-지우기 전에 커밋을 정본 체크아웃의 `refs/ax/pruned` 에 남긴다. 도중에 끊기면 같은 명령을 다시 불러 이어서 한다. 실행:
+지우기 전에 커밋을 명령을 돌린 체크아웃의 `refs/ax/pruned` 에 남긴다. 도중에 끊기면 같은 명령을 다시 불러 이어서 한다. 실행:
 
     python -m master.work.branch_clean show <work_id> --repo <정본 체크아웃>
     python -m master.work.branch_clean apply <work_id> --repo <정본 체크아웃> --seen <확인 값> --opinion "<사용자의 말>"
@@ -15,16 +15,20 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import subprocess
 import sys
 from dataclasses import dataclass, replace
-from pathlib import Path
+from typing import Callable
 
-from master import cycle_block as CB
-from master import ticket_block as TB
-
-from . import cleanup, review, work_tickets
+from .. import cycle_block as CB
+from .. import git_branches
+from .. import ticket_block as TB
+from . import coordinator, review
 from . import prefill_close as PC
 from .prefill_close import REMOTE, CloseError, _git, _has, _tip
+
+DELETE_TIMEOUT = 90
 
 
 @dataclass(frozen=True)
@@ -37,10 +41,10 @@ class Branch:
     applied: bool               # 메인 브랜치에 들어 있나
     about: str
 
-    def line(self) -> str:
+    def line(self, place: str) -> str:
         if not self.tip:
             return f"- `{self.name}` — {self.about} · 원격에 없다"
-        state = "메인 브랜치에 있음" if self.applied else "메인 브랜치에 없음 — 커밋을 마스터에 보관한다"
+        state = "메인 브랜치에 있음" if self.applied else f"메인 브랜치에 없음 — 커밋을 {place}에 보관한다"
         return f"- `{self.name}` `{self.tip[:12]}` — {self.about} · {state}" + (" · 이미 지움" if self.gone else "")
 
 
@@ -52,6 +56,7 @@ class Clean:
     parent: int
     branches: tuple[Branch, ...]            # 분산작업 브랜치가 마지막이다
     others: tuple[str, ...]                 # Root 티켓에 없는 이 작업의 브랜치
+    place: str = "마스터"                   # 지운 커밋을 남기는 곳의 이름
 
     @property
     def seen(self) -> str:
@@ -61,14 +66,14 @@ class Clean:
     def text(self) -> str:
         """사용자에게 보일 글."""
         out = [f"## 원격 브랜치 정리 — Root #{self.parent}", "", f"확인 값 `{self.seen}`", "",
-               f"### 지울 브랜치 {sum(not b.gone for b in self.branches)}개", "", *(b.line() for b in self.branches)]
+               f"### 지울 브랜치 {sum(not b.gone for b in self.branches)}개", "", *(b.line(self.place) for b in self.branches)]
         if self.others:
             out += ["", "### Root 티켓에 없어 지우지 않는 브랜치", "", *(f"- `{n}`" for n in self.others)]
         return "\n".join(out)
 
 
 def _branch(repo, name: str, about: str, main: str) -> Branch:
-    tip, kept = _tip(repo, name), f"{cleanup.PRUNED_NS}/{name}"
+    tip, kept = _tip(repo, name), f"{git_branches.PRUNED_NS}/{name}"
     gone = not tip
     if tip:
         _git(repo, "fetch", "-q", "--no-tags", REMOTE, f"refs/heads/{name}")
@@ -77,15 +82,15 @@ def _branch(repo, name: str, about: str, main: str) -> Branch:
     return Branch(name, tip, gone, bool(tip) and _has(repo, "merge-base", "--is-ancestor", tip, main), about)
 
 
-def load(repo, work_id: str, *, api, rm) -> Clean:
+def load(repo, work_id: str, *, api, rm, place: str = "마스터") -> Clean:
     """Root 티켓과 원격을 읽어 지울 브랜치를 모은다. 정리할 수 없으면 `CloseError`."""
     work, _ = review.fetch_work(work_id, api=api)
     issue = int(work.get("redmine_issue_id") or 0)
     if not work.get("tickets") or not issue:
         raise CloseError(f"{work_id} 는 티켓으로 도는 분산 작업이 아니다")
     try:
-        parent, section = work_tickets._load_parent(rm, issue, work_id)
-    except (work_tickets.WorkTicketError, TB.TicketError) as e:
+        parent, section = CB.load(rm, issue, work_id)
+    except (CB.ParentError, TB.TicketError) as e:
         raise CloseError(str(e)) from e
     if section.cleaned:
         raise CloseError(f"이미 정리한 작업이다 — {section.cleaned.splitlines()[0]}")
@@ -107,29 +112,44 @@ def load(repo, work_id: str, *, api, rm) -> Clean:
     known = {b.name for b in found} | {top.name}
     rows = _git(repo, "ls-remote", "--heads", REMOTE, f"refs/heads/task/{work_id}/*").splitlines()
     there = [ln.split("\t")[1].removeprefix("refs/heads/") for ln in rows if "\t" in ln]
-    return Clean(work_id, issue, (*found, top), tuple(n for n in there if n not in known))
+    return Clean(work_id, issue, (*found, top), tuple(n for n in there if n not in known), place)
+
+
+def push_delete(cmd: Callable, remote: str, ref: str, tip: str, *, allow_work: str = "") -> tuple[int, str]:
+    """원격 브랜치 하나를 지운다. 훅의 예외 변수는 **그 push 의 환경에만** 싣는다.
+
+    `cmd(*args)` 는 git 명령줄을 돌려준다.
+    """
+    env = {k: v for k, v in os.environ.items() if k != git_branches.TERMINAL_WORK_ENV}
+    if allow_work:
+        env[git_branches.TERMINAL_WORK_ENV] = allow_work
+
+    def run(*args) -> tuple[int, str]:
+        r = subprocess.run(cmd(*args), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=DELETE_TIMEOUT, env=env)
+        return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+    return git_branches.delete_branch(run, remote, ref, tip)
 
 
 def _delete(repo, work_id: str, b: Branch) -> None:
     """커밋을 남긴 뒤 원격에서 지운다. 그사이 브랜치가 움직였으면 원격이 거절한다."""
-    kept = f"{cleanup.PRUNED_NS}/{b.name}"
+    kept = f"{git_branches.PRUNED_NS}/{b.name}"
     _git(repo, "fetch", "-q", "--no-tags", REMOTE, f"+refs/heads/{b.name}:{kept}")
     if _git(repo, "rev-parse", kept).strip() != b.tip:
         raise CloseError(f"{b.name} 이 보여 준 뒤에 바뀌었다")
-    rc, said = cleanup._push_delete(Path(repo), REMOTE, b.name, b.tip, allow_work=work_id)
+    rc, said = push_delete(lambda *a: coordinator._git_cmd(repo, *a), REMOTE, b.name, b.tip, allow_work=work_id)
     if rc != 0:
         raise CloseError(f"{b.name} 를 지우지 못했다 — {said[:200]}")
     PC._log("정리", f"{b.name} {b.tip} 삭제 · {kept} 에 남김")
 
 
-def apply(repo, work_id: str, *, seen: str, opinion: str, api=None, rm=None) -> dict:
+def apply(repo, work_id: str, *, seen: str, opinion: str, api=None, rm=None, place: str = "마스터") -> dict:
     """승인된 대로 지우고 Root 티켓에 적는다 → `{ok, deleted, kept, why}`.
 
     `seen` 은 `show` 가 준 확인 값, `opinion` 은 사용자가 한 말이다.
     """
     api = api or review._default_api
-    if rm is None:
-        from master import redmine as rm
+    rm = CB.port(rm)
     opinion, again = opinion.strip(), "같은 명령을 다시 부르면 이어서 한다"
     out = {"ok": False, "deleted": 0, "kept": 0, "why": ""}
 
@@ -140,17 +160,17 @@ def apply(repo, work_id: str, *, seen: str, opinion: str, api=None, rm=None) -> 
     if not opinion:
         return stop("사용자의 말이 비었다 — 지울 브랜치를 보이고 받은 답을 적는다")
     try:
-        c = load(repo, work_id, api=api, rm=rm)
+        c = load(repo, work_id, api=api, rm=rm, place=place)
         if seen != c.seen:
             return stop(f"사용자가 본 것과 다르다 (본 것 {seen or '없음'} · 지금 {c.seen}) — 다시 보이고 승인받는다")
         real = [b for b in c.branches if b.tip]
         alone = [b for b in real if not b.applied]
         said = "\n".join([f"원격 브랜치 {len(real)}개를 지웠다", f"사용자: {opinion}",
-                          *([f"메인 브랜치에 없는 커밋 {len(alone)}개는 마스터에 보관했다: "
+                          *([f"메인 브랜치에 없는 커밋 {len(alone)}개는 {place}에 보관했다: "
                              + ", ".join(f"{b.name} {b.tip}" for b in alone)] if alone else [])])
-        section = work_tickets._load_parent(rm, c.parent, work_id)[1]
+        section = CB.load(rm, c.parent, work_id)[1]
         CB.render(replace(section, cleaned=said))             # 적지 못할 글이면 지우기 전에 멈춘다
-    except (CloseError, work_tickets.WorkTicketError, TB.TicketError) as e:
+    except (CloseError, CB.ParentError, TB.TicketError) as e:
         return stop(str(e))
     try:
         for b in real:
@@ -166,7 +186,7 @@ def apply(repo, work_id: str, *, seen: str, opinion: str, api=None, rm=None) -> 
     return {**out, "ok": True}
 
 
-def main(argv=None) -> int:
+def main(argv=None, *, api=None, rm=None, place: str = "마스터") -> int:
     ap = argparse.ArgumentParser(prog="python -m master.work.branch_clean", description="티켓 작업의 원격 브랜치 정리")
     ap.add_argument("step", choices=("show", "apply"))
     ap.add_argument("work_id")
@@ -175,12 +195,11 @@ def main(argv=None) -> int:
     ap.add_argument("--opinion", default="", help="지울 브랜치를 본 사용자의 말 그대로")
     ns = ap.parse_args(argv)
     if ns.step == "apply":
-        got = apply(ns.repo, ns.work_id, seen=ns.seen, opinion=ns.opinion)
+        got = apply(ns.repo, ns.work_id, seen=ns.seen, opinion=ns.opinion, api=api, rm=rm, place=place)
         print(f"정리했다 — 원격 브랜치 {got['deleted']}개 · 보관한 커밋 {got['kept']}개" if got["ok"] else f"멈췄다 — {got['why']}")
         return 0 if got["ok"] else 1
-    from master import redmine
     try:
-        print(load(ns.repo, ns.work_id, api=review._default_api, rm=redmine).text())
+        print(load(ns.repo, ns.work_id, api=api or review._default_api, rm=CB.port(rm), place=place).text())
     except CloseError as e:
         print(f"보일 수 없다 — {e}")
         return 1

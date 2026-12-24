@@ -1530,6 +1530,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_requester_apply.py",
+    "count_pattern": "(?m)^OK test_requester_apply: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_requester_close.py",
     "count_pattern": "(?m)^OK test_requester_close: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180

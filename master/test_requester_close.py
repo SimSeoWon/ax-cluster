@@ -57,6 +57,8 @@ def allowed(method: str, path: str) -> bool:
 class Requester:
     """배달본과 설정을 갖춘 요청자의 체크아웃. 사용자가 고치던 파일이 하나 있다."""
 
+    command, uses = "ticket_close", "work.prefill_close"
+
     def __init__(self, rig, **config):
         self.rig, self.sent, self.cut = rig, [], ""
         self.root = rig.tmp / "requester/Demo"
@@ -101,16 +103,17 @@ class Requester:
         """배달된 명령을 부른다 → (종료 코드, 화면에 나온 말)."""
         for name in [n for n in sys.modules if n.split(".")[0] == "axmaster"]:
             del sys.modules[name]
-        path = self.root / ".ax/lib/axmaster/clientside/ticket_close.py"
-        spec = importlib.util.spec_from_file_location("ticket_close", path)
+        path = self.root / f".ax/lib/axmaster/clientside/{self.command}.py"
+        spec = importlib.util.spec_from_file_location(self.command, path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        client = mod._client()
+        close = getattr(mod, "CLOSE", mod)                   # 연결 부품은 `ticket_close` 의 것이다
+        client = close._client()
         said = io.StringIO()
-        with patch.object(client, "_call", self._call), patch.object(mod, "_client", lambda: client), \
+        with patch.object(client, "_call", self._call), patch.object(close, "_client", lambda: client), \
                 patch.object(sys, "path", list(sys.path)), contextlib.redirect_stdout(said):
             rc = mod.main([*args, "--root", str(self.root)])
-            assert sys.modules["axmaster.work.prefill_close"].__file__.startswith(str(self.root))
+            assert sys.modules[f"axmaster.{self.uses}"].__file__.startswith(str(self.root))
         return rc, said.getvalue()
 
     def seen(self, wid: str) -> str:

@@ -55,6 +55,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .. import git_branches
 from ..client import bundle
 
 GIT_TIMEOUT = 90
@@ -515,13 +516,13 @@ def apply_remote(paths, plan: RemotePlan, *, git=None) -> dict:
 #    뒤에만 지운다. 삭제는 `--force-with-lease=<ref>:<팁>` 이라 **기록한 그 팁**만 지운다.
 #    기록(저널 줄 + 레드마인 노트)에 `git push <remote> <팁>:refs/heads/<ref>` 복원 명령을 싣는다.
 
-TERMINAL_WORK_ENV = "AX_PRUNE_TERMINAL_WORK"
+TERMINAL_WORK_ENV = git_branches.TERMINAL_WORK_ENV
 TERMINAL_MERGE_STATUSES = ("rejected", "cancelled")       # 후보로 세는 종결 상태
 PRUNABLE_MERGE_STATUSES = ("cancelled",)                   # 🔴 `#821` — 실제로 지우는 것은 이것뿐
 REJECTED_KEEP_REASON = ("반려(rejected) work — 브랜치 보존, 라운드 공지로 고지 "
                         "(#821 · 사용자 결정 2026-10-13)")
 _TASK_TERMINAL = ("verified", "failed", "cancelled")
-PRUNED_NS = "refs/ax/pruned"
+PRUNED_NS = git_branches.PRUNED_NS
 
 
 @dataclass
@@ -670,21 +671,10 @@ def survey_terminal(paths, *, api=None, remote: str = "", project: str = "",
 
 
 def _push_delete(repo, remote: str, ref: str, tip: str, *, allow_work: str = "") -> tuple:
-    """`push --delete` 한 번. [중요] 예외 변수는 **이 프로세스의 환경에만** 싣는다."""
-    import os
-    import subprocess
-
-    from .. import git_branches
+    """`push --delete` 한 번. [중요] 예외 변수는 **그 push 의 환경에만** 싣는다."""
+    from .branch_clean import push_delete
     from .coordinator import _git_cmd
-    env = {k: v for k, v in os.environ.items() if k != TERMINAL_WORK_ENV}
-    if allow_work:
-        env[TERMINAL_WORK_ENV] = allow_work
-
-    def run(*args) -> tuple:
-        r = subprocess.run(_git_cmd(repo, *args), capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT, env=env)
-        return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
-    return git_branches.delete_branch(run, remote, ref, tip)
+    return push_delete(lambda *args: _git_cmd(repo, *args), remote, ref, tip, allow_work=allow_work)
 
 
 def _terminal_note(tw: TerminalWork, deleted: list, failed: list, remote: str) -> str:

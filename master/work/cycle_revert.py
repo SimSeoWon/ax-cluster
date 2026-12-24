@@ -18,11 +18,10 @@ import hashlib
 import sys
 from dataclasses import dataclass
 
-from master import cycle_block as CB
-from master import ticket_block as TB
-
+from .. import cycle_block as CB
+from .. import ticket_block as TB
 from . import prefill_close as PC
-from . import review, work_tickets
+from . import review
 from .prefill_close import REMOTE, CloseError, _git, _has
 
 TRAILER = "AX-Revert"                 # 되돌린 커밋의 글에 남기는 표지 — 끊긴 뒤 이어서 할 때 알아본다
@@ -82,8 +81,8 @@ def load(repo, work_id: str, to: int, *, api, rm) -> Undo:
     if not work.get("tickets") or not issue:
         raise CloseError(f"{work_id} 는 티켓으로 도는 분산 작업이 아니다")
     try:
-        parent, section = work_tickets._load_parent(rm, issue, work_id)
-    except (work_tickets.WorkTicketError, TB.TicketError) as e:
+        parent, section = CB.load(rm, issue, work_id)
+    except (CB.ParentError, TB.TicketError) as e:
         raise CloseError(str(e)) from e
     last = section.cycles[-1]
     if int(work.get("round") or 1) != last.no:
@@ -146,8 +145,7 @@ def apply(repo, work_id: str, to: int, *, seen: str, reason: str, opinion: str, 
     `seen` 은 `show` 가 준 확인 값, `opinion` 은 사용자가 한 말이다.
     """
     api = api or review._default_api
-    if rm is None:
-        from master import redmine as rm
+    rm = CB.port(rm)
     reason, opinion = " ".join(reason.split()), opinion.strip()
     out = {"ok": False, "commit": "", "cycles": [], "why": ""}
 
@@ -165,9 +163,9 @@ def apply(repo, work_id: str, to: int, *, seen: str, reason: str, opinion: str, 
         if seen != u.seen:
             return stop(f"사용자가 본 것과 다르다 (본 것 {seen or '없음'} · 지금 {u.seen}) — 다시 보이고 승인받는다")
         if not u.recorded:                                    # 적지 못할 글이면 올리기 전에 멈춘다
-            CB.render(mark(work_tickets._load_parent(rm, u.parent, work_id)[1], u.commit or u.end))
+            CB.render(mark(CB.load(rm, u.parent, work_id)[1], u.commit or u.end))
         commit = u.commit or _push(repo, u, reason)
-    except (CloseError, work_tickets.WorkTicketError, TB.TicketError) as e:
+    except (CloseError, CB.ParentError, TB.TicketError) as e:
         return stop(str(e))
     out.update(commit=commit, cycles=[c.no for c in u.cycles])
     if not u.recorded:
@@ -187,7 +185,7 @@ def apply(repo, work_id: str, to: int, *, seen: str, reason: str, opinion: str, 
     return {**out, "ok": True}
 
 
-def main(argv=None) -> int:
+def main(argv=None, *, api=None, rm=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m master.work.cycle_revert", description="머지한 사이클 되돌리기")
     ap.add_argument("step", choices=("show", "apply"))
     ap.add_argument("work_id")
@@ -198,13 +196,12 @@ def main(argv=None) -> int:
     ap.add_argument("--opinion", default="", help="사용자의 말 그대로")
     ns = ap.parse_args(argv)
     if ns.step == "apply":
-        got = apply(ns.repo, ns.work_id, ns.to, seen=ns.seen, reason=ns.reason, opinion=ns.opinion)
+        got = apply(ns.repo, ns.work_id, ns.to, seen=ns.seen, reason=ns.reason, opinion=ns.opinion, api=api, rm=rm)
         print(f"되돌렸다 — 사이클 {', '.join(map(str, got['cycles']))} · 커밋 {got['commit']}" if got["ok"]
               else f"멈췄다 — {got['why']}")
         return 0 if got["ok"] else 1
-    from master import redmine
     try:
-        print(load(ns.repo, ns.work_id, ns.to, api=review._default_api, rm=redmine).text())
+        print(load(ns.repo, ns.work_id, ns.to, api=api or review._default_api, rm=CB.port(rm)).text())
     except CloseError as e:
         print(f"보일 수 없다 — {e}")
         return 1

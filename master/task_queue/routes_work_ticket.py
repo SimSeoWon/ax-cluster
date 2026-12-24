@@ -35,6 +35,14 @@ class TicketDropReq(BaseModel):
     reason: str = ""
 
 
+class TicketFinishReq(BaseModel):
+    """`#1467` — 요청자가 적용한 티켓 작업의 마감. `project` 는 작업의 프로젝트와 같아야 한다."""
+    model_config = ConfigDict(extra="forbid")
+    project: str = ""
+    commit: str = ""                    # 메인 브랜치의 머지 커밋
+    opinion: str = ""                   # 결과를 본 사용자의 말
+
+
 _writing = threading.Lock()                     # 같은 노트를 두 번 쓰지 않게 티켓 쓰기를 한 줄로 세운다
 
 
@@ -107,7 +115,7 @@ def _mark(ctx: ServerContext, task_id: str, **fields) -> None:
 
 
 def register(app: FastAPI, ctx: ServerContext) -> None:
-    """워커의 경로 셋, 마스터의 경로 둘, 요청자도 쓰는 버리기 하나를 선언한다."""
+    """워커의 경로 셋, 마스터의 경로 둘, 요청자도 쓰는 버리기와 마감을 선언한다."""
 
     @app.get("/api/v1/work-tickets/{issue_id}")
     def work_ticket_get_ep(request: Request, issue_id: int):
@@ -174,6 +182,21 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         # 인계 취소라야 작업 전체가 취소로 끝나지 않는다. 나머지 티켓은 그대로 머지할 수 있다
         got = cancel_task(ctx.idx, task_id, reason=req.reason, requester_handoff=True)
         _tq_log(f"[ticket] #{task['ticket_id']} 버림 — {task_id} · {req.reason[:160]}", ctx.root)
+        return got
+
+    @app.post("/api/v1/works/{work_id}/ticket/finish")
+    def work_ticket_finish_ep(work_id: str, req: TicketFinishReq):
+        """메인 브랜치에 실제로 올라간 티켓 작업만 마감한다."""
+        from ..work import ticket_finish
+        work = ctx.idx.works.get(work_id)
+        if not work:
+            raise HTTPException(404, "work not found")
+        try:
+            got = ticket_finish.finish(dict(work), project=req.project.strip(), commit=req.commit.strip(), opinion=req.opinion)
+        except ticket_finish.CloseError as e:
+            _tq_log(f"[ticket] {work_id} 마감 거절 — {str(e)[:300]}", ctx.root)
+            raise HTTPException(409, str(e)) from e
+        _tq_log(f"[ticket] {work_id} 마감 #{got['issue_id']}" + (" (이미 적음)" if got["already"] else ""), ctx.root)
         return got
 
     @app.post("/api/v1/work-tickets/sync")

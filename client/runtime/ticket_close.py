@@ -126,24 +126,20 @@ def build_fn_of(cfg: dict):
     raise build.BuildSetupError(f"무엇으로 검사할지 모른다 — 배달 설정의 kind 가 「{kind or '없음'}」 이다. 마스터에 다시 배달을 요청한다")
 
 
-def main(argv=None, *, api=None) -> int:
-    ap = argparse.ArgumentParser(prog="ticket_close.py", description="티켓 작업의 결과 확인 · 버리기 · 머지", add_help=False)
-    ap.add_argument("--root", default=".", help="이 프로젝트의 체크아웃. 비우면 지금 폴더")
-    ns, rest = ap.parse_known_args(argv)
-    root = Path(ns.root).resolve()
-    _module("utf8").enforce()
-    close, client = _module("work.prefill_close"), _client()
-    if any(a == "--repo" or a.startswith("--repo=") for a in rest):
-        print("멈췄다 — 체크아웃은 --root 로 준다")
-        return 2
+def connect(root: Path, api=None) -> tuple[dict, object]:
+    """이 체크아웃의 배달 설정과, 자기 프로젝트로만 부르는 큐 호출자."""
+    client = _client()
+    cfg = client.load_config(root)
+    project = str(cfg.get("project") or "").strip()
+    if not project:
+        raise client.ClientError("[미구성] 배달 설정에 project 가 없다")
+    return cfg, own_api(api or client.queue_api(root), project)
+
+
+def safely(run) -> int:
+    """명령을 돌린다. 멈춘 까닭은 파이썬 오류 대신 한 줄로 보인다."""
     try:
-        cfg = client.load_config(root)
-        project = str(cfg.get("project") or "").strip()
-        if not project:
-            raise client.ClientError("[미구성] 배달 설정에 project 가 없다")
-        call = own_api(api or client.queue_api(root), project)
-        build_fn = build_fn_of(cfg) if rest[:1] in (["show"], ["merge"]) else None
-        return close.main([*rest, "--repo", str(root)], api=call, rm=MasterRedmine(call), build_fn=build_fn)
+        return run()
     except subprocess.TimeoutExpired as e:
         said = e.cmd if isinstance(e.cmd, str) else " ".join(map(str, e.cmd))
         print(f"멈췄다 — 명령이 {e.timeout:.0f}초 안에 끝나지 않았다: {said[-200:]} · 같은 명령을 다시 부르면 이어서 한다")
@@ -151,6 +147,24 @@ def main(argv=None, *, api=None) -> int:
     except (RuntimeError, OSError) as e:
         print(f"멈췄다 — {e}")
         return 1
+
+
+def main(argv=None, *, api=None) -> int:
+    ap = argparse.ArgumentParser(prog="ticket_close.py", description="티켓 작업의 결과 확인 · 버리기 · 머지", add_help=False)
+    ap.add_argument("--root", default=".", help="이 프로젝트의 체크아웃. 비우면 지금 폴더")
+    ns, rest = ap.parse_known_args(argv)
+    root = Path(ns.root).resolve()
+    _module("utf8").enforce()
+    close = _module("work.prefill_close")
+    if any(a == "--repo" or a.startswith("--repo=") for a in rest):
+        print("멈췄다 — 체크아웃은 --root 로 준다")
+        return 2
+
+    def run() -> int:
+        cfg, call = connect(root, api)
+        build_fn = build_fn_of(cfg) if rest[:1] in (["show"], ["merge"]) else None
+        return close.main([*rest, "--repo", str(root)], api=call, rm=MasterRedmine(call), build_fn=build_fn)
+    return safely(run)
 
 
 if __name__ == "__main__":

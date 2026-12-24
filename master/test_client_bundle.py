@@ -258,7 +258,9 @@ def test_role_payload() -> None:
                        "git_branches.py",                               # `#1375` review 의 공용 git
                        "clientside/ticket_close.py", "work/prefill_close.py", "work/ticket_check.py",   # `#1461`
                        "work/cpp_ticket.py", "work/prefill.py", "work/pyskel.py", "work/work_groups.py",
-                       "graph/parse.py", "ticket_block.py", "cycle_block.py", "tickets.py"},
+                       "graph/parse.py", "ticket_block.py", "cycle_block.py", "tickets.py",
+                       "clientside/ticket_apply.py", "work/cycle_revert.py", "work/main_apply.py",     # `#1467`
+                       "work/branch_clean.py"},
           str(pay))
     # [주의] 이 칸은 세 번 움직였다: 옛 계약("워커에는 안 간다") → `#204` 로 claimer 폐포 추가
     #    → 2026-08-23 클라 MCP 추가(`#267`·`#261`) → **2026-08-27 claimer 폐포 제거**(`#320`,
@@ -309,6 +311,7 @@ def test_role_payload() -> None:
     delivered |= {d.rsplit(".", 1)[-1] for d in delivered}       # 단축명도 (from . import x)
     packages = {d for d in bundle.payload_dirs("requester") if d}
     GUARDED_OK = {"followup", "redmine",                     # `#1461` 티켓 마무리 — 요청자는 자기 검사와 대행을 넣는다
+                  "case_preview", "case_run", "issue_record", "issue_common",   # `#1467` 마감 기록 — 요청자는 마스터에 부탁한다
                   "runner", "client.bundle", "client",           # 명시적 가드 화이트리스트
                   "workmodel",   # review 재작업 판정 — 요청자에선 미지원으로 거절(사용자 승인 2026-10-11 · #815)
                   "layer2_verify"}   # usage 의 레인 호출 — 요청자는 파서만 쓴다(`#763`, 가드가 마스터 전용이라 말한다)
@@ -403,7 +406,10 @@ def test_payload_split() -> None:
                            # `#1461`: 티켓 마무리 명령과 그 판정 코드가 **끝에** (결정된 변경 — 기준선 이동)
                            "clientside/ticket_close.py", "work/prefill_close.py", "work/ticket_check.py",
                            "work/cpp_ticket.py", "work/prefill.py", "work/pyskel.py", "work/work_groups.py",
-                           "graph/parse.py", "ticket_block.py", "cycle_block.py", "tickets.py")
+                           "graph/parse.py", "ticket_block.py", "cycle_block.py", "tickets.py",
+                           # `#1467`: 되돌리기·적용·정리 명령이 **끝에** (결정된 변경 — 기준선 이동)
+                           "clientside/ticket_apply.py", "work/cycle_revert.py", "work/main_apply.py",
+                           "work/branch_clean.py")
     for role, want in FROZEN.items():
         got = bundle.payloads_for(role)
         check(f"[중요] {role} 의 **배달 위치**가 동결값과 순서까지 같다",
@@ -420,7 +426,8 @@ def test_payload_split() -> None:
     # [중요] **저장소 위치도 동결한다** (#263 이후). 갈린 곳은 `client/runtime/` 둘뿐이고
     #    나머지는 `master/<배달경로>` 미러링이다 — 사용자 결정 ⓒ(빌드 사슬은 `master/` 에
     #    남는다, `layer3_verify` 를 상대경로로 올려다보기 때문). 의도하지 않은 갈림도 여기서 죽는다.
-    SPLIT = {"clientside/ticket_close.py": "client/runtime/ticket_close.py",
+    SPLIT = {"clientside/ticket_apply.py": "client/runtime/ticket_apply.py",
+             "clientside/ticket_close.py": "client/runtime/ticket_close.py",
              "clientside/session1_conductor.py": "client/runtime/session1_conductor.py",
              "clientside/winsession.py": "client/runtime/winsession.py",
              "clientside/fix_flow.py": "client/runtime/fix_flow.py",

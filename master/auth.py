@@ -273,6 +273,8 @@ REQUESTER_SCOPE: tuple = (
     ("GET", "/api/v1/tasks"),
     # `#1461` 티켓 버리기 — 자기 프로젝트의 티켓 작업만 서버가 받는다. 일반 취소(`/cancel`)는 열지 않는다
     ("POST", "/api/v1/tasks/", "/ticket/drop"),
+    # `#1467` 티켓 작업의 마감 — 메인 브랜치에 올라간 자기 프로젝트의 것만 서버가 받는다
+    ("POST", "/api/v1/works/", "/ticket/finish"),
     ("PATCH", "/api/v1/works/"),
     ("POST", "/api/v1/redmine/note"),
     ("GET", "/api/v1/redmine/"),         # 조회 (#226 — 원전 redmine_tracker 이식)

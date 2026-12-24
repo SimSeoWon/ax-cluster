@@ -21,17 +21,20 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from master import case_preview as CP
-from master import case_run
-from master import cycle_block as CB
-from master import issue_record as REC
-from master import ticket_block as TB
-from master import tickets as TK
-from master.issue_common import Log
-
+from .. import cycle_block as CB
+from .. import ticket_block as TB
+from .. import tickets as TK
 from . import prefill_close as PC
-from . import review, work_tickets
+from . import review
 from .prefill_close import REMOTE, CloseError, _git, _has
+
+try:
+    from .. import case_preview as CP
+    from .. import case_run
+    from .. import issue_record as REC
+    from ..issue_common import Log
+except ImportError:                     # 요청자 기계에는 없다. `Master` 대신 부르는 쪽이 넣은 것을 쓴다
+    CP = case_run = REC = Log = None
 
 PROJECT = "AXCluster"
 AGAIN = "같은 명령을 다시 부르면 이어서 한다"
@@ -48,6 +51,7 @@ class Plan:
     section: CB.Section
     issue: dict                 # Root 티켓
     cases: tuple                # Root 티켓의 실측 케이스
+    mark: str                   # 그 케이스들의 해시
     main: str                   # 넣기 전의 메인 브랜치
     end: str                    # 분산작업 브랜치의 끝
     merge: str = ""             # 이미 들어갔으면 그 머지 커밋
@@ -59,7 +63,7 @@ class Plan:
     @property
     def seen(self) -> str:
         """확인 값 — 두 브랜치와 실측 케이스가 같으면 같다."""
-        return hashlib.sha256("\n".join([self.main, self.end, CP.cases_digest(self.cases)]).encode()).hexdigest()[:12]
+        return hashlib.sha256("\n".join([self.main, self.end, self.mark]).encode()).hexdigest()[:12]
 
     @property
     def key(self) -> dict:
@@ -88,22 +92,30 @@ def _merged_at(repo, main: str, end: str) -> tuple[str, str]:
     """분산작업 브랜치의 끝이 들어간 머지 커밋과 그 직전의 메인 브랜치. 아직이면 빈 값."""
     if not _has(repo, "merge-base", "--is-ancestor", end, main):
         return "", ""
-    for line in _git(repo, "rev-list", "--first-parent", "--parents", main).splitlines():
+    got = merge_of(_git(repo, "rev-list", "--first-parent", "--parents", main), end)
+    if not got[0]:
+        raise CloseError(f"분산작업 브랜치의 끝 {end[:12]} 이 메인 브랜치에 있는데 머지 커밋을 찾지 못했다 — 사람이 확인한다")
+    return got
+
+
+def merge_of(rows: str, end: str) -> tuple[str, str]:
+    """`rev-list --first-parent --parents` 의 출력에서 `end` 를 넣은 머지 커밋과 그 직전 커밋. 없으면 빈 값."""
+    for line in rows.splitlines():
         commit, *parents = line.split()
         if end in parents[1:]:
             return commit, parents[0]
-    raise CloseError(f"분산작업 브랜치의 끝 {end[:12]} 이 메인 브랜치에 있는데 머지 커밋을 찾지 못했다 — 사람이 확인한다")
+    return "", ""
 
 
-def load(repo, work_id: str, *, api, rm, approved=None) -> Plan:
+def load(repo, work_id: str, *, api, rm, place) -> Plan:
     """큐 · Root 티켓 · 원격을 읽는다. 적용할 수 없는 작업이면 `CloseError`."""
     work, tasks = review.fetch_work(work_id, api=api)
     issue = int(work.get("redmine_issue_id") or 0)
     if not work.get("tickets") or not issue:
         raise CloseError(f"{work_id} 는 티켓으로 도는 분산 작업이 아니다")
     try:
-        parent, section = work_tickets._load_parent(rm, issue, work_id)
-    except (work_tickets.WorkTicketError, TB.TicketError) as e:
+        parent, section = CB.load(rm, issue, work_id)
+    except (CB.ParentError, TB.TicketError) as e:
         raise CloseError(str(e)) from e
     last = section.cycles[-1]
     if last.state not in CB.FINISHED or int(work.get("round") or 1) != last.no:
@@ -121,13 +133,8 @@ def load(repo, work_id: str, *, api, rm, approved=None) -> Plan:
         if tip != end:
             raise CloseError(f"분산작업 브랜치가 마지막 사이클 뒤에 바뀌었다 — 끝 {end[:12]} · 지금 {tip[:12] or '없음'}")
     got = rm.get_issue(issue)
-    body = got.get("description") or ""
-    cases, why = case_run.from_body(body)
-    if not why and not merge:
-        why = (approved or _approved)(issue, body, got.get("journals"))
-    if why:
-        raise CloseError(f"Root 티켓 #{issue} 에 돌릴 수 있는 실물 시험이 없다 — {why}. 시험을 사용자와 정해 티켓에 적은 뒤 다시 한다")
-    return Plan(work, tuple(tasks), issue, section, got, tuple(cases), before or main, end, merge)
+    cases, mark = place.cases(issue, got, bool(merge))
+    return Plan(work, tuple(tasks), issue, section, got, tuple(cases), mark, before or main, end, merge)
 
 
 def _approved(issue: int, body: str, journals) -> str:
@@ -178,15 +185,17 @@ def _line(r: dict) -> str:
     return f"- {r['id']} [{r['level']}] {'통과' if r['ok'] else '실패'} — {last}"
 
 
-def show(repo, work_id: str, *, api=None, rm=None, root=None, project: str = PROJECT, sweep_fn=sweep, approved=None) -> dict:
+def show(repo, work_id: str, *, api=None, rm=None, root=None, project: str = PROJECT, sweep_fn=sweep, approved=None,
+         place=None) -> dict:
     """합쳐서 검사하고 보일 글을 만든다 → `{ok, seen, text}`. 통과했을 때만 `seen` 이 있다."""
-    api, rm, root = _defaults(api, rm, root, project)
-    p = load(repo, work_id, api=api, rm=rm, approved=approved)
+    api, rm = api or review._default_api, CB.port(rm)
+    place = place or Master(repo, rm, root, project, sweep_fn=sweep_fn, approved=approved)
+    p = load(repo, work_id, api=api, rm=rm, place=place)
     head = f"## 메인 브랜치 적용 — Root #{p.parent}"
     if p.merge:
         return {"ok": True, "seen": p.seen, "text": f"{head}\n\n확인 값 `{p.seen}`\n\n이미 메인 브랜치에 있다(`{p.merge[:12]}`). "
                                                     "apply 를 부르면 남은 일만 한다"}
-    _ready(repo, root)
+    place.ready(p)
     d = review.finalize_work(Path(repo), work_id=work_id, work=p.work, tasks=list(p.tasks), confirm=False, api=api,
                              logf=_log, expect=(p.main, p.end))
     if not d.ok:
@@ -194,13 +203,13 @@ def show(repo, work_id: str, *, api=None, rm=None, root=None, project: str = PRO
     try:
         cells = _git(d.tree, "diff", "--name-status", "--no-renames", "-z", p.main, "HEAD").split("\0")
         files = [f"{kind} {path}" for kind, path in zip(cells[::2], cells[1::2])]
-        _log("검사", f"{work_id} 전수 검사와 실측 케이스 {len(p.cases)}개 · {d.tree}")
-        results = [sweep_fn(d.tree, repo), *case_run.run(p.cases, cwd=d.tree)]
+        results = place.check(p, d.tree)
     finally:
-        PC._clean(repo, d.tree)
+        if not place.keeps:
+            PC._clean(repo, d.tree)
     ok = all(r["ok"] for r in results)
-    if ok and not CP.save(root, p.key, results):
-        raise CloseError("검사 결과를 적지 못했다")
+    if ok:
+        place.passed(p, results)
     go, left = p.tickets()
     out = [head, "", f"확인 값 `{p.seen}`" if ok else "검사가 실패해 적용할 수 없다", "", "### 들어갈 티켓", "", *go,
            *(["", "### 들어가지 않는 티켓", "", *left] if left else []), "", f"### 바뀌는 파일 {len(files)}개", "", *(f"- {f}" for f in files),
@@ -208,13 +217,7 @@ def show(repo, work_id: str, *, api=None, rm=None, root=None, project: str = PRO
     for r in results:
         if not r["ok"]:
             out += ["", f"#### {r['id']} 끝부분", "", *("    " + t for t in r["tail"])]
-    return {"ok": ok, "seen": p.seen if ok else "", "text": "\n".join(out)}
-
-
-def _defaults(api, rm, root, project: str) -> tuple:
-    if rm is None:
-        from master import redmine as rm
-    return api or review._default_api, rm, root if root is not None else _twin(project)
+    return {"ok": ok, "seen": p.seen if ok else "", "text": "\n".join(out + place.more(p, d.tree, ok))}
 
 
 def _hooks(repo) -> dict:
@@ -241,22 +244,22 @@ def _sync(repo) -> None:
     _log("운영", f"{repo} → {_git(repo, 'rev-parse', 'HEAD').strip()[:12]}")
 
 
-def _recorded(root, p: Plan) -> bool:
+def recorded(root, issue: dict, parent: int, base: str, end: str) -> bool:
     """마감 추적과 티켓 닫기가 모두 끝났나."""
     from master.context_synth import issue_track
-    now = issue_track.current(root, p.parent) or {}
-    return (now.get("base"), now.get("end")) == (p.main, p.merge) and p.issue.get("status") == TK.CLOSED
+    now = issue_track.current(root, parent) or {}
+    return (now.get("base"), now.get("end")) == (base, end) and issue.get("status") == TK.CLOSED
 
 
-def _record(repo, root, p: Plan, *, opinion: str, project: str, rm, hooks: dict) -> None:
+def record(root, parent: int, *, base: str, end: str, commits: list, branch: str, opinion: str, project: str, rm,
+           hooks: dict) -> None:
     """워커 커밋까지 마감 추적에 올리고 Root 티켓을 닫는다."""
-    commits = _git(repo, "log", "--reverse", "--format=%H %s", f"{p.main}..{p.merge}").splitlines()
     problems: list[str] = []
     got = REC.finish_record(
-        p.parent, project=project, track_root_fn=lambda: root, lroot=root, lock_held=False, base=p.main, end=p.merge,
-        commits=commits, branch=p.section.main_branch, deleted=" 안 함 — 원격 브랜치는 정리를 시킬 때 한 번에 지운다",
+        parent, project=project, track_root_fn=lambda: root, lroot=root, lock_held=False, base=base, end=end,
+        commits=commits, branch=branch, deleted=" 안 함 — 원격 브랜치는 정리를 시킬 때 한 번에 지운다",
         register=REC.default_register, link=REC.default_link, noter=rm.update_issue,
-        log=Log("apply", p.parent, logf=lambda line: print(line, file=sys.stderr, flush=True), tag="main_apply"),
+        log=Log("apply", parent, logf=lambda line: print(line, file=sys.stderr, flush=True), tag="main_apply"),
         done=[], problems=problems, by="main_apply", structure={"text": f"사용자: {opinion}"}, **hooks)
     if not (got["registered"] and got["closed"]):
         raise CloseError("마감 기록을 끝내지 못했다 — " + " · ".join(problems))
@@ -264,8 +267,70 @@ def _record(repo, root, p: Plan, *, opinion: str, project: str, rm, hooks: dict)
         _log("주의", line)
 
 
+class Master:
+    """마스터에서 AXCluster 의 작업을 적용할 때의 검사와 마감. 요청자 기계는 같은 이름의 메서드를 가진 것을 넣는다."""
+
+    keeps = False                       # 검사한 임시 폴더를 남기나
+
+    def __init__(self, repo, rm, root, project: str, *, sweep_fn=sweep, approved=None, hooks: dict | None = None):
+        self.repo, self.rm, self.project = repo, rm, project
+        self.root = root if root is not None else _twin(project)
+        self.sweep_fn, self.approved, self.hooks = sweep_fn, approved or _approved, hooks
+
+    def cases(self, issue: int, got: dict, merged: bool) -> tuple:
+        """돌릴 실측 케이스와 그 해시. 없으면 적용하지 않는다."""
+        body = got.get("description") or ""
+        cases, why = case_run.from_body(body)
+        if not why and not merged:
+            why = self.approved(issue, body, got.get("journals"))
+        if why:
+            raise CloseError(f"Root 티켓 #{issue} 에 돌릴 수 있는 실물 시험이 없다 — {why}. 시험을 사용자와 정해 티켓에 적은 뒤 다시 한다")
+        return cases, CP.cases_digest(cases)
+
+    def ready(self, p: Plan) -> None:
+        """합치기 전에 볼 것."""
+        _ready(self.repo, self.root)
+
+    def check(self, p: Plan, tree) -> list[dict]:
+        """합친 폴더에서 돌린 검사의 결과."""
+        _log("검사", f"{p.work_id} 전수 검사와 실측 케이스 {len(p.cases)}개 · {tree}")
+        return [self.sweep_fn(tree, self.repo), *case_run.run(p.cases, cwd=tree)]
+
+    def passed(self, p: Plan, results: list[dict]) -> None:
+        """통과한 것을 적어 둔다."""
+        if not CP.save(self.root, p.key, results):
+            raise CloseError("검사 결과를 적지 못했다")
+
+    def more(self, p: Plan, tree, ok: bool) -> list[str]:
+        """보일 글의 뒤에 붙일 줄."""
+        return []
+
+    def allow(self, p: Plan) -> None:
+        """올리기 직전에 볼 것."""
+        self.ready(p)
+        if not CP.match(self.root, p.key):
+            raise CloseError("이 확인 값으로 통과한 검사 기록이 없다 — show 부터 다시 한다")
+
+    def settle(self, p: Plan, opinion: str) -> bool:
+        """올린 뒤의 일을 끝낸다. 할 일이 없었으면 참."""
+        _sync(self.repo)
+        already = recorded(self.root, p.issue, p.parent, p.main, p.merge)
+        if not already:
+            commits = _git(self.repo, "log", "--reverse", "--format=%H %s", f"{p.main}..{p.merge}").splitlines()
+            record(self.root, p.parent, base=p.main, end=p.merge, commits=commits, branch=p.section.main_branch,
+                   opinion=opinion, project=self.project, rm=self.rm,
+                   hooks=_hooks(self.repo) if self.hooks is None else self.hooks)
+        CP.clear(self.root, p.parent)
+        return already
+
+    def after(self, parent: int) -> str:
+        """적용한 뒤 이어서 할 일."""
+        return ("이어서 인수인계서를 갱신할지 묻고 마감 명령을 부른다. 거절하면 --no-handoff 를 붙인다:\n"
+                f"    AX_PROJECTS_ROOT={self.repo} .venv/bin/python -m master.issue_wrapup {parent} --project {self.project}")
+
+
 def apply(repo, work_id: str, *, seen: str, opinion: str, api=None, rm=None, root=None, project: str = PROJECT,
-          hooks: dict | None = None, approved=None) -> dict:
+          hooks: dict | None = None, approved=None, place=None) -> dict:
     """승인된 대로 적용한다 → `{ok, commit, parent, already, why}`.
 
     `seen` 은 `show` 가 준 확인 값, `opinion` 은 사용자가 한 말이다.
@@ -279,34 +344,29 @@ def apply(repo, work_id: str, *, seen: str, opinion: str, api=None, rm=None, roo
 
     if not opinion:
         return stop("사용자의 말이 비었다 — 결과를 보이고 받은 답을 적는다")
-    api, rm, root = _defaults(api, rm, root, project)
+    api, rm = api or review._default_api, CB.port(rm)
+    place = place or Master(repo, rm, root, project, approved=approved, hooks=hooks)
     try:
-        p = load(repo, work_id, api=api, rm=rm, approved=approved)
+        p = load(repo, work_id, api=api, rm=rm, place=place)
         out["parent"] = p.parent
         if seen != p.seen:
             return stop(f"사용자가 본 것과 다르다 (본 것 {seen or '없음'} · 지금 {p.seen}) — 다시 보이고 승인받는다")
         if not p.merge:
-            _ready(repo, root)
-            if not CP.match(root, p.key):
-                return stop("이 확인 값으로 통과한 검사 기록이 없다 — show 부터 다시 한다")
+            place.allow(p)
     except CloseError as e:
         return stop(str(e))
     try:
         _push(repo, p, api=api)
-        p = load(repo, work_id, api=api, rm=rm, approved=approved)
+        p = load(repo, work_id, api=api, rm=rm, place=place)
         out["commit"] = p.merge
-        _sync(repo)
-        out["already"] = _recorded(root, p)
-        if not out["already"]:
-            _record(repo, root, p, opinion=opinion, project=project, rm=rm, hooks=_hooks(repo) if hooks is None else hooks)
+        out["already"] = place.settle(p, opinion)
     except CloseError as e:
         return stop(f"{e} · {AGAIN}")
-    CP.clear(root, p.parent)
     _log("끝남", f"{work_id} Root #{p.parent} · 메인 브랜치 {p.merge[:12]}")
     return {**out, "ok": True}
 
 
-def main(argv=None) -> int:
+def main(argv=None, *, api=None, rm=None, place=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m master.work.main_apply", description="분산작업 브랜치를 메인 브랜치에 적용")
     ap.add_argument("step", choices=("show", "apply"))
     ap.add_argument("work_id")
@@ -317,19 +377,18 @@ def main(argv=None) -> int:
     ns = ap.parse_args(argv)
     if ns.step == "show":
         try:
-            got = show(ns.repo, ns.work_id, project=ns.project)
+            got = show(ns.repo, ns.work_id, project=ns.project, api=api, rm=rm, place=place)
         except CloseError as e:
             print(f"적용할 수 없다 — {e}")
             return 1
         print(got["text"])
         return 0 if got["ok"] else 1
-    got = apply(ns.repo, ns.work_id, seen=ns.seen, opinion=ns.opinion, project=ns.project)
+    got = apply(ns.repo, ns.work_id, seen=ns.seen, opinion=ns.opinion, project=ns.project, api=api, rm=rm, place=place)
     if not got["ok"]:
         print(f"멈췄다 — {got['why']}")
         return 1
     print(f"{'이미 적용했다' if got['already'] else '적용했다'} — Root #{got['parent']} · 메인 브랜치 {got['commit'][:12]}\n"
-          "이어서 인수인계서를 갱신할지 묻고 마감 명령을 부른다. 거절하면 --no-handoff 를 붙인다:\n"
-          f"    AX_PROJECTS_ROOT={ns.repo} .venv/bin/python -m master.issue_wrapup {got['parent']} --project {ns.project}")
+          + (place or Master(ns.repo, rm, "", ns.project)).after(got["parent"]))
     return 0
 
 

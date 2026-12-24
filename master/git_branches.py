@@ -14,6 +14,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
+TERMINAL_WORK_ENV = "AX_PRUNE_TERMINAL_WORK"      # pre-push 훅이 이 작업의 브랜치 삭제만 통과시킨다
+PRUNED_NS = "refs/ax/pruned"                      # 지우기 전에 커밋을 남기는 곳
+
 
 @dataclass(frozen=True)
 class NewBranch:

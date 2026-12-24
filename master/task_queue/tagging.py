@@ -60,6 +60,7 @@ POLICY = {
     "POST /api/v1/work-tickets/sync":               STAMP,
     "POST /api/v1/tasks/{task_id}/ticket":          STAMP,
     "POST /api/v1/tasks/{task_id}/ticket/drop":     STAMP,   # #1461 태그가 없어도 거절한다
+    "POST /api/v1/works/{work_id}/ticket/finish":   STAMP,   # #1467 태그가 없어도 거절한다
 
     # work 등재 — [중요] **여기가 스탬프의 출처다.** 태그가 이후 모든 STAMP 표면을 결정한다
     "POST /api/v1/works":                           MOUNT,
