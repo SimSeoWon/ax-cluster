@@ -19,7 +19,8 @@ ITEM_COLUMNS = ("항목", "타입", "대상 종류", "파일", "대상")
 PARENT_HEADS = ("## 요청", "## 작업 정보", "## 전체 계획")
 CHILD_HEADS = ("## 작업 위치", "## 작업 항목", "## 지킬 것", "## 배경")
 PARENT_FIELDS = ("프로젝트", "요청한 곳", "시작 리비전")
-CHILD_FIELDS = ("사이클", "기준 원격 브랜치", "기준 리비전", "작업 브랜치")
+CHILD_FIELDS = ("사이클", "분산작업 브랜치", "기준 리비전", "태스크 브랜치")
+OLD_FIELDS = {"기준 원격 브랜치": "분산작업 브랜치", "작업 브랜치": "태스크 브랜치"}      # 옛 이름으로 적힌 티켓도 읽는다 (`#1422`)
 PREFILL = "0단계"                    # 클래스와 선언만 만들고 함수 안쪽은 비우는 단계 (`#1396`)
 PHASES = ("", PREFILL)
 PHASE_FIELD = "종류"                 # 0단계일 때만 적는 줄
@@ -172,11 +173,12 @@ def _fields(lines: list[str], names, optional=()) -> dict[str, str]:
         if not ln.strip():
             continue
         m = _FIELD_RE.fullmatch(ln.strip())
-        if not m or m.group(1) not in (*names, *optional):
+        name = OLD_FIELDS.get(m.group(1), m.group(1)) if m else ""
+        if name not in (*names, *optional):
             raise TicketError(f"모르는 줄이다: {ln.strip()[:80]!r} (필요 {' · '.join(names)})")
-        if m.group(1) in got:
-            raise TicketError(f"{m.group(1)} 줄이 겹친다")
-        got[m.group(1)] = _unspan(m.group(2))
+        if name in got:
+            raise TicketError(f"{name} 줄이 겹친다")
+        got[name] = _unspan(m.group(2))
     missing = [n for n in names if not got.get(n)]
     if missing:
         raise TicketError(f"빈 칸이 있다: {' · '.join(missing)}")

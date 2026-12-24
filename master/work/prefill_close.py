@@ -3,12 +3,13 @@
 태스크 브랜치에는 검사 없이 커밋돼 있다. 조각이 모두 끝나면 여기서 한 번에 대조한다 (`#1412`).
 
     show    티켓마다 항목이 됐는지, 티켓에 없는 것이 바뀌었는지 보이고, 임시 폴더에서 합쳐 검사한다. 아무것도 바꾸지 않는다
-    drop    고른 티켓의 태스크 브랜치를 지우고 하위 티켓에 커밋 번호와 이유를 적어 닫는다
-            → 모두 버리면 사이클이 「취소」되고 메인 작업 브랜치는 그대로다
-    merge   사용자가 본 것과 같은 커밋일 때만 남은 브랜치를 메인 작업 브랜치에 머지한다
-            → 부모 일감의 사이클을 「완료」로, 하위 티켓을 「완료」로 바꾼다
+    drop    고른 티켓을 머지에서 빼고 하위 티켓에 커밋 번호와 이유를 적어 닫는다
+            → 모두 버리면 사이클이 「취소」되고 분산작업 브랜치는 그대로다
+    merge   사용자가 본 것과 같은 커밋일 때만 남은 태스크 브랜치를 분산작업 브랜치에 머지한다
+            → Root 티켓의 사이클을 「완료」로, 하위 티켓을 「완료」로 바꾼다
 
-머지는 되돌리지 않는다. drop 과 merge 는 도중에 끊기면 같은 명령을 다시 불러 이어서 한다. 실행:
+태스크 브랜치는 머지해도 버려도 지우지 않는다. 메인 브랜치에 적용한 뒤 `branch_clean` 이 한 번에 지운다. 머지한 사이클은
+`cycle_revert` 가 되돌린다 (`#1422`). drop 과 merge 는 도중에 끊기면 같은 명령을 다시 불러 이어서 한다. 실행:
 
     python -m master.work.prefill_close show <work_id> --repo <정본 체크아웃>
     python -m master.work.prefill_close drop <work_id> --repo <정본 체크아웃> --seen <확인 값> \\
@@ -27,7 +28,7 @@ from master import cycle_block as CB
 from master import ticket_block as TB
 from master import tickets as TK
 
-from . import attempt, cleanup, prefill, pyskel, review, runner, ticket_check, work_tickets
+from . import attempt, prefill, pyskel, review, runner, ticket_check, work_tickets
 from .branch_names import durable_branch
 
 REMOTE = "origin"
@@ -67,7 +68,7 @@ class Ready:
     pieces: tuple[Piece, ...]
     parent: int
     cycle: CB.Cycle
-    branch: str                 # 메인 작업 브랜치
+    branch: str                 # 분산작업 브랜치
     tip: str                    # 그 브랜치의 지금 끝
     merged: bool                # 남은 조각이 모두 들어가 있나
     seen: str                   # 확인 값 — 시작 리비전과 남은 조각의 커밋에서 나온다
@@ -201,7 +202,7 @@ def load(repo, work_id: str, *, api, rm) -> Ready:
     merged = len(heads) == len(now) > 0 and all(_has(repo, "merge-base", "--is-ancestor", h, tip) for h in heads.values())
     if not merged:
         if tip != cycle.start_rev:
-            raise CloseError(f"메인 작업 브랜치가 티켓을 만든 뒤에 바뀌었다 — 티켓 {cycle.start_rev[:8]} · 지금 {tip[:8]}")
+            raise CloseError(f"분산작업 브랜치가 티켓을 만든 뒤에 바뀌었다 — 티켓 {cycle.start_rev[:8]} · 지금 {tip[:8]}")
         for branch, head in heads.items():
             _git(repo, "fetch", "-q", REMOTE, f"refs/heads/{branch}")
             if _git(repo, "rev-parse", "FETCH_HEAD").strip() != head:
@@ -304,28 +305,19 @@ def _close_children(r: Ready, end: str, *, rm) -> list[str]:
     return [s for s in said if s]
 
 
-def _delete_branch(repo, work_id: str, branch: str) -> str:
-    """태스크 브랜치를 원격에서 지운다 → 지운 커밋. 커밋은 `refs/ax/pruned` 에 남긴다. 이미 없으면 남긴 것을 읽는다."""
-    kept = f"{cleanup.PRUNED_NS}/{branch}"
+def _tip(repo, branch: str) -> str:
+    """원격 브랜치의 지금 끝. 없으면 빈 값."""
     try:
-        tip = attempt.remote_tip(repo, REMOTE, branch)
+        return attempt.remote_tip(repo, REMOTE, branch)
     except attempt.GitError as e:
         raise CloseError(f"{branch} 를 원격에서 읽지 못했다 — {str(e)[:160]}") from e
-    if not tip:
-        return _git(repo, "rev-parse", kept).strip() if _has(repo, "rev-parse", "--verify", kept) else ""
-    _git(repo, "fetch", "-q", "--no-tags", REMOTE, f"+refs/heads/{branch}:{kept}")
-    rc, said = cleanup._push_delete(Path(repo), REMOTE, branch, tip, allow_work=work_id)
-    if rc != 0:
-        raise CloseError(f"{branch} 를 지우지 못했다 — {said[:200]}")
-    _log("폐기", f"{branch} {tip} 삭제 · {kept} 에 남김")
-    return tip
 
 
 def drop(repo, work_id: str, tickets, *, reason: str, seen: str, opinion: str, api=None, rm=None) -> dict:
     """고른 티켓을 버린다 → `{ok, dropped, left, why}`. 도중에 끊기면 같은 값으로 다시 불러 이어서 한다.
 
     `tickets` 는 하위 티켓 번호들, `seen` 은 `show` 가 준 확인 값, `opinion` 은 사용자가 한 말이다.
-    모두 버리면 사이클을 「취소」로 적는다. 메인 작업 브랜치는 건드리지 않는다.
+    모두 버리면 사이클을 「취소」로 적는다. 분산작업 브랜치는 건드리지 않는다.
     """
     api = api or review._default_api
     if rm is None:
@@ -362,10 +354,10 @@ def drop(repo, work_id: str, tickets, *, reason: str, seen: str, opinion: str, a
         for p in chosen:
             # 인계 취소라야 큐가 작업 전체를 취소로 끝내지 않는다. 나머지 조각은 그대로 머지할 수 있다
             runner.cancel(p.task["task_id"], reason=f"{DROPPED} — {reason}", requester_handoff=True, api=api)
-            tip = _delete_branch(repo, work_id, p.branch) or p.head
+            tip = p.head or _tip(repo, p.branch)
             tip = "" if tip == r.cycle.start_rev else tip      # 커밋하지 못한 브랜치의 끝은 시작 리비전이다
             note = "\n".join([f"{DROPPED}했다 — {reason}", "", f"- 사용자: {opinion}",
-                              f"- 브랜치 `{p.branch}` 를 지웠다 · 커밋 " + (f"`{tip}`" if tip else "없음")])
+                              f"- 태스크 브랜치 `{p.branch}` 는 머지하지 않고 그대로 둔다 · 커밋 " + (f"`{tip}`" if tip else "없음")])
             why = _close_child(rm, p.issue, note)
             if why:
                 return stop(f"하위 티켓을 닫지 못했다 — {why} · 같은 명령을 다시 부르면 이어서 한다")

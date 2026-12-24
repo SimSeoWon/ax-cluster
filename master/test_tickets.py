@@ -104,6 +104,13 @@ def test_round_trip():
     check("인용한 표지는 표지가 아니다", TB.marker("```\n<!-- ax:ticket v=1 kind=child key=x -->\n```") is None)
 
 
+def test_old_names():
+    old = TB.render(CHILD).replace("- 분산작업 브랜치:", "- 기준 원격 브랜치:").replace("- 태스크 브랜치:", "- 작업 브랜치:")
+    check("옛 칸 이름의 티켓을 읽는다", old != TB.render(CHILD) and TB.parse(old) == CHILD)
+    refused("새 이름과 옛 이름이 함께 있다", lambda: TB.parse(TB.render(CHILD).replace(
+        "- 태스크 브랜치:", "- 작업 브랜치: `x`\n- 태스크 브랜치:")), "겹친다")
+
+
 def test_phase():
     zero = replace(CHILD, phase=TB.PREFILL)
     body = TB.render(zero)
@@ -275,7 +282,7 @@ def test_find_issues():
 
 def main() -> int:
     for fn in (test_round_trip, test_phase, test_adopt, test_refusals, test_publish_resume, test_publish_stops,
-               test_publish_verifies, test_note, test_find_issues):
+               test_publish_verifies, test_note, test_find_issues, test_old_names):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_tickets: {PASS}/{total} 통과")

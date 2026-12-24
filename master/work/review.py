@@ -1230,6 +1230,15 @@ def cancel_work(repo: Path, *, work_id: str, work: dict, tasks, reviewer: str = 
     return d
 
 
+def _ticket_note(d: "Decision", work_id: str, target: str, base_branch: str, reviewer: str) -> str:
+    """티켓 작업을 메인 브랜치에 적용한 뒤 Root 티켓에 남길 글 (`#1422`)."""
+    return "\n".join([
+        f"분산 작업 완료 — 메인 브랜치({base_branch})에 적용했다", "",
+        f"- work_id: {work_id}", f"- 분산작업 브랜치 `{target}` · 커밋 `{d.merge_commit}`",
+        f"- 검토자: {reviewer or '(미지정)'}",
+        "- 원격 브랜치는 모두 그대로 있다. 사용자가 정리를 시키면 한 번에 지운다"])
+
+
 def finalize_work(repo: Path, *, work_id: str, work: dict, tasks, reviewer: str = "",
                   confirm: bool = False, api=None, remote: str = DEFAULT_REMOTE,
                   base_branch: str = BASE_BRANCH, logf=C._noop_log) -> Decision:
@@ -1334,9 +1343,12 @@ def finalize_work(repo: Path, *, work_id: str, work: dict, tasks, reviewer: str 
                 logf("finalize", d.error)
             d.merge_status = "merged"
             _git_rc(repo, "fetch", remote, base_branch)      # 정리 판정의 입력을 새로 읽는다
-            d.cleanup = plan_branch_cleanup(repo, tasks=tasks, work_id=work_id,
-                                            target_branch=target,
-                                            remote=remote, base_branch=base_branch, logf=logf)
+            tickets = bool((work or {}).get("tickets"))      # `#1422` — 브랜치를 남기고 나중에 한 번에 정리한다
+            if tickets:
+                d.advanced_durables, d.ax_only = [*d.advanced_durables, *d.ax_only], []
+            d.cleanup = CleanupPlan() if tickets else plan_branch_cleanup(
+                repo, tasks=tasks, work_id=work_id, target_branch=target,
+                remote=remote, base_branch=base_branch, logf=logf)
             # ── ③ 정리 실행 (원전 6단계 ③ · 사용자 결정 2026-08-21) ──────────
             # [중요] 머지가 끝난 **뒤**라 도달 가능 판정이 이제 참이다. 순서를 바꾸면
             #    (정리를 머지 전에 하면) 같은 ref 가 「미병합」으로 보여 아무것도 안 지워진다.
@@ -1345,8 +1357,9 @@ def finalize_work(repo: Path, *, work_id: str, work: dict, tasks, reviewer: str 
             # 못 지운 것만 사람 몫으로 남긴다 — 지운 것을 명령으로 또 주면 혼선이다
             d.commands += [f"git push {remote} --delete {ref}" for ref, _ in d.cleanup_failed]
             # `#373` — 원격 정리 뒤 요청자 로컬의 작업 브랜치. 조건·근거는 `prune_local_base`
-            d.local_deleted, d.local_kept = prune_local_base(
-                repo, work=work, target=target, remote=remote, base_branch=base_branch, logf=logf)
+            if not tickets:
+                d.local_deleted, d.local_kept = prune_local_base(
+                    repo, work=work, target=target, remote=remote, base_branch=base_branch, logf=logf)
             # `#840` T4 — 남은 미채택 후보·채택으로 대체된 원래 조각을 **사실로만** 싣는다.
             #    판정 근거는 방금 push·fetch 한 `<remote>/<base>` 이력의 채택 머지 제목이다.
             d.leftover_candidates, d.replaced_originals, adopt_err = leftover_candidate_report(
@@ -1405,6 +1418,8 @@ def finalize_work(repo: Path, *, work_id: str, work: dict, tasks, reviewer: str 
             #    사람의 승인 발화로만 도는 자리다. 자동으로 닫히는 것이 아니다.
             # [중요] **진행률도 채운다** (`#366`) — 상태만 바꾸면 닫힌 이슈가 0% 로 남는다.
             # `#875` — 공용 게시(응답 `ok` 확인 · 실패 시 재시도). 머지·정리는 끝났으니 실패는 사유만 싣는다.
+            if tickets:
+                d.redmine_note = _ticket_note(d, work_id, target, base_branch, reviewer)
             if d.redmine_issue_id:
                 _post_redmine(d, api, work_id=work_id, logf=logf, tag="finalize",
                               status_name="완료", done_ratio=100)
@@ -1844,9 +1859,11 @@ def advance_work(repo: Path, *, work_id: str, work: dict, tasks, build_fn=None,
         logf("advance", f"[완료] {target} 전진 — {a.before[:8]} → {a.head[:8]}")
 
         # `#787` ② — 전진분에 들어간 이번 라운드 서브 브랜치를 지운다(실패는 전진을 안 되돌린다)
-        a.deleted_subbranches, a.subbranch_kept = prune_merged_subbranches(
-            repo, work_id=work_id, round_no=cur_round, target=target, merged=a.merged,
-            remote=remote, logf=logf)
+        # `#1422` — 티켓 작업은 지우지 않는다. 메인 브랜치에 적용한 뒤 한 번에 정리한다(`branch_clean`)
+        if not (work or {}).get("tickets"):
+            a.deleted_subbranches, a.subbranch_kept = prune_merged_subbranches(
+                repo, work_id=work_id, round_no=cur_round, target=target, merged=a.merged,
+                remote=remote, logf=logf)
         # `#840` — 채택된 조각의 원래 서브 브랜치는 전진분에서 도달 불가다. 지우지 않고 사유를 남긴다.
         for d in a.adopted:
             why = (f"클라우드 후보 {d['candidate']} 를 채택해 머지하지 않은 원래 조각 브랜치 — "

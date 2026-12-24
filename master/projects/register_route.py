@@ -138,7 +138,7 @@ def _run(payload: dict, *, improve: bool = False) -> dict:
     #    깊은 곳에서 터지는 것보다 **입구에서 사유를 말하고 거절하는 것**이 낫다.
     import dataclasses as _dc
     _TYPES = {f.name: f.type for f in _dc.fields(TaskSpec)}
-    _STR = {"stem", "contracts", "skeleton", "target_file", "header_file", "instruction"}
+    _STR = {"stem", "contracts", "skeleton", "target_file", "header_file", "instruction", "opinion"}
     _LIST = {"classes", "target_files", "depends_on", "requires", "source_files", "depth_set", "items",
              "separate"}
 

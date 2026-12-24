@@ -133,6 +133,55 @@ def test_add():
     refused("안 끝났는데 다음", lambda: CB.add(BOTH), "끝난 뒤에")
 
 
+def test_revert():
+    three = CB.Cycle(3, CB.DONE, C, A, (CB.Work(21, "task/w/r3/a"),), "하위 1개", "좋다")
+    two, off = replace(TWO, state=CB.DONE, end_rev=C), CB.Cycle(4, CB.CANCELLED)
+    all_ = CB.Section("b", (ONE, two, three, off))
+    check("끝은 마지막 머지", CB.end_of(all_, B) == A and CB.end_of(CB.Section("b", (off,)), B) == B)
+    got = CB.revert(all_, 1, "d4" * 20, "사이클 1 로 되돌렸다 — 느리다")
+    check("고른 사이클 뒤만 되돌린다", [c.state for c in got.cycles] == [CB.DONE, CB.REVERTED, CB.REVERTED, CB.CANCELLED]
+          and got.cycles[0] == ONE and got.cycles[2].decision.endswith("느리다") and got.cycles[2].opinion == "좋다", str(got))
+    text = CB.put(CB.render(all_), got)
+    check("되돌림을 적고 다시 읽는다", CB.read(text) == got and "- 되돌린 커밋: `d4d4" in text, text)
+    check("끝은 되돌린 커밋", CB.end_of(got, B) == "d4" * 20)
+    more = CB.add(got, state=CB.DONE, start_rev="d4" * 20, end_rev="e5" * 20, works=(CB.Work(31, "task/w/r5/a"),))
+    check("다음 사이클의 머지가 새 끝", CB.end_of(more, B) == "e5" * 20 and CB.read(CB.put(text, more)) == more)
+    first = CB.revert(more, 0, "f6" * 20, "처음부터")
+    check("첫 사이클 전으로", CB.end_of(first, B) == "f6" * 20 and CB.read(CB.put(CB.render(more), first)) == first
+          and first.cycles[1].decision == got.cycles[1].decision and CB.DONE not in {c.state for c in first.cycles})
+    for name, fn, needle in (
+            ("도는 중", lambda: CB.undone_by(BOTH, 1), "끝난 뒤에 되돌린다"),
+            ("이미 되돌린 사이클", lambda: CB.undone_by(got, 2), "머지돼 남아 있는 사이클: 1"),
+            ("취소한 사이클", lambda: CB.undone_by(all_, 4), "머지돼 남아 있는"),
+            ("없는 사이클", lambda: CB.undone_by(all_, 9), "머지돼 남아 있는"),
+            ("그 뒤가 없다", lambda: CB.undone_by(all_, 3), "되돌릴 것이 없다"),
+            ("커밋 없는 되돌림", lambda: CB.render(replace(got, reverted="")), "함께 있어야"),
+            ("되돌림 없는 커밋", lambda: CB.render(replace(all_, reverted=A)), "함께 있어야"),
+            ("커밋이 그대로인 되돌림", lambda: CB.put(text, replace(got, cycles=(replace(ONE, state=CB.REVERTED),
+                                                                        *got.cycles[1:]))), "지우거나 고치지"),
+            ("되돌리며 결과를 고침", lambda: CB.put(CB.render(all_), replace(got, cycles=(
+                ONE, replace(got.cycles[1], result="x"), *got.cycles[2:]))), "지우거나 고치지"),
+            ("되돌림을 되살림", lambda: CB.put(text, replace(all_, cycles=all_.cycles)), "지우거나 고치지")):
+        refused(name, fn, needle)
+
+
+def test_cleaned():
+    done = replace(CB.Section("b", (ONE,)), cleaned="원격 브랜치 3개를 지웠다\n남긴 커밋 1개")
+    text = CB.put(CB.render(CB.Section("b", (ONE,))), done)
+    check("정리한 기록 왕복", CB.read(text) == done and "- 브랜치 정리: 원격 브랜치 3개" in text, text)
+    for name, fn, needle in (("다음 사이클", lambda: CB.add(done), "열 수 없다"), ("되돌리기", lambda: CB.undone_by(done, 0), "되돌릴 수 없다"),
+                             ("기록 고침", lambda: CB.put(text, replace(done, cleaned="x")), "고치지 않는다")):
+        refused(f"정리한 뒤 — {name}", fn, needle)
+
+
+def test_old_names():
+    """옛 칸 이름으로 적힌 일감을 읽고, 다음에 쓸 때 새 이름으로 바꾼다."""
+    old = CB.render(BOTH).replace("분산작업 브랜치:", "메인 작업 브랜치:").replace("| 태스크 브랜치 |", "| 작업 브랜치 |")
+    check("옛 이름으로 읽는다", "작업 브랜치 |" in old and CB.read(old) == BOTH)
+    new = CB.put(old, CB.revise(BOTH, state=CB.MERGE_WAIT))
+    check("새 이름으로 쓴다", "메인 작업 브랜치" not in new and "| 작업 브랜치 |" not in new and new.count("| 태스크 브랜치 |") == 2, new)
+
+
 def test_save():
     logs: list[str] = []
     rm = FakeRM(TB.render(PARENT))
@@ -158,7 +207,8 @@ def test_save():
 
 
 def main() -> int:
-    for fn in (test_round_trip, test_ticket_with_section, test_refusals, test_put_keeps_rest, test_add, test_save):
+    for fn in (test_round_trip, test_ticket_with_section, test_refusals, test_put_keeps_rest, test_add, test_revert, test_cleaned,
+               test_old_names, test_save):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_cycle_block: {PASS}/{total} 통과")

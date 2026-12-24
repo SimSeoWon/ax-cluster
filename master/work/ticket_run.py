@@ -124,7 +124,7 @@ def dispatch(paths, facts, task, *, work_id: str, order: int, api, mode: str, ti
     made = subbranch.create(paths, work_id, task_id, base_commit=base.commit or "", logf=infer._log,
                             round_no=int(task.get("round") or 0))
     if not made.ok:
-        raise infer.DispatchError(f"작업 브랜치를 만들지 못했다 — {made.error or base.error}")
+        raise infer.DispatchError(f"태스크 브랜치를 만들지 못했다 — {made.error or base.error}")
     infer._log(f"[ticket] {task_id} @{facts.host} 하위 티켓 #{ticket_id(task)} · 파일 {len(want)}개 · {made.branch}")
     checkout = infer.checkout_commit(paths, task_id, base=base.commit, sub=made, task=task)
     res = infer.commit_task(paths, facts, task, work_id=work_id, base=base.commit, want=want, branch=made.branch,

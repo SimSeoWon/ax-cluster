@@ -174,6 +174,7 @@ class TaskSpec:
     depth_set: list = field(default_factory=list)      # `[PSEUDO:N]` — 소 1.2.4 가 소비
     items: list = field(default_factory=list)          # 작업 항목 — 있으면 티켓을 만든다 (`work_tickets`)
     separate: list = field(default_factory=list)       # 이어진 파일이 있어도 따로 해도 되는 조각 이름 (`#1387`)
+    opinion: str = ""                                  # 이 조각을 하게 된 사용자 의견 — 다음 사이클에서만 쓴다 (`#1422`)
     phase: str = field(default="", init=False)         # 0단계 표시 — `work_tickets.prepare` 만 적는다 (`#1396`)
 
     def validate(self) -> None:
@@ -682,7 +683,7 @@ def improve_work(
             "새 작업이면 `register_work(title=…, specs=[…])` 를 쓴다")
     if not specs:
         raise RegisterError("등록할 태스크가 없다")
-    tickets = any(s.items or s.separate for s in specs)
+    tickets = any(s.items or s.separate or s.opinion.strip() for s in specs)
     if tickets and rework:
         raise RegisterError("작업 항목이 있는 요청은 rework 로 열지 않는다")
     if draft and not tickets:
