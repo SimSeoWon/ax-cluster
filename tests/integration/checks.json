@@ -665,6 +665,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_main_apply.py",
+    "count_pattern": "(?m)^OK test_main_apply: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 180
+  },
+  {
     "path": "master/test_work_tickets.py",
     "count_pattern": "(?m)^OK test_work_tickets: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180

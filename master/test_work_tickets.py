@@ -1094,8 +1094,8 @@ def test_clean():
               and {k: v for k, v in rig.heads().items() if k != "main"} == {k: v for k, v in before.items() if k != "main"}, str(done))
         check("되돌린 내용이 적용된다", "return 1" in RIG.git(rig.bare, "show", "main:pkg/a.py")
               and "return None" in RIG.git(rig.bare, "show", "main:pkg/c.py"))
-        note = rm.said[-1][1]
-        check("Root 의 적용 노트", "메인 브랜치(main)에 적용했다" in note and "모두 그대로 있다" in note, note)
+        check("Root 는 새 명령이 닫는다", not rm.issues[101].get("closed") and not done.redmine_posted
+              and rig.work(c.wid)["merge_status"] == "merged", str(done))
         extra = f"task/{c.wid}/r9/extra"
         rig.set_head(extra, rig.main)
         r, now = sweepable(c), rig.heads()

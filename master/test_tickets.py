@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from master import cycle_block as CB    # noqa: E402
 from master import redmine as RM        # noqa: E402
+from master import spec_block as SB     # noqa: E402
 from master import ticket_block as TB   # noqa: E402
 from master import tickets as TK        # noqa: E402
 
@@ -117,6 +118,20 @@ def test_phase():
     check("0단계 왕복", TB.parse(body) == zero and "- 종류: `0단계`" in body)
     check("보통 티켓에는 그 줄이 없다", "종류:" not in TB.render(CHILD))
     refused("모르는 종류", lambda: TB.parse(body.replace("`0단계`", "`9단계`")), "모르는 종류")
+
+
+def test_spec_after():
+    """새 일감인 부모에 스펙을 나중에 적어도 티켓과 사이클이 그대로 읽힌다."""
+    section = CB.Section("task/w/base", (CB.Cycle(1),))
+    for name, body in (("사이클 전", TB.render(PARENT)), ("사이클 뒤", CB.put(TB.render(PARENT), section))):
+        for nl in ("\n", "\r\n"):
+            put = SB.put(body.replace("\n", nl), "## 완료 조건\n\n```\n## 요청\n```")
+            check(f"스펙을 더해도 읽는다 — {name} {nl!r}", TB.parse(put) == TB.parse(body) and CB.read(put) == CB.read(body))
+            check(f"사이클을 고쳐도 스펙이 남는다 — {name} {nl!r}", SB.parse(CB.put(put, section)) == SB.parse(put)
+                  and TB.parse(CB.put(put, section)) == TB.parse(body))
+            refused(f"다른 글은 여전히 거절 — {name} {nl!r}", lambda: TB.parse(put + "\n덧붙인 글"), "표지 뒤에 다른 글")
+            refused(f"깨진 스펙 영역 — {name} {nl!r}", lambda: TB.parse(put.replace(TB.SPEC_END, "")), "한 쌍이 아니다")
+    refused("하위 티켓에는 둘 수 없다", lambda: TB.parse(SB.put(TB.render(CHILD), "## 완료 조건")), "표지 뒤에 다른 글")
 
 
 ROOT = "## 요청\n\n사람이 쓴 글  \n\n```\n<!-- ax:work:begin v=1 -->\n```\n\n## 작업 정보\n\n- 아무 줄"
@@ -282,7 +297,7 @@ def test_find_issues():
 
 def main() -> int:
     for fn in (test_round_trip, test_phase, test_adopt, test_refusals, test_publish_resume, test_publish_stops,
-               test_publish_verifies, test_note, test_find_issues, test_old_names):
+               test_publish_verifies, test_note, test_find_issues, test_old_names, test_spec_after):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_tickets: {PASS}/{total} 통과")

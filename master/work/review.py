@@ -1230,19 +1230,13 @@ def cancel_work(repo: Path, *, work_id: str, work: dict, tasks, reviewer: str = 
     return d
 
 
-def _ticket_note(d: "Decision", work_id: str, target: str, base_branch: str, reviewer: str) -> str:
-    """티켓 작업을 메인 브랜치에 적용한 뒤 Root 티켓에 남길 글 (`#1422`)."""
-    return "\n".join([
-        f"분산 작업 완료 — 메인 브랜치({base_branch})에 적용했다", "",
-        f"- work_id: {work_id}", f"- 분산작업 브랜치 `{target}` · 커밋 `{d.merge_commit}`",
-        f"- 검토자: {reviewer or '(미지정)'}",
-        "- 원격 브랜치는 모두 그대로 있다. 사용자가 정리를 시키면 한 번에 지운다"])
-
-
 def finalize_work(repo: Path, *, work_id: str, work: dict, tasks, reviewer: str = "",
                   confirm: bool = False, api=None, remote: str = DEFAULT_REMOTE,
-                  base_branch: str = BASE_BRANCH, logf=C._noop_log) -> Decision:
+                  base_branch: str = BASE_BRANCH, logf=C._noop_log, expect: tuple = ()) -> Decision:
     """원전 `finalize_work_impl` 이식 — 승인 → 통합 → `main` 반영.
+
+    티켓으로 도는 작업(`#1439`)은 큐를 바꾸는 데까지만 한다. Root 티켓은 `main_apply` 가 마감 추적에 올린 뒤 닫는다.
+    `expect=(메인 브랜치, 분산작업 브랜치)` 를 주면 합친 두 커밋이 그것과 같을 때만 push 한다.
 
     [중요] **`confirm=False` 가 기본이다** (fail-closed). 그때는 검수 트리에서 통합만 하고
     **push 하지 않으며**, 사람이 그대로 실행할 명령을 돌려준다. 사용자 결정(2026-08-16):
@@ -1314,6 +1308,10 @@ def finalize_work(repo: Path, *, work_id: str, work: dict, tasks, reviewer: str 
             return d
 
         push_cmd = f"git -C {tree} push {remote} HEAD:{base_branch}"
+        if expect and _git(tree, "log", "-1", "--format=%P", "HEAD").split() != list(expect):
+            d.error = "사용자가 본 뒤에 메인 브랜치나 분산작업 브랜치가 바뀌었다 — 올리지 않았다"
+            _git_rc(repo, "worktree", "remove", "--force", str(tree))
+            return d
         if confirm:
             rc, out = _git_rc(tree, "push", remote, f"HEAD:{base_branch}")
             if rc != 0:
@@ -1419,8 +1417,8 @@ def finalize_work(repo: Path, *, work_id: str, work: dict, tasks, reviewer: str 
             # [중요] **진행률도 채운다** (`#366`) — 상태만 바꾸면 닫힌 이슈가 0% 로 남는다.
             # `#875` — 공용 게시(응답 `ok` 확인 · 실패 시 재시도). 머지·정리는 끝났으니 실패는 사유만 싣는다.
             if tickets:
-                d.redmine_note = _ticket_note(d, work_id, target, base_branch, reviewer)
-            if d.redmine_issue_id:
+                d.redmine_note = ""                         # `#1439` — 닫기와 노트는 `main_apply` 의 몫이다
+            elif d.redmine_issue_id:
                 _post_redmine(d, api, work_id=work_id, logf=logf, tag="finalize",
                               status_name="완료", done_ratio=100)
         d.ok = not d.error

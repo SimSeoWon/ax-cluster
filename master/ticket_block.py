@@ -2,6 +2,7 @@
 
 부모 티켓은 작업 전체를, 하위 티켓은 워커 한 명이 할 일을 담는다(리포트 421 3·4절). 부모는 새 일감의 본문 전체이거나,
 이미 있는 일감의 본문에 더한 영역 하나다(`embed`, `#1396`). 영역 밖의 글은 읽지도 고치지도 않는다.
+새 일감인 부모 뒤에는 사이클 섹션과 나중에 적은 스펙 영역만 올 수 있다(`#1439`).
 **사람이 보는 글이 곧 지시다** — 숨은 사본을 두지 않고 본문을 그대로 읽는다. 구획은 정해진 제목 줄로 나누며,
 코드 블록 안의 제목은 세지 않는다. 형식이 어긋나면 짐작하지 않고 `TicketError` 로 거절한다.
 발행은 `tickets.py`, 부모 본문에 쌓는 사이클 섹션은 `cycle_block.py` 몫이다(`#1381`). 표준 라이브러리만 쓴다.
@@ -28,6 +29,7 @@ PHASE_FIELD = "종류"                 # 0단계일 때만 적는 줄
 KEY_RE = re.compile(r"(?!.*--)[A-Za-z0-9_][A-Za-z0-9_./:-]{0,199}")
 MARKER_RE = re.compile(r"<!-- ax:ticket v=(\d+) kind=(parent|child) key=(\S+) -->")
 CYCLES_BEGIN, CYCLES_END = "<!-- ax:cycles:begin v=1 -->", "<!-- ax:cycles:end -->"
+SPEC_BEGIN, SPEC_END = "<!-- ax:spec:begin v=1 -->", "<!-- ax:spec:end -->"
 WORK_BEGIN, WORK_END = "<!-- ax:work:begin v=1 -->", "<!-- ax:work:end -->"
 _ID_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 _FULL_REV_RE = re.compile(r"[0-9a-f]{40}")
@@ -228,6 +230,18 @@ def work_at(lines: list[str]) -> tuple[int, int] | None:
     return _pair_at(lines, "<!-- ax:work:", (WORK_BEGIN, WORK_END), "분산 작업 영역")
 
 
+def _without_spec(lines: list[str]) -> list[str]:
+    """부모 티켓 뒤에 나중에 적은 스펙 영역(`spec_block`)과 그 제목 줄을 뺀다 (`#1439`)."""
+    at = _pair_at(lines, "<!-- ax:spec:", (SPEC_BEGIN, SPEC_END), "스펙 영역")
+    if at is None:
+        return lines
+    head = at[0]
+    while head and not lines[head - 1].strip():
+        head -= 1
+    titled = head and lines[head - 1].startswith("## 확정 스펙")
+    return lines[:head - 1 if titled else at[0]] + lines[at[1] + 1:]
+
+
 def marker(body: str) -> Marker | None:
     """본문의 티켓 표지. 없으면 None, 깨졌으면 `TicketError`."""
     hit = _marker_at(_lf(body).split("\n"))
@@ -319,6 +333,8 @@ def parse(body: str) -> Parent | Child | None:
     at, mark = hit
     if area and mark.kind != "parent":
         raise TicketError("분산 작업 영역에는 부모 티켓만 둔다")
+    if not area and mark.kind == "parent":
+        lines = lines[:at + 1] + _without_spec(lines[at + 1:])
     rest, cycles = lines[at + 1:], cycles_at(lines) if mark.kind == "parent" else None
     if cycles and cycles[0] > at:
         rest = lines[at + 1:cycles[0]] + lines[cycles[1] + 1:]

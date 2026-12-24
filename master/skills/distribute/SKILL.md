@@ -147,7 +147,7 @@ Claude에서는 제공된 위임 도구와 실제 등록 에이전트 역할을 
 0단계를 쓸지 사용자에게 묻고 `prefill` 에 답을 적는다. 비우면 등록이 멈춘다. 초안 확정 · 선언 확인 · 머지 순서는
 [`ax-plan/reference/prefill.md`](../ax-plan/reference/prefill.md) 를 읽고 따른다. 티켓 작업은
 사이클마다(`#1405`) 아래 `advance_work` 를 직접 부르지 않고 그 문서의 `show` · `drop` · `merge` 명령을 쓴다(`#1412`). 머지한 사이클 되돌리기와
-메인 브랜치에 적용한 뒤 원격 브랜치 정리도 그 문서를 따른다(`#1422`).
+메인 브랜치 적용(`#1439`), 그 뒤의 원격 브랜치 정리도 그 문서를 따른다(`#1422`).
 
 ### 실제 호출 표면
 
@@ -163,7 +163,8 @@ Claude에서는 제공된 위임 도구와 실제 등록 에이전트 역할을 
 - 라운드 통합은 `review.fetch_work`로 work/tasks를 확인하고 `review.advance_work(...,
   build_fn=타입별 검사, confirm=False)`로 준비한다. 실제 결과의 질문을 사용자에게 전달한다.
   승인 후 `confirm=True`, `decision_note=사용자 판단`으로 base를 전진시킨다.
-- 작업 전체 마감은 `review.review_work`로 별도 검수 후 `review.finalize_work`다.
+- 티켓 작업의 메인 브랜치 적용은 `master.work.main_apply` 로 한다(위 절). `finalize_work` 를 직접 부르면 Root 티켓이 닫히지 않는다.
+- 티켓 없는 작업의 전체 마감은 `review.review_work`로 별도 검수 후 `review.finalize_work`다.
   기본 `confirm=False`, 별도 finalize 승인 뒤 main 반영과 종결 결과를 확인한다.
   요청자에는 큐 토큰을 두지 않으므로 실제 `queue_api()`를 `api=`로 주입한다.
 
