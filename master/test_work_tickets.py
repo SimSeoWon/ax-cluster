@@ -161,7 +161,8 @@ def test_refusals():
     refuse("없는 대상", "A2: 수정할 zz 이 시작 지점의 pkg/b.py 에 없다", each(target="def zz()", code=""))
     refuse("이미 있는 새 이름", "새로 만들 b 이 시작 지점에 이미 있다", each(type="신규"))
     refuse("읽을 수 없는 선언", "적힌 선언을 파이썬으로 읽지 못한다", each(code="def b(("))
-    refuse("요청자가 마스터 아님", "요청자가 마스터인", rig_kw={"requester": ""})
+    refuse("요청자 없음", "요청자가 정해지지 않았다", rig_kw={"requester": ""})
+    refuse("모르는 요청자", "요청자가 정해지지 않았다", rig_kw={"requester": "someone"})
     refuse("Redmine 프로젝트 없음", "redmine.project", setup=no_project)
     refuse("시험 큐에 실제 Redmine", "시험용 Redmine", redmine=None)
 

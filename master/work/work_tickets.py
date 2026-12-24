@@ -33,7 +33,6 @@ from .work_groups import rel as _rel
 
 ITEM_TEXT = ("id", "type", "kind", "target", "todo")
 ITEM_FIELDS = (*ITEM_TEXT, "files", "code")
-REQUESTER = "마스터"
 OPINION_HEAD = "이 일을 하게 된 사용자 의견"
 _CLOSED = ("submitted", "verified", "failed", "cancelled")
 
@@ -99,13 +98,22 @@ def _child(key: str, no: int, base: str, rev: str, branch: str, data: dict) -> T
                     data.get("contracts") or "", data.get("instruction") or "", data.get("phase") or "")
 
 
-def _parent(work_id: str, request: str, project: str, rev: str, groups, specs) -> TB.Parent:
+def _requested_by(cfg: ProjectConfig) -> str:
+    """티켓의 「요청한 곳」 — 마스터이거나 요청자 기계(`.33` 처럼 끝자리만). 요청자가 없는 프로젝트면 빈 글이다."""
+    if cfg.requester_is_master:
+        return "마스터"
+    if cfg.requester:                                     # 모르는 값은 작업장으로 짐작하지 않는다 (`#814`)
+        return ""
+    return " · ".join(re.sub(r"^\d+\.\d+\.\d+(?=\.\d+$)", "", h) for h in cfg.requester_hosts())
+
+
+def _parent(work_id: str, request: str, cfg: ProjectConfig, rev: str, groups, specs) -> TB.Parent:
     plan = []
     for i, (g, s) in enumerate(zip(groups, specs), 1):
         plan.append(f"{i}. {' → '.join(g.names)}")
         plan += [f"   - {it.id} {it.type} {it.kind}: {TB._span(' '.join(it.target.split()))}"
                  for it in items_of(s.stem, s.items)]
-    return TB.Parent(work_id, request, project, REQUESTER, rev, "\n".join(plan))
+    return TB.Parent(work_id, request, cfg.name, _requested_by(cfg), rev, "\n".join(plan))
 
 
 # ── 등록 ────────────────────────────────────────────────────────────────
@@ -198,7 +206,7 @@ def prepare(paths, specs, request: str, target_branch: str = "", *, want_prefill
         raise WorkTicketError(f"원격에 `{cfg.branch}` 이 없어 시작 리비전을 정할 수 없다")
     groups, merged = _grouped(specs, rev, rules=prefill.zero_rules if phase else None, phase=phase)
     try:
-        TB.render(_parent("check", request, paths.name, rev, groups, merged))
+        TB.render(_parent("check", request, cfg, rev, groups, merged))
     except TB.TicketError as e:
         raise WorkTicketError(f"부모 티켓으로 쓸 수 없다 — {e}") from e
     _check_targets(merged, _base_files(paths, cfg.branch, rev, [f for g in groups for f in g.files]))
@@ -306,8 +314,9 @@ def _usable(paths, specs, target_branch: str) -> ProjectConfig:
     if target_branch.strip():
         raise WorkTicketError("작업 항목이 있는 등록은 분산작업 브랜치를 직접 만든다 — target_branch 를 비운다")
     cfg = ProjectConfig.load(paths.config)
-    if not cfg.requester_is_master:
-        raise WorkTicketError(f"작업 항목은 요청자가 마스터인 프로젝트만 받는다 — `{paths.name}` 은 아니다")
+    if not _requested_by(cfg):
+        raise WorkTicketError(f"`{paths.name}` 의 요청자가 정해지지 않았다 — config.yaml 에 `requester: master` 나 "
+                              "`role: requester` 작업장이 있어야 한다")
     if not cfg.redmine_project:
         raise WorkTicketError(f"`{paths.name}` 의 `redmine.project` 가 비었다 — 다른 프로젝트로 대신하지 않는다")
     return cfg
@@ -386,8 +395,8 @@ def open_branch(paths, branch: str, rev: str) -> None:
 def open_work(paths, work_id: str, *, title: str, request: str, plan: Plan, main_branch: str,
               version: str = "", rm=None) -> int:
     """부모 일감을 만들고 섹션에 사이클 1 「준비」를 적는다 → 일감 번호."""
-    parent = _parent(work_id, request, paths.name, plan.start_rev, plan.groups, plan.specs)
-    project = ProjectConfig.load(paths.config).redmine_project
+    cfg = ProjectConfig.load(paths.config)
+    parent, project = _parent(work_id, request, cfg, plan.start_rev, plan.groups, plan.specs), cfg.redmine_project
     if plan.parent:
         got = TK.adopt(parent, plan.parent, project=project, rm=rm)
     else:

@@ -321,7 +321,27 @@ def tool_register_work(_unused, args: dict, *, root=None) -> dict:
         v = args.get(k)
         if v not in (None, ""):
             body[k] = v
+    # 티켓 방식 (`#1459`) — 쓸 때만 싣는다. 0단계를 안 쓴다는 false 도 사용자의 답이라 빼지 않는다
+    if args.get("prefill") is not None:
+        if not isinstance(args["prefill"], bool):
+            raise ClientError("prefill 은 true 나 false 여야 한다")
+        body["prefill"] = args["prefill"]
+    if args.get("parent_issue") not in (None, "", 0):
+        if type(args["parent_issue"]) is not int or args["parent_issue"] < 0:
+            raise ClientError(f"parent_issue 는 일감 번호여야 한다: {args['parent_issue']!r}")
+        body["parent_issue"] = args["parent_issue"]
+    _add_draft(body, args)
     return _attach_wait(projects_write_api(root)("POST", "/work/register", body), root, 1)
+
+
+def _add_draft(body: dict, args: dict) -> None:
+    """사용자가 확정한 초안의 값을 싣는다. 비었으면 초안만 받는 호출이다."""
+    v = args.get("draft")
+    if v in (None, ""):
+        return
+    if not isinstance(v, str):
+        raise ClientError("draft 는 응답에서 받은 문자열 그대로여야 한다")
+    body["draft"] = v
 
 
 def tool_improve_work(_unused, args: dict, *, root=None) -> dict:
@@ -364,6 +384,7 @@ def tool_improve_work(_unused, args: dict, *, root=None) -> dict:
         if not isinstance(args["expected_base_commit"], str):
             raise ClientError("expected_base_commit 은 문자열이어야 한다")
         body["expected_base_commit"] = args["expected_base_commit"]
+    _add_draft(body, args)
     return _attach_wait(projects_write_api(root)("POST", "/work/improve", body), root, round_no)
 
 
@@ -1423,6 +1444,20 @@ def tool_get_domain_layer(papi, domain: str, layer: int = 0, *, cache=None) -> d
     return out
 
 
+# 티켓의 작업 항목 (`#1459`) — 받는 칸의 정본은 마스터의 `work_tickets.ITEM_FIELDS` 다
+_TICKET_ITEM_SCHEMA = {
+    "type": "object", "required": ["id", "type", "kind", "files", "target", "todo"],
+    "properties": {
+        "id": {"type": "string", "description": "A1 · A2 …"},
+        "type": {"type": "string", "enum": ["신규", "수정", "제거"]},
+        "kind": {"type": "string", "enum": ["함수", "클래스", "구간"]},
+        "files": {"type": "array", "items": {"type": "string"},
+                  "description": "이 조각의 target_files 안에서 고른다. C++ 은 .h 와 .cpp 를 함께 적는다"},
+        "target": {"type": "string", "description": "이름이나 선언. C++ 은 클래스까지: AShop::Buy"},
+        "todo": {"type": "string",
+                 "description": "만족해야 할 결과와 다른 조각과 맞출 약속. 푸는 방법은 워커에 맡긴다"},
+        "code": {"type": "string", "description": "선언과 최소 본문. 없어도 된다"}}}
+
 TOOLS = [
     {"name": "get_orchestration", "description": "마스터 담당 기록과 워커 실행 모드를 조회한다. 담당 기록은 프로세스 생존 확인이 아니다.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -1437,7 +1472,10 @@ TOOLS = [
     {"name": "register_work",
      "description": (
          "분산 작업을 마스터에 등재한다 (work + 태스크 N개) → `work_id` 를 돌려준다. "
-         "마스터가 하는 것은 **큐 등록과 매니페스트 수집**이다. "
+         "**티켓 방식이 기본이다** — 모든 조각에 `items` 를 적는다. `draft` 없이 부르면 아무것도 "
+         "만들지 않고 티켓 초안(`tickets`)과 `draft` 값만 온다. 사용자가 확정한 뒤 같은 내용에 그 값을 "
+         "더해 다시 부르면 일감과 브랜치가 생긴다. 내용이 달라졌으면 거절된다. "
+         "`items` 없는 등록은 골조 방식이고, 사용자가 골조로 하자고 할 때만 쓴다. 그때 "
          "[중요] **골조는 마스터가 만들지 않는다** — 등재 뒤 네가 "
          "`task/<work_id>/base` 브랜치를 만들고 골조(.h + 컴파일되는 .cpp 스텁)를 "
          "**실물로 한 커밋**에 올려야 조각들이 같은 계약을 본다 (`#317`·`#319`). "
@@ -1488,7 +1526,12 @@ TOOLS = [
                                        "쓸 일 없으면 아예 넣지 마라) · "
                                        "instruction(**보통 넣지 마라** — 골조를 마스터가 만들던 "
                                        "옛 경로의 재료다. 지금은 골조를 요청자가 만든다) · "
-                                       "skeleton(감사용 사본. 워커는 작업 브랜치에서 읽는다)"),
+                                       "skeleton(감사용 사본. 워커는 작업 브랜치에서 읽는다) · "
+                                       "items(티켓의 작업 항목. 일부 조각에만 적으면 거절된다) · "
+                                       "separate(이어진 파일이지만 따로 맡겨도 되는 조각의 stem 목록) · "
+                                       "opinion(다음 사이클에서만 — 이 일을 하게 된 사용자의 말). "
+                                       "**티켓 방식에서는** contracts 가 티켓의 「지킬 것」, instruction 이 "
+                                       "「배경」이고, depends_on 으로 이어진 조각은 한 티켓이 된다"),
                                    "items": {"type": "object",
                                              "required": ["stem"],
                                              "properties": {
@@ -1507,7 +1550,21 @@ TOOLS = [
                                                  "priority": {"type": "integer"},
                                                  "instruction": {"type": "string"},
                                                  "source_files": {"type": "array",
-                                                                  "items": {"type": "string"}}}}},
+                                                                  "items": {"type": "string"}},
+                                                 "items": {"type": "array", "items": _TICKET_ITEM_SCHEMA},
+                                                 "separate": {"type": "array",
+                                                              "items": {"type": "string"}},
+                                                 "opinion": {"type": "string"}}}},
+                         "prefill": {"type": "boolean",
+                                     "description": (
+                                         "0단계를 쓸지. 클래스와 서로 부르는 함수의 선언만 먼저 만들고 "
+                                         "안쪽은 비운다. 작업할 클래스가 둘 이상이면 사용자에게 물어 true 나 "
+                                         "false 를 적는다. 비우면 등록이 멈춘다")},
+                         "parent_issue": {"type": "integer",
+                                          "description": ("부모로 쓸 Root 일감 번호. 0단계에는 꼭 필요하다. "
+                                                          "비우면 확정할 때 부모 일감을 새로 만든다")},
+                         "draft": {"type": "string",
+                                   "description": "사용자가 확정한 초안의 값. 초안을 받을 때는 비운다"},
                          "original_request": {"type": "string",
                                               "description": "[중요] 사용자 원문 그대로"},
                          "target_repo": {"type": "string"},
@@ -2000,7 +2057,9 @@ TOOLS.append(
          "통합 기준에서 이어진 골조인지 확인하며 실패 이력은 유지한다. "
          "[주의] **`target_branch` 는 보통 비운다** — 비우면 큐에 저장된 작업 브랜치를 쓴다. "
          "지어내면 ⑺ 이 전진시킨 브랜치가 원복된다. "
-         "[주의] 골조는 여기서도 **네가** 만든다 — 전진한 `.h`/`.cpp` 에 `[PSEUDO]` 지시 주석을 "
+         "**티켓으로 시작한 작업은** 조각에 `items` 를 적고 `draft` 없이 먼저 불러 초안을 받는다. "
+         "`not_assigned` 는 비어 있는데 어느 티켓에도 없는 함수다. 확정하면 같은 내용에 `draft` 를 더한다. "
+         "[주의] 골조로 시작한 작업의 골조는 여기서도 **네가** 만든다 — 전진한 `.h`/`.cpp` 에 `[PSEUDO]` 지시 주석을 "
          "남겨 작업 브랜치에 커밋하고 부른다. **`[FEEDBACK]` 은 쓰지 마라**(게이트가 막는다). "
          "마감(`main` 머지)은 또 다른 호출이다 — `ax-review` 의 `finalize`."),
      "inputSchema": {"type": "object", "required": ["work_id", "round", "specs"],
@@ -2011,6 +2070,8 @@ TOOLS.append(
                                    "description": ("🔴 이번에 여는 라운드 = **현재 + 1** (2 이상). "
                                                    "확인용이라 어긋나면 거절된다")},
                          "specs": _register_specs_schema(),
+                         "draft": {"type": "string",
+                                   "description": "사용자가 확정한 초안의 값. 초안을 받을 때는 비운다"},
                          "rework": {"type": "boolean", "default": False,
                                     "description": "골조 실패 라운드의 통합 전진 후 재작업 개선요청"},
                          "expected_base_commit": {"type": "string",
