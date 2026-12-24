@@ -191,6 +191,56 @@ def t_choice_1340(root: Path) -> None:
           "kind" not in call.get("payload", {}) and call.get("payload", {}).get("text") == "평소 입력", str(call))
 
 
+def t_stop_touched_1434(root: Path, stop: dict, transcript, claude_call, codex_call) -> None:
+    """[중요] `#1434` — 그 일감을 issue_id 로 넣어 **바꾸는 도구**를 부른 세션만 막는다(Claude·Codex 기록)."""
+    def verdict(name, *recs, raw=()):
+        f = transcript(name, *recs, raw=raw)
+        p, _ = run(root, {**stop, "transcript_path": str(f)}, mode="block", hook=STOP)
+        return p, p.returncode == 0 and json.loads(p.stdout or "{}").get("decision") == "block"
+
+    def passes(p):
+        return p.returncode == 0 and p.stdout == "" and "다룬 기록" in p.stderr
+
+    p, blocked = verdict("c-move.jsonl", claude_call("mcp__ax-projects__plan_transition_tool", {"issue_id": 1039}))
+    check("[중요] #1434 태스크를 옮긴 Claude 세션은 막는다", blocked, p.stdout + p.stderr)
+    p, blocked = verdict("x-move.jsonl", codex_call("ax-projects", "plan_transition_tool", {"issue_id": 1039}))
+    check("[중요] #1434 태스크를 옮긴 Codex 세션은 막는다", blocked, p.stdout + p.stderr)
+    p, blocked = verdict("x-move-str.jsonl", codex_call("ax-projects", "issue_start_tool", '{"issue_id": 1039}'))
+    check("#1434 Codex 인자가 JSON 문자열이어도 막는다", blocked, p.stdout + p.stderr)
+    p, blocked = verdict("c-bare.jsonl", claude_call("mcp__ax-client__plan_transition", {"issue_id": 1039}))
+    check("[중요] #1434 _tool 이 없는 이름(ax-client · Claude)도 막는다", blocked, p.stdout + p.stderr)
+    p, blocked = verdict("x-bare.jsonl", codex_call("ax-client", "interview_answer", {"issue_id": 1039}))
+    check("[중요] #1434 _tool 이 없는 이름(ax-client · Codex)도 막는다", blocked, p.stdout + p.stderr)
+
+    p, _ = verdict("c-read.jsonl", claude_call("mcp__ax-projects__plan_status_tool", {"issue_id": 1039}),
+                   claude_call("mcp__ax-client__redmine_get_issue", {"issue_id": 1039}))
+    check("[중요] #1434 조회 도구만 부른 Claude 세션은 막지 않는다", passes(p), p.stdout + p.stderr)
+    p, _ = verdict("x-read.jsonl", codex_call("ax-client", "redmine_get_issue", {"issue_id": 1039}))
+    check("[중요] #1434 조회 도구만 부른 Codex 세션은 막지 않는다", passes(p), p.stdout + p.stderr)
+    p, _ = verdict("out.jsonl",
+                   {"type": "user", "message": {"role": "user", "content": [
+                       {"type": "tool_result", "tool_use_id": "toolu_1",
+                        "content": json.dumps({"issue_id": 1039, "status": "resume"})}]}},
+                   {"type": "user", "message": {"role": "user", "content": "#1039 \"issue_id\": 1039 이어서 해"}},
+                   {"type": "assistant", "message": {"role": "assistant", "content": [
+                       {"type": "text", "text": '{"issue_id": 1039} plan_transition 을 부르겠다'}]}},
+                   {"type": "response_item", "payload": {"type": "message", "content": [
+                       {"type": "output_text", "text": '"issue_id": 1039'}]}})
+    check("[중요] #1434 도구 출력이나 글에만 번호가 있는 세션은 막지 않는다", passes(p), p.stdout + p.stderr)
+    p, _ = verdict("c-other.jsonl", claude_call("mcp__ax-projects__plan_transition_tool", {"issue_id": 1040}),
+                   codex_call("ax-client", "issue_finish", {"issue_id": 1038}))
+    check("[중요] #1434 다른 일감을 바꾼 세션은 막지 않는다", passes(p), p.stdout + p.stderr)
+
+    p, blocked = verdict("broken.jsonl",
+                         raw=('{"type": "assistant", "message": {깨짐',
+                              json.dumps(claude_call("mcp__ax-projects__plan_set_tool", {"issue_id": 1039})),
+                              "not json at all"))
+    check("[중요] #1434 깨진 줄이 섞여도 나머지 줄로 판단한다(막음)", blocked, p.stdout + p.stderr)
+    p, _ = verdict("broken-only.jsonl", raw=('{"type": "assistant"', "[1, 2", ""))
+    check("#1434 깨진 줄뿐이면 막지 않는다(오류 없이)", passes(p) and "Traceback" not in p.stderr,
+          p.stdout + p.stderr)
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="ax-hook-") as d:
         root = Path(d)
@@ -223,9 +273,22 @@ def main() -> int:
         p, call = run(root, "not json")
         check("JSON 아님 → 조용히 rc 0", p.returncode == 0 and not call and p.stderr == "", p.stderr)
 
-        tr = root / "transcript.jsonl"
-        tr.write_text(json.dumps({"type": "tool_use", "input": {"issue_id": 1039, "task_id": "T3"}}) + "\n",
-                      encoding="utf-8")
+        def claude_call(name, args):                    # Claude 기록의 실제 모양 — message.content[].tool_use
+            return {"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "toolu_1", "name": name, "input": args}]}}
+
+        def codex_call(server, tool, args):             # Codex 기록의 실제 모양 — event_msg · McpToolCall
+            return {"type": "event_msg", "payload": {"type": "item_completed", "item": {
+                "type": "McpToolCall", "server": server, "tool": tool, "arguments": args}}}
+
+        def transcript(name, *recs, raw=()):
+            f = root / name
+            f.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs)
+                         + "".join(x + "\n" for x in raw), encoding="utf-8")
+            return f
+
+        tr = transcript("transcript.jsonl",
+                        claude_call("mcp__ax-projects__plan_transition_tool", {"issue_id": 1039, "task_id": "T3"}))
         stop = {"session_id": "s-9", "stop_hook_active": True, "hook_event_name": "Stop", "cwd": str(root),
                 "transcript_path": str(tr)}
         p, call = run(root, stop, mode="block", hook=STOP)
@@ -235,8 +298,7 @@ def main() -> int:
         check("Stop — 판정 라우트·세션·stop_hook_active 전달", call.get("path") == "/api/v1/interview/stop"
               and call["payload"] == {"session": "s-9", "stop_hook_active": True}, str(call))
         check("Stop — stdout 은 ASCII(윈도우 콘솔 안전)", p.stdout.isascii(), p.stdout)
-        other = root / "other.jsonl"
-        other.write_text(json.dumps({"input": {"issue_id": 10390}}) + "\n", encoding="utf-8")
+        other = transcript("other.jsonl", claude_call("mcp__ax-projects__plan_transition_tool", {"issue_id": 10390}))
         p, _ = run(root, {**stop, "transcript_path": str(other)}, mode="block", hook=STOP)
         check("[중요] Stop — 그 일감을 다루지 않은 옆 세션은 막지 않는다(10390 ≠ 1039)", p.returncode == 0
               and p.stdout == "" and "다룬 기록" in p.stderr, p.stdout + p.stderr)
@@ -265,7 +327,9 @@ def main() -> int:
         esc = root / "esc.jsonl"
         esc.write_text('{"content": "{\\"issue_id\\": 1039}"}\n', encoding="utf-8")
         p, _ = run(root, {**stop, "transcript_path": str(esc)}, mode="block", hook=STOP)
-        check("Stop — 문자열 안에 이스케이프된 issue_id 도 읽는다", '"decision": "block"' in p.stdout, p.stdout + p.stderr)
+        check("#1434 Stop — 문자열 안에 이스케이프된 issue_id 만 있으면 막지 않는다", p.returncode == 0
+              and p.stdout == "" and "다룬 기록" in p.stderr, p.stdout + p.stderr)
+        t_stop_touched_1434(root, stop, transcript, claude_call, codex_call)
         p, _ = run(root, stop, mode="ok", hook=STOP)
         check("Stop — block 아님 → stdout 비움", p.returncode == 0 and p.stdout == "", p.stdout)
         p, _ = run(root, stop, mode="raise", hook=STOP)

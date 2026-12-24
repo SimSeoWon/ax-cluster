@@ -16,11 +16,13 @@
 - [중요] **fail-open** — 마스터가 죽었거나 판정이 실패하면 막지 않는다(stderr 한 줄). 같은 세션 연속 차단은
   서버가 3회로 끊는다(무한 반복 방지).
 - 워커에는 배달하지 않는다 — 사람이 없는 경로에서 Stop 을 막으면 안 된다.
-- [중요] **그 일감을 다룬 세션만 막는다** — 마스터의 훅은 사용자 설정이라 모든 세션에 걸린다. 서버가 block 을
-  줘도 이 세션의 대화 기록(`transcript_path`)에 그 일감 번호(`"issue_id": N`)가 없으면 막지 않는다(다른 일을 하는
-  옆 세션). 기록을 못 읽으면 막지 않는다(fail-open).
+- [중요] **그 일감을 바꾼 세션만 막는다** — 마스터의 훅은 사용자 설정이라 모든 세션에 걸린다. 서버가 block 을
+  줘도 이 세션의 대화 기록(`transcript_path`)에 그 일감 번호를 `issue_id` 로 넣어 **바꾸는 도구**
+  (`MUTATING_TOOLS`)를 부른 기록이 없으면 막지 않는다(`#1434`). 조회 도구의 호출, 도구 출력, 사람·모델의 글에
+  번호가 있는 것만으로는 막지 않는다. Claude(`message.content[].tool_use`)와 Codex(`event_msg` ·
+  `item_completed` · `McpToolCall`) 기록을 모두 읽는다. 기록을 못 읽거나 줄이 깨졌으면 그 부분은 없는 것으로
+  본다(fail-open).
 """
-import re
 import json
 import sys
 from pathlib import Path
@@ -31,16 +33,83 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from prompt_ledger import _args, _load_client       # noqa: E402 — 같은 배선(클라 찾기·--root)을 쓴다
 
 
+# 일감을 바꾸는 도구 — 이름 끝의 `_tool` 은 있어도 없어도 같다(마스터 ax-projects · 요청자 ax-client)
+MUTATING_TOOLS = frozenset({
+    "issue_start", "issue_finish", "plan_propose", "plan_set", "plan_autonomy", "plan_transition",
+    "check_result", "interview_ask", "interview_answer", "interview_step", "interview_spec"})
+
+
+def _base_tool_name(name) -> str:
+    """`mcp__ax-projects__plan_transition_tool` · `plan_transition` → `plan_transition`."""
+    base = str(name or "").rsplit("__", 1)[-1]
+    return base[:-len("_tool")] if base.endswith("_tool") else base
+
+
+def _same_issue(args, issue_id: int) -> bool:
+    """도구 인자의 `issue_id` 가 그 일감인가. 인자가 JSON 문자열이면 풀어서 본다."""
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return False
+    if not isinstance(args, dict):
+        return False
+    v = args.get("issue_id")
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, int):
+        return v == issue_id
+    if isinstance(v, str) and v.strip().isdigit():
+        return int(v.strip()) == issue_id
+    return False
+
+
+def _mutating_calls(rec):
+    """대화 기록 한 줄에서 바꾸는 도구 호출의 인자를 낸다 — Claude tool_use · Codex McpToolCall."""
+    if not isinstance(rec, dict):
+        return
+    msg = rec.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, list):                       # Claude
+        for item in content:
+            if (isinstance(item, dict) and item.get("type") == "tool_use"
+                    and _base_tool_name(item.get("name")) in MUTATING_TOOLS):
+                yield item.get("input")
+    payload = rec.get("payload")
+    if rec.get("type") == "event_msg" and isinstance(payload, dict) \
+            and payload.get("type") == "item_completed":    # Codex
+        item = payload.get("item")
+        if (isinstance(item, dict) and item.get("type") == "McpToolCall"
+                and _base_tool_name(item.get("tool")) in MUTATING_TOOLS):
+            yield item.get("arguments")
+
+
 def _session_touched(data: dict, issue_id) -> bool:
-    """이 세션 대화 기록에 그 일감 번호가 도구 인자로 나왔나. 못 읽으면 False(막지 않음)."""
+    """이 세션이 그 일감 번호를 issue_id 로 넣어 바꾸는 도구를 불렀나. 판정 못 하면 False(막지 않음)."""
     path = str(data.get("transcript_path") or "")
     if not path or issue_id is None:
+        return False
+    try:
+        want = int(issue_id)
+    except (TypeError, ValueError):
         return False
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    return re.search(r'\\?"issue_id\\?"\s*:\s*' + str(int(issue_id)) + r"\b", text) is not None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:                              # 깨진 줄은 없는 것으로 본다
+            continue
+        try:
+            if any(_same_issue(args, want) for args in _mutating_calls(rec)):
+                return True
+        except Exception:                               # noqa: BLE001 — 그 줄만 건너뛴다(fail-open)
+            continue
+    return False
 
 
 def _ack(client, root, data: dict, got) -> None:
