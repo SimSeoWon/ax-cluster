@@ -200,6 +200,27 @@ def test_prefill():
               and RIG.git(rig.bare, "rev-list", "--count", f"{rig.main}..{rev}") == "1", text)
 
 
+def test_commit_check():
+    """다음 사이클 티켓은 맡은 함수가 비면 커밋하지 않는다. 1사이클의 보통 티켓에는 걸지 않는다."""
+    from master.work import ticket_run
+    was = 'class N:\n    """설명."""\n\n    def f(self):\n        """하나."""\n        raise NotImplementedError\n\n' \
+          '    def g(self):\n        """둘."""\n        raise NotImplementedError\n'
+    task = {"task_id": "t", "ticket_id": 5, "round": 2, "task_data": {"items": [item("n", target="N.f")]}}
+    notes = []
+
+    def look(text: str) -> list[str]:
+        return ticket_run.commit_check(task, lambda _p: was, log=notes.append)({"pkg/n.py": text})
+
+    done = was.replace("raise NotImplementedError", "return self._h()", 1)
+    check("맡은 함수가 비었다", look(was) == ["pkg/n.py: N.f: 안쪽이 비어 있다 — 이 티켓에서 채운다"], str(look(was)))
+    check("맡지 않은 함수는 비어도 된다", look(done) == [], str(look(done)))
+    check("보조 함수를 더해도 된다", look(done + "\n    def _h(self):\n        return 1\n") == [])
+    check("비운 보조 함수", len(look(done + "\n    def _h(self):\n        ...\n")) == 1)
+    check("로그", "채우기 검사 — 위반 1건" in notes[0] and "채우기 검사 — 통과" in "".join(notes), str(notes))
+    for name, change in (("사이클 1", {"round": 1}), ("티켓 없음", {"ticket_id": None})):
+        check(f"걸지 않는다 — {name}", ticket_run.commit_check({**task, **change}, None, log=notes.append) is None)
+
+
 def test_prefill_note():
     """층2 를 부를 때 0단계 안내가 실린다. 0단계가 아니면 싣지 않는다."""
     from master import layer2_verify

@@ -1268,7 +1268,7 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
     c = wcommit.run(facts, task, work_id=work_id, base_commit=(checkout or base), want=want,
                     llm=llm, ssh=ssh, reader=reader, baseline=baseline, branch=branch,
                     verifier=verifier,
-                    extra_check=ticket_run.prefill_check(task_id, baseline, log=_log) if zero else None)
+                    extra_check=ticket_run.commit_check(task, baseline, log=_log))
     if ticket:
         ticket_run.unchanged(c)
 

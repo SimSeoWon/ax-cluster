@@ -177,7 +177,7 @@ def register_work(idx: TaskIndex, *, title: str, target_repo: str,
 
 
 def reopen_work(idx: TaskIndex, *, work_id: str, expected_round: int = 0,
-                worker_mode: str = "", rework: bool = False) -> dict:
+                worker_mode: str = "", rework: bool = False, tickets: bool = False) -> dict:
     """🔴 **개선요청 — 끝난 라운드의 work 을 다음 라운드로 연다** (사용자 결정 2026-09-05).
 
     사용자: *"분산작업 등록과 라운드 값을 받는 분산작업 개선 요청으로 말이야"* ·
@@ -203,9 +203,10 @@ def reopen_work(idx: TaskIndex, *, work_id: str, expected_round: int = 0,
         return {"ok": False, "reason": "invalid_worker_mode", "error": "알 수 없는 worker_mode"}
     if work_id not in idx.works:
         return {"ok": False, "reason": "unknown_work", "error": f"unknown work_id: {work_id}"}
-    if idx.works[work_id].get("tickets"):
-        return {"ok": False, "reason": "tickets_next_cycle",
-                "error": f"work {work_id} 는 티켓으로 도는 분산 작업이다 — 다음 사이클은 아직 열 수 없다 (#1314 N6 에서 연다)"}
+    if bool(idx.works[work_id].get("tickets")) != tickets:      # `#1405` 티켓 작업은 작업 항목이 있는 요청으로만 연다
+        return {"ok": False, "reason": "tickets_mismatch",
+                "error": (f"work {work_id} 는 티켓으로 도는 분산 작업이다 — 다음 사이클은 작업 항목(items)을 적어 요청한다"
+                          if not tickets else f"work {work_id} 는 티켓으로 시작한 작업이 아니다")}
     with idx.lock:
         w = idx.works[work_id]
         cur = int(w.get("round", 1) or 1)

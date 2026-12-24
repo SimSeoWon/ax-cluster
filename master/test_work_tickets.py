@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -254,8 +255,8 @@ def test_next_round_refused():
     with running() as (rig, rm):
         wid = rig.register(specs(), redmine=rm).work_id
         rig.idx.works[wid]["merge_status"] = "ready_for_review"
-        for name, spec, needle in (("다음 라운드", RIG.spec("c"), "다음 사이클은 아직"),
-                                   ("개선요청의 항목", RIG.spec("c", items=[item("c")]), "등록에서만")):
+        for name, spec, needle in (("항목 없는 개선요청", RIG.spec("c"), "작업 항목(items)을 적어"),
+                                   ("앞 사이클이 끝나지 않음", RIG.spec("c", items=[item("c")]), "「준비」다")):
             try:
                 got = rig.route({"work_id": wid, "round": 2, "specs": [spec]}, improve=True)["error"]
             except RuntimeError as e:
@@ -586,6 +587,212 @@ def test_cancelled_piece():
         got = dispatched(rig, rm, wid)
         check("취소한 태스크는 티켓이 없다", got["dispatched"] and len(rm.issues) == 2 and linked(rig, 102, None),
               str(rig.tasks()))
+
+
+# ── 다음 사이클 (`#1405`) ────────────────────────────────────────────────
+
+def built(rig, rm, **kw) -> str:
+    """0단계를 머지하고 끝낸 상태까지 간다 → work_id."""
+    wid = finished(rig, rm, **kw)
+    r = PC.load(rig.paths().repo, wid, api=rig.api, rm=rm)
+    got = PC.merge(rig.paths().repo, wid, seen=r.seen, opinion="맞다", build_fn=lambda _t: {"passed": True, "summary": "통과"},
+                   api=rig.api, rm=rm)
+    assert got["ok"], got
+    return wid
+
+
+def fills() -> list[dict]:
+    """클래스마다 하나씩 — n 과 m 은 이어져 있지만 선언이 이미 있어 따로 채운다."""
+    def one(name, **kw):
+        return RIG.spec(name, classes=[name.upper()], items=[item(name, target=f"{name.upper()}.f")], **kw)
+    return [one("n"), one("m", separate=["n"]), one("k")]
+
+
+def improve(rig, rm, wid: str, given=None, no: int = 2, **kw):
+    args = {"poster": rig.post, "patch": rig.patch_, "queue_url": RIG.QUEUE, "redmine": rm,
+            "getter": lambda url: rig._call("GET", url.removeprefix(RIG.QUEUE)), **kw}
+    return R.improve_work(wid, [R.TaskSpec(**s) for s in given or fills()], round=no, paths=rig.paths(), **args)
+
+
+def said_by(call) -> str:
+    try:
+        call()
+    except R.RegisterError as e:
+        return str(e)
+    return "거절하지 않았다"
+
+
+def test_next_cycle():
+    with running() as (rig, rm):
+        wid = built(rig, rm)
+        tip, first = rig.heads()[f"task/{wid}/base"], CB.read(body(rm, 101)).cycles[0]
+        before = dict(rm.issues[101]), rig.heads(), len(rig.idx.tasks), dict(rig.work(wid))
+        d = improve(rig, rm, wid).draft
+        check("초안은 아무것도 쓰지 않는다", (dict(rm.issues[101]), rig.heads(), len(rig.idx.tasks), dict(rig.work(wid))) == before)
+        check("클래스마다 티켓 하나", [t["names"] for t in d.tickets] == [["n"], ["m"], ["k"]] and d.parent == 101, str(d.tickets))
+        check("티켓에 채우는 규칙", all("앞 사이클에서 비워 둔 함수" in t["body"] and "이 티켓은 0단계다" not in t["body"]
+                                  for t in d.tickets), d.tickets[0]["body"])
+        reply = improve(rig, rm, wid).draft_reply()
+        check("응답에 사이클과 빠진 함수", (reply["cycle"], reply["not_assigned"], reply["draft"]) == (2, [], d.id), str(reply))
+        less = improve(rig, rm, wid, fills()[:2]).draft
+        check("티켓에 없는 클래스의 빈 함수를 알린다", less.left == ("pkg/k.py K.f — 하나.",) and less.id != d.id, str(less.left))
+        changed = fills()
+        changed[0]["items"][0]["todo"] = "2 를 돌려준다."
+        check("확정한 뒤 바뀌면 거절", "확정한 초안과 내용이 다르다" in said_by(lambda: improve(rig, rm, wid, changed, draft=d.id))
+              and len(rig.idx.tasks) == before[2])
+        got = improve(rig, rm, wid, draft=d.id)
+        cycles = CB.read(body(rm, 101)).cycles
+        check("사이클 2 준비", got.ok and got.round == 2 and cycles == (first, CB.Cycle(2)), str(cycles))
+        check("큐도 라운드 2", (rig.work(wid)["round"], rig.work(wid)["merge_status"]) == (2, "in_progress"))
+        done = dispatched(rig, rm, wid)
+        last = CB.read(body(rm, 101)).cycles[-1]
+        kids = [TB.parse(body(rm, w.issue)) for w in last.works]
+        check("하위 셋을 동시에 낸다", done["dispatched"] and len(kids) == 3 and last.state == CB.RUNNING and last.start_rev == tip, str(last))
+        check("하위 티켓은 사이클 2 이고 0단계가 아니다", all((k.cycle, k.phase, k.base_rev) == (2, "", tip) for k in kids), str(kids))
+        check("Root 바로 아래", all(rm.issues[w.issue]["parent"] == 101 for w in last.works))
+        check("앞 사이클 기록은 그대로", CB.read(body(rm, 101)).cycles[0] == first and TB._lf(body(rm, 101)).startswith(ROOT))
+        check("이미 열린 사이클", "이미 열려 있다" in said_by(lambda: improve(rig, rm, wid)))
+
+
+def fill(rig, rm, wid: str, body: str = "return 1") -> None:
+    """사이클 2 의 조각을 모두 채워 커밋한다."""
+    def agent(home, _cmd):
+        task = next(t for t in rig.tasks() if t["status"] == "claimed")
+        for f in task["target_files"]:
+            p = home / f
+            p.write_text(p.read_text(encoding="utf-8").replace("raise NotImplementedError", body), encoding="utf-8")
+        return "RESULT: DONE"
+
+    with patch("master.auth.load_token", return_value=RIG.TOKEN):
+        rig.execute(wid, agent, redmine=rm)
+
+
+def test_next_cycle_close():
+    def build(_tree):
+        return {"passed": True, "summary": "통과"}
+
+    with running() as (rig, rm):
+        wid = built(rig, rm)
+        first = CB.read(body(rm, 101)).cycles[0]
+        repo, base = rig.paths().repo, f"task/{wid}/base"
+        improve(rig, rm, wid, draft=improve(rig, rm, wid).draft.id)
+        dispatched(rig, rm, wid)
+        try:
+            PC.load(repo, wid, api=rig.api, rm=rm)
+            said = "거절하지 않았다"
+        except PC.CloseError as e:
+            said = str(e)
+        check("덜 끝난 사이클 2", "끝나지 않은 조각" in said, said)
+        fill(rig, rm, wid)
+        r = PC.load(repo, wid, api=rig.api, rm=rm)
+        text, before = r.text(), (body(rm, 101), rig.heads())
+        check("채운 함수를 보인다", "사이클 2 결과" in text and "채운 함수 3개" in text and "`M.f` — 하나." in text and r.seen in text, text)
+        ok, said = PC.trial(repo, r, build_fn=build, api=rig.api)
+        check("합쳐서 검사만 한다", ok and "통과" in said and (body(rm, 101), rig.heads()) == before, said)
+        ok, said = PC.trial(repo, r, build_fn=lambda t: {"passed": False, "summary": "깨짐"}, api=rig.api)
+        check("검사 실패를 알린다", not ok and "깨짐" in said, said)
+
+        def close(**kw):
+            return PC.merge(repo, wid, **{"seen": r.seen, "opinion": "좋다", "build_fn": build, "api": rig.api, "rm": rm, **kw})
+
+        for name, kw in (("본 것과 다름", {"seen": "x"}), ("검사 실패", {"build_fn": lambda t: {"passed": False}})):
+            got = close(**kw)
+            check(f"사이클 2 를 머지하지 않는다 — {name}", not got["ok"] and (body(rm, 101), rig.heads()) == before, str(got))
+        rm.broken = True
+        got = close()
+        tip = rig.heads()[base]
+        check("기록 실패", not got["ok"] and got["merged"] and tip != r.tip, str(got))
+        rm.broken = False
+        with patch.object(PC.review, "advance_work", side_effect=AssertionError("다시 머지했다")):
+            got = close()
+        cycles = CB.read(body(rm, 101)).cycles
+        check("사이클 2 완료", got["ok"] and cycles[0] == first and (cycles[1].state, cycles[1].end_rev, cycles[1].opinion,
+              cycles[1].result) == (CB.DONE, tip, "좋다", "하위 3개 · 채운 함수 3개"), str(cycles))
+        check("하위는 닫히고 Root 는 열려 있다", all(rm.issues[w.issue]["closed"] for w in cycles[1].works)
+              and not rm.issues[101]["closed"])
+        check("브랜치에 채운 코드", all("return 1" in RIG.git(rig.bare, "show", f"{tip}:pkg/{n}.py") for n in "nmk"))
+        check("main 은 그대로", rig.heads()["main"] == rig.main)
+
+
+def test_improve_tool():
+    """마스터 도구 — 초안과 확정을 나누고, 거절은 사유로 돌려준다."""
+    from master.projects.mcp_tools import registry as M
+    with running() as (rig, rm):
+        wid, real = built(rig, rm), R.improve_work
+
+        def wired(work_id, given, **kw):
+            return real(work_id, given, **{**kw, "poster": rig.post, "patch": rig.patch_, "queue_url": RIG.QUEUE, "redmine": rm,
+                                           "getter": lambda url: rig._call("GET", url.removeprefix(RIG.QUEUE))})
+
+        def call(**kw) -> dict:
+            return json.loads(M.improve_work_tool(wid, **{"round": 2, "specs_json": json.dumps(fills()), **kw}))
+
+        with patch.object(M, "improve_work", wired), patch.object(M, "resolve", lambda _p: rig.paths()):
+            shown = call()
+            check("도구 — 초안", shown["ok"] and not shown["registered"] and shown["cycle"] == 2 and len(shown["tickets"]) == 3
+                  and rig.work(wid)["round"] == 1, str(shown))
+            bad = call(round=5)
+            check("도구 — 거절 사유", not bad["ok"] and "다음 사이클은 2" in str(bad), str(bad))
+            check("도구 — 배열이 아님", not call(specs_json="{}")["ok"])
+            done = call(draft=shown["draft"])
+            check("도구 — 확정", done["ok"] and done["round"] == 2 and len(done["tasks"]) == 3 and wid in done["wait"], str(done))
+
+
+def test_next_cycle_resume():
+    """큐를 연 뒤 어디서 끊겨도 같은 요청이 이어서 한다."""
+    with running() as (rig, rm):
+        wid = built(rig, rm)
+        d, n = improve(rig, rm, wid).draft.id, len(rig.idx.tasks)
+
+        def lost(url, payload):
+            if url.endswith("/tasks") and payload["stem"] == "m":
+                raise RuntimeError("끊겼다")
+            return rig.post(url, payload)
+
+        said = said_by(lambda: improve(rig, rm, wid, draft=d, poster=lost))
+        check("등록이 끊기면 알린다", "끊겼다" in said and "이어서" in said and len(rig.idx.tasks) == n + 1, said)
+        check("덜 등록된 채로 파견하지 않는다", "섹션이 큐와 다르다" in dispatched(rig, rm, wid)["reason"], str(rm.issues))
+        other = fills()
+        other[0]["items"][0]["todo"] = "다르다."
+        check("다른 내용으로는 이어 하지 않는다", "이미 등록된 조각과 내용이 다르다" in said_by(lambda: improve(rig, rm, wid, other)))
+        rm.broken = True
+        said = said_by(lambda: improve(rig, rm, wid, draft=d))
+        check("일감에 못 적어도 알린다", "사이클 2 을 더하지 못했다" in said and len(rig.idx.tasks) == n + 3, said)
+        rm.broken = False
+        got = improve(rig, rm, wid, draft=d)
+        check("이어서 끝낸다", got.ok and len(rig.idx.tasks) == n + 3 and CB.read(body(rm, 101)).cycles[-1] == CB.Cycle(2))
+        check("그 뒤 파견한다", dispatched(rig, rm, wid)["dispatched"])
+
+
+def test_next_cycle_refusals():
+    with running() as (rig, rm):
+        wid = finished(rig, rm)
+        check("머지하지 않았다", "「진행 중」다" in said_by(lambda: improve(rig, rm, wid)))
+    with running() as (rig, rm):
+        wid = built(rig, rm)
+
+        def why(change=None, **kw) -> str:
+            given = fills()
+            if change:
+                change(given)
+            return said_by(lambda: improve(rig, rm, wid, given, **kw))
+
+        check("사이클 번호", "다음 사이클은 2" in why(no=3), why(no=3))
+        check("파이썬이 아닌 파일", "파이썬 파일만" in why(lambda g: g[2].update(target_files=["a.txt"], items=[item("k", files=["a.txt"])])))
+        check("항목 없는 조각", "섞였다" in why(lambda g: g[2].pop("items")))
+        check("브랜치 지정", "target_branch 를 비운다" in why(target_branch="main"))
+        check("rework", "rework 로 열지 않는다" in why(rework=True))
+        check("시험용 큐에 실제 Redmine", "시험용 Redmine" in why(redmine=None))
+        check("같은 파일의 두 조각은 한 티켓", [t["names"] for t in improve(rig, rm, wid, [
+            fills()[0], RIG.spec("x", target_files=["pkg/n.py"], items=[item("n", target="def g()")])]).draft.tickets] == [["n", "x"]])
+        rig.set_head(f"task/{wid}/base", rig.main)
+        check("머지한 뒤 브랜치가 바뀜", "끝낸 뒤에 바뀌었다" in why(), why())
+        check("아무것도 쓰지 않았다", rig.work(wid)["round"] == 1 and len(CB.read(body(rm, 101)).cycles) == 1)
+    with running() as (rig, rm):
+        wid = rig.register([RIG.spec("a")]).work_id
+        check("티켓 없는 작업", "티켓으로 시작한 작업이 아니다" in said_by(lambda: improve(rig, rm, wid)))
+        r = rig.client.post(f"/api/v1/works/{wid}/reopen", json={"project": RIG.PROJECT, "round": 2, "tickets": True})
+        check("큐도 거절", r.status_code == 409 and "티켓으로 시작한 작업이 아니다" in r.text, r.text)
 
 
 if __name__ == "__main__":

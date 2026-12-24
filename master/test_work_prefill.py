@@ -147,6 +147,83 @@ def test_declared():
     check("바뀐 것이 없으면 비어 있다", P.declared({"pkg/s.py": OLD}, lambda _p: OLD) == [])
 
 
+FILL = '''from abc import ABC, abstractmethod
+from typing import Protocol
+
+
+class Store(Protocol):
+    def save(self) -> None: ...
+
+
+class Inventory(ABC):
+    """가진 물건을 센다."""
+
+    def add(self, item, count: int = 1) -> bool:
+        """물건을 넣는다."""
+        raise NotImplementedError
+
+    def left(self) -> int:
+        """남은 자리."""
+        raise NotImplementedError
+
+    def size(self) -> int:
+        return 3
+
+    @abstractmethod
+    def name(self) -> str:
+        raise NotImplementedError
+
+
+def total(items) -> int:
+    """모두 더한다."""
+    raise NotImplementedError
+'''
+
+
+def job(target: str, file: str = "pkg/i.py") -> dict:
+    return {"id": "A1", "files": [file], "target": target}
+
+
+def names(found) -> list[str]:
+    return [d.name for d in found]
+
+
+def test_empty():
+    files = {"pkg/i.py": FILL, "docs/a.md": "x"}
+    check("빈 함수만 파일 순서로", names(P.empty(files)) == ["Inventory.add", "Inventory.left", "total"], str(P.empty(files)))
+    every = ["Inventory.add", "Inventory.left", "total"]
+    for target, left in (("class Inventory", ["total"]), ("class Inventory(ABC)", ["total"]), ("Inventory", ["total"]),
+                         ("def Inventory.add(self, item, count: int = 1) -> bool", ["Inventory.left", "total"]),
+                         ("`Inventory.add(x=f(1, 2)), Inventory.left()`", ["total"]), ("def total(items: list[int]) -> int", every[:2]),
+                         ("async def total()", every[:2]), ("add", every), ("인벤토리 전체", every), ("class Inv", every), ("", every)):
+        check(f"티켓에 없는 함수 — {target}", names(P.missed(files, [job(target)])) == left, str(P.missed(files, [job(target)])))
+    check("다른 파일의 항목은 맡은 것이 아니다", names(P.missed(files, [job("class Inventory", "pkg/x.py")])) == every)
+    try:
+        P.empty({"pkg/i.py": "def f(:"})
+        said = "읽었다"
+    except ValueError as e:
+        said = str(e)
+    check("못 읽는 파일은 알린다", "pkg/i.py 를 읽지 못해" in said, said)
+
+
+def test_unfilled():
+    def left(text: str, target: str = "class Inventory", was: str = FILL) -> list[str]:
+        return P.unfilled({"pkg/i.py": text}, [job(target)], lambda _p: was)
+
+    done = FILL.replace('물건을 넣는다."""\n        raise NotImplementedError', '물건을 넣는다."""\n        return True')
+    both = done.replace('남은 자리."""\n        raise NotImplementedError', '남은 자리."""\n        return 1')
+    check("덜 채움", left(done) == ["pkg/i.py: Inventory.left: 안쪽이 비어 있다 — 이 티켓에서 채운다"], str(left(done)))
+    check("다 채우면 통과", left(both) == [], str(left(both)))
+    check("맡지 않은 빈 함수는 둔다", left(done, "Inventory.add") == [])
+    helper = both + "\n\ndef helper():\n    raise NotImplementedError\n"
+    check("새로 만들고 비워 둠", len(left(helper)) == 1 and "helper" in left(helper)[0], str(left(helper)))
+    check("새 파일", len(left(FILL, was="")) == 3)
+    check("깨진 파일", "읽지 못해" in left("def f(:")[0])
+    got = P.filled({"pkg/i.py": done}, lambda _p: FILL)
+    check("채운 함수", names(got) == ["Inventory.add"] and got[0].about == "물건을 넣는다.", str(got))
+    check("지운 함수는 채운 것이 아니다", P.filled({"pkg/i.py": "X = 1\n"}, lambda _p: FILL) == [])
+
+
 if __name__ == "__main__":
     for fn in [v for k, v in list(globals().items()) if k.startswith("test_")]:
         fn()

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ...context_search.paths import resolve
 # [DOC] #734: `get_code` 도구와 `generate.dispatch` import 는 요청자가 골조에서 걷었다(사용자 결정 2026-10-05 ①).
-from ...work.register import RegisterError, TaskSpec, register_work
+from ...work.register import RegisterError, TaskSpec, improve_work, register_work
 from ..config import ConfigError, Registry, projects_root
 from ..logic import list_projects, list_workshops, register_project, remove_workshop, set_active, set_workshop
 from ..workshop_check import check_project_workshops
@@ -300,6 +300,49 @@ def register_work_tool(
         # 그 결과를 읽기만 하다 끝난다. 🔴 사실만 싣는다(명령형 없음) — 무엇을 하나는 스킬 몫이다.
         out["wait"] = _wait_command(got.work_id)
         out["wait_note"] = WAIT_NOTE
+    return json.dumps(out, ensure_ascii=False)
+
+
+@mcp.tool()
+def improve_work_tool(
+    work_id: str,
+    round: int,  # noqa: A002 — 큐·요청자 도구와 같은 이름이다
+    specs_json: str,
+    project: str = "",
+    target_branch: str = "",
+    worker_mode: str = "",
+    draft: str = "",
+) -> str:
+    """이미 있는 분산 작업의 다음 사이클(라운드)을 연다. 새 작업은 register_work_tool 이다.
+
+    티켓 작업(#1405)은 두 번 부른다. draft 를 비우면 아무것도 쓰지 않고 초안을 돌려준다 — tickets 는 티켓 본문,
+    not_assigned 는 비어 있는데 어느 티켓에도 없는 함수다. 사용자가 확정하면 같은 내용에 그 draft 값을 더해 다시 부른다.
+    앞 사이클이 「완료」이고 메인 작업 브랜치가 그대로일 때만 열린다. 도중에 끊기면 같은 요청을 다시 부른다.
+
+    Args:
+        work_id: 이어 갈 분산 작업
+        round: 여는 사이클 번호. 지금 번호 + 1 이고, 다르면 거절한다.
+        specs_json: 태스크 명세 JSON 배열. 형식은 register_work_tool 과 같다. 티켓 작업은 모든 조각에 items 를 적고,
+            이어져 있지만 따로 채울 클래스는 separate 에 상대의 stem 을 적는다. 티켓 없는 작업에는 items 를 적지 않는다.
+        project: 비우면 지금 마운트된 프로젝트
+        target_branch: 티켓 작업이면 비운다
+        worker_mode: 비우면 작업에 저장된 값을 그대로 쓴다
+        draft: 사용자가 확정한 초안의 값. 내용이 달라졌으면 거절한다.
+    """
+    try:
+        raw = json.loads(specs_json)
+        if not isinstance(raw, list):
+            raise RegisterError("specs_json 은 배열이어야 한다")
+        got = improve_work(work_id, [TaskSpec(**s) for s in raw], round=round, paths=resolve(project),
+                           target_branch=target_branch, worker_mode=worker_mode, draft=draft)
+    except (RegisterError, ConfigError, ValueError, TypeError) as e:
+        return _fail(e)
+    if got.draft:
+        return json.dumps(got.draft_reply(), ensure_ascii=False)
+    out = {"ok": got.ok, "work_id": got.work_id, "round": got.round, "summary": got.summary(),
+           "tasks": [{"stem": t.stem, "task_id": t.task_id, "error": t.error} for t in got.tasks]}
+    if got.ok:
+        out.update(wait=_wait_command(got.work_id), wait_note=WAIT_NOTE)
     return json.dumps(out, ensure_ascii=False)
 
 

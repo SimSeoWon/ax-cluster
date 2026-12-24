@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from dataclasses import dataclass
 
 from . import pyskel
@@ -188,3 +189,83 @@ def render(items: list[Declared]) -> str:
         depth = "  " * d.name.count(".")
         out.append(f"{depth}- {'신규' if d.new else '변경'} `{d.text}`" + (f" — {d.about}" if d.about else " — 설명 없음"))
     return "\n".join(out)
+
+
+# ── 다음 사이클 — 비워 둔 함수를 채운다 (`#1405`) ─────────────────────────
+
+# 하위 티켓의 「지킬 것」 맨 앞에 싣는다
+FILL_RULES = """이 티켓은 앞 사이클에서 비워 둔 함수의 안쪽을 채운다.
+
+- 항목이 가리키는 함수는 모두 채운다. `raise NotImplementedError` 를 남기지 않는다.
+- 이미 있는 클래스와 함수의 이름 · 인자 · 돌려주는 값은 바꾸지 않는다. 다른 티켓이 그것을 보고 동시에 일한다.
+- 안에서만 쓰는 보조 함수는 더할 수 있다.
+- 이 티켓에 없는 클래스의 함수는 아직 비어 있을 수 있다. 채우지 말고, 선언과 설명을 믿고 부른다.
+- 선언을 바꿔야만 할 수 있으면 짐작하지 말고 무엇을 왜 바꿔야 하는지 적어 할 수 없다고 보고한다."""
+
+_BLANK_ON_PURPOSE = {"abstractmethod", "overload"}
+
+
+def _last(node) -> str:
+    """`a.b.C[T]` 의 C."""
+    while isinstance(node, (ast.Subscript, ast.Call)):
+        node = node.value if isinstance(node, ast.Subscript) else node.func
+    return node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")
+
+
+def empty(files: dict) -> list[Declared]:
+    """안쪽이 빈 함수. 추상 함수와 Protocol 처럼 원래 비워 두는 것은 뺀다. 파이썬 파일만 본다."""
+    out = []
+    for path, text in files.items():
+        if not path.endswith(".py"):
+            continue
+        tree, why = pyskel.parse(text or "")
+        if tree is None:
+            raise ValueError(f"{path} 를 읽지 못해 빈 함수를 찾을 수 없다 — {why}")
+        scopes = _scopes(tree)
+        protocols = {name for name, nodes in _named(scopes, ast.ClassDef).items()
+                     if any(_last(b) == "Protocol" for n in nodes for b in n.bases)}
+        found = [(f.lineno, Declared(path, name, _head(f), _about(f), False))
+                 for name, fns in _named(scopes, DEFS).items() if name.rpartition(".")[0] not in protocols
+                 for f in fns if pyskel._is_stub(f) and not _BLANK_ON_PURPOSE & {_last(d) for d in f.decorator_list}]
+        out += [d for _, d in sorted(found, key=lambda p: p[0])]
+    return out
+
+
+def _targets(text: str) -> set[str]:
+    """항목의 대상이 가리키는 이름들. `class Shop(Base)` · `Shop.buy(item) -> bool` · `def f(), def g()` 를 읽는다."""
+    text, was = str(text or "").replace("`", ""), None
+    while text != was:
+        text, was = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", "", text), text
+    text = re.sub(r"->\s*[\w.]+", "", text)
+    heads = (re.match(r"\s*(?:async\s+)?(?:class\s+|def\s+)?([^\W\d][\w.]*)", part) for part in re.split(r"[,·\n]", text))
+    return {m.group(1).strip(".") for m in heads if m}
+
+
+def assigned(d: Declared, items) -> bool:
+    """항목이 이 함수나 그 함수를 품은 클래스를 가리키나."""
+    parts = d.name.split(".")
+    mine = {".".join(parts[:i]) for i in range(1, len(parts) + 1)}
+    return any(d.file in (it.get("files") or []) and mine & _targets(it.get("target")) for it in items)
+
+
+def missed(files: dict, items) -> list[Declared]:
+    """비어 있는데 어느 항목도 가리키지 않는 함수."""
+    return [d for d in empty(files) if not assigned(d, items)]
+
+
+def unfilled(files: dict, items, baseline) -> list[str]:
+    """채우지 않은 함수의 위반 문장들 — 맡은 것과, 이번에 새로 만들고 비워 둔 것."""
+    try:
+        had = {(d.file, d.name) for d in empty({p: baseline(p) or "" for p in files})}
+        return [f"{d.file}: {d.name}: 안쪽이 비어 있다 — 이 티켓에서 채운다" for d in empty(files)
+                if assigned(d, items) or (d.file, d.name) not in had]
+    except ValueError as e:
+        return [str(e)]
+
+
+def filled(files: dict, baseline) -> list[Declared]:
+    """고치기 전에는 비어 있었고 지금은 채운 함수."""
+    left = {(d.file, d.name) for d in empty(files)}
+    here = {path: set(_named(_scopes(pyskel.parse(text)[0]), DEFS)) for path, text in files.items() if path.endswith(".py")}
+    return [d for d in empty({p: baseline(p) or "" for p in files})
+            if (d.file, d.name) not in left and d.name in here[d.file]]

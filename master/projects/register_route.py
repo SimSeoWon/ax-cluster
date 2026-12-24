@@ -194,6 +194,7 @@ def _run(payload: dict, *, improve: bool = False) -> dict:
                 worker_mode=str(payload.get("worker_mode") or ""),
                 rework=payload.get("rework", False),
                 expected_base_commit=payload.get("expected_base_commit", ""),
+                draft=str(payload.get("draft") or ""),
             )
         else:
             got = register_work(
@@ -213,7 +214,7 @@ def _run(payload: dict, *, improve: bool = False) -> dict:
         #    그대로 요청자에게 넘긴다. 이 저장소의 거절 관례이고, `.33` 이 읽고 고치는 자리다.
         return {"ok": False, "reason": "improve_refused" if improve else "register_refused",
                 "work_id": work_id, "error": str(e)}
-    if want and got.draft:
+    if (want or any(s.items for s in specs)) and got.draft:
         return got.draft_reply()
     return {"ok": bool(got.ok), "work_id": got.work_id, "summary": got.summary(),
             "round": got.round, "improved": bool(improve),

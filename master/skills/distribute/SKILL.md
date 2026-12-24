@@ -145,8 +145,8 @@ Claude에서는 제공된 위임 도구와 실제 등록 에이전트 역할을 
 
 작업 항목(`items`)이 있는 등록에서 새로 만들거나 고칠 클래스가 둘 이상이면, 클래스와 서로 부르는 선언만 먼저 만드는
 0단계를 쓸지 사용자에게 묻고 `prefill` 에 답을 적는다. 비우면 등록이 멈춘다. 초안 확정 · 선언 확인 · 머지 순서는
-[`ax-plan/reference/prefill.md`](../ax-plan/reference/prefill.md) 를 읽고 따른다. 0단계는 아래 `advance_work` 를 직접 부르지
-않고 그 문서의 마무리 명령을 쓴다.
+[`ax-plan/reference/prefill.md`](../ax-plan/reference/prefill.md) 를 읽고 따른다. 0단계와 그
+다음 사이클(`#1405`)은 아래 `advance_work` 를 직접 부르지 않고 그 문서의 마무리 명령을 쓴다.
 
 ### 실제 호출 표면
 
@@ -154,9 +154,9 @@ Claude에서는 제공된 위임 도구와 실제 등록 에이전트 역할을 
   target_branch, project, prefill, parent_issue, draft)`. `specs_json`은 `TaskSpec` 배열이며 target/header 파일, 골조,
   동결 계약, 의존 관계, 필요한 능력을 명시한다. code에 `requires=["ue5"]`를 붙이지 않는다.
 - 등재 서비스는 Git 브랜치 생성·골조 커밋을 하지 않는다. 요청자 역할이 수행한다.
-- 최초 등재와 개선 요청을 구분한다. 개선은 `master.work.register.improve_work`의
-  `work_id`, `round=현재+1`, specs와 현재 base를 사용한다. 현재 MCP에 개선 도구가 없다면
-  있다고 가정하지 말고 실제 모듈 호출 계약·큐 인증을 확인한다.
+- 최초 등재와 개선 요청을 구분한다. 개선은 `ax-projects:improve_work_tool(work_id, round, specs_json, project,
+  target_branch, worker_mode, draft)` 이고 `round` 는 현재+1 이다. 골조 실패의 재작업(`rework`)은 이 도구에 없다 —
+  `master.work.register.improve_work` 의 실제 호출 계약·큐 인증을 확인하고 쓴다.
 - 마스터 Python 구현은 `master.work.register`, `master.work.review`에 있다.
   요청자 배달본은 `.ax/lib`의 `axmaster`와 실제 `ax-client` 도구를 사용한다.
 - 라운드 통합은 `review.fetch_work`로 work/tasks를 확인하고 `review.advance_work(...,

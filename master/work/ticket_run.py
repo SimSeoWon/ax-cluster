@@ -38,6 +38,25 @@ def prefill_check(task_id: str, baseline, *, log):
     return look
 
 
+def fill_check(task_id: str, items, baseline, *, log):
+    """커밋 전에 맡은 함수를 다 채웠나 보는 검사 (`#1405`)."""
+    def look(files: dict) -> list[str]:
+        bad = prefill.unfilled(files, items, baseline)
+        log(f"[prefill] {task_id} 채우기 검사 — " + (f"위반 {len(bad)}건: {'; '.join(bad[:3])}" if bad else "통과"))
+        return bad
+    return look
+
+
+def commit_check(task: dict, baseline, *, log):
+    """이 태스크에 맞는 커밋 전 검사. 0단계도 다음 사이클 티켓도 아니면 None."""
+    task_id = str(task.get("task_id") or task.get("id") or "")
+    if is_prefill(task):
+        return prefill_check(task_id, baseline, log=log)
+    if ticket_id(task) and int(task.get("round") or 1) > 1:
+        return fill_check(task_id, (task.get("task_data") or {}).get("items") or [], baseline, log=log)
+    return None
+
+
 def _path(task_id: str) -> str:
     return f"/api/v1/tasks/{task_id}/ticket"
 

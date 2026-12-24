@@ -253,7 +253,8 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         r = reopen_work(idx, work_id=work_id,
                         expected_round=int((payload or {}).get("round") or 0),
                         worker_mode=str((payload or {}).get("worker_mode") or ""),
-                        rework=(payload or {}).get("rework") is True)
+                        rework=(payload or {}).get("rework") is True,
+                        tickets=(payload or {}).get("tickets") is True)
         if not r.get("ok"):
             # [중요] 409 다 — 요청은 멀쩡하고 **상태가 안 맞는 것**이다(400 이 아니다).
             raise HTTPException(409, r)

@@ -51,6 +51,10 @@ class Plan:
     phase: str = ""             # 0단계면 `TB.PREFILL`
     parent: int = 0             # 부모로 쓸 이미 있는 일감. 0 이면 새로 만든다
     version: str = ""           # 그 일감의 마일스톤
+    cycle: int = 1
+    left: tuple = ()            # 비어 있는데 어느 티켓에도 없는 함수 (`#1405`)
+    opened: bool = False        # 큐가 이미 이 사이클로 열려 있나 — 끊긴 요청을 이어서 한다
+    have: tuple[str, ...] = ()  # 그때 이미 등록된 조각
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,8 @@ class Draft:
     parent: int
     tickets: tuple[dict, ...]
     notices: tuple[str, ...]
+    cycle: int = 1
+    left: tuple[str, ...] = ()
 
 
 def items_of(stem: str, raw) -> tuple[TB.Item, ...]:
@@ -172,16 +178,7 @@ def prepare(paths, specs, request: str, target_branch: str = "", *, want_prefill
         if lone:
             raise WorkTicketError(f"separate 는 작업 항목이 있는 등록에서만 쓴다 — {', '.join(lone)}")
         return None
-    if len(having) != len(specs):
-        raise WorkTicketError("작업 항목이 있는 조각과 없는 조각이 섞였다 — 항목이 없는 조각: "
-                              + ", ".join(s.stem for s in specs if not s.items))
-    if target_branch.strip():
-        raise WorkTicketError("작업 항목이 있는 등록은 메인 작업 브랜치를 직접 만든다 — target_branch 를 비운다")
-    cfg = ProjectConfig.load(paths.config)
-    if not cfg.requester_is_master:
-        raise WorkTicketError(f"작업 항목은 요청자가 마스터인 프로젝트만 받는다 — `{paths.name}` 은 아니다")
-    if not cfg.redmine_project:
-        raise WorkTicketError(f"`{paths.name}` 의 `redmine.project` 가 비었다 — 다른 프로젝트로 대신하지 않는다")
+    cfg = _usable(paths, specs, target_branch)
     phase, version = _check_phase(specs, want_prefill, parent_issue), ""
     if parent_issue:
         issue, why = TK.usable_parent(parent_issue, project=cfg.redmine_project, rm=rm)
@@ -191,6 +188,105 @@ def prepare(paths, specs, request: str, target_branch: str = "", *, want_prefill
     rev = twin_base.remote_heads(paths).get(cfg.branch, "")
     if not rev:
         raise WorkTicketError(f"원격에 `{cfg.branch}` 이 없어 시작 리비전을 정할 수 없다")
+    groups, merged = _grouped(specs, rev, rules=prefill.RULES if phase else "", phase=phase)
+    try:
+        TB.render(_parent("check", request, paths.name, rev, groups, merged))
+    except TB.TicketError as e:
+        raise WorkTicketError(f"부모 티켓으로 쓸 수 없다 — {e}") from e
+    notices = _check_links(paths, groups)
+    if cfg.last_indexed_commit != rev:
+        notices.append(f"의존 그래프는 {(cfg.last_indexed_commit or '모르는 리비전')[:8]} 기준이고 시작 리비전은 {rev[:8]} 이다")
+    notices += _too_many(groups, merged)
+    return Plan(rev, groups, merged, notices, phase, parent_issue, version)
+
+
+def _queue_state(work_id: str, no: int, *, get) -> tuple[dict, dict[str, dict]]:
+    """큐의 작업 레코드와, 이미 이 사이클로 열려 있으면 등록된 조각들(이름 → 명세)."""
+    got = get(f"/api/v1/works/{work_id}") or {}
+    work, data = got.get("work") or {}, got.get("task_data") or {}
+    if not work:
+        raise WorkTicketError(f"큐에 {work_id} 가 없다")
+    if not work.get("tickets"):
+        raise WorkTicketError(f"{work_id} 는 티켓으로 시작한 작업이 아니다 — 작업 항목은 쓸 수 없다")
+    now, status = int(work.get("round") or 1), work.get("merge_status")
+    if (now, status) == (no, "in_progress"):
+        rows = [t for t in got.get("tasks") or [] if int(t.get("round") or 1) == no]
+        return work, {str((data.get(t["task_id"]) or {}).get("stem") or t["task_id"]): data.get(t["task_id"]) or {} for t in rows}
+    if now + 1 != no:
+        raise WorkTicketError(f"사이클 번호가 어긋난다 — 받은 값 {no}, 다음 사이클은 {now + 1} 이다")
+    if status != "ready_for_review":
+        raise WorkTicketError(f"사이클 {now} 이 아직 끝나지 않았다 (큐 상태 {status or '없음'})")
+    return work, {}
+
+
+def _base_files(paths, section: CB.Section, start: str, end: str, names) -> dict[str, str]:
+    """메인 작업 브랜치 끝의 파이썬 본문 — 이 작업이 지금까지 바꾼 파일과 이번 조각의 파일."""
+    try:
+        attempt._git(paths.repo, "fetch", "origin", f"refs/heads/{section.main_branch}")
+        changed = attempt._git(paths.repo, "diff", "--name-only", "--no-renames", "-z", start, end).split("\0")
+        there = set(attempt._git(paths.repo, "ls-tree", "-r", "--name-only", "-z", end).split("\0"))
+        want = [f for f in dict.fromkeys([*changed, *names]) if f in there and f.endswith(".py")]
+        return {f: attempt._git(paths.repo, "show", f"{end}:{f}") for f in want}
+    except attempt.GitError as e:
+        raise WorkTicketError(f"메인 작업 브랜치의 파일을 읽지 못했다 — {str(e)[:200]}") from e
+
+
+def prepare_next(paths, specs, work_id: str, no: int, *, target_branch: str = "", get, rm=None) -> tuple[dict, Plan]:
+    """다음 사이클 요청을 쓰기 전에 검사하고 묶는다 (`#1405`) → (큐의 작업 레코드, 계획).
+
+    앞 사이클이 「완료」이고 메인 작업 브랜치가 그 끝 리비전 그대로일 때만 연다.
+    """
+    if rm is None:
+        from master import redmine as rm
+    _usable(paths, specs, target_branch)
+    work, have = _queue_state(work_id, no, get=get)
+    issue = int(work.get("redmine_issue_id") or 0)
+    if not issue:
+        raise WorkTicketError("큐에 부모 일감 번호가 없다")
+    parent, section = _load_parent(rm, issue, work_id)
+    opened = int(work.get("round") or 1) == no
+    if opened and section.cycles[-1].no == no:
+        raise WorkTicketError(f"사이클 {no} 은 이미 열려 있다 — 부모 일감 #{issue}")
+    last = section.cycles[-1]
+    if last.no != no - 1 or last.state != CB.DONE:
+        raise WorkTicketError(f"사이클 {last.no} 이 「{last.state}」다 — 「{CB.DONE}」된 뒤에 다음 사이클을 연다")
+    tip = twin_base.remote_heads(paths).get(section.main_branch, "")
+    if tip != last.end_rev:
+        raise WorkTicketError(f"메인 작업 브랜치가 사이클 {last.no} 을 끝낸 뒤에 바뀌었다 — 끝 {last.end_rev[:8]} · 지금 {tip[:8] or '없음'}")
+    other = [f for s in specs for f in work_groups.files_of(s) if not f.endswith(".py")]
+    if other:
+        raise WorkTicketError(f"다음 사이클은 파이썬 파일만 받는다 — {', '.join(other)}")
+    groups, merged = _grouped(specs, tip, rules=prefill.FILL_RULES)
+    changed = [s.stem for s in merged if s.stem in have and have[s.stem].get("items") != s.items]
+    extra = [n for n in have if n not in {s.stem for s in merged}]
+    if changed or extra:
+        raise WorkTicketError("이미 등록된 조각과 내용이 다르다 — " + ", ".join(changed + extra))
+    files = _base_files(paths, section, parent.start_rev, tip, [f for g in groups for f in g.files])
+    try:
+        left = prefill.missed(files, [{**d, "files": [_rel(f) for f in d["files"]]} for s in merged for d in s.items])
+    except ValueError as e:
+        raise WorkTicketError(str(e)) from e
+    notices = _check_links(paths, groups) + _too_many(groups, merged)
+    return work, Plan(tip, groups, merged, notices, parent=issue, cycle=no, left=tuple(left), opened=opened, have=tuple(have))
+
+
+def _usable(paths, specs, target_branch: str) -> ProjectConfig:
+    """작업 항목을 받을 수 있는 요청인가 → 프로젝트 설정."""
+    if not all(s.items for s in specs):
+        raise WorkTicketError("작업 항목이 있는 조각과 없는 조각이 섞였다 — 항목이 없는 조각: "
+                              + ", ".join(s.stem for s in specs if not s.items))
+    if target_branch.strip():
+        raise WorkTicketError("작업 항목이 있는 등록은 메인 작업 브랜치를 직접 만든다 — target_branch 를 비운다")
+    cfg = ProjectConfig.load(paths.config)
+    if not cfg.requester_is_master:
+        raise WorkTicketError(f"작업 항목은 요청자가 마스터인 프로젝트만 받는다 — `{paths.name}` 은 아니다")
+    if not cfg.redmine_project:
+        raise WorkTicketError(f"`{paths.name}` 의 `redmine.project` 가 비었다 — 다른 프로젝트로 대신하지 않는다")
+    return cfg
+
+
+def _grouped(specs, rev: str, *, rules: str = "", phase: str = "") -> tuple[list, list]:
+    """조각을 티켓으로 묶고, 티켓으로 쓸 수 있는 글인지 본다 → (묶음, 묶음마다 명세 하나)."""
     for s in specs:
         files = work_groups.files_of(s)
         for it in items_of(s.stem, s.items):
@@ -202,8 +298,8 @@ def prepare(paths, specs, request: str, target_branch: str = "", *, want_prefill
     except work_groups.GroupError as e:
         raise WorkTicketError(str(e)) from e
     merged = [work_groups.merge(g) for g in groups]
-    if phase:
-        merged = [replace(s, contracts=f"{prefill.RULES}\n\n{s.contracts}") for s in merged]
+    if rules:
+        merged = [replace(s, contracts=f"{rules}\n\n{s.contracts}".rstrip()) for s in merged]
         for s in merged:
             s.phase = phase
     for s in [*specs, *merged]:                           # 조각마다 먼저 본다 — 합친 글에서는 어느 조각인지 모른다
@@ -211,27 +307,26 @@ def prepare(paths, specs, request: str, target_branch: str = "", *, want_prefill
             TB.render(_child("check", 1, "base", rev, "work", vars(s)))
         except TB.TicketError as e:
             raise WorkTicketError(f"{s.stem}: 티켓으로 쓸 수 없다 — {e}") from e
-    try:
-        TB.render(_parent("check", request, paths.name, rev, groups, merged))
-    except TB.TicketError as e:
-        raise WorkTicketError(f"부모 티켓으로 쓸 수 없다 — {e}") from e
-    notices = _check_links(paths, groups)
-    if cfg.last_indexed_commit != rev:
-        notices.append(f"의존 그래프는 {(cfg.last_indexed_commit or '모르는 리비전')[:8]} 기준이고 시작 리비전은 {rev[:8]} 이다")
-    notices += [f"{s.stem}: 파일이 {len(g.files)}개다. 비용을 재 본 묶음은 {work_groups.MEASURED_FILES}개까지다"
-                for g, s in zip(groups, merged) if len(g.files) > work_groups.MEASURED_FILES]
-    return Plan(rev, groups, merged, notices, phase, parent_issue, version)
+    return groups, merged
+
+
+def _too_many(groups, merged) -> list[str]:
+    return [f"{s.stem}: 파일이 {len(g.files)}개다. 비용을 재 본 묶음은 {work_groups.MEASURED_FILES}개까지다"
+            for g, s in zip(groups, merged) if len(g.files) > work_groups.MEASURED_FILES]
 
 
 def draft(title: str, request: str, plan: Plan) -> Draft:
     """확정받을 하위 티켓 초안. 작업 위치는 발행할 때 정해지므로 뺀다."""
     tickets = []
     for g, s in zip(plan.groups, plan.specs):
-        body = TB.render(_child("draft", 1, "base", plan.start_rev, "work", vars(s)))
+        body = TB.render(_child("draft", plan.cycle, "base", plan.start_rev, "work", vars(s)))
         body = body[body.index(TB.CHILD_HEADS[1]):body.rindex("<!-- ax:ticket")].rstrip()
         tickets.append({"names": list(g.names), "files": list(g.files), "body": body})
-    seen = json.dumps([title, request, plan.parent, tickets], ensure_ascii=False, sort_keys=True)
-    return Draft(hashlib.sha256(seen.encode()).hexdigest()[:12], plan.parent, tuple(tickets), tuple(plan.notices))
+    left = tuple(f"{d.file} {d.name}" + (f" — {d.about}" if d.about else "") for d in plan.left)
+    more = [plan.cycle, plan.start_rev, left] if plan.cycle > 1 else []
+    seen = json.dumps([title, request, plan.parent, tickets, *more], ensure_ascii=False, sort_keys=True)
+    return Draft(hashlib.sha256(seen.encode()).hexdigest()[:12], plan.parent, tuple(tickets), tuple(plan.notices),
+                 plan.cycle, left)
 
 
 def open_branch(paths, branch: str, rev: str) -> None:
@@ -274,6 +369,17 @@ def open_work(paths, work_id: str, *, title: str, request: str, plan: Plan, main
     if not saved["ok"]:
         raise WorkTicketError(f"부모 일감 #{got['id']} 에 사이클 섹션을 쓰지 못했다 — {saved['why']}")
     return got["id"]
+
+
+def add_cycle(plan: Plan, *, rm=None) -> None:
+    """부모 일감에 다음 사이클 「준비」를 더한다.
+
+    [중요] 조각을 다 등록한 뒤에 부른다. 파견은 섹션과 큐의 사이클이 같을 때만 시작하므로(`open_cycle`), 이것이 없으면
+    등록하는 도중에 깨어난 파견이 앞쪽 조각만 가지고 시작한다.
+    """
+    saved = CB.save(plan.parent, lambda old: old if old.cycles[-1].no == plan.cycle else CB.add(old), rm=rm)
+    if not saved["ok"]:
+        raise WorkTicketError(f"부모 일감 #{plan.parent} 에 사이클 {plan.cycle} 을 더하지 못했다 — {saved['why']}")
 
 
 def release(issue: int, work_id: str, *, rm=None) -> str:

@@ -222,8 +222,9 @@ class Registered:
     def draft_reply(self) -> dict:
         """초안만 만든 호출의 응답 — 등록 도구와 통로가 같이 쓴다 (`#1396`)."""
         d = self.draft
+        more = {"cycle": d.cycle, "not_assigned": list(d.left)} if d.cycle > 1 else {}
         return {"ok": True, "registered": False, "draft": d.id, "parent_issue": d.parent, "tickets": list(d.tickets),
-                "notices": list(d.notices),
+                "notices": list(d.notices), **more,
                 "note": "아직 아무것도 등록하지 않았다. 확정한 뒤 같은 내용에 draft 를 더해 다시 부르면 등록한다"}
 
     @property
@@ -644,6 +645,8 @@ def improve_work(
     expected_base_commit: str = "",
     getter=None,
     base_runner=None,
+    redmine=None,                       # `#1405` 티켓을 쓸 Redmine. 큐를 주입하면 이것도 주입한다
+    draft: str = "",                    # `#1405` 사용자가 확정한 초안의 id
 ) -> Registered:
     """🔴 **분산작업 개선요청 — 이미 있는 work 을 다음 라운드로 연다** (사용자 결정 2026-09-05).
 
@@ -669,6 +672,8 @@ def improve_work(
 
     [주의] **`target_branch` 를 안 실으면 큐에 저장된 값을 쓴다** — 여기서 유도해 덮어쓰면
     ⑺ 이 전진시킨 브랜치가 조용히 `task/<work_id>/base` 로 원복된다.
+
+    작업 항목이 있으면 티켓 작업의 다음 사이클이다(`#1405`). `draft` 없이 부르면 아무것도 쓰지 않고 초안만 돌려준다.
     """
     wid = (work_id or "").strip()
     if not wid:
@@ -677,8 +682,11 @@ def improve_work(
             "새 작업이면 `register_work(title=…, specs=[…])` 를 쓴다")
     if not specs:
         raise RegisterError("등록할 태스크가 없다")
-    if any(s.items or s.separate for s in specs):
-        raise RegisterError("작업 항목은 새 분산 작업의 등록에서만 받는다")
+    tickets = any(s.items or s.separate for s in specs)
+    if tickets and rework:
+        raise RegisterError("작업 항목이 있는 요청은 rework 로 열지 않는다")
+    if draft and not tickets:
+        raise RegisterError("draft 는 작업 항목이 있는 요청에서만 쓴다")
     if int(round or 0) < 2:
         raise RegisterError(
             f"round={round!r} — 개선요청의 라운드는 2 이상이다(라운드 1은 **등록**이다). "
@@ -720,6 +728,10 @@ def improve_work(
     #    성립하지 않는다. 없으면 조각이 갈라질 자리가 없다.
     if require_base is None:
         require_base = True
+    if tickets:
+        return _next_cycle(wid, specs, int(round), paths=paths, target_branch=target_branch, queue_url=queue_url,
+                           token=token, poster=poster, post=post, patcher=patcher, getter=getter, redmine=redmine,
+                           draft=draft, worker_mode=worker_mode, prep=_prep)
 
     # ── ① 승격 (큐가 판정한다) ──────────────────────────────────────────────
     got = post(f"{queue_url}/api/v1/works/{wid}/reopen",
@@ -741,6 +753,50 @@ def improve_work(
             f"{e}\n[중요] 라운드 {opened} 등재가 실패했다 — work {wid} 는 **그대로 둔다**"
             f"(종결시키지 않는다). 같은 개선요청을 다시 부르면 이어서 등재한다") from e
     r.round = opened
+    return r
+
+
+def _next_cycle(wid: str, specs, no: int, *, paths, target_branch, queue_url, token, poster, post, patcher, getter,
+                redmine, draft: str, worker_mode: str, prep: dict) -> Registered:
+    """티켓 작업의 다음 사이클 (`#1405`) — 초안을 보이고, 확정한 초안과 같을 때만 연다.
+
+    도중에 끊기면 같은 요청을 다시 부른다. 이미 된 것은 건너뛴다.
+    """
+    if poster is not None and (redmine is None or getter is None):
+        raise RegisterError("시험용 큐에는 시험용 Redmine 과 조회 함수를 함께 준다")
+    get = getter or (lambda url: _post(url, {}, token=token, method="GET"))
+    try:
+        work, plan = work_tickets.prepare_next(paths, specs, wid, no, target_branch=target_branch,
+                                               get=lambda path: get(f"{queue_url}{path}"), rm=redmine)
+        shown = work_tickets.draft(str(work.get("title") or ""), str(work.get("original_request") or ""), plan)
+    except (work_tickets.WorkTicketError, work_tickets.TB.TicketError, twin_base.TwinBaseError) as e:
+        raise RegisterError(str(e)) from e
+    if not draft:
+        return Registered(work_id="", tasks=[], notices=plan.notices, draft=shown)
+    if draft != shown.id:
+        raise RegisterError(f"확정한 초안과 내용이 다르다 (확정 {draft} · 지금 {shown.id}) — 초안을 다시 보이고 확정받는다")
+    again = "같은 요청을 다시 부르면 이어서 한다"
+    try:
+        if not plan.opened:
+            got = post(f"{queue_url}/api/v1/works/{wid}/reopen",
+                       {"project": paths.name, "round": no, "worker_mode": worker_mode, "tickets": True})
+            if isinstance(got, dict) and got.get("ok") is False:
+                raise RegisterError(str(got.get("error") or got))
+        rest = [s for s in plan.specs if s.stem not in plan.have]
+        r = _register_after_create(wid, rest, paths=paths, target_branch=str(work.get("target_branch") or ""),
+                                   queue_url=queue_url, token=token, post=post, patcher=patcher, require_base=True, **prep)
+        r.round, r.notices = no, plan.notices
+        if r.failed:
+            raise RegisterError("조각을 등록하지 못했다 — " + " · ".join(f"{t.stem}: {t.error}" for t in r.failed))
+        work_tickets.add_cycle(plan, rm=redmine)
+    except Exception as e:                                  # noqa: BLE001 — 어디서 끊겼든 이어서 할 수 있다고 알린다
+        raise RegisterError(f"사이클 {no} 을 다 열지 못했다 — {e} · {again}") from e
+    if poster is None:                  # 등록 때의 신호는 사이클을 더하기 전이라 거절됐을 수 있다. 다시 깨운다
+        from .autodispatch import note_trigger
+        try:
+            note_trigger(wid, paths.name)
+        except OSError as e:
+            r.notices.append(f"파견을 바로 깨우지 못했다 — 10분 안에 타이머가 시작한다 ({e})")
     return r
 
 
