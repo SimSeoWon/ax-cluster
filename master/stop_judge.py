@@ -42,11 +42,23 @@ def _stop_check(root, *, active_issue, verdict: dict | None, session: str = "") 
         if isinstance(got, dict):
             return got
         n, v, tasks, reason = got
+        bound = bool(pending) or _worked_on(data, session, n)
         count = _count_block(root, data, session)
         if count is None:
             return {"block": False, "reason": f"#{n} 연속 차단 상한 {MAX_BLOCKS} — 통과(기록됨)", "overflow": True}
     return {"block": True, "reason": f"{reason} ({count}/{MAX_BLOCKS})", "issue_id": n,
-            "verdict": v, "tasks": tasks, "session_bound": bool(pending)}
+            "verdict": v, "tasks": tasks, "session_bound": bound}
+
+
+def _worked_on(data: dict, session: str, n) -> bool:
+    """이 세션이 그 일감으로 등록한 질문이 장부에 있는가 — 질문의 상태·단계는 가리지 않는다(`#1431`).
+
+    세션이 비어 있으면 작업 중으로 보지 않는다. 다른 세션·다른 일감의 질문은 세지 않는다.
+    """
+    if not session or n is None:
+        return False
+    return any(q.get("session") == session and str(q.get("issue_id")) == str(n)
+               for q in data.get("questions", []))
 
 
 def _stop_context(data: dict, session: str):
