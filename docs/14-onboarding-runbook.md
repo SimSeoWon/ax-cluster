@@ -324,8 +324,8 @@ Python 절대경로·배달 런처 경로를 확인한다. 이 등록 검사는 
 
 지휘자 모드가 `claude`이면 준비 검사와 실제 실행 직전에 워커에서 `claude auth status`를 확인한다
 (`master/work/conductor_auth.py`). 결과는 워커 계정 홈의 `.cache/ax-dispatch/claude-auth.json`에
-시각·성공 여부·정규화한 사유로 남고, **검사 후 24시간 미만이면 성공·실패를 그대로 재사용한다**
-(달력 날짜 기준이 아니다). Windows도 해당 계정 홈의 같은 상대 경로다. 기록 누락·손상·미래 시각·
+시각·성공 여부·정규화한 사유로 남고, **검사 후 24시간 미만이면 성공 기록을 그대로 재사용한다**
+(달력 날짜 기준이 아니다). 실패 기록은 재사용하지 않고 다시 확인한다. Windows도 해당 계정 홈의 같은 상대 경로다. 기록 누락·손상·미래 시각·
 계정 불일치는 재검사한다. 인증 복구 로그인은 **자동으로 하지 않는다**.
 
 실패하면 사람이 그 워커에서 다시 로그인한다:
@@ -334,21 +334,18 @@ Python 절대경로·배달 런처 경로를 확인한다. 이 등록 검사는 
                    인증 페이지는 사람의 PC 브라우저에서 연다(TTY 는 사용자 터미널)
     Windows       해당 계정(janus / user)으로 claude auth login
 
-로그인 뒤 실패 캐시가 남아 있으므로 **강제 재검사**로 캐시를 갱신한다:
+로그인하면 끝이다. 실패로 적힌 워커는 티켓을 맡길 때마다 다시 확인하므로, 다음 티켓부터 저절로 다시 쓴다(`#1435`).
+재확인 명령은 필요 없다.
 
-```python
-from functools import partial
-from master.work.conductor import worker_mode_readiness
-from master.work.conductor_auth import check_claude_auth
-worker_mode_readiness("claude", "<프로젝트>",
-                      auth_checker=partial(check_claude_auth, force=True))
-```
+티켓을 맡길 때 로그인이 풀린 워커는 빠지고 다른 워커가 받는다. 일하는 도중에 풀리면 그 티켓은 대기로 돌아가 다른 워커가
+이어받고, 풀린 워커에는 그 티켓만 5시간 맡기지 않는다. 로그인된 워커가 하나도 없으면 티켓은 대기로 남고, 어느 워커에
+로그인해야 하는지 Root 티켓에 한 번 적힌다. 10분 타이머가 다시 보므로 로그인만 하면 이어진다. Codex 지휘자에는 이 확인이 없다.
 
 실측 2026-10-06 00:13–00:17 (`cf9e268` 배포 후 `.2`·`.33`·`.43`): 첫 검사가 캐시를 저장했고
 `.43` 이 로그아웃 상태(`loggedIn=false`, `expiresAt=0`)로 발견됐다. 캐시 재사용을 확인한 뒤
 사용자가 `ssh sim@192.168.0.43` 에서 `claude auth login` 을 실행했고(브라우저는 PC), 강제 재검사
 3/3 통과. [주의] **실행 중 인증 실패의 즉시 고지 경로는 아직 라이브로 검증하지 않았다.**
-근거·구현: [리포트 96](../reports/96-worker-claude-auth-cache.md).
+근거·구현: [리포트 96](../reports/96-worker-claude-auth-cache.md) · [리포트 433](../reports/433-1435-login-aware-dispatch.md).
 
 `code` 통합 검사는 프로젝트 프로필의 검사 계약을 읽는다. AXCluster는
 `tests/integration/checks.json`에 명시된 스크립트를 별도 프로세스로 실행한다.

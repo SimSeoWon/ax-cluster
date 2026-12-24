@@ -2177,6 +2177,14 @@ def test_other_project_full_cycle_1095():
                           and not sh(repo, "git", "ls-remote", "--heads", "origin", "wayfinder/*"), str(out))
                 registry.config_of, registry.active = (lambda n: configs[n]), "Other"
 
+                with patch.object(conductor, "worker_mode_readiness",
+                                  return_value={"hosts": [{"host": "wo", "ok": False, "problems": ["로그인 필요"]}]}):
+                    out = dispatch.dispatch_cycle(ROOT, [nid], "발주해", rm=rm, lock_root=lock)
+                check("#1435 로그인이 풀린 워커뿐이면 배정하지 않고 누가 왜 빠졌는지 말한다 — 쓰기 0",
+                      not out["ok"] and "wo: 로그인 필요" in out["why"] and len(rm.writes()) == writes
+                      and nid not in issue_lock.node_assignments(lock), str(out))
+                seen["clean"].clear()
+
                 pv = dispatch.preview(ROOT, [nid])
                 check("#1095 미리보기 — Root 프로젝트 Other 의 등록 워커",
                       pv["project"] == "Other" and pv["worker_candidates"] == [{"id": nid, "worker": "wo"}], str(pv))

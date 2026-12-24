@@ -305,13 +305,50 @@ def test_drain_resolves_hook_trigger_by_project_id() -> None:
     check("  집계 — 트리거 2 · 파견 2", r["triggers"] == 2 and r["dispatched"] == 2, str(r))
 
 
+def test_login_notice_once_1435() -> None:
+    """`#1435` — 로그인된 워커가 없으면 일감에 한 번만 알리고, 맡길 수 있게 되면 다시 알릴 수 있다."""
+    from types import SimpleNamespace
+
+    said, answer = [], ["레드마인 #7 갱신"]
+
+    def update_issue(issue, *, notes):
+        said.append((issue, notes))
+        return answer[0]
+
+    rm = SimpleNamespace(update_issue=update_issue)
+    stuck = SimpleNamespace(workers=0, logged_out=[("w1", "로그인 필요")])
+    old = A.LOCK_DIR
+    with tempfile.TemporaryDirectory() as td:
+        A.LOCK_DIR = Path(td)
+        try:
+            answer[0] = "[주의] 못 적었다"
+            A._login_notice("W1", stuck, {"redmine_issue_id": 7}, redmine=rm)
+            answer[0] = "레드마인 #7 갱신"
+            for _ in range(3):
+                A._login_notice("W1", stuck, {"redmine_issue_id": 7}, redmine=rm)
+            check("못 적었으면 다시 적고, 적은 뒤에는 되풀이하지 않는다", len(said) == 2, str(len(said)))
+            check("  어느 워커에서 무엇을 할지 적는다", said[-1][0] == 7 and "w1" in said[-1][1]
+                  and "claude auth login" in said[-1][1], str(said[-1]))
+            busy = SimpleNamespace(workers=0, logged_out=[])
+            A._login_notice("W1", busy, {"redmine_issue_id": 7}, redmine=rm)
+            A._login_notice("W1", stuck, {"redmine_issue_id": 7}, redmine=rm)
+            check("  다른 이유로 못 맡긴 것은 알림을 새로 만들지 않는다", len(said) == 2, str(len(said)))
+            A._login_notice("W1", SimpleNamespace(workers=1, logged_out=[]), {"redmine_issue_id": 7}, redmine=rm)
+            A._login_notice("W1", stuck, {"redmine_issue_id": 7}, redmine=rm)
+            check("  다시 맡긴 뒤 또 막히면 새로 알린다", len(said) == 3, str(len(said)))
+            A._login_notice("W2", stuck, {}, redmine=rm)
+            check("  일감 번호가 없으면 적지 않는다", len(said) == 3, str(len(said)))
+        finally:
+            A.LOCK_DIR = old
+
+
 def main() -> int:
     for fn in (test_dispatch_reason_is_written_where_the_requester_can_read_it,test_submitted_means_worker_committed, test_failed_is_its_own_reason,
                test_pending_blocks_first, test_needs_revision_is_dispatchable,
                test_claimed_with_full_spool_integrates,
                test_partial_spool_waits, test_all_failed_spool_has_nothing_to_apply,
                test_hold_blocks_integration_too, test_merge_status_gate,
-               test_drain_resolves_hook_trigger_by_project_id):
+               test_drain_resolves_hook_trigger_by_project_id, test_login_notice_once_1435):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_autodispatch: {PASS}/{total} 통과")

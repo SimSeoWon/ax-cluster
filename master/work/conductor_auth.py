@@ -1,4 +1,7 @@
-"""워커 홈에 Claude 인증 상태를 24시간 보관한다. 자격 정보는 읽거나 저장하지 않는다."""
+"""워커 홈에 Claude 인증 상태를 보관한다. 자격 정보는 읽거나 저장하지 않는다.
+
+성공 기록은 24시간 다시 쓴다. 실패 기록은 다시 쓰지 않는다 — 사람이 로그인하면 다음 확인에서 바로 풀린다(`#1435`).
+"""
 from __future__ import annotations
 
 import json
@@ -10,7 +13,7 @@ import time
 
 TTL = 24 * 60 * 60
 CACHE_REL = ".cache/ax-dispatch/claude-auth.json"
-AUTH_FAILED = "Claude 인증 실패: 워커에서 claude auth login 후 강제 재검사 필요"
+AUTH_FAILED = "Claude 인증 실패: 워커에서 claude auth login 필요"
 REASONS = {
     "": "",
     "auth": AUTH_FAILED,
@@ -74,7 +77,7 @@ def _save(facts, result, write):
 
 def check_claude_auth(facts, *, reader=None, writer=None, shell_probe=None,
                       now=None, force=False):
-    """이전 검사 후 24시간 미만이면 성공/실패를 재사용한다. force는 재로그인 후 재검사다."""
+    """24시간 안의 성공 기록은 다시 쓰고, 실패로 적힌 워커는 다시 확인한다. force 는 성공 기록도 다시 확인한다."""
     from ..client import bundle
     read = reader or bundle._remote_read
     write = writer or bundle._remote_write
@@ -90,7 +93,7 @@ def check_claude_auth(facts, *, reader=None, writer=None, shell_probe=None,
             except Exception:
                 return {"ok": False, "checked_at": stamp, "cached": False,
                         "failure_type": "storage", "reason": "Claude 인증 검사 기록 읽기 실패: 워커 연결 확인 필요"}
-            if cached is not None:
+            if cached is not None and cached["ok"]:
                 return cached
         if facts.windows:
             if any(c in facts.path for c in '\"&|<>^%\r\n'):
@@ -116,6 +119,22 @@ def check_claude_auth(facts, *, reader=None, writer=None, shell_probe=None,
         except Exception:
             code = "probe"
         return _save(facts, _result(facts, stamp, code == "", code), write)
+
+
+def split_by_login(facts, mode, *, logf=None) -> tuple:
+    """`(맡길 수 있는 워커, [(host, 사유)])` — 지휘자가 Claude 일 때만 로그인을 확인한다(`#1435`)."""
+    if mode != "claude":
+        return list(facts), []
+    free, out = [], []
+    for f in facts:
+        got = check_claude_auth(f)
+        if got["ok"]:
+            free.append(f)
+            continue
+        out.append((f.host, got["reason"]))
+        if logf is not None:
+            logf(f"[auth] 제외 {f.host}: {got['reason']}")
+    return free, out
 
 
 def invalidate_claude_auth(facts, *, writer=None, now=None):

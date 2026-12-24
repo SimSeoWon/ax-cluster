@@ -128,6 +128,17 @@ def test_quota_release_also_gated() -> None:
     check("  pending 으로 돌아갔다", idx.tasks[tid]["status"] == "pending")
 
 
+def test_auth_release_1435() -> None:
+    print("\n[4-1] auth_failed 는 대기로 돌리고 그 워커만 막는다 (`#1435`)")
+    from master.task_queue.logic_claim import _is_worker_quota_blocked as blocked
+    idx, tid, ep = _claimed()
+    r = submit_fail(idx, tid, "auth_failed", "로그인 풀림", epoch=ep, worker_id=A)
+    t = idx.tasks[tid]
+    check("대기로 돌아갔다", r.get("released") and t["status"] == "pending", str(r))
+    check("사유는 한도와 구분된다", t.get("release_reason") == "auth_failed" and not t.get("fail_reason"), str(t))
+    check("그 워커만 이 태스크를 못 집는다", blocked(t, A) and not blocked(t, B), str(t))
+
+
 def test_waiting_is_visible() -> None:
     """[중요] 완료 조건 5 — 회수돼 `pending` 으로 돌아온 태스크가 **보여야** 한다.
 
@@ -160,10 +171,10 @@ def test_waiting_is_visible() -> None:
 
 def main() -> int:
     for fn in (test_submit_identity, test_submit_fail_gates,
-               test_zombie_after_reassignment, test_quota_release_also_gated,
+               test_zombie_after_reassignment, test_quota_release_also_gated, test_auth_release_1435,
                test_waiting_is_visible):
         fn()
-    total = 26
+    total = 29
     print(f"\n{'OK' if not _fail else '[실패]'} test_submit_gates: {total - _fail}/{total} 통과")
     return 1 if _fail else 0
 

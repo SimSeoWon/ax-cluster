@@ -397,6 +397,8 @@ def test_run_once_returns_the_task() -> None:
 
 
 def test_run_once_guards() -> None:
+    from unittest.mock import patch
+
     # [중요] 워커가 없으면 claim 조차 하지 않는다 — 집어놓고 못 돌리는 게 더 나쁘다
     api = _Api(task={"task_id": "t4", "work_id": "w1", "target_file": "Source/X.cpp", "header_file": "Source/X.h"})
     r = R.run_once(_paths_stub(), clean=None, facts=[_facts(role="requester")], api=api)
@@ -404,8 +406,15 @@ def test_run_once_guards() -> None:
     check("왜 안 했는지 말한다", "집어놓고" in r.get("note", ""), r.get("note", ""))
 
     api2 = _Api(task=None)
-    r2 = R.run_once(_paths_stub(), clean=None, facts=[_facts()], api=api2)
+    with patch("master.work.conductor_auth.check_claude_auth", return_value={"ok": True, "reason": ""}):
+        r2 = R.run_once(_paths_stub(), clean=None, facts=[_facts()], api=api2)
     check("집을 게 없으면 조용히 끝난다", r2["task"] is None and "없다" in r2["note"], str(r2))
+
+    # `#1435` — 로그인이 풀린 워커뿐이면 집지 않는다
+    api3 = _Api(task={"task_id": "t5", "work_id": "w1", "target_file": "Source/X.cpp"})
+    with patch("master.work.conductor_auth.check_claude_auth", return_value={"ok": False, "reason": "로그인 필요"}):
+        r3 = R.run_once(_paths_stub(), clean=None, facts=[_facts()], api=api3)
+    check("로그인이 풀린 워커에는 맡기지 않는다", not api3.calls and "로그인 필요" in r3["picked"], str(r3))
 
 
 

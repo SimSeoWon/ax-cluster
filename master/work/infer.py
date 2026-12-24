@@ -119,6 +119,7 @@ class Response:
     # [중요] claim 때 받은 리스 epoch. **통합자가 제출할 때 필요하다**(소 1.4.3) — 없으면 큐의
     #    fencing 이 꺼져 좀비 제출을 못 막는다. 파견과 제출이 다른 프로세스라 스풀에 실어 둔다.
     epoch: object = None
+    released: bool = False                         # 큐가 대기로 돌렸다 — 다른 워커가 집는다 (`#1435`)
 
     @property
     def missing(self) -> list:
@@ -459,6 +460,8 @@ class Handoff:
     items: list = field(default_factory=list)       # [(순서, Response)] — 파견 순서 그대로
     skipped: list = field(default_factory=list)     # [(task_id, 사유)] — 파견조차 안 한 것
     note: str = ""
+    workers: int = 0                                # 이번에 맡길 수 있던 워커 수
+    logged_out: list = field(default_factory=list)  # [(host, 사유)] — 로그인이 안 돼 뺀 워커 (`#1435`)
 
     def ordered(self) -> list:
         """[중요] **통과분만**, 적용 순서대로. 실패는 통합자에게 넘기지 않는다."""
@@ -925,14 +928,15 @@ def _notify_blocked(task_id: str, task: dict, marker: str, summary: str,
             ])
         elif kind == "auth":
             note = "\n".join([
-                f"## 🔴 조각 `{task_id}` — **Claude 인증 확인 실패** (재시도하지 않음)",
+                f"## 🔴 조각 `{task_id}` — **Claude 로그인 확인 실패** (다른 워커가 이어받는다)",
                 "",
                 f"- 워커: `{task.get('assignee') or '?'}`",
                 f"- 신호: `{marker}`",
                 f"- 원인: {summary}",
                 "",
-                "워커의 인증 검사와 저장 경로를 확인하고, 로그아웃·만료이면 해당 워커에서",
-                "`claude auth login` 후 강제로 다시 검사해야 한다. 자동 로그인은 실행하지 않았다.",
+                "이 조각은 대기로 돌아갔고, 이 워커에는 이 조각을 5시간 맡기지 않는다.",
+                "로그아웃·만료이면 해당 워커에서 `claude auth login` 을 한다. 로그인하면 다음 조각부터 다시 쓴다.",
+                "로그인돼 있으면 원인을 본다. 자동 로그인은 실행하지 않았다.",
             ])
         else:
             note = "\n".join([
@@ -1406,8 +1410,9 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
         if auth_hit:
             auth_detail = decision.auth_detail
             res.reason = f"Claude 인증 확인 실패 @{facts.host}: {auth_detail}"
-            res.notes.append(f"[중요] {res.reason} — 코드 재작성 재시도 제외")
-            _log(f"[auth] {task_id} {res.reason} — 재시도 없이 종결")
+            res.notes.append(f"[중요] {res.reason} — 코드 실패가 아니다. 대기로 돌려 다른 워커에 맡긴다 "
+                             f"(이 워커는 이 조각을 5시간 못 집는다)")
+            _log(f"[auth] {task_id} {res.reason} — 대기로 돌리고 다른 워커에 맡긴다")
             notice_args = (task, auth_hit, res.reason, "auth")
         elif quota_hit:
             res.notes.append(
@@ -1490,18 +1495,20 @@ def commit_task(paths, facts, task, *, work_id: str, base: str, want, branch: st
                              f"종결한다(원전 `reject`)")
             _log(f"[revise] {task_id} 상한 도달 attempt={attempt} → 종결")
         try:
-            # [중요] 사유가 처분을 정한다 — `quota_exhausted` 는 큐가 **pending 복귀**로 받는다
+            # [중요] 사유가 처분을 정한다 — `quota_exhausted`·`auth_failed` 는 큐가 **pending 복귀**로 받는다
             _reason = ("quota_exhausted" if quota_hit else
+                       "auth_failed" if auth_hit else
                        infra_reason if infra_undecided else runner.BLOCKED)
             _detail = res.reason if auth_hit else c.summary
             if lane_tag:                                     # 앞 600자 안에 들도록 맨 앞에
                 _detail = f"{lane_tag} {_detail}"
             _told = WM.failure_detail(_detail, decision.kind, fp)
             if decision.kind != WM.REFUSED:                  # 워커가 보고할 때 큐가 이미 닫았다
-                runner.submit_fail(task_id, _reason, ticket_run.feedback(_told, issues) if ticket else _told,
+                _got = runner.submit_fail(task_id, _reason, ticket_run.feedback(_told, issues) if ticket else _told,
                                    epoch=epoch, worker_id=facts.host, api=api,
                                    result=r_result, new_base_commit=r_base,
                                    infra_undecided=infra_undecided)
+                res.released = bool(auth_hit and (_got or {}).get("released"))
         except Exception as e:                               # noqa: BLE001
             res.notes.append(f"[주의] 반납도 실패했다 — {type(e).__name__}: {e}")
         if notice_args:
@@ -1558,7 +1565,12 @@ def run_many(paths, *, limit: int = 4, facts=None, project: str = "", api=runner
         _log(hand.note)
         return hand
     workers, rejected = _free_workers(facts, clean=clean)
-    rejected = reserved + rejected
+    # `#1435` — 로그인이 풀린 워커에는 맡기지 않는다. 주입 실행기는 `run_worker` 와 같이 확인하지 않는다.
+    if runner_ is None:
+        from . import conductor_auth                         # noqa: PLC0415
+        workers, hand.logged_out = conductor_auth.split_by_login(workers, _MODE.current(mode)[0], logf=_log)
+    hand.workers = len(workers)
+    rejected = reserved + rejected + hand.logged_out
     # [중요] `#318` 완료 조건 5 — 회수돼 돌아온 태스크를 **집었다는 사실**을 보고에 남긴다.
     #    claim 이 그것을 집으면서 `worker_id` 를 갱신하고 `epoch` 를 올린다(= 재파견이다).
     #    말하지 않으면 「처음 파견」과 「재파견」이 구분되지 않는다.
@@ -1588,12 +1600,14 @@ def run_many(paths, *, limit: int = 4, facts=None, project: str = "", api=runner
     lock = threading.Lock()
     state = {"taken": 0, "failed": set(), "stop": False,
              # [중요] `#342` — 빈손인 워커를 센다. 전원이 빈손일 때만 「큐가 비었다」다.
-             "idle": set(), "workers": len(workers), "contended": []}
+             "idle": set(), "workers": len(workers), "contended": [],
+             # `#1435` — 이번 바퀴에 로그인 문제로 돌아온 조각 · 그래서 이번 파견에서 뺀 워커
+             "limit": limit, "released": [], "dropped": set(), "broken": False}
 
     def step(f, hold) -> bool:
         """예약한 워커로 하나 집어 처리한다. 더 집을 것이 없으면 False."""
         with lock:
-            if state["stop"] or state["taken"] >= limit:
+            if state["stop"] or state["taken"] >= state["limit"]:
                 return False
             state["taken"] += 1
             order = state["taken"]
@@ -1643,6 +1657,13 @@ def run_many(paths, *, limit: int = 4, facts=None, project: str = "", api=runner
             except Exception as e2:                  # noqa: BLE001
                 res.reason += f" · [중요] 반납 실패({e2}) — 리스 만료까지 붙잡힌다"
         with lock:
+            if getattr(res, "released", False):          # `#1435` — 실패가 아니다. 다른 워커가 다시 집는다
+                hand.skipped.append((task_id, f"{res.reason} — 대기로 돌려 다른 워커에 맡긴다"))
+                state["limit"] += 1
+                state["workers"] -= 1
+                state["released"].append(task_id)
+                state["dropped"].add(f.host)
+                return False
             hand.items.append((order, res))
             if not res.ok:
                 state["failed"].add(task_id)
@@ -1651,12 +1672,12 @@ def run_many(paths, *, limit: int = 4, facts=None, project: str = "", api=runner
     def loop(f) -> bool:
         """그 워커로 집을 수 있는 만큼 돈다. 다른 작업이 먼저 잡았으면 False (`#1372`)."""
         more = True
-        while more and not state["stop"] and state["taken"] < limit:
+        while more and not state["stop"] and state["taken"] < state["limit"]:
             try:
                 hold = _WR.reserve(f, project=paths.name, work_id=work_id)
             except (_WR.issue_lock.IssueLockError, OSError) as e:
                 with lock:
-                    state["stop"] = True
+                    state["stop"] = state["broken"] = True
                     hand.note = f"[중요] 워커 예약 장부 오류로 파견을 멈췄다 — {e}"
                 _log(hand.note)
                 return True
@@ -1671,16 +1692,39 @@ def run_many(paths, *, limit: int = 4, facts=None, project: str = "", api=runner
                 hold.finish()
         return True
 
-    if len(workers) == 1:
-        for f in workers + spare:
-            if loop(f):
-                break
-    else:
-        threads = [threading.Thread(target=loop, args=(f,), daemon=True) for f in workers]
+    one = len(workers) == 1
+
+    def run_pass(pool) -> None:
+        if one or len(pool) == 1:
+            for f in pool:
+                if loop(f):
+                    break
+            return
+        threads = [threading.Thread(target=loop, args=(f,), daemon=True) for f in pool]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
+
+    pool = workers + spare
+    run_pass(pool)
+    # `#1435` — 남은 워커로 한 바퀴 더 도는 경우 둘이다.
+    #   ① 조각이 대기로 돌아왔다. 다른 워커는 이미 빈손으로 끝났을 수 있다. 돌려준 워커는 빠진다.
+    #   ② 자리가 남았는데 큐에 묻지 못한 워커가 있다. 앞 워커가 묻는 동안 자리가 찼다고 보고 물러났고,
+    #      앞 워커는 빈손이었다(그 조각을 5시간 못 집는 워커면 늘 그렇다). 바퀴마다 빈손이 늘어 끝난다.
+    while not state["broken"]:
+        if state["released"]:
+            pool = again = [f for f in pool if f.host not in state["dropped"]]
+            state.update(released=[], idle=set(), workers=1 if one else len(pool))
+        elif not one and state["taken"] < state["limit"]:
+            asked = state["idle"] | state["dropped"] | set(state["contended"])
+            again = [f for f in pool if f.host not in asked]
+        else:
+            again = []
+        if not again:
+            break
+        state["stop"] = False
+        run_pass(again)
     if state["contended"] and not hand.items:
         hand.note = (f"[주의] {', '.join(state['contended'])} 를 다른 작업이 먼저 예약해 물러났다 — "
                      f"조각은 대기로 남고 따라잡기 타이머가 다시 파견한다")

@@ -18,6 +18,9 @@ from .logic_persist import (
 from .logic_claim import _mark_worker_quota_blocked
 from .logic_cleanup import _auto_cleanup_work_async, _notify_piece_failed_async
 
+# 태스크를 끝내지 않고 대기로 돌리는 사유 → 기록에 쓰는 이름. 그 워커는 이 태스크를 5시간 못 집는다.
+RELEASE_REASONS = {"quota_exhausted": "quota", "auth_failed": "auth"}
+
 
 def _flip_if_all_terminal(idx: TaskIndex, wid: str, *, why: str) -> bool:
     """All terminal: success awaits review, failed/cancelled rounds end (#701). Lock held.
@@ -240,10 +243,11 @@ def submit_fail(idx: TaskIndex, task_id: str, reason: str, detail: str = "", *,
                     f"(attempt={t.get('attempt_count')} base={new_base_commit[:8] or '(유지)'})", idx.root)
             _git_commit_tasks(idx.root, f"[revise] {task_id} → needs_revision", [path])
             return {"ok": True, "revised": True, "status": "needs_revision"}
-        # Phase 3 lite — quota_exhausted 는 task 결과물이 아닌 워커 환경 문제이므로
+        # Phase 3 lite — quota_exhausted·auth_failed(`#1435`)는 task 결과물이 아닌 워커 환경 문제이므로
         # task 를 죽이지 않고 pending 으로 되돌려 다른 워커가 잡게 함. 같은 워커는
         # 5h 동안 이 task 재할당 차단 (quota_blocked_workers).
-        if reason == "quota_exhausted":
+        if reason in RELEASE_REASONS:
+            kind = RELEASE_REASONS[reason]
             worker_id = t.get("worker_id") or ""
             if worker_id:
                 _mark_worker_quota_blocked(t, worker_id)
@@ -260,12 +264,12 @@ def submit_fail(idx: TaskIndex, task_id: str, reason: str, detail: str = "", *,
             t["last_heartbeat"] = None
             path = idx.task_paths[task_id]
             _, body = _read_md(path)
-            body += (f"\n## quota_release\nreason: {reason}\ndetail: {detail}\n"
+            body += (f"\n## {kind}_release\nreason: {reason}\ndetail: {detail}\n"
                      f"by_worker: {worker_id}\nat: {_now_iso()}\n"
                      f"note: task → pending (다른 워커가 claim 가능). 이 워커는 5h 차단.\n")
             _save_task(idx, task_id, body_override=body)
-            _tq_log(f"[quota-release] {task_id} ← {worker_id} (5h anti-affinity)", idx.root)
-            _git_commit_tasks(idx.root, f"[quota-release] {task_id} from {worker_id}", [path])
+            _tq_log(f"[{kind}-release] {task_id} ← {worker_id} (5h anti-affinity)", idx.root)
+            _git_commit_tasks(idx.root, f"[{kind}-release] {task_id} from {worker_id}", [path])
             return {"ok": True, "released": True}
         # 일반 실패 — 기존 동작
         t["status"] = "failed"

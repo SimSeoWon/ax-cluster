@@ -834,7 +834,7 @@ def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claud
     [중요] Windows+codex·claude 는 **세션 1 경유**다(`uses_session1`) — 전송만 다르고 판정·커밋
     흐름은 그대로다.
     🔴 `#832` — claude 의 인증 계약은 **전송과 무관하게** 마스터에 남는다: 사전 검사
-    (`check_claude_auth`, 워커 홈의 24시간 캐시를 SSH 로 읽는다 — 파일 자격이라 세션 0 에서도 맞다)는
+    (`check_claude_auth`, 워커 홈의 성공 기록을 SSH 로 읽는다 — 파일 자격이라 세션 0 에서도 맞다)는
     런처를 깨우기 **전에** 하고, 실행 중 OAuth 실패 판독·캐시 무효화는 회수한 출력으로 한다.
     런처는 stderr 를 stdout 에 합치므로 SSH 의 `2>&1` 과 같은 출력을 받는다.
 
@@ -877,7 +877,7 @@ def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claud
         json_failed = isinstance(payload, dict) and payload.get("is_error") is True
         if (rc != 0 or json_failed) and authentication_failure([out]):
             invalidated = invalidate_claude_auth(facts)
-            detail = "Claude OAuth session expired; claude auth login 후 강제 재검사 필요"
+            detail = "Claude OAuth session expired; claude auth login 필요"
             if invalidated.get("failure_type") == "storage":
                 detail += "; 인증 캐시 저장 실패"
             # wcommit은 rc 실패의 마지막 300자를 보관하므로 원문 길이와 무관하게 남긴다.
@@ -1708,6 +1708,7 @@ def run_once(paths, *, facts=None, project: str = "", api=_api, runner=None, wri
                  for h, u, p, d, r, dp in bundle.workshops(project or paths.name)]
     if clean == AUTO:
         clean = cleanliness(project or paths.name)
+    from . import conductor_auth
     from . import worker_reservation as WR
     try:                                                     # `#1372` — 집기 전에 워커를 예약한다
         pool, reserved = WR.available(facts)
@@ -1717,6 +1718,12 @@ def run_once(paths, *, facts=None, project: str = "", api=_api, runner=None, wri
                 pick.rejected = reserved + pick.rejected
                 return {"picked": pick.summary, "task": None,
                         "note": "[중요] 워커가 없어 claim 조차 하지 않았다 — 집어놓고 못 돌리는 게 더 나쁘다"}
+            if runner is None:                               # `#1435` — `run_task` 는 모드를 안 받아 늘 claude 다
+                _, out = conductor_auth.split_by_login([pick.chosen], "claude")
+                if out:
+                    reserved += out
+                    pool = [x for x in pool if x is not pick.chosen]
+                    continue
             hold = WR.reserve(pick.chosen, project=project or paths.name)
             if hold is not None:
                 break
@@ -1768,7 +1775,9 @@ def _run_reserved(pick: Pick, hold, *, api, runner, timeout: int) -> dict:
             submit(task_id, out, epoch=epoch, worker_id=worker_id, api=api)
             res["submitted"] = "submit"
         else:
-            submit_fail(task_id, out.status, out.reason + "\n" + out.tail,
+            from .revise import authentication_failure
+            why = "auth_failed" if authentication_failure([out.reason, out.tail]) else out.status
+            submit_fail(task_id, why, out.reason + "\n" + out.tail,
                         epoch=epoch, worker_id=worker_id, api=api)
             res["submitted"] = "submit-fail"
     except Exception as e:                                   # noqa: BLE001

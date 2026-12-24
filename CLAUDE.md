@@ -38,9 +38,9 @@ failure to edit source; compare paths and retain the evidence ([report 89](repor
   변경은 준비 검사를 거치는 `conductor.set_worker()`이며 전역값은 새 work 등재의 기본값이다.
   기존 `work.worker_mode` 스탬프는 진행 조각·후속 라운드에도 유지된다. 현재 모드·출처는
   도구로 재조회하고 최근 전환 근거는 [`인수인계서`](docs/orchestrator-handoff.md)를 확인한다.
-  `claude` 워커 인증 readiness는 `claude auth status` 24시간 캐시(워커 홈
-  `.cache/ax-dispatch/claude-auth.json`, `#721`)다. 실행 중 OAuth 실패는 재시도 없이 즉시 보고되며
-  재로그인은 사람 몫이다 → [`docs/14-onboarding-runbook.md`](docs/14-onboarding-runbook.md).
+  `claude` 워커 인증은 `claude auth status` 성공만 24시간 재사용한다(워커 홈
+  `.cache/ax-dispatch/claude-auth.json`, `#721`·`#1435`). 풀린 워커는 빼고 맡기며, 실행 중 풀리면 즉시 보고하고
+  다른 워커가 이어받는다. 재로그인은 사람 몫이고 그 뒤 재검사 명령은 필요 없다 → [`docs/14-onboarding-runbook.md`](docs/14-onboarding-runbook.md).
 
       AX-ENTRY-MARK: repo
 

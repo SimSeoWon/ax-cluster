@@ -386,7 +386,7 @@ class ClaudeAuthTests(unittest.TestCase):
                 self.raw = raw
                 self.assertFalse(self.check()['cached'])
 
-    def test_failures_reuse_only_normalized_reason_and_force_rechecks(self):
+    def test_failures_store_only_normalized_reason_and_always_recheck(self):
         for response, code in [((1, '{"loggedIn":false,"email":"secret"}'), 'auth'),
                                ((0, '{"loggedIn":false}'), 'auth'),
                                ((0, '{"loggedIn":"true"}'), 'json'),
@@ -397,10 +397,14 @@ class ClaudeAuthTests(unittest.TestCase):
                 got = self.check(force=True)
                 self.assertFalse(got['ok'])
                 self.assertEqual(got['failure_type'], code)
-                self.assertTrue(self.check()['cached'])
+                before = len(self.calls)
+                self.assertFalse(self.check()['cached'])
+                self.assertEqual(len(self.calls), before + 1)
                 self.assertNotIn('secret', self.raw + got['reason'])
+        # `#1435` — 다시 로그인하면 강제 재검사 없이 풀린다
         self.response = (0, '{"loggedIn":true}')
-        self.assertTrue(self.check(force=True)['ok'])
+        self.assertTrue(self.check()['ok'])
+        self.assertTrue(self.check()['cached'])
 
     def test_probe_exception_does_not_expose_error(self):
         def shell(*args, **kwargs):
@@ -426,14 +430,26 @@ class ClaudeAuthTests(unittest.TestCase):
         self.assertFalse(self.check()['ok'])
         self.assertEqual(len(self.calls), 2)
 
-    def test_runtime_invalidation_and_force_after_login(self):
+    def test_runtime_invalidation_is_checked_again(self):
         self.check()
         A.invalidate_claude_auth(self.facts, writer=self.write, now=100001)
-        got = self.check(100002)
-        self.assertFalse(got['ok'])
-        self.assertTrue(got['cached'])
-        self.assertEqual(len(self.calls), 1)
-        self.assertTrue(self.check(100002, force=True)['ok'])
+        self.assertFalse(json.loads(self.raw)['ok'])
+        self.response = (1, '{"loggedIn":false}')
+        self.assertFalse(self.check(100002)['ok'])
+        self.response = (0, '{"loggedIn":true}')
+        self.assertTrue(self.check(100003)['ok'])
+        self.assertEqual(len(self.calls), 3)
+
+    def test_split_by_login_only_for_claude(self):
+        other = B.HostFacts(host='w2', user='sim', path='/w', home='/home/sim', os='linux', driven='ssh')
+        with patch.object(A, 'check_claude_auth',
+                          side_effect=lambda f: {'ok': f is other, 'reason': '풀림'}) as checked:
+            free, out = A.split_by_login([self.facts, other], 'claude')
+            self.assertEqual((free, out), ([other], [('auth-test-worker', '풀림')]))
+            checked.reset_mock()
+            for mode in ('codex', 'lane'):
+                self.assertEqual(A.split_by_login([self.facts, other], mode), ([self.facts, other], []))
+            checked.assert_not_called()
 
     def test_windows_path_and_command(self):
         self.facts.os = 'windows'

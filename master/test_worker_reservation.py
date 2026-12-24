@@ -219,7 +219,9 @@ def main() -> int:
     for fn in (t_owner, t_hold, t_recheck, t_by_hand, t_run_many, t_broken_ledger, t_run_once):
         with tempfile.TemporaryDirectory() as d:
             try:
-                fn(Path(d))
+                # 로그인 확인(`#1435`)은 여기서 보지 않는다 — 예약만 본다
+                with patch("master.work.conductor_auth.check_claude_auth", return_value={"ok": True, "reason": ""}):
+                    fn(Path(d))
             except Exception as e:                       # noqa: BLE001
                 check(fn.__name__, False, f"예외 {type(e).__name__}: {e}")
     total = PASS + FAIL

@@ -421,6 +421,41 @@ def _record_dispatch_note(work_id: str, note: str, *, api=None) -> None:
         _log(f"[note] {work_id} 파견 사유 기재 실패 — {type(e).__name__}: {e}")
 
 
+def _login_notice(work_id: str, hand, meta: dict, *, redmine=None) -> None:
+    """로그인된 워커가 없어 못 맡겼으면 work 의 일감에 한 번만 적는다 (`#1435`).
+
+    10분 타이머가 같은 상태를 되풀이해 보므로 적었다는 표시를 파일로 남기고, 다시 맡길 수 있게 되면 지운다.
+    """
+    mark = LOCK_DIR / f"{work_id}.login-wait"
+    if getattr(hand, "workers", 0):
+        mark.unlink(missing_ok=True)
+        return
+    out = list(getattr(hand, "logged_out", []) or [])
+    if not out:
+        return
+    hosts = ", ".join(h for h, _why in out)
+    if mark.exists():
+        _log(f"[auth] {work_id} 로그인된 워커 없음 — {hosts} (이미 알렸다)")
+        return
+    issue = meta.get("redmine_issue_id")
+    if not issue:
+        _log(f"[auth] {work_id} 로그인된 워커 없음 — {hosts} · 알림 못 보냄: redmine_issue_id 가 없다")
+        return
+    if redmine is None:
+        from .. import redmine                               # noqa: PLC0415
+    note = "\n".join([
+        "## 🔴 맡길 워커가 없다 — 티켓은 대기 중이다", "",
+        *(f"- `{h}`: {why}" for h, why in out), "",
+        "위 워커 중 하나에서 `claude auth login` 을 하면 10분 안에 저절로 이어진다. 자동 로그인은 하지 않는다."])
+    said = redmine.update_issue(int(issue), notes=note)
+    if str(said).startswith("[주의]"):
+        _log(f"[auth] {work_id} 로그인 알림 실패 — {said}")
+        return
+    LOCK_DIR.mkdir(parents=True, exist_ok=True)
+    mark.write_text(hosts + "\n", encoding="utf-8")
+    _log(f"[auth] {work_id} 로그인된 워커 없음 — {hosts} · 레드마인 #{issue} 에 알렸다")
+
+
 def dispatch(paths, work_id: str, *, limit: int = 0, api=None, runner_many=None, redmine=None) -> dict:
     """한 work 을 **끝까지** 민다. `run_many` 가 워커가 빌 때마다 다음 조각을 집는다.
 
@@ -466,6 +501,7 @@ def dispatch(paths, work_id: str, *, limit: int = 0, api=None, runner_many=None,
         # [중요] **필드 이름을 확인하고 읽는다** (`#342`, 실측 2026-08-30). 처음에
         #    `hand.responses` 를 읽어 **성공을 「응답 0건」으로 보고**했다 — 실제로는
         #    `Handoff.items` 다(`[(order, Response), …]`). 만들고 확인하지 않은 자리다.
+        _login_notice(work_id, hand, _meta, redmine=redmine)
         note = getattr(hand, "note", "") or ""
         items = list(getattr(hand, "items", []) or [])
         skipped = list(getattr(hand, "skipped", []) or [])

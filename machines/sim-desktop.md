@@ -130,9 +130,9 @@ where today's code differs, that difference is a defect, not a variant:
              🔴 [중요] **현재 워커 지휘자 모드는 문서에 적지 않는다** — 바뀔 때마다 이 줄이
                     낡았다. 말하기 전에 `get_orchestration_tool`(또는 `mode.json`)로 값·출처를
                     재조회한다. `.2` 에서 Codex 데스크톱 앱 금지(`#661` 그림자 스킬).
-                    `claude` 모드 readiness는 워커마다 `claude auth status` 를 24시간 캐시한다
-                    (워커 홈 `.cache/ax-dispatch/claude-auth.json`, `#721`). 실행 중 OAuth 실패는
-                    재시도 없이 즉시 보고된다 — 재로그인은 사람 몫, 그 뒤 강제 재검사.
+                    `claude` 모드 readiness는 워커마다 `claude auth status` 성공만 24시간 재사용한다
+                    (워커 홈 `.cache/ax-dispatch/claude-auth.json`, `#721`·`#1435`). 실행 중 풀리면
+                    즉시 보고하고 다른 워커가 이어받는다 — 재로그인은 사람 몫, 재검사 명령은 필요 없다.
                     절차: `docs/14-onboarding-runbook.md`
              🔴 [완료] **`.2` 에 `codex` 모드를 보낸다 — 세션 1 경유로 라이브 완주했다**
                     (2026-09-13). **죽는 것은 「SSH 가 직접 미는」 경로뿐이고, 파견은 더 이상

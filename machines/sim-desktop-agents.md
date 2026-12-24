@@ -151,9 +151,9 @@ push·base 전진·main 반영은 하지 않는다. 대기 종료 코드가 0(`a
   전역 모드는 새 work 등재의 기본값이며 기존 `work.worker_mode` 스탬프가 우선한다.
   전역 변경은 진행 조각·후속 라운드에 소급되지 않는다. 현재 모드·출처는 도구로 재조회하며
   최근 전환 근거는 [`인수인계서`](../docs/orchestrator-handoff.md)에서 확인한다.
-  `claude` 워커 인증 readiness는 `claude auth status` 24시간 캐시(워커 홈
-  `.cache/ax-dispatch/claude-auth.json`, `#721`)이며, 실행 중 OAuth 실패는 재시도 없이 즉시
-  보고된다. 재로그인은 사람 몫이다 → [`docs/14-onboarding-runbook.md`](../docs/14-onboarding-runbook.md).
+  `claude` 워커 인증은 `claude auth status` 성공만 24시간 재사용한다(워커 홈
+  `.cache/ax-dispatch/claude-auth.json`, `#721`·`#1435`). 실행 중 풀리면 즉시 보고하고 다른 워커가
+  이어받는다. 재로그인은 사람 몫이고 그 뒤 재검사 명령은 필요 없다 → [`docs/14-onboarding-runbook.md`](../docs/14-onboarding-runbook.md).
 - 배달은 커밋된 깨끗한 트리에서 한다. 문서만 미커밋이어도 `delivered_by.dirty=true` 로 기록된다.
 - **AX 인프라 일감은 레드마인 `ax-cluster`(id 3)에 둔다.** 게임·도구 일감은 각 프로젝트의
   `redmine.project`를 따른다. 리뷰 상태는 `<twin>/fixes/index.json`이 정본이며, 오래된 골조

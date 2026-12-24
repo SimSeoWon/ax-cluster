@@ -15,6 +15,8 @@ import json
 import shutil
 import sys
 import tempfile
+import threading
+import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -948,7 +950,7 @@ def test_commit_task_failure_notices_match_disposition() -> None:
               len(calls) == 1 and calls[0][:2] == ("POST", "/api/v1/tasks/isolated/submit-fail"), str(calls))
         body = calls[0][2] if calls else {}
         check(f"{label}: 제출 사유 보존",
-              body.get("reason") == ("quota_exhausted" if kind == "quota" else R.BLOCKED), str(body))
+              body.get("reason") == {"quota": "quota_exhausted", "auth": "auth_failed"}.get(kind, R.BLOCKED), str(body))
         check(f"{label}: 상한 안내는 일반 상한에만",
               any("재시도 상한" in n for n in result.notes) == (kind == "limit"), str(result.notes))
         check(f"{label}: 상한 로그는 일반 상한에만",
@@ -1031,6 +1033,106 @@ def test_auth_notice_content() -> None:
     check("인증 알림에 로그인 복구 설명과 자동 실행 제외",
           "claude auth login" in note and "자동 로그인은 실행하지 않았다" in note)
     check("인증 알림에 Windows 실행 환경 설명 섞지 않음", "Windows" not in note)
+
+
+def test_login_failure_moves_to_another_worker() -> None:
+    """`#1435` — 도중에 로그인이 풀린 조각은 다른 워커가 끝내고, 그 워커는 이번 파견에서 빠진다."""
+    paths, root = tmp_paths()
+    try:
+        for parallel in (True, False):
+            queue, ran, lock = ["t1", "t2"], [], threading.Lock()
+            blocked = set()
+
+            def claim(host, caps, *, work_id="", api=None):
+                with lock:
+                    tid = next((t for t in queue if (t, host) not in blocked), "")
+                    if not tid:
+                        return None
+                    queue.remove(tid)
+                    return {"task_id": tid, "epoch": 1}
+
+            def dispatch(paths, f, task, **kw):
+                with lock:
+                    ran.append((f.host, task["task_id"]))
+                    if f.host == "w1":
+                        blocked.add((task["task_id"], "w1"))
+                        queue.append(task["task_id"])
+                        return I.Response(task_id=task["task_id"], worker="w1", reason="로그인 풀림", released=True)
+                return I.Response(task_id=task["task_id"], worker=f.host, status=R.DONE)
+
+            q = FakeQueue([])
+            with patch.object(I, "dispatch_task", dispatch), patch.object(R, "claim", claim), \
+                    patch("master.work.conductor_auth.check_claude_auth", return_value={"ok": True, "reason": ""}):
+                hand = I.run_many(paths, limit=2, facts=[FakeFacts(host="w1"), FakeFacts(host="w2")], api=q,
+                                  clean=lambda f: Clean(), work_id="W1", mode="claude", parallel=parallel)
+            done = sorted(r.task_id for _o, r in hand.items if r.status == R.DONE)
+            check(f"두 조각을 다른 워커가 끝낸다 (병렬 {parallel})", done == ["t1", "t2"] and not queue, str(ran))
+            check("  풀린 워커는 한 번만 받는다", sum(h == "w1" for h, _t in ran) <= 1, str(ran))
+            check("  실패로 세지 않고 건너뜀에 사유를 적는다", len(hand.items) == 2 and not q.failed
+                  and all("로그인 풀림" in why for _t, why in hand.skipped), str(hand.skipped))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_worker_that_never_asked_gets_a_turn() -> None:
+    """`#1435` — 앞 워커가 묻는 동안 자리가 찼다고 물러난 워커도, 앞 워커가 빈손이면 묻는다."""
+    paths, root = tmp_paths()
+    real, asking, asked = I._WR.reserve, threading.Event(), []
+    try:
+        def reserve(f, **kw):
+            if f.host == "w2":
+                asking.wait(5)
+            return real(f, **kw)
+
+        def claim(host, caps, *, work_id="", api=None):
+            asked.append(host)
+            if host == "w2":
+                return {"task_id": "t1", "epoch": 1} if asked.count("w2") == 1 else None
+            asking.set()
+            time.sleep(0.5)                                  # 그 사이 w2 는 자리가 찼다고 보고 물러난다
+            return None
+
+        def dispatch(paths, f, task, **kw):
+            return I.Response(task_id=task["task_id"], worker=f.host, status=R.DONE)
+
+        with patch.object(I, "dispatch_task", dispatch), patch.object(R, "claim", claim), \
+                patch.object(I._WR, "reserve", reserve), \
+                patch("master.work.conductor_auth.check_claude_auth", return_value={"ok": True, "reason": ""}):
+            hand = I.run_many(paths, limit=1, facts=[FakeFacts(host="w1"), FakeFacts(host="w2")], api=FakeQueue([]),
+                              clean=lambda f: Clean(), work_id="W1", mode="claude")
+        check("물러난 워커가 다시 물어 끝낸다", [r.worker for _o, r in hand.items] == ["w2"], str(asked))
+        check("  빈손이던 워커에게 다시 묻지 않는다", asked == ["w1", "w2"], str(asked))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_logged_out_worker_is_not_picked() -> None:
+    """`#1435` — 로그인이 풀린 워커에는 맡기지 않는다. 모두 풀렸으면 집지 않고 누구인지 알린다."""
+    paths, root = tmp_paths()
+    try:
+        def run(out, mode="claude"):
+            ran, q = [], FakeQueue([_t("t1")])
+
+            def dispatch(paths, f, task, **kw):
+                ran.append(f.host)
+                return I.Response(task_id=task["task_id"], worker=f.host, status=R.DONE)
+
+            with patch.object(I, "dispatch_task", dispatch), \
+                    patch("master.work.conductor_auth.check_claude_auth",
+                          side_effect=lambda f: {"ok": f.host not in out, "reason": "로그인 필요"}) as asked:
+                hand = I.run_many(paths, limit=1, facts=[FakeFacts(host="w1"), FakeFacts(host="w2")], api=q,
+                                  clean=lambda f: Clean(), work_id="W1", mode=mode)
+            return ran, q, hand, asked.call_count
+        ran, q, hand, _n = run({"w1"})
+        check("풀린 워커를 빼고 다른 워커에 맡긴다", ran == ["w2"] and hand.workers == 1, str(ran))
+        ran, q, hand, _n = run({"w1", "w2"})
+        check("모두 풀렸으면 집지 않는다", not ran and not q.claims and hand.workers == 0, str(ran))
+        check("  누가 왜 빠졌는지 남긴다", [h for h, _w in hand.logged_out] == ["w1", "w2"]
+              and "로그인 필요" in hand.note, hand.note)
+        ran, _q, _h, n = run({"w1", "w2"}, mode="codex")
+        check("Codex 지휘자면 묻지 않는다", len(ran) == 1 and n == 0, str((ran, n)))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def test_commit_layer2_usage_and_author() -> None:
@@ -1767,6 +1869,8 @@ def main() -> int:
                test_unreadable_skeleton_still_dispatches,
                test_dependents_of_a_failure_are_not_dispatched,
                test_no_worker_means_no_claim,
+               test_login_failure_moves_to_another_worker, test_logged_out_worker_is_not_picked,
+               test_worker_that_never_asked_gets_a_turn,
                test_parallel_is_the_default, test_serial_only_when_asked,
                test_parallel_uses_both_workers, test_limit_is_respected,
                test_handoff_states_that_nobody_applies_yet,

@@ -297,6 +297,7 @@ def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_ro
         return {"ok": False, "root_id": checked["root_id"],
                 "why": f"티켓 발주를 지원하는 워커 지휘자 모드가 아니다 ({worker_mode})"}
     injected = workers is not None
+    unready = []                                             # 준비 검사(로그인 포함)에서 빠진 워커와 사유
     if workers is None:
         from .client import bundle
         from .projects.config import Registry
@@ -321,9 +322,14 @@ def dispatch_cycle(root_id: int, node_ids, user_answer: str, *, rm=None, lock_ro
             worker_mode, project.name, registry=registry, prober=probe)
         configured = {shop.host for shop in config.workshops.values() if shop.drivable and shop.user and shop.path}
         workers = [probed[row["host"]] for row in readiness["hosts"] if row["ok"] and row["host"] in configured]
+        unready = [f"{row['host']}: {'; '.join(row['problems'])}" for row in readiness["hosts"]
+                   if not row["ok"] and row["host"] in configured]
+        for line in unready:
+            print(f"[wayfinder-dispatch] 제외 {line}", flush=True)
         clean = runner.cleanliness(project.name)
     if not workers:
-        return {"ok": False, "root_id": checked["root_id"], "why": "발주할 수 있는 등록 워커가 없다",
+        return {"ok": False, "root_id": checked["root_id"],
+                "why": "발주할 수 있는 등록 워커가 없다" + (f" — {' · '.join(unready)}" if unready else ""),
                 "waiting": checked["waiting"]}
 
     # `#1068` ① Root 원격 브랜치 → ④ 이번 사이클 자식 브랜치(지금 Root tip 에서). 이름·기준은 서버가 정한다.
