@@ -141,6 +141,7 @@ def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, 
     남아 있는지 `found["stored"]` 에 담는다.
     """
     from master import case_run as CR
+    from master import live_test
     if injected and runner is None:
         log("cases", "대역 실행 — runner 없음, 실측 케이스 관문 생략")
         return None
@@ -155,6 +156,10 @@ def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, 
         why = why or CR.spec_approval(issue_id, body, journals, ledger_root=ledger_root, ledger_auto=not injected)
         if why:
             return refuse(log, "cases", why, **extra)
+        bare = live_test.unframed(issue_id, [c.command for c in cases], cwd)
+        if bare:
+            return refuse(log, "cases", f"다른 PC 를 쓰는 시험이 공용 틀을 쓰지 않는다 — {', '.join(bare)}. "
+                                        "master/live_test.py 의 main 으로 돌린다 (#1509)", **extra)
         given, cases = len(cases), CR.with_sweep(cases)
         if len(cases) > given:
             log("cases", "스펙에 전체 검사가 없다 — master.sweep 을 더해 돌린다 (#1511)")
@@ -163,12 +168,14 @@ def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, 
             if found is not None:
                 found["stored"] = True
             return None
-        results = CR.run(cases, cwd=str(cwd) if cwd else None, runner=runner)
+        results = CR.run(cases, cwd=str(cwd) if cwd else None, runner=runner,
+                         keep=Path(store_root) / "live" / str(issue_id) / "cases" if store_root else None)
     except Exception as e:                              # noqa: BLE001 — 관문은 구조화된 거절로 끝난다
         return refuse(log, "cases", f"실측 케이스를 돌리지 못했다 — {type(e).__name__}: {e}", **extra)
     for r in results:
         log("cases", f"{r['id']}[{r['level']}] {'시간 초과' if r['rc'] is None else 'rc=' + str(r['rc'])}"
-                     f" · {'통과' if r['ok'] else '실패'} · 끝줄 {(r['tail'] or [''])[-1][:160]}")
+                     f" · {'통과' if r['ok'] else '실패'} · 끝줄 {(r['tail'] or [''])[-1][:160]}"
+                     + (f" · 전체 로그 {r['log']}" if r.get("log") else ""))
     line = CR.summary(results)
     log("cases", line)
     if any(not r["ok"] for r in results):

@@ -114,8 +114,20 @@ def with_sweep(cases) -> list:
     return [*cases, SC.Case(SWEEP_ID, "통합", "마감이 더한 전체 검사 (#1511)", fields)]
 
 
-def run(cases, *, cwd: str | None, runner=None, levels=None) -> list[dict]:
-    """케이스를 돌린 결과 목록. `levels` 를 주면 그 수준만."""
+def _keep(folder, case_id: str, text: str) -> str:
+    """실패한 케이스의 전체 출력을 남긴다 → 파일 위치. 못 남기면 빈 글 (`#1509`)."""
+    try:
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"{re.sub(r'[^0-9A-Za-z가-힣_-]', '_', case_id)}.log")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text or "")
+        return path
+    except OSError:
+        return ""
+
+
+def run(cases, *, cwd: str | None, runner=None, levels=None, keep=None) -> list[dict]:
+    """케이스를 돌린 결과 목록. `levels` 를 주면 그 수준만. `keep` 폴더를 주면 실패한 케이스의 전체 출력을 남긴다."""
     runner = runner or default_runner
     out = []
     for c in cases:
@@ -125,6 +137,8 @@ def run(cases, *, cwd: str | None, runner=None, levels=None) -> list[dict]:
         lines = (text or "").rstrip().splitlines()
         out.append({"id": c.id, "level": c.level, "command": c.command, "expect": c.expect, "rc": rc,
                     "ok": matches(c.expect, rc, text), "tail": lines[-TAIL:]})
+        if keep and not out[-1]["ok"]:
+            out[-1]["log"] = _keep(keep, c.id, text)
     return out
 
 

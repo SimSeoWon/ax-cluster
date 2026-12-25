@@ -72,7 +72,8 @@ def run(issue_id, *, repo=None, worktree_root=None, getter=None, lock_root=None,
     if bad:
         for r in bad.get("cases") or []:
             if not r["ok"]:
-                say(f"{r['id']} 실패 · 기대 「{r['expect']}」 · 출력 끝:\n  " + "\n  ".join(r["tail"]))
+                say(f"{r['id']} 실패 · 기대 「{r['expect']}」 · 전체 로그 {r.get('log') or '남기지 못함'} · 출력 끝:\n  "
+                    + "\n  ".join(r["tail"]))
         say(f"실패 {time.monotonic() - t0:.1f}초 — {bad['why']}")
         return {"ok": False, "why": bad["why"], "cases": bad.get("cases")}
     stored = bool(found.get("stored"))

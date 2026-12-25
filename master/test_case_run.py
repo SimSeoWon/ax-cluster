@@ -118,9 +118,12 @@ def approved(desc: str) -> dict:
 
 
 def put_sweep(d, rc: int = 0) -> None:
-    """#1511 — 관문이 더하는 전체 검사 자리. 실제 전체 검사 대신 곧바로 끝나는 명령을 둔다."""
+    """#1511 — 관문이 더하는 전체 검사 자리. 실제 전체 검사 대신 곧바로 끝나는 명령을 둔다.
+
+    `rc` 마다 파일 크기를 다르게 한다. 1초 안에 같은 크기로 다시 쓰면 파이썬이 앞 내용의 캐시를 쓴다(`#1509`).
+    """
     (Path(d) / "master").mkdir(exist_ok=True)
-    (Path(d) / "master" / "sweep.py").write_text(f"import sys\nprint('sweep-1511')\nsys.exit({rc})\n")
+    (Path(d) / "master" / "sweep.py").write_text(f"import sys\nprint('sweep-1511')\nsys.exit({rc})\n" + "#" * rc)
 
 
 def own(seen) -> list:
@@ -154,6 +157,24 @@ def t_gate_1511():
         put_sweep(d, 1)
         r = INF.cases_gate(1511, getter=lambda n: good, injected=False, log=log, cwd=d)
         check("[중요] #1511 전체 검사가 실패하면 거절", r and r["step"] == "cases" and CR.SWEEP_ID in r["why"], str(r)[:300])
+
+
+def t_gate_1509():
+    log = INF.Log("finish", 1509, tag="test")
+    with tempfile.TemporaryDirectory() as top:
+        d, root, seen = Path(top) / "repo", Path(top) / "twin", []
+        (d / "tests/e2e/1509").mkdir(parents=True)
+        (d / "tests/e2e/1509/far.py").write_text("SSH = ['ssh', 'u@h']", encoding="utf-8")
+        far = approved(body("- K1 [E2E] 연결 · 경로: tests/e2e/1509/far.py · 입력: 없음 · 기대: 됨 · 명령: python tests/e2e/1509/far.py"))
+        r = INF.cases_gate(1509, getter=lambda n: far, injected=True, log=log, cwd=str(d), store_root=root,
+                           runner=lambda c, cwd: (seen.append(c) or (0, "됨")))
+        check("[중요] #1509 틀 없는 시험은 돌리기 전에 거절", r and "far.py" in r["why"] and not seen, str(r)[:300])
+        good = approved(body(OK_CASE))
+        r = INF.cases_gate(1509, getter=lambda n: good, injected=True, log=log, cwd=str(d), store_root=root,
+                           runner=lambda c, cwd: (1, "첫 줄\n" + "줄\n" * 40))
+        path = Path((r or {}).get("cases", [{}])[0].get("log") or "/없음")
+        check("[중요] #1509 실패한 케이스의 전체 로그와 위치", path.is_file() and path.read_text(encoding="utf-8").startswith("첫 줄")
+              and str(root) in str(path) and any(str(path) in x for x in log.lines), str(path))
 
 
 def t_gate():
@@ -262,7 +283,7 @@ def t_gate_1363():
 
 
 def main() -> int:
-    for fn in (t_matching, t_from_body, t_run_real, t_isolation_1337, t_with_sweep_1511, t_gate_1511, t_gate, t_gate_1337, t_gate_1363):
+    for fn in (t_matching, t_from_body, t_run_real, t_isolation_1337, t_with_sweep_1511, t_gate_1511, t_gate_1509, t_gate, t_gate_1337, t_gate_1363):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if FAIL == 0 else 'FAIL'} test_case_run: {PASS}/{total} 통과")
