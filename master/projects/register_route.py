@@ -185,19 +185,20 @@ def _run(payload: dict, *, improve: bool = False) -> dict:
         return {"ok": False, "reason": "bad_parent_issue", "error": "parent_issue 는 일감 번호여야 한다"}
 
     paths = resolve(project)
-    from ..work.register import RegisterError
+    from ..work.register import RegisterError, answered
+    draft, prompt_id = str(payload.get("draft") or ""), str(payload.get("prompt_id") or "")
     try:
         if improve:
-            got = improve_work(
+            got = answered(project, draft, prompt_id, lambda: improve_work(
                 work_id, specs, round=round_no, paths=paths,
                 target_branch=str(payload.get("target_branch") or ""),
                 worker_mode=str(payload.get("worker_mode") or ""),
                 rework=payload.get("rework", False),
                 expected_base_commit=payload.get("expected_base_commit", ""),
-                draft=str(payload.get("draft") or ""),
-            )
+                draft=draft,
+            ))
         else:
-            got = register_work(
+            got = answered(project, draft, prompt_id, lambda: register_work(
                 title, specs, paths=paths,
                 target_repo=str(payload.get("target_repo") or project),
                 original_request=str(payload.get("original_request") or ""),
@@ -207,8 +208,8 @@ def _run(payload: dict, *, improve: bool = False) -> dict:
                 worker_mode=str(payload.get("worker_mode") or ""),
                 # 🔴 **마일스톤** (`#652`) — 안 주면 등재 이슈가 무버전으로 떨어진다.
                 fixed_version=str(payload.get("fixed_version") or ""),
-                prefill=want, parent_issue=parent, draft=str(payload.get("draft") or ""),
-            )
+                prefill=want, parent_issue=parent, draft=draft,
+            ))
     except RegisterError as e:
         # [중요] **거절은 200 + `ok:false`** 다 — 큐가 낸 사유(라운드 불일치 · 상태 불가)를
         #    그대로 요청자에게 넘긴다. 이 저장소의 거절 관례이고, `.33` 이 읽고 고치는 자리다.

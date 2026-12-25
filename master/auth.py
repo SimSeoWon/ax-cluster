@@ -367,6 +367,7 @@ REQUESTER_SCOPE: tuple = (
     #    흐름(플랜 강제 · 일감 잠금 · 마감 추적 · Redmine 노트)을 쓴다. git 은 요청자 worktree 몫이고
     #    여기는 기록뿐이다. [중요] **정확 일치**다 — 접두어로 두면 하위 경로가 조용히 열린다(`#769`).
     ("POST", "/api/v1/issue/start", "", "exact"),
+    ("POST", "/api/v1/issue/active", "", "exact"),       # #1479 — 시작한 일감 번호(읽기). 수정 전 훅
     ("POST", "/api/v1/issue/finish", "", "exact"),
     ("POST", "/api/v1/issue/pause", "", "exact"),
     ("POST", "/api/v1/issue/cancel", "", "exact"),
@@ -381,6 +382,8 @@ REQUESTER_SCOPE: tuple = (
     ("POST", "/api/v1/interview/answer", "", "exact"),   # #1057 — decision 답 기록
     ("POST", "/api/v1/interview/prompt", "", "exact"),   # 입력 장부 — UserPromptSubmit 훅
     ("POST", "/api/v1/interview/stop", "", "exact"),     # 멈춤 판정 — Stop 훅
+    ("POST", "/api/v1/interview/shown", "", "exact"),    # #1479 — 보인 기록
+    ("POST", "/api/v1/interview/said", "", "exact"),     # #1479 — 입력 번호로 사용자의 말 읽기
     # `#963` — 플랜 제안·자율성 재제안. 같은 일감 노트에 쓴다.
     ("POST", "/api/v1/plan/propose", "", "exact"),
     ("POST", "/api/v1/plan/autonomy", "", "exact"),

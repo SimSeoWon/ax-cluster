@@ -198,7 +198,7 @@ def test_role_skills() -> None:
     #    **다른 단계**다. 그 둘을 섞어 오지시를 낸 것이 2026-09-04 의 결함이었다.
     # 🔴 2026-09-16 `ax-fix` 추가 (`#630` — 리뷰·플랜 수정 항목 검토·적용)
     # 2026-10-09 `ax-gemini` 추가 (대화형 리서치·보고서 위임 · 사용자 결정)
-    # 🔴 2026-11-05 `ax-issue` 추가 (`#884` T6 — Redmine 일감을 worktree 에서, 마스터와 같은 흐름)
+    # 🔴 2026-11-05 `ax-issue` 추가 (`#884` T6 — Redmine 일감을 로컬 브랜치에서, 마스터와 같은 규칙)
     # `#963` ax-autonomy 추가 (사용자 결정 2026-11-15 「.33에도 배달하자」)
     check("[중요] 요청자는 request·ontology·advance·review·fix·gemini·issue·autonomy (ax-work 아님)",
           set(bundle.skills_for("requester"))
@@ -258,7 +258,7 @@ def test_role_payload() -> None:
                        "git_branches.py",                               # `#1375` review 의 공용 git
                        "clientside/ticket_close.py", "work/prefill_close.py", "work/ticket_check.py",   # `#1461`
                        "work/cpp_ticket.py", "work/prefill.py", "work/pyskel.py", "work/work_groups.py",
-                       "graph/parse.py", "ticket_block.py", "cycle_block.py", "tickets.py",
+                       "graph/parse.py", "ticket_block.py", "cycle_block.py", "tickets.py", "plan_block.py",
                        "clientside/ticket_apply.py", "work/cycle_revert.py", "work/main_apply.py",     # `#1467`
                        "work/branch_clean.py"},
           str(pay))
@@ -406,7 +406,7 @@ def test_payload_split() -> None:
                            # `#1461`: 티켓 마무리 명령과 그 판정 코드가 **끝에** (결정된 변경 — 기준선 이동)
                            "clientside/ticket_close.py", "work/prefill_close.py", "work/ticket_check.py",
                            "work/cpp_ticket.py", "work/prefill.py", "work/pyskel.py", "work/work_groups.py",
-                           "graph/parse.py", "ticket_block.py", "cycle_block.py", "tickets.py",
+                           "graph/parse.py", "ticket_block.py", "cycle_block.py", "tickets.py", "plan_block.py",
                            # `#1467`: 되돌리기·적용·정리 명령이 **끝에** (결정된 변경 — 기준선 이동)
                            "clientside/ticket_apply.py", "work/cycle_revert.py", "work/main_apply.py",
                            "work/branch_clean.py")
@@ -685,8 +685,8 @@ def test_role_block() -> None:
     #    고정하고 있었다 — **그 문장이 요구를 좁힌 자리**였다. 지금 고정하는 것은 분기 자체다.
     check("[중요] 요청자 블록이 분기를 말한다 (직접 처리 vs 분해·분배)",
           "직접 처리" in r and "분해·분배" in r, r[-800:])
-    check("[중요] 원전의 경계를 그대로 싣는다 (단일 클래스 · 신규 3개 이상 + 관계)",
-          "단일 클래스" in r and "신규 파일 3개 이상" in r, r[-800:])
+    check("[중요] 기준은 클래스 수다 — 하나면 직접, 둘 이상이면 제안 (사용자 2026-12-25, #1474)",
+          "작업할 클래스가 하나" in r and "작업할 클래스가 둘 이상" in r and "신규 파일 3개" not in r, r[-800:])
     check("[중요] a/b/c 를 환경 상태로 거르지 말라고 말한다 (원전 BLOCKING)",
           "a/b/c" in r and "자동 거르지 말 것" in r, r[-800:])
     check("[중요] 등재는 마스터 큐 한 곳 (진실의 원천)", "마스터 큐 한 곳으로만" in r)
@@ -1371,8 +1371,9 @@ def test_hook_registration() -> None:
     #    그래서 `pending_works` 를 `UserPromptSubmit` 에도 걸어 **매 턴** 고지한다.
     #    [주의] 소음이 안 되는 근거는 스크립트에 있다 — 열린 work 이 0이면 침묵한다.
     #    `#1040` — 입력 장부(UserPromptSubmit 에 한 줄 더)·멈춤 판정(Stop)이 붙어 네 이벤트가 됐다.
-    check("[중요] 네 이벤트에 걸린다 (매 턴 고지 · #1040 Stop 포함)",
-          set(got["hooks"]) == {"PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"},
+    #    `#1479` — 수정 전 확인(PreToolUse)이 붙어 다섯이 됐다.
+    check("[중요] 다섯 이벤트에 걸린다 (매 턴 고지 · #1040 Stop · #1479 PreToolUse)",
+          set(got["hooks"]) == {"PostToolUse", "SessionStart", "UserPromptSubmit", "Stop", "PreToolUse"},
           str(set(got["hooks"])))
     _cmds = [h.get("command", "") for e in (got["hooks"].get("UserPromptSubmit") or []) for h in e.get("hooks") or []]
     check("#1040 UserPromptSubmit 에 입력 장부 훅", any("prompt_ledger.py" in c for c in _cmds), str(_cmds))

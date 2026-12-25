@@ -94,6 +94,15 @@ def _line(w: dict, detail: dict | None) -> str:
     return out
 
 
+def _mergeable(work: dict, detail: dict | None) -> bool:
+    """실패로 끝났지만 성공한 티켓이 남아 머지할 수 있는 작업인가 (`#1474`)."""
+    if not detail:
+        return False
+    now = int((detail.get("work") or {}).get("round") or 1)
+    states = {t.get("status") for t in detail.get("tasks") or [] if int(t.get("round") or now) == now}
+    return "verified" in states and "failed" in states
+
+
 def _editor_notice(data: dict) -> None:
     """에디터(Unreal MCP) 접근 가능 여부 한 줄 (`#374`).
 
@@ -177,7 +186,8 @@ def main() -> None:
 
     works = [w for w in (got.get("works") or [])
              if w.get("merge_status") in OPEN_STATUSES]
-    if not works:
+    half = [w for w in (got.get("works") or []) if w.get("merge_status") == "rejected" and w.get("tickets")]
+    if not works and not half:
         return                       # 열린 work 0 — 세션마다 「없음」을 찍는 것은 소음이다
 
     ready = [w for w in works if w.get("merge_status") == "ready_for_review"]
@@ -200,21 +210,26 @@ def main() -> None:
               f"journalctl -u ax-dispatch -u ax-dispatch-catchup -n 30 --no-pager")
 
     details: dict = {}
-    for w in (ready + running)[:DETAIL_MAX]:
+    for w in (ready + running)[:DETAIL_MAX] + half[-DETAIL_MAX:]:
         try:
             details[w.get("work_id")] = client_mcp.tool_get_work(api, str(w.get("work_id")))
         except Exception:                                   # noqa: BLE001
             pass                     # 상세는 덤이다 — 없다고 고지를 접지 않는다
 
+    half = [w for w in half if _mergeable(w, details.get(w.get("work_id")))]
+    if not works and not half:
+        return
     out = ["[분산 작업] 머지되지 않은 work 가 있다 — 세션 시작 점검 (`#337`)"]
     tickets = [w for w in ready if ((details.get(w.get("work_id")) or {}).get("work") or {}).get("tickets")]
     ready = [w for w in ready if w not in tickets]
-    if tickets:
-        out.append(f"\n■ 티켓 결과 확인 대기 {len(tickets)}건 — 이 기계에서 보고 **분산작업 브랜치에 머지**하는 자리다 "
+    if tickets or half:
+        out.append(f"\n■ 티켓 결과 확인 대기 {len(tickets) + len(half)}건 — 결과를 보고 **분산작업 브랜치에 머지**하는 자리다 "
                    f"(`main` 이 아니다)")
         out += [_line(w, details.get(w.get("work_id"))) for w in tickets]
+        out += [_line(w, details.get(w.get("work_id"))) + "\n    실패한 티켓을 버리면 나머지를 머지할 수 있다" for w in half]
         out.append("  → `ax-advance` 의 `reference/ticket-close.md`: 티켓마다 결과를 보이고 → 버릴 것을 묻고 → "
                    "확정받아 머지한다")
+        out.append("  이미 머지한 사이클이면 만족했는지, 다음 사이클을 열지, 메인 브랜치에 적용할지가 남은 물음이다")
     if ready:
         out.append(f"\n■ 라운드 종결 대기 {len(ready)}건 — **작업 브랜치를 한 칸 전진**"
                    f"시키는 자리다 (`main` 이 아니다)")
@@ -229,8 +244,7 @@ def main() -> None:
     if running:
         out.append(f"\n■ 진행 중 {len(running)}건")
         out += [_line(w, details.get(w.get("work_id"))) for w in running]
-        out.append("  → 파견은 자동이다 (`ax-dispatch.path` — 골조 push 가 트리거). "
-                   "조각이 전부 끝나면 여기 「라운드 종결 대기」로 올라온다.")
+        out.append("  → 파견은 자동이다. 전부 끝나면 여기 「티켓 결과 확인 대기」나 「라운드 종결 대기」로 올라온다.")
     out.append("\n[주의] 사용자가 묻기 전에 이 내용을 먼저 알린다. 임의로 머지하지 않는다 — "
                "승인은 사람이 한다.")
     print("\n".join(out))

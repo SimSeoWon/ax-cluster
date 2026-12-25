@@ -29,6 +29,7 @@ from pathlib import Path
 
 from ..auth import auth_headers
 from ..context_search.paths import ProjectPaths
+from .. import interview_ledger, user_said
 from . import twin_base, work_tickets
 from .branch_names import base_branch
 
@@ -218,6 +219,7 @@ class Registered:
     notices: list = field(default_factory=list)     # 티켓 작업의 묶음과 관계 확인에서 알릴 것 (`#1387`)
     # 🔴 라운드 — 등록은 1, 개선요청은 큐가 열어 준 값 (사용자 결정 2026-09-05)
     round: int = 1
+    parent_issue: int = 0                           # 티켓 작업의 Root 티켓 (`#1479`)
     draft: object = None                            # 티켓 초안 — 있으면 아직 등록하지 않은 것이다 (`#1396`·`#1443`)
 
     def draft_reply(self) -> dict:
@@ -787,7 +789,7 @@ def _next_cycle(wid: str, specs, no: int, *, paths, target_branch, queue_url, to
         rest = [s for s in plan.specs if s.stem not in plan.have]
         r = _register_after_create(wid, rest, paths=paths, target_branch=str(work.get("target_branch") or ""),
                                    queue_url=queue_url, token=token, post=post, patcher=patcher, require_base=True, **prep)
-        r.round, r.notices = no, plan.notices
+        r.round, r.notices, r.parent_issue = no, plan.notices, plan.parent
         if r.failed:
             raise RegisterError("조각을 등록하지 못했다 — " + " · ".join(f"{t.stem}: {t.error}" for t in r.failed))
         work_tickets.add_cycle(plan, rm=redmine)
@@ -865,7 +867,32 @@ def _register_after_create(work_id, specs, *, paths, target_branch, queue_url, t
             raise RegisterError(f"{e} · 이미 생긴 부모 일감 #{iid}") from e
     return Registered(work_id=work_id, tasks=results, generated=generated,
                       gates=gates, base_branch=base_ref,
-                      questions=questions, accrued=accrued, notices=ticket["plan"].notices if ticket else [])
+                      questions=questions, accrued=accrued, notices=ticket["plan"].notices if ticket else [],
+                      parent_issue=iid if ticket else 0)
+
+
+def answered(project: str, draft: str, prompt_id: str, run) -> Registered:
+    """등록이나 다음 사이클 `run()` 을 사용자의 말과 잇는다 (`#1479`).
+
+    초안을 돌려줄 때는 지금 창에 보였다고 적는다. 확정은 그 초안을 본 사용자가 한 말로만 하고, 원문을 Root 티켓에 남긴다.
+    """
+    from .. import redmine
+
+    def ledger() -> Path:
+        return interview_ledger.default_root(project)
+
+    try:
+        said = user_said.said(ledger(), prompt_id, f"draft:{draft}", "confirm")["text"] if draft else ""
+        got = run()
+        if getattr(got, "draft", None):
+            user_said.shown(ledger(), f"draft:{got.draft.id}", prompt_id=prompt_id)
+    except user_said.SaidError as e:
+        raise RegisterError(f"사용자의 말을 확인하지 못했다 — {e}") from e
+    if said and got.ok and got.parent_issue:
+        wrote = redmine.update_issue(got.parent_issue, notes=f"사이클 {got.round} 의 티켓을 확정했다\n\n사용자: {said}")
+        if wrote.startswith("[주의]"):
+            got.notices.append(f"확정한 말을 Root 티켓에 적지 못했다 — {wrote[:160]}")
+    return got
 
 
 def create_work(title: str, *, paths: ProjectPaths, target_repo: str,

@@ -345,8 +345,10 @@ def test_http_route_contract() -> None:
                      "POST /api/v1/work-tickets/{issue_id}/blocked", "POST /api/v1/work-tickets/sync",
                      "POST /api/v1/tasks/{task_id}/ticket",
                      "POST /api/v1/tasks/{task_id}/ticket/drop",                       # `#1461` 티켓 버리기
-                     "POST /api/v1/works/{work_id}/ticket/finish"}                     # `#1467` 티켓 작업 마감
-            check("하위 티켓 경로 7개", added <= set(routes))
+                     "POST /api/v1/works/{work_id}/ticket/finish",                     # `#1467` 티켓 작업 마감
+                     # `#1479` 시작한 일감 번호 · 보인 기록 · 사용자의 말
+                     "POST /api/v1/issue/active", "POST /api/v1/interview/shown", "POST /api/v1/interview/said"}
+            check("더해진 경로 10개", added <= set(routes))
             routes = [r for r in routes if r not in added]
             signature = sha256("\n".join(routes).encode()).hexdigest()
             check("실물 API 경로·메서드 스냅샷 91개",

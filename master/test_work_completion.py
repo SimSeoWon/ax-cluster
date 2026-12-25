@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "client/workshop/hooks"))
@@ -169,6 +170,30 @@ class CompletionTests(unittest.TestCase):
         with self.assertRaises(OSError):
             W.wait_for_work(self.root, "S", "W", 1, bad)
         self.assertFalse(W.already_noticed(self.root, "S", "W", 1))
+
+    def test_1474_half_failed_tickets_are_noticed(self):
+        """일부만 실패한 티켓 작업은 큐에서 rejected 지만 머지할 것이 남아 있다."""
+        def said(*states, tickets=True):
+            work = {"work_id": "W", "title": "t", "round": 1, "merge_status": "rejected", "tickets": tickets}
+
+            class Client:
+                def queue_api(self, cwd):
+                    return lambda *args: {}
+
+                def tool_list_works(self, api):
+                    return {"works": [work]}
+
+                def tool_get_work(self, api, wid):
+                    return {"work": work, "tasks": [{"status": s, "round": 1} for s in states]}
+            stdin = io.StringIO(json.dumps({"cwd": str(self.root)}))
+            with patch.object(P, "_load_client", lambda _: Client()), patch.object(P, "_editor_notice", lambda _: None), \
+                    patch.object(sys, "stdin", stdin), contextlib.redirect_stdout(io.StringIO()) as out:
+                P.main()
+            return out.getvalue()
+        self.assertIn("실패한 티켓을 버리면 나머지를 머지할 수 있다", said("verified", "failed"))
+        self.assertIn("ticket-close.md", said("verified", "failed"))
+        for states, tickets in ((("failed",), True), (("cancelled", "cancelled"), True), (("verified", "failed"), False)):
+            self.assertEqual(said(*states, tickets=tickets), "")
 
     def test_pending_notice_survives_the_async_path(self):
         """🔴 [중요] **`pending_works` 의 매 턴 고지를 이 훅이 대체하지 않는다.**

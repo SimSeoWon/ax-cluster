@@ -1408,10 +1408,10 @@ def resolve_project(repo, project: str = "") -> tuple:
     return "", ""
 
 
-def list_open_works(api, project: str) -> list:
-    """큐의 work 목록(그 프로젝트) — `client_mcp.tool_list_works` 와 같은 라우트. `merged` 는 뺀다."""
+def list_open_works(api, project: str = "") -> list:
+    """큐의 work 목록(그 프로젝트, 비우면 전부) — `client_mcp.tool_list_works` 와 같은 라우트. `merged` 는 뺀다."""
     from urllib.parse import quote
-    got = api("GET", f"/api/v1/works?project={quote(project)}")
+    got = api("GET", "/api/v1/works" + (f"?project={quote(project)}" if project else ""))
     works = got if isinstance(got, list) else ((got or {}).get("works") or [])
     return [w for w in works if w.get("merge_status") != "merged"]
 
@@ -1429,6 +1429,17 @@ def _sync_tickets(api, project: str, works, log) -> None:
         log("ticket", f"{task_id} 티켓에 다시 썼다 — {wrote}")
     for task_id, why in (got.get("failed") or {}).items():
         log("ticket", f"[주의] {task_id} 티켓에 쓰지 못했다 — {why}")
+
+
+def _sync_others(api, project: str, log) -> None:
+    """이 타이머가 준비하지 않는 프로젝트의 티켓도 맞춘다 (`#1474`). 게임 프로젝트에는 이 타이머가 없다."""
+    try:
+        works = list_open_works(api, "")
+    except Exception as e:                                         # noqa: BLE001
+        log("ticket", f"[주의] 다른 프로젝트의 작업을 읽지 못했다 — {type(e).__name__}: {e}")
+        return
+    for other in sorted({str(w.get("project") or "") for w in works} - {"", project}):
+        _sync_tickets(api, other, [w for w in works if w.get("project") == other], log)
 
 
 def scan(repo, *, project: str = "", api=None, state=None, list_works=None, once=None,
@@ -1455,6 +1466,8 @@ def scan(repo, *, project: str = "", api=None, state=None, list_works=None, once
         return {"ok": False, "reason": f"list_failed: {e}"}
 
     _sync_tickets(api, proj, works, log)
+    if list_works is None:
+        _sync_others(api, proj, log)
     base_mark = Path(sdir) / f"baseline-{hashlib_name(repo, proj)}.json"
     first = not base_mark.exists()
     summary = {"ok": True, "project": proj, "project_source": src, "works": len(works),

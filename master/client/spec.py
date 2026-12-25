@@ -175,8 +175,8 @@ SKILLS_BY_ROLE = {
     #   [주의] `ax-review` 와 발화가 겹친다(「리뷰」) — SKILL.md §0 이 `R`/`P` 번호로 가른다.
     # [중요] `ax-gemini` (사용자 결정 2026-10-09) — 리서치·보고서·코드 분석 요청에서 **먼저 묻고**
     #   승인되면 agy 로 `reports/research/` 보고서를 만든다. 대화형 세션 전용이라 워커엔 안 간다.
-    # 🔴 `ax-issue` (`#884` T6, 사용자 결정 2026-11-04) — Redmine 일감 하나를 **사람 작업 트리 옆
-    #   worktree** 의 `issue/<N>` 에서 하고 `main` 에 ff 로 올린 뒤 마감 추적에 등록한다(플랜 강제·
+    # 🔴 `ax-issue` (`#884` T6, 사용자 결정 2026-11-04) — Redmine 일감 하나를 **그 저장소의 로컬
+    #   브랜치** `issue/<N>` 에서 하고(`#1474`, 클래스 둘 이상이면 분산 작업을 먼저 제안) `main` 에 ff 로 올린 뒤 마감 추적에 등록한다(플랜 강제·
     #   일감 잠금은 마스터와 같은 규칙, 8101 대행). [주의] 분산 작업(`ax-request`·`ax-advance`)과
     #   발화가 겹친다(「작업 시작」) — SKILL.md §0 이 「Redmine `#N` 일감 vs 분산 work」로 가른다.
     # `ax-autonomy` (`#963`, 사용자 결정 2026-11-15) — 플랜 자율성 값을 바꾸고 대기 태스크만 재제안한다.
@@ -212,7 +212,11 @@ CODE_WORKSHOP = INDEX_ONLY_WORKSHOP + (".claude/hooks/pending_works.py",
                                        ".claude/hooks/work_completion.py",
                                        # `#1040` — 대화 장부(입력 원문)·멈춤 판정. 요청자의 일감 인터뷰·진행에 쓴다
                                        ".claude/hooks/prompt_ledger.py",
-                                       ".claude/hooks/stop_gate.py")
+                                       ".claude/hooks/stop_gate.py",
+                                       # `#1479` — 소스 수정 확인. guard_* 는 그 훅이 import 한다
+                                       ".claude/hooks/source_guard.py",
+                                       ".claude/hooks/guard_shell.py",
+                                       ".claude/hooks/guard_ledger.py")
 
 # 폐지된 스킬 — 배달 대상에서 지우는 것만으로는 **이미 놓인 기계가 정리되지 않는다**.
 # `plan` 이 제거 항목으로 들고, `deliver` 가 지운다.
@@ -431,6 +435,8 @@ MANAGED_HOOKS = (
     ("Stop", "", ".claude/hooks/stop_gate.py", 20),
     # `#1340` — 선택지 창(AskUserQuestion) 선택도 같은 입력 장부에(kind=choice). 같은 스크립트를 PostToolUse 에 건다.
     ("PostToolUse", "AskUserQuestion", ".claude/hooks/prompt_ledger.py", 8),
+    # `#1479` — 일감을 시작하지 않고 `Source`·`Config` 를 고치는 것을 막는다. 마스터에 닿지 못하면 알리고 통과한다
+    ("PreToolUse", "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit", ".claude/hooks/source_guard.py", 15),
 )
 
 # Claude's asyncRewake wakes an idle session on exit 2; ordinary async waits for another turn.

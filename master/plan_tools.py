@@ -215,6 +215,7 @@ def set_plan(issue_id, tasks: list, why: str, *, user_answer: str = "", getter=N
     응답의 `spec_missing`(`#939`)은 본문 스펙의 누락 항목이다 — **경고만**, 등록을 막지 않는다.
     `#963` — 새 플랜이거나 제안 노트가 있는 일감은 **최신 플랜 제안과 같은 목록**이고 `user_answer`(사용자 동의)가
     있어야 등록된다. 체크리스트·자율성 값은 그 제안에서 온다(`master/plan_proposal.py`).
+    `#1484` — 작업할 클래스가 둘 이상이면 응답 `distribute_ask` 를 싣고, 지금 물었다고 적는다.
     """
     ids = [str(t.get("id", "")) if isinstance(t, dict) else "?" for t in tasks] \
         if isinstance(tasks, list) else []
@@ -302,7 +303,22 @@ def set_plan(issue_id, tasks: list, why: str, *, user_answer: str = "", getter=N
         # #939 — 스펙 템플릿(docs/issue-spec.md) 누락 항목. 경고일 뿐 등록은 이미 끝났다.
         return {"ok": True, "issue_id": issue_id, "created": current is None, "added": added,
                 "removed": [t.id for t in dropped], "tasks": [t.id for t in plan.tasks],
-                "redmine": result, "spec_missing": ST.spec_missing(new_body)}
+                "redmine": result, "spec_missing": ST.spec_missing(new_body),
+                **_ask_distribute(issue_id, plan, answer_context, project, ledger_root, getter is None)}
+
+
+def _ask_distribute(issue_id, plan, answer_context, project: str, ledger_root, live: bool) -> dict:
+    """등록한 플랜의 클래스가 둘 이상이면 응답에 실을 분산 질문 (`#1484`). 대역 호출은 운영 장부에 적지 않는다."""
+    from master import distribute_ask
+    from master import interview_ledger as L
+    prompt_id = str((answer_context or {}).get("prompt_id") or "") if live or ledger_root is not None else ""
+    targets = [t.target for t in plan.tasks]
+    try:
+        root = ledger_root if ledger_root is not None or not prompt_id else L.default_root(project)
+        return distribute_ask.asked(root, issue_id, targets, prompt_id)
+    except Exception as e:                               # noqa: BLE001 — 플랜은 이미 등록됐다
+        return {**distribute_ask.asked(None, issue_id, targets, ""),
+                "distribute_warning": f"분산을 물었다고 적지 못했다 — {type(e).__name__}: {e}"}
 
 
 def _lock_root(lock_root, project: str = ""):

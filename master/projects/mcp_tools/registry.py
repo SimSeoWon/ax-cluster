@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ...context_search.paths import resolve
 # [DOC] #734: `get_code` 도구와 `generate.dispatch` import 는 요청자가 골조에서 걷었다(사용자 결정 2026-10-05 ①).
-from ...work.register import RegisterError, TaskSpec, improve_work, register_work
+from ...work.register import RegisterError, TaskSpec, answered, improve_work, register_work
 from ..config import ConfigError, Registry, projects_root
 from ..logic import list_projects, list_workshops, register_project, remove_workshop, set_active, set_workshop
 from ..workshop_check import check_project_workshops
@@ -241,6 +241,7 @@ def register_work_tool(
     prefill: bool | None = None,
     parent_issue: int = 0,
     draft: str = "",
+    prompt_id: str = "",
 ) -> str:
     """일감을 큐에 등록하고 태스크마다 컨텍스트 매니페스트를 1회 수집한다.
 
@@ -272,6 +273,8 @@ def register_work_tool(
         parent_issue: 부모로 쓸 일감 번호. 인터뷰한 Root 일감을 적는다. 0단계에는 꼭 필요하고, 비우면 부모를 새로 만든다.
         draft: 사용자가 확정한 초안의 값. `items` 가 있는 등록은 이 칸 없이 먼저 불러 초안(`tickets`)을 받고, 사용자가
             확정하면 같은 내용에 이 값을 더해 다시 부른다(`#1443`). 내용이 달라졌으면 거절한다.
+        prompt_id: 지금 턴의 입력 번호. `items` 가 있으면 두 번 다 적는다(`#1479`). 확정은 초안을 보인 뒤 같은 창에서
+            받은 말로만 되고, 그 원문을 입력 기록에서 읽어 Root 티켓에 남긴다.
     """
     try:
         raw = json.loads(specs_json)
@@ -279,9 +282,9 @@ def register_work_tool(
             raise RegisterError("specs_json 은 배열이어야 한다")
         specs = [TaskSpec(**s) for s in raw]
         paths = resolve(project)
-        got = register_work(title, specs, paths=paths, target_repo=target_repo,
-                            original_request=original_request, target_branch=target_branch,
-                            prefill=prefill, parent_issue=parent_issue, draft=draft)
+        got = answered(getattr(paths, "name", ""), draft, prompt_id, lambda: register_work(
+            title, specs, paths=paths, target_repo=target_repo, original_request=original_request,
+            target_branch=target_branch, prefill=prefill, parent_issue=parent_issue, draft=draft))
     except (RegisterError, ConfigError, ValueError, TypeError) as e:
         return _fail(e)
     if any(s.items for s in specs) and got.draft:
@@ -312,6 +315,7 @@ def improve_work_tool(
     target_branch: str = "",
     worker_mode: str = "",
     draft: str = "",
+    prompt_id: str = "",
 ) -> str:
     """이미 있는 분산 작업의 다음 사이클(라운드)을 연다. 새 작업은 register_work_tool 이다.
 
@@ -329,13 +333,15 @@ def improve_work_tool(
         target_branch: 티켓 작업이면 비운다
         worker_mode: 비우면 작업에 저장된 값을 그대로 쓴다
         draft: 사용자가 확정한 초안의 값. 내용이 달라졌으면 거절한다.
+        prompt_id: 지금 턴의 입력 번호. 티켓 작업이면 두 번 다 적는다. 쓰임은 register_work_tool 과 같다.
     """
     try:
         raw = json.loads(specs_json)
         if not isinstance(raw, list):
             raise RegisterError("specs_json 은 배열이어야 한다")
-        got = improve_work(work_id, [TaskSpec(**s) for s in raw], round=round, paths=resolve(project),
-                           target_branch=target_branch, worker_mode=worker_mode, draft=draft)
+        specs, paths = [TaskSpec(**s) for s in raw], resolve(project)
+        got = answered(getattr(paths, "name", ""), draft, prompt_id, lambda: improve_work(
+            work_id, specs, round=round, paths=paths, target_branch=target_branch, worker_mode=worker_mode, draft=draft))
     except (RegisterError, ConfigError, ValueError, TypeError) as e:
         return _fail(e)
     if got.draft:

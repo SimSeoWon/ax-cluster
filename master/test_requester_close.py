@@ -99,8 +99,18 @@ class Requester:
             raise RuntimeError("[미연결] 마스터에 연결할 수 없다")
         return self.rig._call(method, path, payload)
 
+    def answered(self, args: tuple) -> list[str]:
+        """사용자가 창에 친 말(`--opinion`·`--tested`)을 명령이 받는 입력 번호로 바꾼다."""
+        out = list(args)
+        for old, new in (("--tested", "--tested"), ("--opinion", "--said")):
+            if old in out:
+                at = out.index(old)
+                out[at:at + 2] = [new, T.typed(self.rig, out[at + 1])]
+        return out
+
     def run(self, *args: str) -> tuple[int, str]:
         """배달된 명령을 부른다 → (종료 코드, 화면에 나온 말)."""
+        args = self.answered(args)
         for name in [n for n in sys.modules if n.split(".")[0] == "axmaster"]:
             del sys.modules[name]
         path = self.root / f".ax/lib/axmaster/clientside/{self.command}.py"

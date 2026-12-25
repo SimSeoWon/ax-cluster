@@ -1,17 +1,17 @@
 """티켓 작업의 되돌리기 · 메인 브랜치 적용 · 브랜치 정리 — 요청자 기계(`.33`)에서 부른다 (`#1467`).
 
     py .ax/lib/axmaster/clientside/ticket_apply.py revert show <work_id> --to <사이클>
-    py .ax/lib/axmaster/clientside/ticket_apply.py revert apply <work_id> --to <사이클> --seen <확인 값> --reason "…" --opinion "…"
+    py .ax/lib/axmaster/clientside/ticket_apply.py revert apply <work_id> --to <사이클> --seen <확인 값> --reason "…" --said <입력 번호>
     py .ax/lib/axmaster/clientside/ticket_apply.py main show <work_id>
-    py .ax/lib/axmaster/clientside/ticket_apply.py main apply <work_id> --seen <확인 값> --opinion "…" [--tested "…"]
+    py .ax/lib/axmaster/clientside/ticket_apply.py main apply <work_id> --seen <확인 값> --said <입력 번호> [--tested <입력 번호>]
     py .ax/lib/axmaster/clientside/ticket_apply.py clean show <work_id>
-    py .ax/lib/axmaster/clientside/ticket_apply.py clean apply <work_id> --seen <확인 값> --opinion "…"
+    py .ax/lib/axmaster/clientside/ticket_apply.py clean apply <work_id> --seen <확인 값> --said <입력 번호>
 
 판정과 순서는 마스터와 같은 코드(`work/cycle_revert.py` · `work/main_apply.py` · `work/branch_clean.py`)가 정한다.
 큐 · Redmine · 빌드를 잇는 부품은 옆 파일 `ticket_close.py` 의 것이다. 메인 브랜치 적용에서 마스터와 다른 것은 셋이다.
 
     검사      전수 검사 대신 합친 상태를 한 번 빌드한다. 통과하면 임시 폴더를 남겨 사용자가 열어 본다
-    시험      Root 티켓에 실물 시험이 적혀 있으면 사용자가 말한 결과(`--tested`)가 있어야 적용한다
+    시험      Root 티켓에 실물 시험이 적혀 있으면 사용자가 결과를 말한 입력 번호(`--tested`)가 있어야 적용한다
     마감      push 까지 여기서 하고, 기록은 마스터에 부탁한다. 마스터는 원격 저장소를 보고 확인한다
 
 사용자의 작업 폴더는 바꾸지 않는다.
@@ -48,7 +48,7 @@ class Here:
 
     def __init__(self, root: Path, call, project: str, build_fn, tested: str = ""):
         self.root, self.call, self.project, self.build_fn = root, call, project, build_fn
-        self.tested = " ".join(tested.split())
+        self.tested = tested
         self.close, self.review = CLOSE._module("work.prefill_close"), CLOSE._module("work.review")
 
     def _tree(self, work_id: str) -> Path:
@@ -91,17 +91,26 @@ class Here:
         out = ["", "### 직접 확인", "", f"빌드한 폴더를 남겼다. 에디터로 열어 본다: `{tree}`", "적용하기 전에 에디터를 닫는다."]
         return out + (["", "Root 티켓의 실물 시험. 결과도 묻는다:", "", *(f"- {c}" for c in p.cases)] if p.cases else [])
 
+    def result(self, p) -> str:
+        """사용자가 말한 시험 결과의 원문. 승인보다 먼저 한 말이어도 된다."""
+        if not self.tested:
+            return ""
+        said = self.close.heard(self.call, self.project, p.parent, self.tested, p.shown, "test", earlier=True)
+        return " ".join(said.split())
+
     def allow(self, p) -> None:
         mark = self._mark(p.work_id)
         if not mark.exists() or mark.read_text(encoding="utf-8").strip() != p.seen:
             raise self.close.CloseError("이 확인 값으로 통과한 빌드 기록이 없다 — show 부터 다시 한다")
         if p.cases and not self.tested:
-            raise self.close.CloseError("Root 티켓에 실물 시험이 적혀 있다 — 사용자에게 결과를 묻고 그 말을 --tested 에 적는다")
+            raise self.close.CloseError("Root 티켓에 실물 시험이 적혀 있다 — 사용자에게 결과를 묻고 그 답의 입력 번호를 --tested 에 적는다")
+        self.result(p)
         self.ready(p)
 
     def settle(self, p, opinion: str) -> bool:
         """마스터에 마감을 부탁하고 임시 폴더를 지운다. 이미 적혀 있었으면 참."""
-        said = opinion + (f" · 실물 시험: {self.tested}" if self.tested else "")
+        tested = self.result(p)
+        said = opinion + (f" · 실물 시험: {tested}" if tested else "")
         try:
             got = self.call("POST", f"/api/v1/works/{p.work_id}/ticket/finish",
                             {"project": self.project, "commit": p.merge, "opinion": said}) or {}
@@ -125,7 +134,7 @@ def main(argv=None, *, api=None) -> int:
                                  add_help=False, allow_abbrev=False)
     ap.add_argument("what", choices=tuple(STEPS))
     ap.add_argument("--root", default=".", help="이 프로젝트의 체크아웃. 비우면 지금 폴더")
-    ap.add_argument("--tested", default="", help="Root 티켓의 실물 시험을 해 본 사용자의 말 그대로")
+    ap.add_argument("--tested", default="", help="Root 티켓의 실물 시험 결과를 말한 입력 번호. --said 와 같아도 된다")
     ns, rest = ap.parse_known_args(argv)
     root = Path(ns.root).resolve()
     CLOSE._module("utf8").enforce()

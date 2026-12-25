@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from master import cycle_block as CB    # noqa: E402
 from master import redmine as RM        # noqa: E402
+from master import plan_block as PB     # noqa: E402
 from master import spec_block as SB     # noqa: E402
 from master import ticket_block as TB   # noqa: E402
 from master import tickets as TK        # noqa: E402
@@ -132,6 +133,21 @@ def test_spec_after():
             refused(f"다른 글은 여전히 거절 — {name} {nl!r}", lambda: TB.parse(put + "\n덧붙인 글"), "표지 뒤에 다른 글")
             refused(f"깨진 스펙 영역 — {name} {nl!r}", lambda: TB.parse(put.replace(TB.SPEC_END, "")), "한 쌍이 아니다")
     refused("하위 티켓에는 둘 수 없다", lambda: TB.parse(SB.put(TB.render(CHILD), "## 완료 조건")), "표지 뒤에 다른 글")
+
+
+def test_plan_after():
+    """새 일감인 부모에 플랜을 나중에 붙여도 티켓과 사이클이 그대로 읽힌다 (`#1474`)."""
+    section = CB.Section("task/w/base", (CB.Cycle(1),))
+    todo = [PB.IssuePlanTask("T1", "대기", "만들기")]
+    for name, body in (("사이클 뒤", CB.put(TB.render(PARENT), section)), ("스펙 뒤", SB.put(CB.put(TB.render(PARENT), section), "## 완료 조건"))):
+        for nl in ("\n", "\r\n"):
+            body = body.replace("\r\n", "\n").replace("\n", nl)
+            put = PB.append(body, todo, checklist=[PB.IssuePlanCheck("C1", "미확인", "된다")], autonomy=0.5)
+            check(f"플랜을 더해도 읽는다 — {name} {nl!r}", TB.parse(put) == TB.parse(body) and CB.read(put) == CB.read(body))
+            check(f"사이클을 고쳐도 플랜이 남는다 — {name} {nl!r}", PB.parse(CB.put(put, section)) == PB.parse(put))
+            refused(f"다른 글은 여전히 거절 — {name} {nl!r}", lambda: TB.parse(put + "\n덧붙인 글"), "표지 뒤에 다른 글")
+            refused(f"깨진 플랜 영역 — {name} {nl!r}", lambda: TB.parse(put.replace(PB.END_TAG, "")), "한 쌍이 아니다")
+    refused("하위 티켓에는 둘 수 없다 (플랜)", lambda: TB.parse(PB.append(TB.render(CHILD), todo)), "표지 뒤에 다른 글")
 
 
 ROOT = "## 요청\n\n사람이 쓴 글  \n\n```\n<!-- ax:work:begin v=1 -->\n```\n\n## 작업 정보\n\n- 아무 줄"
@@ -297,7 +313,8 @@ def test_find_issues():
 
 def main() -> int:
     for fn in (test_round_trip, test_phase, test_adopt, test_refusals, test_publish_resume, test_publish_stops,
-               test_publish_verifies, test_note, test_find_issues, test_old_names, test_spec_after):
+               test_publish_verifies, test_note, test_find_issues, test_old_names, test_spec_after,
+               test_plan_after):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_tickets: {PASS}/{total} 통과")

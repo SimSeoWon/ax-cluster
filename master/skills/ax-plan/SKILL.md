@@ -50,7 +50,7 @@ description: AX 마스터에서 Redmine 일감을 **시작·재개·진행 마�
     ax-projects:plan_autonomy_tool(issue_id, value, why, tasks)    자율성 변경 → 대기 태스크만 재제안(스킬 ax-autonomy)
     ax-projects:plan_transition_tool(issue_id, task_id, to, note)   상태 전이 — 상태를 바꾸는 유일한 쓰기
     ax-projects:check_result_tool(issue_id, check, rc, paths, summary)   검사 결과 → 실패 장부 (#1040)
-    ax-projects:issue_start_tool(issue_id)                      작업 시작 — 로컬 issue/<N> · 시작 리비전 기록 (#879)
+    ax-projects:issue_start_tool(issue_id, prompt_id)           작업 시작 — 로컬 issue/<N> · 시작 리비전 기록 (#879)
     ax-projects:issue_finish_tool(issue_id, confirm=False)      작업 종료 — main 적용 · 마감 추적 등록 · 잠금 해제 (#879·#884)
 
 MCP 가 안 보이거나 실패하면 사유를 보고하고 묻는다. `ax-client:redmine_note` 로 본문 전체를 보내
@@ -181,6 +181,10 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
 6. **동의 → 등록** — 동의를 받으면 그 목록 그대로 `ax-projects:plan_set_tool(…, user_answer=사용자 동의 원문)`.
    제안과 다른 목록·빈 동의는 거절된다. 체크리스트·자율성은 제안에서 온다. 새 플랜은 스펙 영역이 없으면
    거절된다(`#960`) — 그때는 착수 전 인터뷰부터다. 제안 노트가 없는 옛 플랜의 편집은 지금처럼 된다
+   `#1474` — 제안 응답에 `distribute_ask` 가 있으면 작업할 클래스가 둘 이상이다. 등록한 다음 그 `question` 을 묻는다.
+   하겠다고 하면 `distribute` 스킬로 가고 이 일감을 `parent_issue` 에 적는다. 아니면 그 답을 한 턴의
+   입력 번호를 `prompt_id` 에 실어 `ax-projects:issue_start_tool` 로 시작한다(`#1479`). 묻지 않았으면 `step: distribute` 로 거절되고
+   물을 말이 온다. 번호를 지어내지 않는다.
 
 `tasks` 항목: `id`·`goal` 필수, `target`·`deps`(목록)·`check`·`steps` 선택. `state`·`evidence` 는
 넣지 않는다 — 새 태스크는 「대기」로 들어간다. `steps` 는 그 태스크가 하는 **조건부 단계 번호**
@@ -197,7 +201,7 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
   거기서 편집하지 않는다). 값이 없거나 `requester: master` 가 아니면 시작이 거절된다 — 경로를 추정하지 않는다.
   🔴 `#906` — `track.local_clone`(`AXCluster/repo`)은 색인기의 main 추적 미러다(push 봉인). 작업 위치가
   아니며, 봉인된 저장소·미러 안 경로는 거절된다.
-  [중요] 게임·언리얼 프로젝트는 이 절을 쓰지 않는다 — `.33` 요청자가 자기 worktree 에서 한다(아래 `.33` 줄).
+  [중요] 게임·언리얼 프로젝트는 이 절을 쓰지 않는다 — `.33` 요청자가 자기 저장소의 로컬 브랜치에서 한다(아래 `.33` 줄).
   `master_workspace` 를 그 프로젝트 config 에 두면 읽기 단계에서 설정 오류로 거절된다.
 - 커밋은 worktree 의 `issue/<N>`에 쌓는다. 🔴 사용자가 그 일감에 「진행해」라고 했으면 공용 규칙
   `docs/orchestrator-rules.md` §1.9(일감 완결 흐름)대로 커밋·`confirm=True`·재기동(판정된 것만)·배달까지
@@ -260,7 +264,8 @@ RAG·온톨로지·보고서·최근 완료 일감)가 재료다 — 같은 조�
   이어지지 않은 채 다음으로 가지 않게 하는 장치다. 사유를 보고하고 묻는다(같은 인자로 다시 부르면 같은
   범위는 `already`). 닫기만 실패하면(`closed: false` · `Redmine 닫기` in `why`) 노트는 남는다 — 보고하고 묻는다.
 - `.33` 요청자는 같은 규칙을 `ax-client` 도구(`plan_*`·`issue_*`, 8101 대행)와 `ax-issue` 스킬로 쓴다 —
-  git 은 그 기계의 worktree 에서 하고 인프라는 기록만 한다(본체 `master/issue_infra.py`). 마감 범위만은
+  git 은 그 기계 저장소의 로컬 브랜치 `issue/<N>` 에서 하고 인프라는 기록만 한다(본체 `master/issue_infra.py`).
+  `#1474` — 작업할 클래스가 둘 이상이면 플랜 다음에 분산 작업을 묻는다. 묻지 않은 시작은 `step: distribute` 로 거절된다. 마감 범위만은
   마스터가 Gitea 저장소에서 읽어 확인하고, 해시는 도구가 git 에서 구한다 — 세션이 적어 넣지 않는다(`#933`).
   🔴 `#931` — 그 `ax-client:issue_start`·`ax-client:issue_finish`·`ax-client:issue_pause`·`ax-client:issue_cancel` 은
   게임 프로젝트용이다.

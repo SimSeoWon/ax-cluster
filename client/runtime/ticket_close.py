@@ -1,8 +1,8 @@
 """티켓 작업의 결과 확인 · 버리기 · 머지 — 요청자 기계(`.33`)에서 부른다 (`#1461`).
 
     py .ax/lib/axmaster/clientside/ticket_close.py show <work_id>
-    py .ax/lib/axmaster/clientside/ticket_close.py drop <work_id> --ticket 102 --seen <확인 값> --reason "…" --opinion "…"
-    py .ax/lib/axmaster/clientside/ticket_close.py merge <work_id> --seen <확인 값> --opinion "…"
+    py .ax/lib/axmaster/clientside/ticket_close.py drop <work_id> --ticket 102 --seen <확인 값> --reason "…" --said <입력 번호>
+    py .ax/lib/axmaster/clientside/ticket_close.py merge <work_id> --seen <확인 값> --said <입력 번호>
 
 판정과 순서는 마스터와 같은 코드(`work/prefill_close.py`)가 정한다. 이 파일은 그 코드에 이 기계의 것을 넣어 준다.
 

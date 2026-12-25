@@ -172,6 +172,7 @@ POLICY = {
     #    **프로젝트 트윈**에 쓰므로 `MOUNT` 이고 태그가 필수다(태그 없이 가정하면 남의 잠금을 건드린다).
     #    플랜 셋은 Redmine 본문을 쓰지만 「작업중」 전이가 트윈 잠금을 읽으므로 같은 축에 둔다.
     "POST /api/v1/issue/start":                     MOUNT,
+    "POST /api/v1/issue/active":                    MOUNT,     # #1479 — 시작한 일감 번호(트윈 잠금, 읽기)
     "POST /api/v1/issue/finish":                    MOUNT,
     "POST /api/v1/issue/pause":                     MOUNT,
     "POST /api/v1/issue/cancel":                    MOUNT,
@@ -184,6 +185,8 @@ POLICY = {
     "POST /api/v1/interview/answer":                MOUNT,     # #1057 — decision 답 기록(트윈 장부)
     "POST /api/v1/interview/prompt":                MOUNT,     # #1040 — 입력 장부(트윈)
     "POST /api/v1/interview/stop":                  MOUNT,     # #1040 — 멈춤 판정(트윈 잠금·장부)
+    "POST /api/v1/interview/shown":                 MOUNT,     # #1479 — 보인 기록(트윈 장부)
+    "POST /api/v1/interview/said":                  MOUNT,     # #1479 — 입력 번호로 사용자의 말 읽기(트윈 장부)
     "POST /api/v1/plan/propose":                    MOUNT,     # #963
     "POST /api/v1/plan/autonomy":                   MOUNT,
 }
@@ -234,6 +237,7 @@ REQUIRE_TAG = (
     "POST /fixes/review-tickets",               # R 항목 → 리뷰 대응 일감 — Redmine·같은 색인에 쓴다 (#1177)
     # 일감 흐름·플랜 (`#884` T6) — 트윈 잠금·마감 추적에 쓴다
     "POST /api/v1/issue/start",
+    "POST /api/v1/issue/active",                # 시작한 일감 번호 (#1479)
     "POST /api/v1/issue/finish",
     "POST /api/v1/issue/pause",
     "POST /api/v1/issue/cancel",
@@ -246,6 +250,8 @@ REQUIRE_TAG = (
     "POST /api/v1/interview/answer",            # decision 답 기록 (#1057)
     "POST /api/v1/interview/prompt",
     "POST /api/v1/interview/stop",
+    "POST /api/v1/interview/shown",             # 보인 기록 · 사용자의 말 (#1479)
+    "POST /api/v1/interview/said",
     "POST /api/v1/plan/propose",                # 플랜 제안·자율성 (#963)
     "POST /api/v1/plan/autonomy",
 )

@@ -25,14 +25,17 @@
 체크아웃 루트에서 `.ax/config.json` 의 `backends.python` 절대 경로로 부른다.
 
     "<backends.python>" .ax/lib/axmaster/clientside/ticket_apply.py revert show <work_id> --to <사이클>
-    "<backends.python>" .ax/lib/axmaster/clientside/ticket_apply.py revert apply <work_id> --to <사이클> --seen <확인 값> --reason "<이유>" --opinion "<사용자의 말>"
+    "<backends.python>" .ax/lib/axmaster/clientside/ticket_apply.py revert apply <work_id> --to <사이클> --seen <확인 값> --reason "<이유>" --said <입력 번호>
     "<backends.python>" .ax/lib/axmaster/clientside/ticket_apply.py main show <work_id>
-    "<backends.python>" .ax/lib/axmaster/clientside/ticket_apply.py main apply <work_id> --seen <확인 값> --opinion "<사용자의 말>" [--tested "<시험 결과를 본 사용자의 말>"]
+    "<backends.python>" .ax/lib/axmaster/clientside/ticket_apply.py main apply <work_id> --seen <확인 값> --said <입력 번호> [--tested <입력 번호>]
     "<backends.python>" .ax/lib/axmaster/clientside/ticket_apply.py clean show <work_id>
-    "<backends.python>" .ax/lib/axmaster/clientside/ticket_apply.py clean apply <work_id> --seen <확인 값> --opinion "<사용자의 말>"
+    "<backends.python>" .ax/lib/axmaster/clientside/ticket_apply.py clean apply <work_id> --seen <확인 값> --said <입력 번호>
 
 `main show` 는 언리얼 빌드가 들어 있어 오래 걸린다. 먼저 사용자에게 말하고 제한 시간을 넉넉히 준다.
-`--seen` 은 사용자가 본 `show` 의 확인 값, `--opinion` 은 사용자가 한 말 그대로다.
+`--seen` 은 사용자가 본 `show` 의 확인 값, `--said` 는 그 말을 한 턴의 입력 번호다(`#1479`).
+훅이 `AX interview prompt_id for this user turn: <번호>` 로 알려 준다. 말을 옮겨 적지 않는다. 명령이 번호로 원문을 읽어
+Root 티켓에 남긴다. `show` 를 보인 뒤 같은 창에서 채팅으로 한 가장 최근의 말만 받고, 한 번 쓴 말은 다른 승인에 쓰지 못한다.
+적용하자는 말로 정리까지 하지 않는다. 번호가 없으면 지어내지 말고 그 사실을 알린다.
 
 ## 1. 마음에 안 드는 사이클을 되돌린다
 
@@ -44,6 +47,8 @@
 
 사용자가 작업 전체가 끝났다고 말했을 때 `main show` 를 부른다. 원격에는 아무것도 올리지 않는다.
 들어갈 티켓 · 들어가지 않는 티켓 · 바뀌는 파일 · 빌드 결과를 줄이지 말고 보인다.
+🔴 `#1474`. 「플랜에서 안 끝난 것」이 나오면 하나씩 사용자에게 묻고 답을 `ax-client:plan_transition` 으로 적는다. 끝났으면
+근거와 함께 「완료」나 「충족」, 이번에 안 하면 이유와 함께 「해당없음」이나 「제외」다. 적기 전에는 적용되지 않는다.
 빌드가 실패하면 확인 값이 나오지 않는다. 오류 줄을 보이고, 되돌릴지 다음 사이클에서 고칠지 묻는다.
 
 ## 3. 사용자가 직접 확인한다
@@ -54,7 +59,7 @@ Root 티켓에 실물 시험이 있으면 그 목록도 보이고 결과를 묻�
 ## 4. 메인 브랜치에 적용한다
 
 사용자가 확인했으니 적용하라고 말했을 때만 `main apply` 를 부른다. 그 전에 에디터를 닫았는지 묻는다.
-실물 시험이 있었으면 `--tested` 에 사용자가 말한 결과를 그대로 적는다. 다시 빌드하지는 않는다.
+실물 시험이 있었으면 `--tested` 에 사용자가 결과를 말한 턴의 입력 번호를 적는다. 한 번에 말했으면 `--said` 와 같아도 된다. 다시 빌드하지는 않는다.
 그사이 메인 브랜치나 분산작업 브랜치가 바뀌었으면 올리지 않는다.
 
 적용이 끝나면 자동 리뷰가 이어지고 Root 티켓이 닫힌다. 사용자의 작업 폴더는 그대로라, 최신 내용은 사용자가 직접 받는다.
@@ -74,7 +79,10 @@ Root 티켓에 실물 시험이 있으면 그 목록도 보이고 결과를 묻�
 | 같은 명령을 다시 부르면 이어서 … | 같은 값으로 다시 부른다. 이미 한 일은 되풀이하지 않는다 |
 | 사용자가 본 것과 다르다 · 빌드 기록이 없다 | `show` 로 다시 보이고 새로 확정받는다 |
 | 임시 폴더를 다른 프로그램이 쓰고 있다 | 사용자에게 에디터를 닫아 달라고 하고 같은 값으로 다시 부른다 |
-| Root 티켓에 실물 시험이 적혀 있다 | 사용자에게 결과를 묻고 `--tested` 에 적는다 |
+| Root 티켓의 플랜에 안 끝난 것이 있다 | 위 2번처럼 묻고 적은 뒤 같은 값으로 다시 부른다 |
+| Root 티켓에 실물 시험이 적혀 있다 | 사용자에게 결과를 묻고 그 답의 입력 번호를 `--tested` 에 적는다 |
+| 사용자의 말을 확인하지 못했다 | 까닭을 그대로 알린다. 보이기 전의 말이거나 이미 쓴 말이면 `show` 로 다시 보이고 새로 묻는다 |
+| 마스터에 닿지 못했다 · 어느 창인지 모른다 | 승인을 확인할 수 없어 멈춘 것이다. 연결을 확인해 달라고 알린다 |
 | 모두 끝난 뒤에 적용한다 | 아직 머지하지 않은 사이클이 있다. `ax-advance` 로 먼저 마무리한다 |
 | 메인 브랜치와 합치지 못했다 | 같은 곳을 메인 브랜치에서도 고쳤다. 사용자에게 알리고 멈춘다 |
 | 마스터에서 적용하는 프로젝트다 | AXCluster 다. 마스터의 명령으로 한다 |

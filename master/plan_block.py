@@ -61,6 +61,7 @@ LIGHTWEIGHT_STAGES = ("T1", "T2", "T3")
 STEP_NUMBERS = range(1, 8)
 STATES = ("대기", "작업중", "완료", "차단", "해당없음")
 NO_DEPS = "—"
+CLOSED_STATES, CLOSED_CHECKS = ("완료", "해당없음"), ("충족", "제외")
 
 
 class PlanError(ValueError):
@@ -240,6 +241,14 @@ def parse(body: str) -> IssuePlan | None:
     if plan.lightweight_approval:
         lightweight_scope(plan)
     return plan
+
+
+def open_items(plan: IssuePlan | None) -> list[str]:
+    """아직 안 끝난 태스크와 확인하지 않은 완료 조건을 한 줄씩 (`#1474`)."""
+    if plan is None:
+        return []
+    return ([f"{t.id} 「{t.state}」 {t.goal}" for t in plan.tasks if t.state not in CLOSED_STATES]
+            + [f"{c.id} 「{c.state}」 {c.item}" for c in plan.checklist if c.state not in CLOSED_CHECKS])
 
 
 def _scope_text(value) -> bool:
