@@ -39,8 +39,8 @@ CASES = (
 
 
 def main() -> int:
-    changed = subprocess.run(["git", "-C", str(NS), "diff", "--name-only", START, DONE], check=True, capture_output=True, text=True)
-    names = sorted({*changed.stdout.split(), *(f for it in ITEMS for f in it["files"])})
+    changed = subprocess.run(["git", "-C", str(NS), "diff", "--name-only", "-z", START, DONE], check=True, capture_output=True, text=True)
+    names = sorted({*filter(None, changed.stdout.split("\0")), *(f for it in ITEMS for f in it["files"])})
     old, new = ({f: C.show(NS, rev, f) for f in names} for rev in (START, DONE))
 
     def run(edit=()) -> dict:
