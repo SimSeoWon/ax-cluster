@@ -413,6 +413,10 @@ def test_post_e2e_1333() -> None:
     r2, log2 = go(w2)
     check("[중요] #1333 E2E 실패 → rc1 · 배달·노트 없음", r2.rc == W.RC_FAIL and not w2.did("deliver")
           and not w2.did("note") and "K2 rc=7" in log2, log2)
+    w8 = World(e2e=bad)
+    w8.e2e_skipped = ["K1", "K3"]
+    r8, log8 = go(w8)
+    check("[중요] #1511 실패해도 생략한 이름을 남긴다", r8.rc == W.RC_FAIL and "생략 K1, K3" in log8, log8)
     check("[중요] #1333 실패 기록 — 점유 일감과 함께 · 잠금은 안 건드림", w2.did("post_e2e") == [("post_e2e", 921, ["K2"], 1400)],
           str(w2.calls))
     w3 = World(e2e=[], e2e_why="스펙 영역이 없다")

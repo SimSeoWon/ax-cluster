@@ -7,6 +7,7 @@
 미리보기와 확정은 끝 커밋·작업 트리·스펙·케이스가 모두 같을 때만 그 결과를 쓰고, 아니면 지금처럼 직접 돌린다.
 
 - 커밋한 뒤에 부른다. 작업 트리가 깨끗하지 않으면 결과를 쓸 수 없으므로 돌리지 않고 거절한다.
+- 스펙에 전체 검사(`master.sweep`)가 없으면 더해 돌린다(`#1511`).
 - 같은 키의 통과 기록이 이미 있으면 다시 돌리지 않는다.
 - 케이스마다 시작·결과·걸린 시간을 찍는다. 실패하면 그 케이스의 출력 끝 줄을 함께 보인다.
 
@@ -64,17 +65,21 @@ def run(issue_id, *, repo=None, worktree_root=None, getter=None, lock_root=None,
     log = IF._Log("finish_check", n, events_path=IF._resolve_events(None, getter is not None),
                   logf=lambda line: out(line))
     t0 = time.monotonic()
+    found: dict = {}
     bad = INF.cases_gate(n, getter=getter, injected=getter is not None, log=log, cwd=where,
                          runner=_timed(runner or CR.default_runner, say),
-                         store_root=lock_root or IF._resolve_lock(None, False))
+                         store_root=lock_root or IF._resolve_lock(None, False), found=found)
     if bad:
         for r in bad.get("cases") or []:
             if not r["ok"]:
                 say(f"{r['id']} 실패 · 기대 「{r['expect']}」 · 출력 끝:\n  " + "\n  ".join(r["tail"]))
         say(f"실패 {time.monotonic() - t0:.1f}초 — {bad['why']}")
         return {"ok": False, "why": bad["why"], "cases": bad.get("cases")}
-    say(f"통과 {time.monotonic() - t0:.1f}초 — 마감이 이 결과를 쓴다. 커밋이나 스펙이 바뀌면 다시 부른다")
-    return {"ok": True, "why": ""}
+    stored = bool(found.get("stored"))
+    say(f"통과 {time.monotonic() - t0:.1f}초 — " + (
+        "마감이 이 결과를 쓴다. 커밋이나 스펙이 바뀌면 다시 부른다" if stored
+        else "[주의] 결과를 저장하지 못해 마감 때 같은 검사를 다시 돌린다. 까닭은 위 로그에 있다"))
+    return {"ok": True, "why": "", "stored": stored}
 
 
 def main(argv=None) -> int:

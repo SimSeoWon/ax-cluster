@@ -126,7 +126,7 @@ def checklist_gate(issue_id, *, getter, injected: bool, log: Log, **extra) -> di
 
 
 def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, ledger_root=None,
-               store_root=None, confirm: bool = False, **extra) -> dict | None:
+               store_root=None, confirm: bool = False, found: dict | None = None, **extra) -> dict | None:
     """🔴 `#1333` — 스펙의 실측 케이스를 직접 돌려 기대 관측과 맞아야 마감한다. 근거 문장으로는 통과하지 않는다.
 
     대역 주입 실행이 `runner` 를 안 주면 명령을 돌리지 않고 건너뛴다(로그로 남긴다). 운영 호출은 주입이 없어 늘 돈다.
@@ -137,6 +137,8 @@ def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, 
     (`confirm`) 때 키가 모두 같으면 명령을 다시 돌리지 않고 그 결과를 쓴다(`case_preview`). 저장·조회 실패는
     재사용 없이 지금처럼 실행한다. `store_root` 가 None 이면(대역·잠금 위치 없음) 저장·재사용을 하지 않는다.
     `#1466` — 미리보기도 같은 키의 기록을 쓴다. `master.finish_check` 가 먼저 돌려 둔 결과가 여기로 온다.
+    `#1511` — 스펙에 전체 검사가 없으면 더해 돌린다(`case_run.with_sweep`). `found` 를 주면 통과 때 마감이 다시 쓸 기록이
+    남아 있는지 `found["stored"]` 에 담는다.
     """
     from master import case_run as CR
     if injected and runner is None:
@@ -153,8 +155,13 @@ def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, 
         why = why or CR.spec_approval(issue_id, body, journals, ledger_root=ledger_root, ledger_auto=not injected)
         if why:
             return refuse(log, "cases", why, **extra)
+        given, cases = len(cases), CR.with_sweep(cases)
+        if len(cases) > given:
+            log("cases", "스펙에 전체 검사가 없다 — master.sweep 을 더해 돌린다 (#1511)")
         key = _preview_key(issue_id, cwd, body, cases, store_root, log)
         if _preview_reused(store_root, key, log):
+            if found is not None:
+                found["stored"] = True
             return None
         results = CR.run(cases, cwd=str(cwd) if cwd else None, runner=runner)
     except Exception as e:                              # noqa: BLE001 — 관문은 구조화된 거절로 끝난다
@@ -167,7 +174,9 @@ def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, 
     if any(not r["ok"] for r in results):
         return refuse(log, "cases", line, cases=results, **extra)
     if not confirm and key is not None:
-        _preview_store(store_root, key, results, log)
+        stored = _preview_store(store_root, key, results, log)
+        if found is not None:
+            found["stored"] = stored
     return None
 
 
@@ -204,15 +213,17 @@ def _preview_reused(store_root, key, log: Log) -> bool:
     return True
 
 
-def _preview_store(store_root, key, results, log: Log) -> None:
+def _preview_store(store_root, key, results, log: Log) -> bool:
+    """통과 결과를 적는다. 적었으면 True."""
     from master import case_preview as CP
     try:
         saved = CP.save(store_root, key, results)
     except Exception as e:                              # noqa: BLE001 — 저장 실패는 확정 때 다시 돌 뿐이다
         log("cases", f"미리보기 결과 저장 실패 — 확정 때 다시 실행 ({type(e).__name__}: {e})")
-        return
+        return False
     log("cases", "미리보기 결과 저장 — 확정 때 키가 같으면 다시 돌리지 않는다 (#1363)" if saved
         else "미리보기 결과 저장 안 함 — 작업 트리가 깨끗하지 않다")
+    return saved
 
 
 def preview_clear(lroot, issue_id, log: Log) -> None:

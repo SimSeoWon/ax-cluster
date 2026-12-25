@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from master import case_run as CR                # noqa: E402
 from master import issue_infra as INF            # noqa: E402
 from master import spec_block as SB              # noqa: E402
+from master import spec_cases as SC              # noqa: E402
 
 PASS = FAIL = 0
 
@@ -116,11 +117,51 @@ def approved(desc: str) -> dict:
     return {"description": desc, "journals": [{"notes": note}]}
 
 
+def put_sweep(d, rc: int = 0) -> None:
+    """#1511 — 관문이 더하는 전체 검사 자리. 실제 전체 검사 대신 곧바로 끝나는 명령을 둔다."""
+    (Path(d) / "master").mkdir(exist_ok=True)
+    (Path(d) / "master" / "sweep.py").write_text(f"import sys\nprint('sweep-1511')\nsys.exit({rc})\n")
+
+
+def own(seen) -> list:
+    """더해진 전체 검사를 뺀, 스펙에 적힌 명령만."""
+    return [c for c in seen if "master.sweep" not in (c if isinstance(c, str) else c[0])]
+
+
+def t_with_sweep_1511():
+    def ids(cmd, expect="실패 파일 0개"):
+        case = SC.Case("K9", "통합", "", {"기대": expect, "명령": cmd})
+        return [c.id for c in CR.with_sweep([case])]
+    for cmd in ("python -m master.sweep", "/a/.venv/bin/python -B -m master.sweep", "python3 -m master.sweep --jobs 4",
+                "AX_PROJECTS_ROOT=/x python -m master.sweep"):
+        check(f"[중요] #1511 이미 있으면 더하지 않는다 — {cmd}", ids(cmd) == ["K9"], str(ids(cmd)))
+    for cmd in ("python -m master.sweep --only a", "python -m master.sweep --changed", "python -m master.sweep | tail -1",
+                "python -m master.sweep; true", "echo python -m master.sweep", "python a.py master.sweep"):
+        check(f"[중요] #1511 전체 검사로 치지 않는다 — {cmd}", ids(cmd) == ["K9", CR.SWEEP_ID], str(ids(cmd)))
+    check("#1511 실패를 기대하는 줄은 전체 검사가 아니다", ids("python -m master.sweep", "rc=1") == ["K9", CR.SWEEP_ID])
+
+
+def t_gate_1511():
+    log = INF.Log("finish", 1511, tag="test")
+    good = approved(body(OK_CASE))
+    with tempfile.TemporaryDirectory() as d:
+        put_sweep(d)
+        found = {}
+        r = INF.cases_gate(1511, getter=lambda n: good, injected=False, log=log, cwd=d, found=found)
+        check("[중요] #1511 스펙에 없는 전체 검사를 실제로 돌린다", r is None and any("끝줄 sweep-1511" in x for x in log.lines)
+              and any("더해 돌린다" in x for x in log.lines), str(log.lines))
+        check("#1511 저장 위치가 없으면 저장했다고 하지 않는다", not found.get("stored"), str(found))
+        put_sweep(d, 1)
+        r = INF.cases_gate(1511, getter=lambda n: good, injected=False, log=log, cwd=d)
+        check("[중요] #1511 전체 검사가 실패하면 거절", r and r["step"] == "cases" and CR.SWEEP_ID in r["why"], str(r)[:300])
+
+
 def t_gate():
     log = INF.Log("finish", 1333, tag="test")
     good = approved(body(OK_CASE))
     bad = approved(body(BAD_CASE))
     with tempfile.TemporaryDirectory() as d:
+        put_sweep(d)
         r = INF.cases_gate(1333, getter=lambda n: good, injected=False, log=log, cwd=d)
         check("[중요] 관문 — 실제 실행 통과 → None", r is None, str(r))
         r = INF.cases_gate(1333, getter=lambda n: bad, injected=False, log=log, cwd=d)
@@ -135,7 +176,7 @@ def t_gate():
         seen = []
         r = INF.cases_gate(1333, getter=lambda n: good, injected=True, log=log, cwd=d,
                            runner=lambda c, cwd: (seen.append((c, cwd)) or (0, "hello-1333")))
-        check("관문 — 주입 runner 는 명령·cwd 를 받는다", r is None and seen == [("/bin/echo hello-1333", d)], str(seen))
+        check("관문 — 주입 runner 는 명령·cwd 를 받는다", r is None and own(seen) == [("/bin/echo hello-1333", d)], str(seen))
 
 
 def t_gate_1337():
@@ -144,6 +185,7 @@ def t_gate_1337():
     with tempfile.TemporaryDirectory() as d:
         led = Path(d) / "led"
         led.mkdir()
+        put_sweep(d)
         good = approved(body(OK_CASE))
         r = INF.cases_gate(1337, getter=lambda n: good, injected=False, log=log, cwd=d, ledger_root=led)
         check("#1337 통과 케이스도 rc·끝줄 로그", r is None and any("K1[E2E] rc=0 · 통과 · 끝줄 hello-1333" in x
@@ -190,17 +232,17 @@ def t_gate_1363():
         seen = []
         run = lambda c, cwd: (seen.append(c) or (0, "hello-1333"))   # noqa: E731
         r = INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=run, store_root=root)
-        check("[중요] #1363 미리보기 통과 → 저장", r is None and len(seen) == 1 and (root / CP.STATE_NAME).exists()
+        check("[중요] #1363 미리보기 통과 → 저장", r is None and len(own(seen)) == 1 and (root / CP.STATE_NAME).exists()
               and any("미리보기 결과 저장" in x for x in log.lines), str(log.lines[-2:]))
         r = INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=boom, store_root=root,
                            confirm=True)
         check("[중요] #1363 확정 · 같은 키 → 재사용(명령 0회)", r is None
               and any("미리보기 결과 재사용" in x for x in log.lines)
-              and any("1/1 통과 (재사용)" in x for x in log.lines), str(log.lines[-3:]))
+              and any("2/2 통과 (재사용)" in x for x in log.lines), str(log.lines[-3:]))
         git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "b")
         r = INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=run, store_root=root,
                            confirm=True)
-        check("[중요] #1363 끝 커밋이 바뀌면 다시 실행", r is None and len(seen) == 2, str(seen))
+        check("[중요] #1363 끝 커밋이 바뀌면 다시 실행", r is None and len(own(seen)) == 2, str(seen))
         bad = approved(body(OK_CASE))
         fail = lambda c, cwd: (seen.append(c) or (1, "nope"))   # noqa: E731
         CP.clear(root, 1363)
@@ -209,18 +251,18 @@ def t_gate_1363():
             root, CP.key(1363, d, "", [])) is None and not (CP._load(root).get("1363")), str(CP._load(root)))
         r = INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=run, store_root=root,
                            confirm=True)
-        check("#1363 실패 뒤 확정 → 다시 실행", r is None and len(seen) == 4, str(seen))
-        n0 = len(seen)
+        check("#1363 실패 뒤 확정 → 다시 실행", r is None and len(own(seen)) == 4, str(seen))
+        n0 = len(own(seen))
         INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=run)
         INF.cases_gate(1363, getter=lambda n: good, injected=True, log=log, cwd=d, runner=run, confirm=True)
-        check("#1363 저장 위치 없음 → 재사용 없음(2회 실행)", len(seen) == n0 + 2, str(seen))
+        check("#1363 저장 위치 없음 → 재사용 없음(2회 실행)", len(own(seen)) == n0 + 2, str(seen))
         INF.preview_clear(root, 1363, log)
         INF.preview_clear(INF.NO_LOCK, 1363, log)
         check("#1363 기록 삭제 · NO_LOCK 은 건너뜀", CP._load(root).get("1363") is None)
 
 
 def main() -> int:
-    for fn in (t_matching, t_from_body, t_run_real, t_isolation_1337, t_gate, t_gate_1337, t_gate_1363):
+    for fn in (t_matching, t_from_body, t_run_real, t_isolation_1337, t_with_sweep_1511, t_gate_1511, t_gate, t_gate_1337, t_gate_1363):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if FAIL == 0 else 'FAIL'} test_case_run: {PASS}/{total} 통과")

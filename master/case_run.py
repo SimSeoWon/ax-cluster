@@ -7,6 +7,7 @@
     실패        케이스별 rc · 기대 · 출력 끝 줄을 그대로 돌려준다 — 고칠 자리를 사람이 바로 본다.
     옛 스펙     케이스 형식이 아니면 거절한다(`#1333` D4) — 완료 조건을 케이스로 다시 쓴 뒤 마감한다.
     실행 위치   마스터 AXCluster 일감 worktree. `.33` 이 주관하는 언리얼 프로젝트 마감에는 넣지 않는다(사용자 2026-12-19).
+    #1511      스펙에 전체 검사(`master.sweep`)가 없으면 마감 관문이 하나 더해 돌린다(`with_sweep`).
     #1337      시간 초과는 기대 rc 와 무관하게 실패(rc 는 None) · 명령은 새 세션(프로세스 그룹)에서 돌고 시간 초과면
                그룹째 종료·회수 · 출력은 임시 파일로 받아 앞뒤 OUTPUT_CAP 바이트만 읽는다(메모리 상한).
 """
@@ -14,8 +15,10 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import signal
 import subprocess
+import sys
 import tempfile
 
 from master import spec_block as SB
@@ -90,6 +93,25 @@ def default_runner(command: str, cwd: str | None, timeout: int = TIMEOUT, env: d
         except (ProcessLookupError, PermissionError):
             pass
         return rc, _read_capped(out)
+
+
+# #1511 — 전체 검사로 치는 명령: 옵션 없는 master.sweep 하나(병렬 개수만 허용). 파이프나 뒤에 붙인 명령이 있으면 아니다
+SWEEP_RE = re.compile(r"^(?:[A-Za-z_]\w*=\S*\s+)*\S*python[\d.]*(?:\s+-[A-Za-z]+)*?\s+-m\s+master\.sweep"
+                      r"(?:\s+--jobs[ =]\d+)?$")
+SWEEP_ID = "전체검사"
+
+
+def with_sweep(cases) -> list:
+    """스펙에 전체 검사가 없으면 끝에 하나 더한 케이스 목록 (`#1511`).
+
+    커밋 전 전체 검사를 없앤 뒤(`#1466`) 스펙에 적지 않은 일감은 전체 검사 없이 마감됐다. 문서만 바꾼 일감도 예외가 없다.
+    `--only`·`--changed` 는 전체 검사로 치지 않는다. 애매한 모양이면 더한다 — 빠지는 것보다 한 번 더 도는 편이 낫다.
+    """
+    cases = list(cases)
+    if any(SWEEP_RE.match(c.command) and expect_parts(c.expect)[0] == 0 for c in cases):
+        return cases
+    fields = {"기대": "rc=0", "명령": f"{shlex.quote(sys.executable)} -m master.sweep"}
+    return [*cases, SC.Case(SWEEP_ID, "통합", "마감이 더한 전체 검사 (#1511)", fields)]
 
 
 def run(cases, *, cwd: str | None, runner=None, levels=None) -> list[dict]:

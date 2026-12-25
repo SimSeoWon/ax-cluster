@@ -353,7 +353,8 @@ def t_finish_cases_gate_1333(tmp):
     r = IF.finish(7, repo=repo, noter=iss.note, getter=get, review_root=twin(tmp),
                   case_runner=lambda c, cwd: (seen.append((c, cwd)) or (0, "지휘 상태 카드")))
     check("[중요] #1333 케이스 통과 → 미리보기 진행 · 일감 저장소에서 실행", r["ok"] and r["confirmed"] is False
-          and seen == [("curl -s localhost:8103/cluster", str(repo))], str((r.get("why"), seen))[:300])
+          and seen[0] == ("curl -s localhost:8103/cluster", str(repo))
+          and [c.split(" -m ")[-1] for c, _ in seen[1:]] == ["master.sweep"], str((r.get("why"), seen))[:300])
     r0_log = list(r.get("log") or [])
     r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=get, review_root=twin(tmp),
                   case_runner=lambda c, cwd: (7, "connection refused"))
@@ -1834,11 +1835,12 @@ def t_finish_cases_reuse_1363(tmp):
     seen = []
     r = IF.finish(7, repo=repo, noter=iss.note, getter=get, review_root=twin(tmp), lock_root=lk,
                   case_runner=lambda c, cwd: (seen.append(c) or (0, "지휘 상태 카드")))
-    check("[중요] #1363 미리보기 → 실행 1회 · 기록 저장", r["ok"] and r["confirmed"] is False and len(seen) == 1
+    check("[중요] #1363 미리보기 → 실행 1회 · 기록 저장", r["ok"] and r["confirmed"] is False
+          and len(seen) == 2 and seen[1].endswith("-m master.sweep")           # #1511 — 더한 전체 검사
           and CP._load(lk).get("7"), str((r.get("why"), seen))[:300])
     r = IF.finish(7, confirm=True, repo=repo, noter=iss.note, getter=get, review_root=twin(tmp), lock_root=lk,
                   case_runner=lambda c, cwd: (seen.append(c) or (7, "connection refused")))
-    check("[중요] #1363 확정 · 같은 키 → 재사용(명령 0회) · 마감", r["ok"] and r["confirmed"] and len(seen) == 1
+    check("[중요] #1363 확정 · 같은 키 → 재사용(명령 0회) · 마감", r["ok"] and r["confirmed"] and len(seen) == 2
           and any("미리보기 결과 재사용" in x for x in r.get("log") or []), str((r.get("why"), seen))[:300])
     check("[중요] #1363 확정 마감 뒤 기록 삭제", CP._load(lk).get("7") is None, str(CP._load(lk)))
 

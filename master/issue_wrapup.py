@@ -322,6 +322,7 @@ def run(issue_id: int, *, project: str = "AXCluster", repo: Path | None = None, 
             results, why, passed_by = d.e2e(issue_id, repo)
         except Exception as e:                                      # noqa: BLE001
             results, why, passed_by = [], f"{type(e).__name__}: {e}", []
+        omit = f" · 마감 때 통과해 생략 {', '.join(passed_by)}" if passed_by else ""     # #1511 — 실패해도 남긴다
         if why:
             # #1337 — 못 돌린 것도 재기동 뒤 실측 실패로 기록한다(Stop 멈춤 · Y/N 정리가 걸리게)
             unrun = [{"id": "E2E", "level": "E2E", "command": "-", "expect": "재기동 뒤 E2E 실행", "rc": None,
@@ -339,13 +340,12 @@ def run(issue_id: int, *, project: str = "AXCluster", repo: Path | None = None, 
                 d.post_e2e(issue_id, bad, occupant)
             except Exception as e:                                  # noqa: BLE001
                 return fail("e2e", f"E2E 실패 기록 실패 ({type(e).__name__}: {e}) — 실패: "
-                                   + "; ".join(f"{r['id']} rc={r['rc']}" for r in bad))
+                                   + "; ".join(f"{r['id']} rc={r['rc']}" for r in bad) + omit)
             return fail("e2e", "재기동 뒤 E2E 실패 — " + " · ".join(
                 f"{r['id']} rc={r['rc']} 기대 「{r['expect']}」 끝줄 {(r['tail'] or [''])[-1][:120]}" for r in bad)
-                + " · 잠금·일감 상태는 그대로다. 기록을 남겼다(다음 Stop 에서 Y/N)")
+                + omit + " · 잠금·일감 상태는 그대로다. 기록을 남겼다(다음 Stop 에서 Y/N)")
         say("e2e", (f"재기동 뒤 E2E {len(results)}/{len(results)} 통과" if results
-                    else "재기동 뒤 다시 돌릴 케이스 없음")
-            + (f" · 마감 때 통과해 생략 {', '.join(passed_by)}" if passed_by else ""))
+                    else "재기동 뒤 다시 돌릴 케이스 없음") + omit)
 
     # ⑤ 인수인계 확인 — 배달 전에. `#1203` — 사용자가 갱신을 거절했으면(--no-handoff) 확인 없이 배달로 간다
     skipped = False

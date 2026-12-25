@@ -125,6 +125,15 @@ def t_finish_check_1466():
         text = "\n".join(said)
         check("#1466 실패한 케이스의 출력 끝을 보인다", not got["ok"] and "K1 실패 · 기대 「b」" in text
               and "시작 — echo a" in text, text)
+        for stored in (True, False):
+
+            def passed(n, **kw):
+                kw["found"]["stored"] = stored
+            said.clear()
+            got = go(passed)
+            check(f"[중요] #1511 저장 {stored} 에 맞게 안내", got["ok"] and got["stored"] is stored
+                  and ("마감이 이 결과를 쓴다" in said[-1]) is stored
+                  and ("다시 돌린다" in said[-1]) is not stored, str(said))
     check("#1466 번호가 없으면 rc2", FC.main([]) == 2)
 
 

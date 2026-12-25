@@ -36,6 +36,8 @@ BULLET_RE = re.compile(r"^\s*[-*+]\s+\S")
 NUMBERED_RE = re.compile(r"^\s*\d+[.)]\s+\S")
 FIELD_RE = re.compile(r"(경로|입력|기대|명령|재기동 뒤)\s*:\s*(.+?)"
                       r"(?=\s+[·|]\s+(?:경로|입력|기대|명령|재기동 뒤)\s*:|$)")
+# #1511 — 줄 끝의 값 없는 「재기동 뒤:」. FIELD_RE 는 값이 있어야 잡으므로 따로 본다
+BLANK_AGAIN_RE = re.compile(r"\s[·|]\s+재기동 뒤\s*:\s*$")
 # E2E 명령에 있으면 대역으로 본다 — 실경로를 돌지 않는 표지들
 # 영문 표지는 단어 경계로 찾는다(#1337 — 주소 속 mockup 오탐), 한글 표지는 그대로 포함 검사
 PROXY_MARKS = (
@@ -146,6 +148,8 @@ def parse(content: str) -> list[Case]:
             raise CaseError(f"실측 케이스가 없다 — 완료 조건 줄에 케이스 ID 와 수준 [단위|통합|E2E] 가 없다: "
                             f"{line.strip()[:80]} (#1333)")
         fields = {k: v.strip() for k, v in FIELD_RE.findall(m.group("rest"))}
+        if BLANK_AGAIN_RE.search(m.group("rest")):
+            fields["재기동 뒤"] = ""
         cases.append(Case(m.group("id"), level, line.strip(), fields))
     return cases
 

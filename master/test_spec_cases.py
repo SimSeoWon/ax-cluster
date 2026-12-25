@@ -186,6 +186,9 @@ _c = SC.parse(spec(_HEAD + "python a.py · 재기동 뒤: 다시"))[0]
 check("[중요] #1466 표시가 명령에 섞이지 않는다", _c.command == "python a.py", _c.command)
 w = refused(E2E + " · 재기동 뒤: 아니오")
 check("#1466 「다시」 말고는 거절", "「다시」 만" in w, w)
+for _t in (" · 재기동 뒤:", " · 재기동 뒤: ", " · 재기동 뒤 :"):
+    w = refused(E2E + _t)
+    check(f"[중요] #1511 값 없는 칸은 거절 — {_t!r}", "「다시」 만" in w, w)
 
 print(f"{'OK' if FAIL == 0 else 'FAIL'} test_spec_cases: {PASS}/{PASS + FAIL} 통과")
 sys.exit(1 if FAIL else 0)
