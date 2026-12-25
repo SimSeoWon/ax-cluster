@@ -716,6 +716,16 @@ def drain(*, catchup: bool = False, api=None, registry=None, resolver=None,
             continue
         res["dispatched" if r.get("dispatched") else "skipped"] += 1
 
+    # `#1498` — 메인 브랜치에 적용한 작업의 워커 브랜치. 신호를 받으면 바로, 닿지 못한 PC 는 타이머마다 다시 한다
+    if (catchup or res["triggers"]) and registry is None and resolver is None and dispatch_fn is None:
+        try:
+            from . import worker_clean
+            cleaned = worker_clean.run()
+            if any(cleaned.values()):
+                _log(f"워커 브랜치 정리 — 끝난 작업 {cleaned['finished']} · 남은 작업 {cleaned['left']}")
+        except Exception as e:                               # noqa: BLE001
+            _log(f"[중요] 워커 브랜치 정리 중 예외 — {type(e).__name__}: {e}")
+
     if catchup:
         from ..projects.config import Registry
         from . import runner

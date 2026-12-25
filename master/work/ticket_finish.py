@@ -3,7 +3,7 @@
 적용과 push 는 요청자 기계에서 끝났다. 여기서는 프로젝트의 Gitea 저장소를 읽어 정말 올라갔는지 확인하고, 마감 추적에
 올려 자동 리뷰를 잇고, Root 티켓을 닫는다. 기록하는 코드는 마스터의 적용 명령(`main_apply`)과 같다.
 
-두 번 불러도 한 번만 기록한다.
+두 번 불러도 한 번만 기록한다. 부를 때마다 워커 PC 의 브랜치 정리를 부탁한다(`worker_clean`, `#1498`).
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from .. import cycle_block as CB
 from .. import issue_record as REC
 from .. import ticket_block as TB
 from ..issue_span import SpanError, span_source, verify_span
-from . import main_apply
+from . import main_apply, worker_clean
 from .prefill_close import CloseError
 
 _one = threading.Lock()                         # 같은 마감을 두 번 적지 않게 한 줄로 세운다
@@ -58,8 +58,10 @@ def finish(work: dict, *, project: str, commit: str, opinion: str, rm=None) -> d
             raise CloseError(str(e)) from e
         root, out = project_root(project), {"ok": True, "already": False, "issue_id": issue, "why": ""}
         if main_apply.recorded(root, rm.get_issue(issue), issue, before, commit):
+            worker_clean.ask(root, project, work_id, issue)
             return {**out, "already": True}
         main_apply.record(root, issue, base=before, end=commit, commits=commits, branch=section.main_branch,
                           opinion=opinion, project=project, rm=rm,
                           hooks={"health_hook": REC.default_health_hook, "fixes_hook": infra_fixes_hook(repo)})
+        worker_clean.ask(root, project, work_id, issue)
         return out

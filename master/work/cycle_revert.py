@@ -4,7 +4,7 @@
     apply    사용자가 본 것과 같을 때만 되돌리는 커밋을 분산작업 브랜치에 push 한다
              → Root 티켓의 사이클을 「되돌림」으로 바꾸고, 하위 티켓은 닫힌 채 노트를 붙인다
 
-고른 사이클 뒤에 머지한 사이클을 모두 되돌린다. 0 은 첫 사이클 전이다. 브랜치는 되감지 않고 커밋을 더한다.
+고른 사이클 뒤에 머지한 사이클과 요청자가 올린 커밋을 모두 되돌린다. 0 은 첫 사이클 전이다. 브랜치는 되감지 않고 커밋을 더한다.
 메인 브랜치와 태스크 브랜치는 건드리지 않는다. 도중에 끊기면 같은 명령을 다시 불러 이어서 한다. 실행:
 
     python -m master.work.cycle_revert show <work_id> --repo <정본 체크아웃> --to <사이클>
@@ -43,6 +43,13 @@ class Undo:
     commit: str = ""            # 이미 push 한 되돌린 커밋. 끊긴 것을 이어서 할 때만 있다
     recorded: bool = False      # Root 티켓에는 이미 적었나
     project: str = ""
+    pushes: tuple[CB.Push, ...] = ()        # 함께 되돌릴 요청자 커밋
+
+    @property
+    def gone(self) -> str:
+        """되돌릴 것의 이름."""
+        return " · ".join([*([f"사이클 {', '.join(str(c.no) for c in self.cycles)}"] if self.cycles else []),
+                           *([f"요청자 커밋 {len(self.pushes)}번"] if self.pushes else [])])
 
     @property
     def seen(self) -> str:
@@ -67,9 +74,12 @@ class Undo:
         """사용자에게 보일 글."""
         out = [f"## {self.name}로 되돌리기 — Root #{self.parent}", "",
                f"확인 값 `{self.seen}`" + (" · 되돌린 커밋은 이미 올라갔고 기록이 남았다" if self.commit else ""), "",
-               "### 되돌릴 사이클", ""]
+               *(["### 되돌릴 사이클", ""] if self.cycles else [])]
         for c in self.cycles:
             out.append(f"- 사이클 {c.no} — {c.result or '결과 없음'} · 티켓 {', '.join(f'#{w.issue}' for w in c.works)}")
+        if self.pushes:
+            out += [*([""] if self.cycles else []), "### 함께 되돌릴 요청자 커밋", ""]
+            out += [f"- 사이클 {p.after} 뒤 `{p.commit[:12]}` — {' · '.join(p.what.splitlines())}" for p in self.pushes]
         return "\n".join([*out, "", f"### 바뀔 파일 {len(self.files)}개", "", *(f"- {f}" for f in self.files)])
 
 
@@ -103,21 +113,23 @@ def load(repo, work_id: str, to: int, *, api, rm) -> Undo:
     commit = tip if recorded or (before == end and made == mark) else ""
     if recorded:                                    # Root 에는 적었다. 하위 티켓에 빠진 노트가 있을 때만 이어서 한다
         end, gone = before, tuple(c for c in section.cycles if c.state == CB.REVERTED and commit in c.decision)
+        pushes = tuple(p for p in section.pushes if p.after >= to and p.state == CB.REVERTED)
     else:
         try:
-            gone = CB.undone_by(section, to)
+            gone, pushes = CB.undone_by(section, to), CB.pushed_after(section, to)
         except TB.TicketError as e:
             raise CloseError(str(e)) from e
         if tip not in (end, commit):
             raise CloseError(f"분산작업 브랜치가 마지막으로 머지한 뒤에 바뀌었다 — 끝 {end[:8]} · 지금 {tip[:8]}")
-    if work.get("merge_status") == "merged" or _has(repo, "merge-base", "--is-ancestor", gone[0].end_rev, applied):
+    if work.get("merge_status") == "merged" or any(_has(repo, "merge-base", "--is-ancestor", rev, applied)
+                                                   for rev in [*(c.end_rev for c in gone), *(p.commit for p in pushes)]):
         raise CloseError("이미 메인 브랜치에 적용한 작업이다 — 여기서는 되돌리지 않는다")
     target = next((c.end_rev for c in section.cycles if c.no == to), parent.start_rev)
     names = _git(repo, "diff", "--name-status", "--no-renames", "-z", end, target).split("\0")
     said = {"A": "다시 생김", "D": "사라짐"}
     files = tuple(f"`{f}` {said.get(kind, '이전 내용으로')}" for kind, f in zip(names[::2], names[1::2]))
     out = Undo(work_id, to, issue, section.main_branch, end, target, gone, files, commit, recorded,
-               str(work.get("project") or ""))
+               str(work.get("project") or ""), pushes)
     if recorded and not _unsaid(rm, out):
         raise CloseError(f"이미 {out.name}로 되돌렸다 — 되돌릴 것이 없다")
     return out
@@ -137,24 +149,23 @@ def _unsaid(rm, u: Undo) -> list[int]:
 
 def _push(repo, u: Undo, reason: str) -> str:
     """되돌리는 커밋 하나를 만들어 올린다 → 그 커밋. 그사이 브랜치가 움직였으면 원격이 거절한다."""
-    numbers = ", ".join(str(c.no) for c in u.cycles)
     commit = _git(repo, "commit-tree", f"{u.target}^{{tree}}", "-p", u.end, "-m",
-                  f"사이클 {numbers} 되돌림 — {u.name}의 내용으로", "-m", reason, "-m",
+                  f"{u.gone} 되돌림 — {u.name}의 내용으로", "-m", reason, "-m",
                   f"{TRAILER}: {u.work_id} {u.to}").strip()
     _git(repo, "push", REMOTE, f"{commit}:refs/heads/{u.branch}")
-    PC._log("되돌리기", f"{u.branch} {u.end[:12]} → {commit[:12]} · 사이클 {numbers}")
+    PC._log("되돌리기", f"{u.branch} {u.end[:12]} → {commit[:12]} · {u.gone}")
     return commit
 
 
 def apply(repo, work_id: str, to: int, *, seen: str, reason: str, said: str, api=None, rm=None) -> dict:
-    """승인된 대로 되돌리고 기록한다 → `{ok, commit, cycles, why}`.
+    """승인된 대로 되돌리고 기록한다 → `{ok, commit, cycles, gone, why}`.
 
     `seen` 은 `show` 가 준 확인 값, `said` 는 그것을 본 사용자가 한 말의 입력 번호다.
     """
     api = api or review._default_api
     rm = CB.port(rm)
     reason, opinion = " ".join(reason.split()), ""
-    out = {"ok": False, "commit": "", "cycles": [], "why": ""}
+    out = {"ok": False, "commit": "", "cycles": [], "gone": "", "why": ""}
 
     def stop(why: str) -> dict:
         PC._log("중단", f"{work_id} {why}")
@@ -175,7 +186,7 @@ def apply(repo, work_id: str, to: int, *, seen: str, reason: str, said: str, api
         commit = u.commit or _push(repo, u, reason)
     except (CloseError, CB.ParentError, TB.TicketError) as e:
         return stop(str(e))
-    out.update(commit=commit, cycles=[c.no for c in u.cycles])
+    out.update(commit=commit, cycles=[c.no for c in u.cycles], gone=u.gone)
     if not u.recorded:
         saved = CB.save(u.parent, lambda old: mark(old, commit), rm=rm)
         if not saved["ok"]:
@@ -189,7 +200,7 @@ def apply(repo, work_id: str, to: int, *, seen: str, reason: str, said: str, api
                 return stop(f"되돌렸지만 하위 티켓 #{issue} 에 적지 못했다 — {wrote[:160]} · {AGAIN}")
     except CloseError as e:
         return stop(f"되돌렸지만 {e} · {AGAIN}")
-    PC._log("끝남", f"{work_id} Root #{u.parent} · 되돌린 사이클 {out['cycles']} · {commit[:12]}")
+    PC._log("끝남", f"{work_id} Root #{u.parent} · {u.gone} · {commit[:12]}")
     return {**out, "ok": True}
 
 
@@ -205,7 +216,7 @@ def main(argv=None, *, api=None, rm=None) -> int:
     ns = ap.parse_args(argv)
     if ns.step == "apply":
         got = apply(ns.repo, ns.work_id, ns.to, seen=ns.seen, reason=ns.reason, said=ns.said, api=api, rm=rm)
-        print(f"되돌렸다 — 사이클 {', '.join(map(str, got['cycles']))} · 커밋 {got['commit']}" if got["ok"]
+        print(f"되돌렸다 — {got['gone']} · 커밋 {got['commit']}" if got["ok"]
               else f"멈췄다 — {got['why']}")
         return 0 if got["ok"] else 1
     api = api or review._default_api

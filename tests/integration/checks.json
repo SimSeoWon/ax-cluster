@@ -1535,6 +1535,11 @@
     "timeout": 180
   },
   {
+    "path": "master/test_requester_assets.py",
+    "count_pattern": "(?m)^OK test_requester_assets: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
+    "timeout": 300
+  },
+  {
     "path": "master/test_user_said.py",
     "count_pattern": "(?m)^OK test_user_said: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 300

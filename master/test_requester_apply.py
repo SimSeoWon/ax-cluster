@@ -54,6 +54,16 @@ class Applier(RC.Requester):
         self.rm.issues[101]["description"] = SB.put(self.rm.issues[101]["description"], text)
 
 
+    @contextlib.contextmanager
+    def undeletable(self):
+        """원격이 브랜치 삭제를 거절하는 동안."""
+        RIG.git(self.rig.bare, "config", "receive.denyDeletes", "true")
+        try:
+            yield
+        finally:
+            RIG.git(self.rig.bare, "config", "--unset", "receive.denyDeletes")
+
+
 @contextlib.contextmanager
 def ready(cycles: int = 1, drop: bool = False, **config):
     """사이클을 머지한 작업과 요청자, 그리고 마감을 받을 마스터."""
@@ -100,23 +110,22 @@ def test_whole_way():
         rc, said = me.said
         check("② 티켓과 파일과 빌드 결과를 보인다", rc == 0 and len(seen) == 12 and "들어갈 티켓" in said and "사이클 2" in said
               and "pkg/a.py" in said and "합친 빌드 [통합] 통과" in said, said)
+        check("② 지울 브랜치도 함께 보인다", "적용하면 지울 브랜치 5개" in said and base in said and "이 저장소에 보관" in said, said)
         check("② 보기만으로는 아무것도 바뀌지 않는다", me.world() == before)
         check("③ 임시 폴더를 남기고 경로를 알린다", me.folders() == ["Demo", me.tree] and me.tree in said and "실물 시험" not in said, said)
         rc, said = me.do("main", "x")
         check("④ 본 것과 다르면 올리지 않는다", rc == 1 and "다르다" in said and me.world() == before, said)
         rc, said = me.do("main", seen, opinion=" ")
         check("④ 사용자의 말이 없으면 올리지 않는다", rc == 1 and me.world() == before, said)
-        rc, said = me.do("main", seen, opinion="열어 봤다")
+        with me.undeletable():
+            rc, said = me.do("main", seen, opinion="열어 봤다")
         now, track = rig.heads(), issue_track.current(me.twin, 101) or {}
         check("④ 메인 브랜치에 올린다", rc == 0 and now["main"] != main and now[base] in RIG.git(rig.bare, "rev-list", "main"), said)
         check("④ 작업 폴더는 그대로고 임시 폴더는 없다", me.state() == me.mine and me.folders() == ["Demo"], str(me.folders()))
         check("⑤ 마감 추적과 Root 티켓", (track.get("base"), track.get("end")) == (main, now["main"])
               and rm.issues[101]["status"] == "완료" and rig.work(wid)["merge_status"] == "merged", str(track))
         check("⑤ 사용자의 말이 노트에 남는다", any(i == 101 and "열어 봤다" in n for i, n in rm.said))
-        check("⑤ 원격 브랜치는 남는다", set(now) == set(before[0]))
-        done = me.world()
-        rc, said = me.do("main", seen, opinion="열어 봤다")
-        check("⑤ 두 번 적지 않는다", rc == 0 and "이미 적용했다" in said and me.world() == done, said)
+        check("⑤ 정리하지 못해도 적용한 것은 그대로다", set(now) == set(before[0]) and "다 정리하지 못했다" in said, said)
 
         seen = me.show("clean")
         rc, said = me.said
@@ -127,6 +136,9 @@ def test_whole_way():
         check("⑤ 없는 커밋은 이 저장소에 남긴다", alone and all(RIG.git(me.root, "rev-parse", f"{PRUNED}/{k}") == now[k] for k in alone)
               and all(now[k] in T.body(rm, 101) for k in alone), str(alone))
         check("⑤ 작업 폴더는 그대로다", me.state() == me.mine and me.folders() == ["Demo"])
+        done, seen = me.world(), me.show("main")
+        rc, said = me.do("main", seen, opinion="다시")
+        check("⑤ 두 번 적지 않는다", rc == 0 and "이미 적용했다" in said and "이미 정리했다" in said and me.world() == done, said)
 
 
 def test_user_tests():

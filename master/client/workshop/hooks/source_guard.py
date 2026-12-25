@@ -9,6 +9,7 @@
 - 요청자 기계의 Claude 에만 걸린다. 사람이 편집기에서 고치는 것과 워커에는 걸리지 않는다.
 - 보는 자리는 체크아웃의 `Source` 와 `Config` 다. 문서와 `Content` 는 보지 않는다.
 - 시작한 일감이 있고 지금 브랜치가 `issue/<그 번호>` 일 때만 통과한다. 시작한 일감은 8101 이 답한다.
+- 분산작업 브랜치에서는 사이클 사이일 때 `Config` 만 통과한다(`#1498`). `Source` 는 다음 사이클의 티켓으로 고친다.
 - 서버에 닿지 못하면 막지 않고, 확인하지 못했다고 알린다.
 - 한 명령에서 브랜치를 바꾼 뒤 고치면 막는다(`#1484`). 훅은 명령이 돌기 전의 브랜치만 안다.
 - 셸 명령은 리다이렉트와 흔한 쓰기 명령까지 본다. 스크립트 안에서 고치는 것처럼 명령 글로 알 수 없는 것은 보지
@@ -30,6 +31,7 @@ if str(HOOKS) not in sys.path:
     sys.path.insert(0, str(HOOKS))
 
 GUARDED = ("Source", "Config")
+BASE = re.compile(r"task/([^/]+)/base")                 # 분산작업 브랜치
 HTTP_TIMEOUT_SEC = 5
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 PS_WRITERS = {"set-content", "add-content", "clear-content", "out-file", "remove-item", "move-item", "copy-item",
@@ -45,7 +47,8 @@ PS_TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|>>?|[|;\n]|&&|[^\s|;>&\"']+")
 class Place:
     """체크아웃 하나 — 경로가 지키는 자리 안인지 답한다."""
 
-    def __init__(self, root, windows=None):
+    def __init__(self, root, windows=None, names=GUARDED):
+        self.names = names
         self.windows = os.name == "nt" if windows is None else windows
         self.path = ntpath if self.windows else posixpath
         self.root = self.plain(str(root))
@@ -78,7 +81,7 @@ class Place:
         real = self.plain(os.path.realpath(at)) if self.windows == (os.name == "nt") else at
         for shown in dict.fromkeys((at, real)):
             one = self.path.normcase(shown)
-            for name in GUARDED:
+            for name in self.names:
                 top = self.norm(self.path.join(self.root, name))
                 if one == top or one.startswith(top + self.path.sep):
                     return self.path.relpath(shown, self.root).replace("\\", "/")
@@ -241,12 +244,12 @@ def branch_of(root) -> str:
     return got.stdout.strip()
 
 
-def active_issue(root: Path) -> dict:
-    """마스터가 답한 시작한 일감."""
+def active_issue(root: Path, work_id: str = "") -> dict:
+    """마스터가 답한 시작한 일감. `work_id` 를 주면 그 작업이 사이클 사이인지도 답한다."""
     from prompt_ledger import _load_client              # noqa: PLC0415 — 배달된 클라를 찾는 배선은 하나다
     client = _load_client(root)
     client.HTTP_TIMEOUT = HTTP_TIMEOUT_SEC
-    return client.queue_api(root)("POST", "/api/v1/issue/active", {})
+    return client.queue_api(root)("POST", "/api/v1/issue/active", {"work_id": work_id} if work_id else {})
 
 
 def judge(where: str, branch: str, got) -> tuple[str, str]:
@@ -260,6 +263,13 @@ def judge(where: str, branch: str, got) -> tuple[str, str]:
                             f"지금 브랜치는 {now} 이다. {why}")
         return "note", f"{where} — 시작한 일감이 있는지 확인하지 못했다: {why}. 막지 않고 통과시켰다"
     issue = got.get("issue_id")
+    if BASE.fullmatch(branch):
+        if where.split("/")[0].lower() != "config":
+            return "deny", (f"{where} 수정이 막혔다. 지금 브랜치 {now} 은 분산작업 브랜치이고, 여기서 고칠 수 있는 것은 Config 뿐이다. "
+                            "소스는 다음 사이클의 티켓으로 고친다")
+        if not got.get("config"):
+            return "deny", f"{where} 수정이 막혔다. 분산작업 브랜치의 Config 는 사이클 사이에만 고친다. {got.get('config_why') or ''}".strip()
+        return "", ""
     if not issue:
         return "deny", (f"{where} 수정이 막혔다. 시작한 일감이 없다. 소스는 일감을 시작한 뒤 로컬 브랜치 issue/<번호> 에서 "
                         f"고친다(ax-issue 스킬의 issue_start). 지금 브랜치는 {now} 이다")
@@ -292,18 +302,23 @@ def main(stdin=None) -> int:
         from hook_paths import checkout_root            # noqa: PLC0415
         cwd = str(data.get("cwd") or os.getcwd())
         root = checkout_root(cwd)
-        where, moved = target(str(data.get("tool_name") or ""), data["tool_input"], cwd, Place(root))
+        ask = (str(data.get("tool_name") or ""), data["tool_input"], cwd)
+        where, moved = target(*ask, Place(root))
         if not where:
             return 0
+        source = target(*ask, Place(root, names=("Source",)))       # 한 명령이 둘 다 고치면 더 엄한 쪽으로 판정한다
+        where, moved = source if source[0] else (where, moved)
         if moved:
             _emit("deny", f"{where} 수정이 막혔다. 한 명령에서 브랜치를 바꾼 뒤 고치고 있어 어느 브랜치에서 고치는지 미리 "
                           "확인하지 못한다. 브랜치를 바꾸는 명령과 고치는 명령을 나눠 실행하면 확인할 수 있다")
             return 0
+        branch = branch_of(root)
+        base = BASE.fullmatch(branch)
         try:
-            got = active_issue(root)
+            got = active_issue(root, base[1] if base else "")
         except Exception as e:                          # noqa: BLE001 — 닿지 못한 것은 막을 까닭이 아니다
             got = {"ok": False, "why": f"마스터에 닿지 못했다 — {type(e).__name__}: {(str(e).splitlines() or [''])[0][:120]}"}
-        kind, why = judge(where, branch_of(root), got)
+        kind, why = judge(where, branch, got)
     except Exception as e:                              # noqa: BLE001 — 훅의 고장이 사람의 일을 막지 않는다
         kind, why = "note", f"{where or '이 수정'} — 훅이 판정하지 못했다: {type(e).__name__}: {str(e)[:120]}. 통과시켰다"
     if kind:

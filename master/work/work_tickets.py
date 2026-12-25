@@ -261,7 +261,8 @@ def _check_targets(merged, files: dict[str, str]) -> None:
 def prepare_next(paths, specs, work_id: str, no: int, *, target_branch: str = "", get, rm=None) -> tuple[dict, Plan]:
     """다음 사이클 요청을 쓰기 전에 검사하고 묶는다 (`#1405`) → (큐의 작업 레코드, 계획).
 
-    앞 사이클이 끝났고(「완료」·「취소」·「되돌림」) 분산작업 브랜치가 마지막으로 머지하거나 되돌린 자리 그대로일 때만 연다.
+    앞 사이클이 끝났고(「완료」·「취소」·「되돌림」) 분산작업 브랜치가 마지막으로 머지하거나 되돌리거나 요청자 커밋을 올린
+    자리 그대로일 때만 연다.
     그 끝에서 시작한다.
     """
     if rm is None:
@@ -281,7 +282,8 @@ def prepare_next(paths, specs, work_id: str, no: int, *, target_branch: str = ""
     end = CB.end_of(section, parent.start_rev)
     tip = twin_base.remote_heads(paths).get(section.main_branch, "")
     if tip != end:
-        raise WorkTicketError(f"분산작업 브랜치가 사이클 {last.no} 을 끝낸 뒤에 바뀌었다 — 끝 {end[:8]} · 지금 {tip[:8] or '없음'}")
+        raise WorkTicketError(f"분산작업 브랜치가 사이클 {last.no} 을 끝낸 뒤에 바뀌었다 — 끝 {end[:8]} · 지금 {tip[:8] or '없음'}. "
+                              "요청자가 만든 커밋이면 요청자 PC 의 `ticket_apply.py push` 로 올려 Root 티켓에 적는다")
     other = [f for s in specs for f in work_groups.files_of(s) if not prefill.supported(f)]
     if other:
         raise WorkTicketError(f"다음 사이클은 파이썬과 C++ 파일만 받는다 — {', '.join(other)}")

@@ -159,7 +159,9 @@ PAYLOAD_BY_ROLE = {
                   _pair("plan_block.py"),
                   # `#1467` — 되돌리기·메인 브랜치 적용·브랜치 정리
                   _pair("clientside/ticket_apply.py", "client/runtime/ticket_apply.py"),
-                  _pair("work/cycle_revert.py"), _pair("work/main_apply.py"), _pair("work/branch_clean.py")),
+                  _pair("work/cycle_revert.py"), _pair("work/main_apply.py"), _pair("work/branch_clean.py"),
+                  # `#1498` — 사이클 사이에 요청자 커밋을 올린다
+                  _pair("work/requester_commit.py"), _pair("clientside/ticket_folder.py", "client/runtime/ticket_folder.py")),
     # [중요] **worker 에는 폴링 상주가 없다** (`#320`, 2026-08-27 — `#317` 미결 ⑤ 상주 전폐).
     # `work/claimer.py`·`work/ax_safety.py` 가 여기 있었고 걷어냈다. 빌드·추론 둘 다 마스터가
     # SSH 로 민다(`layer3_verify.run_build_on_workshop` — 워커에 파이썬 payload 를 요구하지 않고

@@ -174,6 +174,53 @@ def test_cleaned():
         refused(f"정리한 뒤 — {name}", fn, needle)
 
 
+def test_pushes():
+    """사이클 사이에 올린 요청자 커밋 (`#1498`)."""
+    d, e, f = "d4" * 20, "e5" * 20, "f6" * 20
+    one = CB.Section("b", (ONE,))
+    got = CB.push(one, C, "커밋 1개 · 파일 2개\n`Content/a|b.uasset`", "에디터에서 | 봤다\n둘째 줄")
+    text = CB.put(CB.render(one), got)
+    check("올린 커밋 왕복", CB.read(text) == got and CB.read(text.replace("\n", "\r\n")) == got and CB.PUSH_HEAD in text, text)
+    check("올린 적이 없으면 표도 없다", CB.PUSH_HEAD not in CB.render(BOTH))
+    body = CB.put(TB.render(PARENT), one)
+    check("티켓도 그대로 읽힌다", TB.parse(CB.put(body, got)) == PARENT)
+    check("끝은 올린 커밋", CB.end_of(got, B) == C)
+    twice = CB.push(got, d, "커밋 1개", "확인 안 함")
+    check("여러 번 올린다", CB.end_of(twice, A) == d and CB.read(CB.put(text, twice)) == twice)
+    two = CB.add(twice, state=CB.DONE, start_rev=d, end_rev=e, works=(CB.Work(31, "task/w/r2/a"),))
+    check("다음 사이클의 머지가 새 끝", CB.end_of(two, A) == e and CB.read(CB.put(CB.render(twice), two)) == two)
+    off = CB.push(CB.Section("b", (CB.Cycle(1, CB.CANCELLED),)), C, "커밋 1개", "봤다")
+    check("모두 버린 사이클 뒤에도 올린다", CB.end_of(off, A) == C)
+
+    back = CB.revert(two, 1, f, "사이클 1 로")
+    check("사이클과 그 앞뒤로 올린 것을 함께 되돌린다", CB.end_of(back, A) == f and CB.read(CB.put(CB.render(two), back)) == back
+          and [p.state for p in back.pushes] == [CB.REVERTED] * 2 and back.cycles[1].state == CB.REVERTED)
+    check("올린 것만 있으면 되돌릴 사이클은 없다", CB.undone_by(got, 1) == () and CB.pushed_after(got, 1) == got.pushes)
+    only = CB.revert(got, 1, f, "에셋만")
+    check("올린 것만 되돌린다", CB.end_of(only, A) == f and only.cycles == got.cycles and CB.read(CB.put(text, only)) == only)
+    again = CB.push(only, d, "커밋 1개", "다시 봤다")
+    check("되돌린 뒤 다시 올린다", CB.end_of(again, A) == d and CB.read(CB.put(CB.render(only), again)) == again)
+    late = CB.push(two, C[:-1] + "0", "커밋 1개", "봤다")
+    kept = CB.revert(late, 2, f, "사이클 2 로")
+    check("고른 사이클 앞에 올린 것은 남는다", [p.state for p in kept.pushes] == [CB.KEPT, CB.KEPT, CB.REVERTED]
+          and CB.end_of(kept, A) == f, str(kept.pushes))
+
+    cleaned = replace(got, cleaned="지웠다")
+    for name, fn, needle in (
+            ("도는 사이클", lambda: CB.push(BOTH, C, "x", "y"), "끝난 뒤에"),
+            ("정리한 작업", lambda: CB.push(cleaned, d, "x", "y"), "올릴 수 없다"),
+            ("짧은 커밋", lambda: CB.render(CB.push(one, "abc", "x", "y")), "40자리"),
+            ("빈 말", lambda: CB.render(CB.push(one, C, "x", " ")), "사용자의 말"),
+            ("같은 커밋 두 번", lambda: CB.render(CB.push(got, C, "x", "y")), "겹친다"),
+            ("모르는 상태", lambda: CB.read(text.replace(f"| {CB.KEPT} |", "| 끝 |")), "모르는 상태"),
+            ("올린 것을 지움", lambda: CB.put(text, one), "지우거나 고치지"),
+            ("올린 것을 고침", lambda: CB.put(text, replace(got, pushes=(replace(got.pushes[0], said="x"),))), "지우거나 고치지"),
+            ("앞 사이클 뒤에 끼움", lambda: CB.put(CB.render(CB.add(one, state=CB.CANCELLED)), replace(
+                CB.add(one, state=CB.CANCELLED), pushes=got.pushes)), "마지막 사이클 뒤에만"),
+            ("되돌린 것이 없다", lambda: CB.undone_by(only, 1), "되돌릴 것이 없다")):
+        refused(f"요청자 커밋 — {name}", fn, needle)
+
+
 def test_old_names():
     """옛 칸 이름으로 적힌 일감을 읽고, 다음에 쓸 때 새 이름으로 바꾼다."""
     old = CB.render(BOTH).replace("분산작업 브랜치:", "메인 작업 브랜치:").replace("| 태스크 브랜치 |", "| 작업 브랜치 |")
@@ -208,7 +255,7 @@ def test_save():
 
 def main() -> int:
     for fn in (test_round_trip, test_ticket_with_section, test_refusals, test_put_keeps_rest, test_add, test_revert, test_cleaned,
-               test_old_names, test_save):
+               test_pushes, test_old_names, test_save):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_cycle_block: {PASS}/{total} 통과")

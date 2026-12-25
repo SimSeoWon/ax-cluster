@@ -4,8 +4,9 @@
             → 모두 통과했을 때만 확인 값을 준다. 메인 브랜치와 티켓은 바꾸지 않는다. Root 의 플랜에 안 끝난 것이 있으면 함께 보인다
     apply   두 브랜치가 사용자가 본 것과 같고 플랜이 끝났을 때만 메인 브랜치에 push 한다 (`#1474`)
             → 운영 저장소를 맞추고, 마감 추적에 올려 자동 리뷰를 잇고, Root 티켓을 닫는다
+            → show 가 보인 그 작업의 브랜치를 지운다(`branch_clean`, `#1498`). 다 지우지 못해도 적용한 것은 그대로다
 
-apply 는 도중에 끊기면 같은 명령을 다시 불러 남은 것만 한다. 원격 브랜치는 지우지 않는다(`branch_clean`). 재기동 · 실물 시험 ·
+apply 는 도중에 끊기면 같은 명령을 다시 불러 남은 것만 한다. 재기동 · 실물 시험 ·
 배달은 이어서 부르는 `master.issue_wrapup` 이 한다. 실행:
 
     python -m master.work.main_apply show <work_id> --repo <운영 저장소>
@@ -25,6 +26,7 @@ from .. import cycle_block as CB
 from .. import plan_block as PB
 from .. import ticket_block as TB
 from .. import tickets as TK
+from . import branch_clean as BC
 from . import prefill_close as PC
 from . import review
 from .prefill_close import REMOTE, CloseError, _git, _has
@@ -34,8 +36,9 @@ try:
     from .. import case_run
     from .. import issue_record as REC
     from ..issue_common import Log
+    from . import worker_clean
 except ImportError:                     # 요청자 기계에는 없다. `Master` 대신 부르는 쪽이 넣은 것을 쓴다
-    CP = case_run = REC = Log = None
+    CP = case_run = REC = Log = worker_clean = None
 
 PROJECT = "AXCluster"
 AGAIN = "같은 명령을 다시 부르면 이어서 한다"
@@ -90,6 +93,11 @@ class Plan:
                     out.append(f"{line} — {w.result if dropped else c.state}")
         return go, out
 
+    def pushed(self) -> list[str]:
+        """요청자가 사이클 사이에 올린 커밋과, 그때 사용자가 한 말."""
+        return [f"- 사이클 {x.after} 뒤 `{x.commit[:12]}` — {' · '.join([*x.what.splitlines(), *x.said.splitlines()])}"
+                + ("" if x.state == CB.KEPT else f" — {x.state}") for x in self.section.pushes]
+
 
 def _log(stage: str, msg: str) -> None:
     print(f"[main_apply] {stage} — {msg}", file=sys.stderr, flush=True)
@@ -129,7 +137,7 @@ def load(repo, work_id: str, *, api, rm, place) -> Plan:
         raise CloseError(f"사이클 {last.no} 이 「{last.state}」이고 큐는 {work.get('round')} 다 — 모두 끝난 뒤에 적용한다")
     end = CB.end_of(section, parent.start_rev)
     if end == parent.start_rev:
-        raise CloseError("머지한 사이클이 없다 — 메인 브랜치에 넣을 것이 없다")
+        raise CloseError("머지한 사이클도 올린 커밋도 없다 — 메인 브랜치에 넣을 것이 없다")
     _git(repo, "fetch", "-q", REMOTE, f"+refs/heads/{review.BASE_BRANCH}:refs/remotes/{REMOTE}/{review.BASE_BRANCH}")
     main = _git(repo, "rev-parse", f"{REMOTE}/{review.BASE_BRANCH}").strip()
     if not _has(repo, "cat-file", "-e", f"{end}^{{commit}}"):
@@ -196,6 +204,19 @@ def _line(r: dict) -> str:
     return f"- {r['id']} [{r['level']}] {'통과' if r['ok'] else '실패'} — {last}"
 
 
+def _leaving(repo, work_id: str, *, api, rm, place, main: str = "") -> list[str]:
+    """적용하면 지울 브랜치를 보일 줄들. 이미 정리했으면 없다."""
+    try:
+        c = BC.load(repo, work_id, api=api, rm=rm, place=place.name, main=main)
+    except CloseError as e:
+        if not main:                                    # 이미 적용한 작업이다. 정리까지 끝났거나 apply 가 까닭을 알린다
+            return ["", f"브랜치 정리 — {e}"]
+        raise
+    return ["", f"### 적용하면 지울 브랜치 {sum(not b.gone for b in c.branches)}개", "", *(b.line(c.place) for b in c.branches),
+            *(["", "Root 티켓에 없어 지우지 않는 브랜치: " + ", ".join(f"`{n}`" for n in c.others)] if c.others else []), "",
+            "적용하라는 말은 이 정리까지 뜻한다. 이 PC 와 워커에 남은 같은 이름의 브랜치도 지운다."]
+
+
 def show(repo, work_id: str, *, api=None, rm=None, root=None, project: str = PROJECT, sweep_fn=sweep, approved=None,
          place=None) -> dict:
     """합쳐서 검사하고 보일 글을 만든다 → `{ok, seen, text}`. 통과했을 때만 `seen` 이 있다."""
@@ -205,8 +226,9 @@ def show(repo, work_id: str, *, api=None, rm=None, root=None, project: str = PRO
     head = f"## 메인 브랜치 적용 — Root #{p.parent}"
     if p.merge:
         PC.tell(api, str(p.work.get("project") or ""), p.parent, p.shown)
-        return {"ok": True, "seen": p.seen, "text": f"{head}\n\n확인 값 `{p.seen}`\n\n이미 메인 브랜치에 있다(`{p.merge[:12]}`). "
-                                                    "apply 를 부르면 남은 일만 한다"}
+        text = [f"{head}\n\n확인 값 `{p.seen}`\n\n이미 메인 브랜치에 있다(`{p.merge[:12]}`). apply 를 부르면 남은 일만 한다",
+                *_leaving(repo, work_id, api=api, rm=rm, place=place)]
+        return {"ok": True, "seen": p.seen, "text": "\n".join(text)}
     place.ready(p)
     d = review.finalize_work(Path(repo), work_id=work_id, work=p.work, tasks=list(p.tasks), confirm=False, api=api,
                              logf=_log, expect=(p.main, p.end))
@@ -215,6 +237,7 @@ def show(repo, work_id: str, *, api=None, rm=None, root=None, project: str = PRO
     try:
         cells = _git(d.tree, "diff", "--name-status", "--no-renames", "-z", p.main, "HEAD").split("\0")
         files = [f"{kind} {path}" for kind, path in zip(cells[::2], cells[1::2])]
+        leaving = _leaving(repo, work_id, api=api, rm=rm, place=place, main=_git(d.tree, "rev-parse", "HEAD").strip())
         results = place.check(p, d.tree)
     finally:
         if not place.keeps:
@@ -224,8 +247,9 @@ def show(repo, work_id: str, *, api=None, rm=None, root=None, project: str = PRO
         place.passed(p, results)
     go, left = p.tickets()
     out = [head, "", f"확인 값 `{p.seen}`" if ok else "검사가 실패해 적용할 수 없다", "", "### 들어갈 티켓", "", *go,
-           *(["", "### 들어가지 않는 티켓", "", *left] if left else []), "", f"### 바뀌는 파일 {len(files)}개", "", *(f"- {f}" for f in files),
-           "", "### 합친 상태의 검사", "", *map(_line, results)]
+           *(["", "### 들어가지 않는 티켓", "", *left] if left else []),
+           *(["", "### 요청자가 올린 커밋", "", *p.pushed()] if p.section.pushes else []), "", f"### 바뀌는 파일 {len(files)}개", "", *(f"- {f}" for f in files),
+           *leaving, "", "### 합친 상태의 검사", "", *map(_line, results)]
     if p.open:
         out += ["", "### 플랜에서 안 끝난 것", "", *(f"- {line}" for line in p.open), "",
                 "사용자에게 하나씩 묻고 답을 플랜에 적은 뒤에 적용할 수 있다. 적어도 확인 값은 그대로다."]
@@ -274,7 +298,7 @@ def record(root, parent: int, *, base: str, end: str, commits: list, branch: str
     problems: list[str] = []
     got = REC.finish_record(
         parent, project=project, track_root_fn=lambda: root, lroot=root, lock_held=False, base=base, end=end,
-        commits=commits, branch=branch, deleted=" 안 함 — 원격 브랜치는 정리를 시킬 때 한 번에 지운다",
+        commits=commits, branch=branch, deleted=" 이어서 한다 — 결과는 이 일감의 「브랜치 정리」에 적는다",
         register=REC.default_register, link=REC.default_link, noter=rm.update_issue,
         log=Log("apply", parent, logf=lambda line: print(line, file=sys.stderr, flush=True), tag="main_apply"),
         done=[], problems=problems, by="main_apply", structure={"text": f"사용자: {opinion}"}, **hooks)
@@ -288,6 +312,7 @@ class Master:
     """마스터에서 AXCluster 의 작업을 적용할 때의 검사와 마감. 요청자 기계는 같은 이름의 메서드를 가진 것을 넣는다."""
 
     keeps = False                       # 검사한 임시 폴더를 남기나
+    name = "마스터"                     # 지운 커밋을 남기는 곳
 
     def __init__(self, repo, rm, root, project: str, *, sweep_fn=sweep, approved=None, hooks: dict | None = None):
         self.repo, self.rm, self.project = repo, rm, project
@@ -340,6 +365,11 @@ class Master:
         CP.clear(self.root, p.parent)
         return already
 
+    def tidy(self, p: Plan) -> str:
+        """이 체크아웃에 남은 브랜치를 지우고 워커 정리를 부탁한다 → 알릴 말."""
+        worker_clean.ask(self.root, self.project, p.work_id, p.parent)
+        return BC.local(self.repo, p.work_id) + "\n워커 PC 는 마스터가 이어서 정리하고 Root 티켓에 적는다"
+
     def after(self, parent: int) -> str:
         """적용한 뒤 이어서 할 일."""
         return ("이어서 인수인계서를 갱신할지 묻고 마감 명령을 부른다. 거절하면 --no-handoff 를 붙인다:\n"
@@ -348,11 +378,11 @@ class Master:
 
 def apply(repo, work_id: str, *, seen: str, said: str, api=None, rm=None, root=None, project: str = PROJECT,
           hooks: dict | None = None, approved=None, place=None) -> dict:
-    """승인된 대로 적용한다 → `{ok, commit, parent, already, why}`.
+    """승인된 대로 적용한다 → `{ok, commit, parent, already, cleaned, why}`.
 
     `seen` 은 `show` 가 준 확인 값, `said` 는 그것을 본 사용자가 한 말의 입력 번호다.
     """
-    out = {"ok": False, "commit": "", "parent": 0, "already": False, "why": ""}
+    out = {"ok": False, "commit": "", "parent": 0, "already": False, "cleaned": "", "why": ""}
 
     def stop(why: str) -> dict:
         _log("중단", f"{work_id} {why}")
@@ -382,6 +412,8 @@ def apply(repo, work_id: str, *, seen: str, said: str, api=None, rm=None, root=N
     except CloseError as e:
         return stop(f"{e} · {AGAIN}")
     _log("끝남", f"{work_id} Root #{p.parent} · 메인 브랜치 {p.merge[:12]}")
+    cleaned = [BC.sweep(repo, work_id, opinion, api=api, rm=rm, place=place.name), place.tidy(p)]
+    out["cleaned"] = "\n".join(s for s in cleaned if s)
     return {**out, "ok": True}
 
 
@@ -407,7 +439,7 @@ def main(argv=None, *, api=None, rm=None, place=None) -> int:
         print(f"멈췄다 — {got['why']}")
         return 1
     print(f"{'이미 적용했다' if got['already'] else '적용했다'} — Root #{got['parent']} · 메인 브랜치 {got['commit'][:12]}\n"
-          + (place or Master(ns.repo, rm, "", ns.project)).after(got["parent"]))
+          + "\n".join(filter(None, [got["cleaned"], (place or Master(ns.repo, rm, "", ns.project)).after(got["parent"])])))
     return 0
 
 

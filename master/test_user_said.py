@@ -146,7 +146,8 @@ def test_after_merge():
                            lambda: box.update({what: me.show(what, *show)}), lambda: me.world() == world, text)
         step("되돌리기", "revert", "되돌리자", "--to", "1", "--reason", "느리다", show=("--to", "1"))
         check("되돌린 말이 Root 티켓에 남는다", "되돌리자" in T.body(me.rm, 101))
-        step("메인 브랜치 적용", "main", "넣자")
+        with me.undeletable():
+            step("메인 브랜치 적용", "main", "넣자")
         check("적용한 말이 Root 티켓에 남는다", any(i == 101 and "넣자" in n for i, n in me.rm.said))
         step("정리", "clean", "지우자")
         check("정리한 말이 Root 티켓에 남는다", "지우자" in T.body(me.rm, 101))

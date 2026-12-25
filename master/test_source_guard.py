@@ -22,6 +22,7 @@ HOOKS = REPO / "master" / "client" / "workshop" / "hooks"
 sys.path[:0] = [str(REPO), str(REPO / "master"), str(HOOKS)]
 
 import source_guard as G                            # noqa: E402
+import test_main_apply as MA                        # noqa: E402
 import test_work_tickets as T                       # noqa: E402
 from master import issue_lock                       # noqa: E402
 from master.client import bundle, spec              # noqa: E402
@@ -212,6 +213,45 @@ def test_hook():
         shutil.move(root / ".claude" / "hooks" / "guard_shell.py", root / "x.py")
         kind, why = hook(tool="Bash", command="echo 1 > Source/a.cpp")
         check("훅이 고장 나면 막지 않고 알린다", kind == "" and "판정하지 못했다" in why, why)
+
+
+def test_base_branch():
+    """분산작업 브랜치에서는 사이클 사이에 Config 만 고친다 (`#1498`)."""
+    for merged in (True, False):
+        with MA.ready(merge=merged) as a, served(a.rig) as net, tempfile.TemporaryDirectory(prefix="ax-1498-") as td:
+            root = Path(os.path.realpath(td)) / "NS"
+            root.mkdir()
+            checkout(root, net.port)
+            git(root, "switch", "-q", "-c", f"task/{a.wid}/base")
+
+            def hook(tool, **given):
+                data = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(root), "tool_input": given}
+                got = subprocess.run([sys.executable, "-I", str(root / REL)], input=json.dumps(data), text=True,
+                                     capture_output=True, env={**os.environ, "HOME": td}, timeout=60)
+                out = json.loads(got.stdout) if got.stdout.strip() else {}
+                inner = out.get("hookSpecificOutput", {})
+                return inner.get("permissionDecision", ""), inner.get("permissionDecisionReason") or out.get("systemMessage", "")
+            ini = {"file_path": str(root / "Config/DefaultGame.ini")}
+            kind, why = hook("Edit", file_path=str(root / "Source/a.cpp"))
+            check(f"분산작업 브랜치의 Source 는 막는다 — 머지 {merged}", kind == "deny" and "다음 사이클" in why, why)
+            got = hook("Edit", **ini)
+            if not merged:
+                check("사이클이 도는 동안은 Config 도 막는다", got[0] == "deny" and "사이클 1" in got[1], str(got))
+                continue
+            check("사이클 사이의 Config 는 연다", got == ("", ""), str(got))
+            check("셸로 고쳐도 연다", hook("Bash", command="echo 1 >> Config/DefaultGame.ini") == ("", ""))
+            for cmd in ("echo 1 > Config/a.ini; echo 1 > Source/a.cpp", "rm -rf ./"):
+                check(f"Source 가 섞이면 막는다 — {cmd[:12]}", hook("Bash", command=cmd)[0] == "deny")
+            check("PowerShell 도 섞이면 막는다", hook("PowerShell", command="Set-Content Config/a.ini 1; Set-Content Source/a.h 1")[0] == "deny")
+            check("브랜치를 바꾸며 고치면 막는다", hook("Bash", command="git switch main && echo 1 > Config/a.ini")[0] == "deny")
+            git(root, "switch", "-q", "main")
+            check("메인 브랜치의 Config 는 막는다", hook("Edit", **ini)[0] == "deny")
+            git(root, "switch", "-q", "-c", "task/20200101_0000_none/base")
+            got = hook("Edit", **ini)
+            check("모르는 작업의 브랜치면 막는다", got[0] == "deny" and "분산 작업이 아니다" in got[1], str(got))
+            net.down = True
+            check("끊기면 막지 않고 알린다", hook("Edit", **ini)[0] == "")
+            check("Source 도 끊기면 알리기만 한다", "확인하지 못했다" in hook("Edit", file_path=str(root / "Source/a.cpp"))[1])
 
 
 def test_unmounted():

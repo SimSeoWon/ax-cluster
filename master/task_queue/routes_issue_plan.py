@@ -35,9 +35,10 @@ class IssueStartReq(_IssueReq):
 
 
 class IssueActiveReq(BaseModel):
-    """`#1479` — 수정 전 훅이 시작한 일감의 번호를 묻는다."""
+    """`#1479` — 수정 전 훅이 시작한 일감의 번호를 묻는다. `work_id` 는 분산작업 브랜치에서만 준다(`#1498`)."""
     model_config = ConfigDict(extra="forbid")
     project: str = ""
+    work_id: str = ""
 
 
 class IssueFinishReq(_IssueReq):
@@ -171,6 +172,21 @@ class InterviewSaidReq(_IssueReq):
     earlier: bool = False
 
 
+def _not_between(work: dict, project: str, work_id: str) -> str:
+    """이 분산작업이 사이클 사이가 아닌 까닭. 사이클 사이면 빈 글이다."""
+    from .. import cycle_block as CB
+    from ..ticket_block import TicketError
+    if not work.get("tickets") or str(work.get("project") or "") != project:
+        return "이 프로젝트의 티켓 분산 작업이 아니다"
+    if work.get("merge_status") == "merged":
+        return "이미 메인 브랜치에 적용한 작업이다"
+    try:
+        CB.between(CB.load(CB.port(), int(work.get("redmine_issue_id") or 0), work_id)[1])
+    except (CB.ParentError, TicketError) as e:
+        return str(e)
+    return ""
+
+
 def register(app: FastAPI, ctx: ServerContext) -> None:
     """Declare the seventeen issue, plan and interview routes on `app`."""
     # 옮겨 온 본문이 글자 그대로 쓰는 이름 — 로그 기록 위치(#1226)
@@ -194,7 +210,10 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
 
     @app.post("/api/v1/issue/active")
     def issue_active_ep(req: IssueActiveReq):
-        """시작한 일감의 번호(`#1479`, 읽기) — 요청자의 수정 전 훅이 묻는다. 없으면 0."""
+        """시작한 일감의 번호(`#1479`, 읽기) — 요청자의 수정 전 훅이 묻는다. 없으면 0.
+
+        `work_id` 를 주면 그 작업이 사이클 사이인지도 답한다(`#1498`). `config` 가 거짓이면 까닭은 `config_why` 다.
+        """
         from .. import issue_lock
         bad, project = ctx._mount_gate(req.project, require=True)
         if bad:
@@ -203,7 +222,11 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
             active = issue_lock.current(issue_lock.default_root(project))
         except issue_lock.IssueLockError as e:
             return {"ok": False, "status": "lock_unreadable", "why": str(e)}
-        return {"ok": True, "issue_id": active["issue_id"] if active else 0}
+        out = {"ok": True, "issue_id": active["issue_id"] if active else 0}
+        if req.work_id:
+            why = _not_between(dict(ctx.idx.works.get(req.work_id) or {}), project, req.work_id)
+            out.update(config=not why, config_why=why)
+        return out
 
     @app.post("/api/v1/issue/finish")
     def issue_finish_ep(req: IssueFinishReq):

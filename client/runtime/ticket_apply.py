@@ -1,5 +1,7 @@
-"""티켓 작업의 되돌리기 · 메인 브랜치 적용 · 브랜치 정리 — 요청자 기계(`.33`)에서 부른다 (`#1467`).
+"""티켓 작업의 커밋 올리기 · 되돌리기 · 메인 브랜치 적용 · 브랜치 정리 — 요청자 기계(`.33`)에서 부른다 (`#1467`·`#1498`).
 
+    py .ax/lib/axmaster/clientside/ticket_apply.py push show <work_id> [--commit <커밋>]
+    py .ax/lib/axmaster/clientside/ticket_apply.py push apply <work_id> --seen <확인 값> --said <입력 번호> [--tested <입력 번호>]
     py .ax/lib/axmaster/clientside/ticket_apply.py revert show <work_id> --to <사이클>
     py .ax/lib/axmaster/clientside/ticket_apply.py revert apply <work_id> --to <사이클> --seen <확인 값> --reason "…" --said <입력 번호>
     py .ax/lib/axmaster/clientside/ticket_apply.py main show <work_id>
@@ -7,14 +9,18 @@
     py .ax/lib/axmaster/clientside/ticket_apply.py clean show <work_id>
     py .ax/lib/axmaster/clientside/ticket_apply.py clean apply <work_id> --seen <확인 값> --said <입력 번호>
 
-판정과 순서는 마스터와 같은 코드(`work/cycle_revert.py` · `work/main_apply.py` · `work/branch_clean.py`)가 정한다.
+판정과 순서는 마스터와 같은 코드(`work/requester_commit.py` · `work/cycle_revert.py` · `work/main_apply.py` · `work/branch_clean.py`)가 정한다.
 큐 · Redmine · 빌드를 잇는 부품은 옆 파일 `ticket_close.py` 의 것이다. 메인 브랜치 적용에서 마스터와 다른 것은 셋이다.
 
     검사      전수 검사 대신 합친 상태를 한 번 빌드한다. 통과하면 임시 폴더를 남겨 사용자가 열어 본다
     시험      Root 티켓에 실물 시험이 적혀 있으면 사용자가 결과를 말한 입력 번호(`--tested`)가 있어야 적용한다
     마감      push 까지 여기서 하고, 기록은 마스터에 부탁한다. 마스터는 원격 저장소를 보고 확인한다
 
-사용자의 작업 폴더는 바꾸지 않는다.
+메인 브랜치에 적용하면 그 작업의 원격 브랜치와 이 PC 의 브랜치 · 추적 참조까지 지운다. 남은 것이 있으면 까닭을 알리고, 같은
+명령을 다시 부르면 이어서 지운다. `clean` 은 그 정리만 따로 부르는 명령이다.
+
+올리거나 되돌린 뒤에는 사용자의 작업 폴더를 분산작업 브랜치의 최신으로, 적용한 뒤에는 메인 브랜치의 최신으로 바꾼다. 바꿀 수
+없으면 그대로 두고 알린다(옆 파일 `ticket_folder.py`).
 """
 from __future__ import annotations
 
@@ -26,7 +32,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve()
 PLACE = "이 저장소"                   # 정리할 때 커밋을 남기는 곳
-STEPS = {"revert": "cycle_revert", "main": "main_apply", "clean": "branch_clean"}
+STEPS = {"push": "requester_commit", "revert": "cycle_revert", "main": "main_apply", "clean": "branch_clean"}
 CASE = re.compile(r"^\s*[-*]\s*(K\d+\s*\[[^\]]+\].*\S)\s*$", re.M)     # 티켓에 적힌 완료 조건 한 줄
 
 
@@ -44,7 +50,7 @@ CLOSE = _beside("ticket_close")
 class Here:
     """요청자 기계에서 메인 브랜치에 적용할 때의 검사와 마감. 마스터의 `main_apply.Master` 자리에 넣는다."""
 
-    keeps = True
+    keeps, name = True, PLACE
 
     def __init__(self, root: Path, call, project: str, build_fn, tested: str = ""):
         self.root, self.call, self.project, self.build_fn = root, call, project, build_fn
@@ -112,8 +118,7 @@ class Here:
         tested = self.result(p)
         said = opinion + (f" · 실물 시험: {tested}" if tested else "")
         try:
-            got = self.call("POST", f"/api/v1/works/{p.work_id}/ticket/finish",
-                            {"project": self.project, "commit": p.merge, "opinion": said}) or {}
+            got = self._finish(p, said)
         except (RuntimeError, OSError, ValueError) as e:
             raise self.close.CloseError(f"메인 브랜치에는 올라갔지만 마감을 적지 못했다 — {e}") from e
         if not got.get("ok"):
@@ -123,10 +128,21 @@ class Here:
         self.left = self._tree(p.work_id) if self._tree(p.work_id).exists() else None
         return bool(got.get("already"))
 
+    def tidy(self, p) -> str:
+        """원격 정리가 끝났으니 워커 정리를 부탁한다. 이 PC 의 브랜치는 작업 폴더를 바꾼 뒤에 지운다(`main`)."""
+        try:
+            self._finish(p, "정리")
+        except (RuntimeError, OSError, ValueError):
+            pass                                        # 마감할 때 이미 적었다. 10분 타이머가 이어서 한다
+        return "워커 PC 는 마스터가 이어서 정리하고 Root 티켓에 적는다"
+
+    def _finish(self, p, said: str) -> dict:
+        return self.call("POST", f"/api/v1/works/{p.work_id}/ticket/finish",
+                         {"project": self.project, "commit": p.merge, "opinion": said}) or {}
+
     def after(self, parent: int) -> str:
         """적용한 뒤 알릴 것."""
-        out = "작업 폴더는 그대로다. 최신 내용은 직접 받는다.\n원격 브랜치는 정리를 시킬 때 한 번에 지운다(clean show)."
-        return out + (f"\n임시 폴더를 지우지 못했다. 닫고 지운다: {self.left}" if getattr(self, "left", None) else "")
+        return f"임시 폴더를 지우지 못했다. 닫고 지운다: {self.left}" if getattr(self, "left", None) else ""
 
 
 def main(argv=None, *, api=None) -> int:
@@ -134,7 +150,7 @@ def main(argv=None, *, api=None) -> int:
                                  add_help=False, allow_abbrev=False)
     ap.add_argument("what", choices=tuple(STEPS))
     ap.add_argument("--root", default=".", help="이 프로젝트의 체크아웃. 비우면 지금 폴더")
-    ap.add_argument("--tested", default="", help="Root 티켓의 실물 시험 결과를 말한 입력 번호. --said 와 같아도 된다")
+    ap.add_argument("--tested", default="", help="실물 시험이나 확인한 결과를 말한 입력 번호. --said 와 같아도 된다")
     ns, rest = ap.parse_known_args(argv)
     root = Path(ns.root).resolve()
     CLOSE._module("utf8").enforce()
@@ -148,9 +164,18 @@ def main(argv=None, *, api=None) -> int:
         if ns.what == "main":
             build_fn = CLOSE.build_fn_of(cfg) if rest[:1] == ["show"] else None
             kw["place"] = Here(root, call, str(cfg["project"]).strip(), build_fn, ns.tested)
+        elif ns.what == "push":
+            kw["build_fn"] = lambda tree: CLOSE.build_fn_of(cfg)(tree)          # 소스가 있을 때만 부른다
+            rest.extend(["--tested", ns.tested] if ns.tested else [])
         elif ns.what == "clean":
             kw["place"] = PLACE
-        return CLOSE._module(f"work.{STEPS[ns.what]}").main([*rest, "--repo", str(root)], **kw)
+        rc = CLOSE._module(f"work.{STEPS[ns.what]}").main([*rest, "--repo", str(root)], **kw)
+        if rc == 0 and rest[:1] == ["apply"]:
+            if ns.what != "clean":
+                CLOSE.follow(root, rest[1], home=ns.what == "main")
+            if ns.what in ("main", "clean"):
+                print(CLOSE._module("work.branch_clean").local(root, rest[1]))
+        return rc
     return CLOSE.safely(run)
 
 

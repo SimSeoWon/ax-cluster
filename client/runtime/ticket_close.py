@@ -10,7 +10,8 @@
     Redmine   마스터에 부탁한다. 키는 이 기계에 없다
     빌드      배달 설정의 `kind` 대로 이 기계에서 돌린다. 정하지 못하면 멈춘다
 
-합치기와 빌드는 체크아웃 옆의 임시 폴더(`ax-cycle-<work_id>`)에서 한다. 사용자의 작업 폴더는 바꾸지 않는다.
+합치기와 빌드는 체크아웃 옆의 임시 폴더(`ax-cycle-<work_id>`)에서 한다. 머지한 뒤에는 사용자의 작업 폴더를 분산작업
+브랜치의 최신으로 바꾼다. 바꿀 수 없으면 그대로 두고 알린다(옆 파일 `ticket_folder.py`, `#1498`).
 """
 from __future__ import annotations
 
@@ -35,12 +36,22 @@ def _module(name: str):
     return importlib.import_module(f"{PACKAGE}.{name}")
 
 
-def _client():
-    """옆 파일 `client_mcp.py`."""
-    spec = importlib.util.spec_from_file_location("ax_client_mcp", HERE.with_name("client_mcp.py"))
+def _beside(name: str):
+    """옆 파일."""
+    spec = importlib.util.spec_from_file_location(f"ax_{name}", HERE.with_name(f"{name}.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _client():
+    """옆 파일 `client_mcp.py`."""
+    return _beside("client_mcp")
+
+
+def follow(root: Path, work_id: str, *, home: bool = False) -> None:
+    """끝난 명령에 맞춰 작업 폴더를 바꾸고 알린다. 바꾸지 못해도 명령의 결과는 그대로다."""
+    print("\n" + _beside("ticket_folder").follow(root, _module("work.coordinator")._git_rc, work_id, home=home))
 
 
 class MasterRedmine:
@@ -163,7 +174,10 @@ def main(argv=None, *, api=None) -> int:
     def run() -> int:
         cfg, call = connect(root, api)
         build_fn = build_fn_of(cfg) if rest[:1] in (["show"], ["merge"]) else None
-        return close.main([*rest, "--repo", str(root)], api=call, rm=MasterRedmine(call), build_fn=build_fn)
+        rc = close.main([*rest, "--repo", str(root)], api=call, rm=MasterRedmine(call), build_fn=build_fn)
+        if rc == 0 and rest[:1] == ["merge"]:
+            follow(root, rest[1])
+        return rc
     return safely(run)
 
 

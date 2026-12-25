@@ -14,6 +14,7 @@ sys.path[:0] = [str(REPO), str(REPO / "master")]
 
 import test_work_tickets as T                       # noqa: E402
 from master import issue_lock, issue_wrapup         # noqa: E402
+from master import cycle_block as CB                # noqa: E402
 from master import spec_block as SB                 # noqa: E402
 from master.context_synth import issue_track        # noqa: E402
 from master.work import main_apply as M             # noqa: E402
@@ -191,11 +192,12 @@ def test_apply():
         check("큐와 Root 티켓", a.rig.work(a.wid)["merge_status"] == "merged" and a.rm.issues[101]["status"] == "완료")
         pieces = [w.branch for c in a.cycles() for w in c.works]
         check("워커 커밋이 추적에 오른다", (track["base"], track["end"]) == (old, now)
-              and {heads[b] for b in pieces} <= {h["sha"] for h in track["hashes"]}, str(track))
+              and {before[0][b] for b in pieces} <= {h["sha"] for h in track["hashes"]}, str(track))
         note = a.rm.said[-1][1]
-        check("Root 의 노트", "사용자: 좋다. 넣자" in note and "삭제 안 함" in note, note)
-        check("원격 브랜치는 남는다", {k: v for k, v in heads.items() if k != "main"}
-              == {k: v for k, v in before[0].items() if k != "main"})
+        check("Root 의 노트", "사용자: 좋다. 넣자" in note and "삭제 이어서 한다" in note, note)
+        kept = RIG.git(a.op, "for-each-ref", "--format=%(refname)", f"refs/heads/task/{a.wid}", f"refs/remotes/origin/task/{a.wid}")
+        check("이어서 원격과 운영 저장소의 브랜치를 지운다", set(heads) == {"main"} and not kept and "지웠다" in got["cleaned"]
+              and CB.read(T.body(a.rm, 101)).cleaned and RIG.git(a.op, "branch", "--show-current").strip() == "main", got["cleaned"])
         done = a.state()
         got = a.apply(seen)
         check("두 번 넣지 않는다", got["ok"] and got["already"] and a.state() == done, str(got))
