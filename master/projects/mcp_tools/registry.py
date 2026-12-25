@@ -55,6 +55,9 @@ def set_active_tool(name: str, force: bool = False, align: bool = True) -> str:
     마스터와 같은 버전인지 보고 결과를 `sync` 로 낸다 — 미마운트 프로젝트는 순회하지 않는다.
     기본(`align=True`)은 뒤처진 기계에 **재배달까지** 하고 같은 버전은 건너뛴다 (`#655`,
     사용자 2026-10-06 — `master.client update` 가 마운트만 돌기 때문). 보고만 받으려면 align=False.
+
+    응답에 `client_tag` 가 있으면(`#1494`) 마스터 로컬 ax-client 설정이 새 마운트와 다르다 — `mount`·`local` 을
+    보이고, 사용자 승인 뒤 `fix` 명령으로 맞춘다. `error` 면 확인하지 못한 것이다.
     """
     try:
         return json.dumps(set_active(name, force=force, align=align), ensure_ascii=False)

@@ -1421,6 +1421,16 @@ def test_create_issue_review_items_gate_1268():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_create_issue_ax_subject_1494():
+    """#1494 — [AX] 로 시작하는 제목만 ax-cluster 로 간다. 설정 없는 태그는 그대로 거절."""
+    from master.redmine import issue_project
+    for subject, want in (("[AX] 일감", "ax-cluster"), ("  [ax][아이디어] 일감", "ax-cluster"),
+                          ("점프 수정", "ns"), ("버그 [AX] 가 뒤에", "ns"), ("AX 일감", "ns"), ("", "ns")):
+        got, why = issue_project(subject, "ns")
+        check(f"⑪ #1494 제목 {subject!r} → {want}", got == want and bool(why) == (want != "ns"), f"{got} {why}")
+    check("⑪ #1494 이미 ax-cluster 면 까닭 없음", issue_project("[AX] 일감", "ax-cluster") == ("ax-cluster", ""))
+
+
 def test_review_close_endpoint_live_1269():
     """#1269 — 실물 앱: 리뷰 항목 직접 닫기는 원 일감 코멘트 뒤에만 쓴다 · 원 일감 없으면 note_issue 필수."""
     import os
@@ -1637,6 +1647,7 @@ if __name__ == "__main__":
                test_flow_diff_structure_1259, test_flow_diff_1264, test_flow_check_health_paths_1264,
                test_client_fix_structure_tool, test_fixes_filter_live, test_review_tickets_endpoint_live,
                test_health_review_endpoint_live, test_create_issue_review_items_gate_1268,
+               test_create_issue_ax_subject_1494,
                test_review_close_endpoint_live_1269, test_flow_list_unresolved_1271, test_review_paging_1276):
         fn()
     print(f"{PASS}/{PASS + FAIL} 통과")

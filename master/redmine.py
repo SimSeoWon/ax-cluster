@@ -191,6 +191,21 @@ AX_PROJECT_NUMERIC_ID = 3
 PROJECT_ID = AX_PROJECT_ID      # 하위 호환 — 기존 호출자가 이 이름을 쓴다
 
 
+AX_SUBJECT = re.compile(r"\s*\[AX\]", re.IGNORECASE)
+
+
+def issue_project(subject: str, target: str) -> tuple[str, str]:
+    """새 일감이 들어갈 레드마인 프로젝트와, 요청한 곳과 다르면 그 까닭 (`#1494`).
+
+    제목이 `[AX]` 로 시작하면 요청이 어느 프로젝트에서 왔든 `ax-cluster` 다(사용자 2026-09-28).
+    `target` 은 `project_of` 가 정한 값이다 — 비었으면 부르기 전에 거절한다(`#293`).
+    """
+    if target != AX_PROJECT_ID and AX_SUBJECT.match(subject or ""):
+        return AX_PROJECT_ID, (f"제목이 [AX] 로 시작해 `{target}` 가 아니라 `{AX_PROJECT_ID}` 에 등록한다 "
+                               "(AX 일감은 한곳에 둔다, #1494)")
+    return target, ""
+
+
 def project_of(project: str, *, registry=None) -> str:
     """게임 프로젝트 이름 → 그 일감이 등재될 레드마인 프로젝트 식별자 (`#293`).
 

@@ -308,7 +308,7 @@ def _handover_lines(rep: dict) -> str:
 def set_active(name: str, *, registry: Registry | None = None,
                force: bool = False, works_fetcher=None,
                sync: bool = True, align: bool = True, sync_fn=None,
-               handover_fn=None) -> dict:
+               handover_fn=None, tag_fn=None) -> dict:
     """가리키는 프로젝트를 바꾼다. 디렉토리는 전부 남고 마운트 대상만 바뀐다.
 
     [중요] 전환 가드 (#210, 사용자 전제 점검 2026-08-17): 큐에 미종결 work 가 있으면
@@ -316,6 +316,8 @@ def set_active(name: str, *, registry: Registry | None = None,
     바꾸면 미종결 work 의 종결 기록·신호·매니페스트가 **다른 프로젝트 트윈**에 착지한다.
     큐가 죽어 확인이 불가한 것도 거부다 (모르는 채 바꾸지 않는다). `force=True` 는 사람이
     결과를 감수하겠다는 뜻 — 그래도 무엇이 걸려 있었는지는 결과에 남긴다.
+
+    `client_tag` (`#1494`) — 마스터 로컬 ax-client 설정이 새 마운트와 다르거나 확인하지 못했을 때만 싣는다.
     """
     reg = registry or Registry.load()
     validate_name(name)
@@ -395,12 +397,21 @@ def set_active(name: str, *, registry: Registry | None = None,
             # [주의] 전환은 이미 됐다 — 동기 확인 실패로 전환을 되돌리지 않는다. 사유만 싣는다.
             sync_out = {"sync": {"checked": False, "reason": f"{type(e).__name__}: {e}"}}
 
+    # #1494 — 마스터 로컬 ax-client 설정은 전환을 따라오지 않는다(홈에 있어 이 서비스가 쓰지 못한다). 알리기만 한다.
+    try:
+        if tag_fn is None:
+            from ..work.conductor import client_tag as tag_fn
+        tag = tag_fn(mounted=lambda: name)
+    except Exception as e:                                   # noqa: BLE001 — 전환은 이미 됐다
+        tag = {"match": None, "error": f"마스터 로컬 설정을 확인하지 못했다 ({type(e).__name__})"}
+
     return {
         "ok": True,
         "previous": previous,
         "active": name,
         **out_forced,
         **sync_out,
+        **({"client_tag": tag} if tag.get("match") is not True else {}),
         # [중요] **떠난 프로젝트에 남은 것**을 다섯 부류 이름으로 (`#253`). 없으면 키도 없다.
         **({"handover": handover_out} if handover_out else {}),
         "project_id": cfg.project_id,

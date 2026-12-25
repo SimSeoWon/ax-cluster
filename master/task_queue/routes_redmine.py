@@ -131,9 +131,11 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         프로젝트는 하나다」가 아니었다. 게임 프로젝트가 늘면 그 일감의 자리도 늘어난다.
         [주의] **폴백하지 않는다** — `config.yaml` 에 `redmine.project` 가 없으면 거부한다.
         조용히 남의 프로젝트에 쓰면 그것이 오염이다(`#257` 과 같은 판단).
+        `#1494` — 제목이 `[AX]` 로 시작하면 태그가 게임이어도 `ax-cluster` 에 등록하고, 응답의
+        `redmine_project`·`moved` 가 어디에 왜 들어갔는지 말한다.
         """
         from ..context_synth import review_fixes as RF
-        from ..redmine import create_issue, project_of
+        from ..redmine import create_issue, issue_project, project_of
         # #1268 — 리뷰 대응 일감은 create_review_tickets 로만 만든다(항목↔일감 연결 accepted 가 거기서만 생긴다)
         if RF._ITEMS_LINE.search(req.description or ""):
             _tq_log(f"[redmine] [중요] 이슈 생성 거절 — 본문에 {RF.REVIEW_ITEMS} 줄 (리뷰 대응 일감은 "
@@ -145,11 +147,13 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
         if not target:
             return {"error": f"`{req.project or '(태그 없음)'}` 의 config.yaml 에 "
                              "`redmine.project` 가 없다 — 폴백하지 않는다"}
+        target, moved = issue_project(req.subject, target)
         r = create_issue(req.subject, req.description, tracker_name=req.tracker_name,
                          priority_name=req.priority_name, project=target,
                          fixed_version=req.fixed_version,
                          parent_issue_id=req.parent_issue_id)
-        _tq_log(f"[redmine] 이슈 생성 project={target} → {r}", root)
+        r = {**r, "redmine_project": target, **({"moved": moved} if moved else {})}
+        _tq_log(f"[redmine] 이슈 생성 tag={req.project} project={target} → {r}", root)
         return r
 
     @app.post("/api/v1/redmine/version")

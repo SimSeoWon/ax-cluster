@@ -139,6 +139,29 @@ def test_switch_guard():
         L.validate_name, L._check_one = orig
 
 
+def test_switch_reports_client_tag_1494():
+    """#1494 — 마스터 로컬 설정이 새 마운트와 다르거나 확인하지 못했을 때만 응답에 싣는다."""
+    L, orig = _patch_checks()
+
+    def switch(tag_fn):
+        return set_active("B", registry=Reg(), works_fetcher=lambda: [], sync=False,
+                          handover_fn=lambda _of: {}, tag_fn=tag_fn)
+    seen = []
+    try:
+        r = switch(lambda *, mounted: seen.append(mounted()) or {"mount": "B", "local": "A", "match": False})
+        check("#1494 어긋남을 싣고 새 마운트로 대조한다",
+              r["ok"] and r["client_tag"]["local"] == "A" and seen == ["B"], str(r.get("client_tag")))
+        check("#1494 맞으면 싣지 않는다", "client_tag" not in switch(lambda *, mounted: {"match": True}))
+
+        def boom(*, mounted):
+            raise OSError("/home/비밀/경로")
+        r = switch(boom)
+        check("#1494 확인이 죽어도 전환은 성공 · 경로는 싣지 않는다",
+              r["ok"] and "OSError" in r["client_tag"]["error"] and "비밀" not in str(r), str(r.get("client_tag")))
+    finally:
+        L.validate_name, L._check_one = orig
+
+
 def test_open_works_filter():
     got = open_works_in_queue(fetcher=lambda: [
         {"work_id": "a", "merge_status": "in_progress"},
@@ -153,7 +176,7 @@ def test_open_works_filter():
 
 def main() -> int:
     for fn in (test_stamp_on_register, test_resolution_rule,
-               test_switch_guard, test_open_works_filter):
+               test_switch_guard, test_switch_reports_client_tag_1494, test_open_works_filter):
         fn()
     print(f"{'OK' if not FAIL else '[실패]'} test_project_affinity: {PASS}/{PASS + FAIL} 통과")
     return 1 if FAIL else 0
