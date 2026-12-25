@@ -5,7 +5,7 @@
 
 **플랫폼**: 리눅스 마스터(Ubuntu 22.04) + 윈도우 2대(작업장 `.2` · 게임 요청자 `.33` — AXCluster 에서는 `.33` 도 워커) + BC-250 1대
 
-> **현재 방향**: M1~M6는 마감됐고 **마일스톤 7(개선·확장, 2026-10-18 개시)**을 진행한다.
+> **현재 방향**: M1~M9는 마감됐고 **마일스톤 10(개선·확장)**을 진행한다.
 > 원전 포팅은 종료했으며 프로젝트 `kind`별 소스 경계·검사 계약을 따른다.
 > 항목과 진행 상태는 Redmine, 현재 운영·승인·검증은 [인수인계서](docs/orchestrator-handoff.md)가 정본이다.
 >
@@ -43,13 +43,14 @@
 > [리포트 90](reports/90-r5-indexer-test-isolation-and-deployment.md)에 있다.
 >
 > M6의 최근 변화는 **리뷰를 색인 스레드에서 분리한 커밋 단위 큐**다. 색인은 기다리지 않고
-> 등재만 하며, 별도 타이머가 로컬 LLM 1차 초안을 만든 뒤 Antigravity가 원본 diff와 대조해
-> 정형 리뷰로 퇴고한다. 이 소비자는 **마스터 `.57`에서만** 돌며 Claude는 자동 경로에 없다.
+> 등재만 하며, 별도 타이머가 로컬 LLM 1차 초안을 만든 뒤 상용 리뷰어가 원본 diff와 대조해
+> 정형 리뷰로 퇴고한다. 기본 리뷰어는 Antigravity이고, 인증 만료·한도 소진·모델 정책 실패면 Codex·Claude가 대신한다
+> (`review_runner.FALLBACK_ORDER`). 이 소비자는 **마스터 `.57`에서만** 돈다.
 > 설계: [`docs/17-review-queue.md`](docs/17-review-queue.md).
 >
 > 열린 축 하나는 **다중 프로젝트**이고 착수 순서는
 > [`docs/12-multi-project.md`](docs/12-multi-project.md) §12.3-a 다.
-> [중요] **분자는 여기 적지 않는다** — 레드마인(version *마일스톤 7*)이 계산한다.
+> [중요] **분자는 여기 적지 않는다** — 레드마인(version *마일스톤 10 — 개선·확장*)이 계산한다.
 > [주의] 버전 *아이디어 — 추후 검토 수집* 은 **일감이 아니다**(집계 금지).
 >
 > 이 README 는 **구조 + 기능 + 사용법**만 다룬다. 설계 결정·진화 로그는
@@ -91,8 +92,8 @@ Gitea push → post-receive 훅 → 스풀 → inotify → 색인기
 요청자       → 티켓마다 결과 대조 → 합쳐서 프로젝트별 검사 한 번 → 문제 있는 티켓은 버리고 사용자 확정 뒤 머지
              → ⑺ 다음 사이클 · 되돌림 · 메인 브랜치 적용 중 하나를 사용자가 결정
 
-[주의] UE 프로젝트의 빌드는 `.2`가 맡고, `kind: code` 프로젝트는 프로필의 빌드·테스트 계약을
-쓴다. 요청자는 게임 `.33`, AXCluster `.57`이며, 실패 통보와 work의 terminal 상태는
+[주의] UE 프로젝트의 티켓 결과는 요청자 `.33` 이 합쳐서 빌드하고, 플랜의 빌드 단계는 UE5 워커(`.2`)가 맡는다.
+`kind: code` 프로젝트는 프로필의 빌드·테스트 계약을 쓴다. 요청자는 게임 `.33`, AXCluster `.57`이며, 실패 통보와 work의 terminal 상태는
 각각 확인한다(`#700`·`#701`의 현재 상태는 레드마인 정본).
 ```
 
@@ -114,8 +115,8 @@ round N   task/<work_id>/r<N>/<task_id>             ← 다음 사이클의 태�
 워커가 태스크 브랜치의 구현과 커밋을, 마스터가 하위 티켓 발행·파견·통보를 맡는다.
 🔴 [중요] **ephemeral `attempt/` 계층은 미래가 아니라 철거됐다** (`#317` 미결 ⑦ → `#327`,
 2026-08-27). 종전 이 자리엔 *"아직 안 배선된 것 하나"* 로 적혀 있었다 — 배선하지 않기로 **결정**한
-것이다. 지금은 워커가 격리된 워크트리에서 조각 브랜치에 커밋·push하고, 요청자 `.33`이
-⑺에서 작업 브랜치로 통합한다. 격리는 브랜치와 워크트리가 함께 지킨다(`#321`).
+것이다. 지금은 워커가 자기 체크아웃에서 태스크 브랜치를 세워 커밋·push한 뒤 `main` 으로 돌아가고(`master/work/wcommit.py`),
+요청자가 ⑺에서 분산작업 브랜치에 머지한다.
 [주의] 그 계층이 지키려던 것 — **실패의 증거** — 는 스풀(`read_runs`)과 레드마인 노트에 남는다.
 `attempt/*` 이름은 pre-push 허용 목록과 `plan_remote_cleanup`(옛 모양의 찌꺼기 청소)에만 남아 있다.
 
@@ -127,7 +128,7 @@ round N   task/<work_id>/r<N>/<task_id>             ← 다음 사이클의 태�
 마스터가 대신 친다. 요청자→워커 한 바퀴 **1분 29초** 실측.
 
 추론은 **마스터 브로커(8102)** 를 거쳐 노드로 간다 — 컨텍스트 합성은 `gemma4:e4b`.
-본문 작성 레인은 `codex → agy → 로컬` 순이고(`master/work/lanes.py`), `qwen2.5-coder:14b` 는
+본문 작성 레인은 `agy → codex → claude → 로컬` 순이고(정본 `master/work/lanes.py` `DEFAULT_LANES`), `qwen2.5-coder:14b` 는
 그 로컬 폴백 자리다. 모델별 적합도·환각 실측은
 [`machines/llm-fitness.md`](machines/llm-fitness.md).
 
@@ -183,15 +184,17 @@ ax-cluster/
 │   │   └── gate.py             [중요] **색인 일시정지 게이트** — 작업 중이면 색인을 미룬다(실측: 셀프
 │   │                              테스트의 push 가 색인기를 15번 깨웠고 14번은 할 일이 없었다).
 │   │                              [주의] 조건은 `in_progress` **하나뿐**(원전 Phase 2) · 모르면 진행
-│   ├── work/                   ← 작업 루프 — 골조·분해·**추론 파견**·검증
-│   │   ├── coordinator.py      검수·후속 검사·정리의 공용 Git 헬퍼. 옛 2-tier 실행부는 #234에서 제거.
-│   │   │                          `assign_attempt`(git 접촉 0) · `push_attempt`(ephemeral, force 허용)
-│   │   │                          · `verify_and_merge`(**epoch 펜싱** — 낡은 좀비는 병합 거부)
-│   │   │                          · `cleanup_attempts`([중요] **기본은 세기만** — 잔재는 증거다)
-│   │   │                          매니페스트에만 심은 NONCE 가 durable 산출물에 나타나면
-│   │   │                          **git 으로 실린 컨텍스트가 실제로 읽혔다**는 증명이 된다
-│   │   ├── conventions.py      [중요] UE 금지사항(개명·상속변경·모듈이동 — 블루프린트 에셋이 깨진다) +
-│   │   │                          `repo/CLAUDE.md § Code conventions` 를 **읽어** 매니페스트에 싣는다
+│   ├── work/                   ← 분산 작업 — 등록·티켓·**파견**·머지·메인 브랜치 적용
+│   │   ├── coordinator.py      검수·후속 검사·정리의 공용 Git 헬퍼. 옛 2-tier 실행부는 #234에서 제거
+│   │   ├── conventions.py      미러 `CLAUDE.md` 의 `## Code conventions` 절 읽기 — 온보딩 `conventions` 단계가 쓴다
+│   │   ├── register.py         작업 등록 — 작업 항목이 있는 명세만 받는다 (#1518)
+│   │   ├── work_groups.py      관계 있는 조각을 한 태스크로 묶는다 (#1387)
+│   │   ├── work_tickets.py     부모 일감과 하위 티켓을 만든다 (#1381)
+│   │   ├── ticket_run.py       워커가 하위 티켓을 읽고 일하게 한다 (#1386)
+│   │   ├── wcommit.py          워커의 태스크 브랜치 체크아웃 → 커밋·push → `main` 복귀
+│   │   ├── prefill_close.py    사이클 마무리 — 티켓 대조·버리기·머지 (#1412). 대조는 ticket_check·cpp_ticket
+│   │   ├── cycle_revert.py     머지한 사이클 되돌리기 (#1422)
+│   │   ├── main_apply.py       메인 브랜치 적용 → 마감 기록 → 브랜치 정리 (#1439·#1498)
 │   │   ├── skeleton.py         헤더의 동결 선언 읽기와 대조 (결정적, LLM 0)
 │   │   ├── skeleton_gate.py    언리얼 빌드 타깃 이름·`Build.bat` 경로 유도
 │   │   ├── infer.py            [중요] **추론 파견** — 워커 지휘자 실행·조각 커밋·결과 회수
@@ -223,6 +226,7 @@ ax-cluster/
 │   ├── map_block.py            Root 본문 지도 영역(ax:map)·노드 표지(ax:node) 파서/렌더러. 일감 번호와 예정 키 지원 (#982·#1036)
 │   ├── map_diagram.py          노드 표의 선행 관계 깊이별 ASCII 박스 다이어그램(<pre>) 생성 (#982)
 │   ├── compare_block.py       골 재지정 뒤 이전 작업 대조 영역(ax:compare) 관리 (#1350)
+│   ├── wayfinder_renew.py     노드 내용을 일감과 Root 지도에 함께 반영 (#1400)
 │   ├── wayfinder_prev.py      이전 골 기준의 옛 기획을 본문에서 첨부 파일로 이관·확인 (#1352)
 │   ├── wayfinder_dispatch.py   웨이파인더 분산 사이클에서 발주할 노드와 워커 선택
 │   ├── wayfinder_branches.py   웨이파인더 분산 사이클의 git 브랜치 — Root 원격 브랜치·사이클별 자식·시험 머지·Root 머지·main 반영 (#1068)
@@ -232,7 +236,10 @@ ax-cluster/
 │   ├── interview.py            착수 전 인터뷰 단계 판정·분류별 가이드·wayfinder 발동 질문 (#960·#982)
 │   ├── spec_block.py           이슈 본문 스펙 영역(ax:spec, #911 6항목) 읽기/쓰기 (#960)
 │   ├── plan_proposal.py        플랜 제안 → 동의 → 등록 및 자율성(autonomy)·완료 체크리스트 (#963)
-│   └── issue_flow.py           일감 단위 브랜치(issue/<N>) 시작·잠금(issue_lock)·마감(issue_infra·on_node_closed) (#879·#982)
+│   ├── issue_flow.py           일감 단위 브랜치(issue/<N>) 시작·잠금(issue_lock)·마감(issue_infra·on_node_closed) (#879·#982)
+│   ├── finish_check.py         커밋한 뒤 마감 검사를 한 번 돌려 둔다 — 마감이 그 결과를 쓴다 (#1466)
+│   ├── tickets.py              티켓 발행·이어 쓰기. 양식은 ticket_block.py, 사이클 기록은 cycle_block.py (#1376·#1381)
+│   └── git_branches.py         원격 브랜치 공용 git 동작 (#1375)
 ├── <프로젝트명>/               ← 디지털 트윈 데이터 (gitignore)
 │   ├── context/  ontology/     원본 — 합성 산출물 (도메인 색인 대상)
 │   ├── repo/                   소스 클론. [중요] 색인 대상은 `Source/` 뿐
@@ -470,7 +477,7 @@ LLM 사용량을 기록하며, `--out`에는 이미 존재하는 디렉터리 �
 | `search_context` | [중요] **검색 입구는 이것 하나** — 대괄호 해석 → 시소러스 확장 → 융합 검색 |
 | `infer_domain` | 질의가 말하는 도메인을 **결정적으로** 판단 — [중요] 모르면 비운다(추측 안 함) |
 | `resolve_terms` · `add_alias` · `mark_not_a_class` | 별칭 조회·등록. 마스터는 묻지 않고 **물을 재료**를 준다 |
-| `register_work` | 작업 등록 (`get_code` 는 `#734` 로 걷혔다 — 층2 는 `wcommit` `#696`) |
+| `register_work` · `improve_work` | 작업 등록 / 다음 사이클 — 작업 항목이 없으면 거절하고, `draft` 없이 부르면 티켓 초안만 보인다(`#1443`·`#1518`) |
 | `create_domain` · `edit_ontology_item` · `remove_ontology_item` | 온톨로지 편집 — [중요] **편집이 곧 잠금** |
 | `lock`·`list_locked` · `protect`·`list_protected` | 사람 검수 잠금 / [중요] **일괄 보호**(재생성이 못 덮는다) |
 | `sync_ontology` · `drift_audit` · `unassigned_classes` | 경로·선언 동기화 · 어긋남 감사 · 미배정 노출 |
@@ -506,6 +513,11 @@ AXCluster 통합 검사의 명시 목록은 `tests/integration/checks.json`이�
 ```bash
 # AXCluster 통합 검사 — 첫 실패에서 멈추고 출력·종료코드·완료 신호를 대조한다
 .venv/bin/python -B -m unittest discover -s tests/integration -p test_axcluster.py -f -v
+
+# 작업 중 — 바뀐 파일과 관계있는 검사만
+.venv/bin/python -m master.sweep --changed
+# 마감 전 — 커밋한 뒤 일감 worktree 에서 한 번. 전체 검사와 스펙 케이스를 돌리고 마감이 그 결과를 쓴다
+.venv/bin/python -m master.finish_check <일감 번호>
 ```
 
 [중요] **합계를 세는 명령은 [`CLAUDE.md`](CLAUDE.md) 에 한 벌만 둔다** — 두 곳에 적으면 어긋난다.
@@ -562,6 +574,6 @@ GitHub(**private — 유지할 것.** LAN 주소와 방화벽 규칙이 들어 �
 
 
 커밋 자동 리뷰는 등록된 프로젝트 타입을 따른다: `unreal`은 UE, `code`는 Python,
-`index_only`는 제외. Gitea push 감지→리뷰 큐 등재→로컬 초안·Antigravity 검증으로 실행한다.
+`index_only`는 제외. Gitea push 감지→리뷰 큐 등재→로컬 초안→상용 리뷰어 검증으로 실행한다.
 운영 계약과 실증: [리뷰 큐](docs/17-review-queue.md#9-python-커밋-자동-리뷰-사용자-2026-10-03),
 [리포트83](reports/83-python-commit-review.md).
