@@ -55,7 +55,10 @@ def test_count():
     from master import distribute_ask as DA
     for name, targets, want in (("머리말과 본문은 한 클래스", ONE, 1), ("둘", TWO, 2), ("이름만 적어도 센다", ("UNSInventory", "ANSShop"), 2),
                                 ("이름과 파일이 겹치면 하나", ("UNSInventory(NSInventory.h)",), 1), ("파이썬", ("pkg/a.py", "pkg/b.py"), 2),
-                                ("문서와 검사", ("docs/a.md", "pkg/test_a.py · pkg/a.py"), 1), ("빈 대상", ("",), 0)):
+                                ("문서와 검사", ("docs/a.md", "pkg/test_a.py · pkg/a.py"), 1), ("빈 대상", ("",), 0),
+                                ("이름.* 둘", ("GAS/NSGA_MeleeAttack.* · NSCharacter.*",), 2),
+                                ("이름.* 와 이름.h 는 하나", ("NSShop.*", "NSShop.h/.cpp"), 1),
+                                ("검사 파일과 이름 자리의 *", ("pkg/a.*, pkg/test_a.*", "reports/452-*.md · pkg/test_*.py · Source/NS/*.h"), 1)):
         got = DA.classes(targets)
         check(f"① {name}", len(got) == want, str(got))
 

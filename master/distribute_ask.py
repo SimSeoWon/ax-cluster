@@ -2,7 +2,7 @@
 
 작업할 클래스가 둘 이상이면 플랜 제안과 등록의 응답이 물을 것을 싣고(`ask`), 등록할 때 물었다고 적는다(`asked`).
 요청자가 사용자의 답 없이 직접 시작하면 거절한다(`start`). 사용자가 정한 기준은 새로 만들든 고치든 클래스 둘이다(2026-12-25). 클래스는 플랜 태스크의
-대상에서 센다. 머리말과 본문은 한 클래스이고, 검사 파일과 문서는 세지 않는다.
+대상에서 센다. 머리말과 본문은 한 클래스이고, 둘을 함께 뜻하는 `이름.*` 도 센다(`#1495`). 검사 파일과 문서는 세지 않는다.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from master import user_said
 ENOUGH = 2
 QUESTION = "작업할 클래스가 {n}개다({names}). 분산 작업으로 할까요?"
 NOTE = "분산 작업을 제안했고 직접 하기로 했다. 클래스 {n}개: {names}\n사용자: {answer}"
-_FILE = re.compile(r"[\w./\\-]*?(\w+)\.(?:hpp|cpp|cc|py|h|c)\b(?:\s*/\s*\.\w+)*", re.A)
+_FILE = re.compile(r"[\w./\\-]*?(\w+)\.(?:(?:hpp|cpp|cc|py|h|c)\b|\*)(?:\s*/\s*\.\w+)*", re.A)
 _NAME = re.compile(r"\b[UAFSI]([A-Z]\w*[a-z]\w*)", re.A)
 _TEST = re.compile(r"(?i)^(test|check)_|_test$|Tests?$|^__init__$")
 
