@@ -90,6 +90,35 @@ def test_commands():
                 ("echo 'git switch main' && touch Source/a.h", "Bash", False)):
             got = G.target(tool, {"command": cmd}, root, place)
             check(f"브랜치를 바꾼 뒤 고치는가 {want} — {cmd[:48]!r}", bool(got[0]) and got[1] is want, str(got))
+        for cmd, tool, want in (                         # `#1497` — (고치는 자리가 있나, 옮긴 뒤인가)
+                ("echo a > Source/a.h && git switch main && echo b > Source/b.h", "Bash", (True, True)),
+                ("echo a > Config/a.ini && git switch main && echo b > Source/b.h", "Bash", (True, True)),
+                ("echo $(touch Source/a.h; git switch main; touch Source/b.h)", "Bash", (True, True)),
+                ("Set-Content Source/a.h x; git switch main; Set-Content Source/b.h y", "PowerShell", (True, True)),
+                ("touch Source/a.h; git switch main; touch docs/b.md", "Bash", (True, False)),
+                ("find docs -type f -exec cp {} Source/ \\;", "Bash", (True, False)),
+                ("find docs -exec grep -q x {} \\; -exec cp {} Source/ \\;", "Bash", (True, False)),
+                ("find docs -exec cp -t Source {} +", "Bash", (True, False)),
+                ("find docs -execdir cp {} ../Source/ ';'", "Bash", (True, False)),
+                ("find Source -ok rm {} \\;", "Bash", (True, False)), ("find Source -okdir rm {} \\;", "Bash", (True, False)),
+                ("find Source -exec mv {} docs/ \\;", "Bash", (True, False)),
+                ("find Source -type f -exec cp {} docs/ \\;", "Bash", (False, False)),
+                ("find docs -exec rm {} \\; && ls Source", "Bash", (False, False)),
+                ("Set-Content -Path docs/list.txt,Source/a.h -Value x", "PowerShell", (True, False)),
+                ("Set-Content docs/list.txt, Source/a.h x", "PowerShell", (True, False)),
+                ("Remove-Item 'docs/a.h' , 'Source/a.h'", "PowerShell", (True, False)),
+                ("Remove-Item -Path:docs/a.h,Source/a.h", "PowerShell", (True, False)),
+                ("Remove-Item docs/a.h,\nSource/a.h", "PowerShell", (True, False)),
+                ("Remove-Item @('docs/a.h', 'Source/a.h')", "PowerShell", (True, False)),
+                ("Set-Content -Path docs/list.txt -Value a, Source/a.h", "PowerShell", (False, False)),
+                ("Set-Content docs/list.txt 'a,Source/a.h'", "PowerShell", (False, False)),
+                ("Copy-Item docs/a.h,Source/a.h backup", "PowerShell", (False, False)),
+                ("Set-Content -ErrorVariable err Source/a.h x", "PowerShell", (True, False)),
+                ("Set-Content -ov out -ea Stop Source/a.h x", "PowerShell", (True, False)),
+                ("Set-Content -PipelineVariable p Source/a.h x", "PowerShell", (True, False)),
+                ("Set-Content -ErrorVariable Source/a.h docs/a.md x", "PowerShell", (False, False))):
+            got = G.target(tool, {"command": cmd}, root, place)
+            check(f"{want} — {cmd[:60]!r}", (bool(got[0]), got[1]) == want, str(got))
         for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
             check(f"{tool} 를 본다", G.target(tool, {key: root + "/Source/NS/a.cpp"}, root, place)[0] == "Source/NS/a.cpp")
         check("문서는 보지 않는다", not G.target("Edit", {"file_path": root + "/docs/a.md"}, root, place)[0])
@@ -203,6 +232,8 @@ def test_hook():
         kind, why = hook(tool="PowerShell", command="git switch main; Set-Content Source/a.cpp 1")
         check("PowerShell 도 막는다", kind == "deny" and "나눠" in why, why)
         check("고친 다음 바꾸는 것은 연다", hook(tool="Bash", command="echo 1 > Source/a.cpp && git switch main") == ("", ""))
+        kind, why = hook(tool="Bash", command="echo 1 > Source/a.cpp && git switch main && echo 1 > Config/a.ini")
+        check("고치고 바꾼 뒤 다른 자리를 고쳐도 막는다", kind == "deny" and "나눠" in why, why)
         git(root, "switch", "-q", "-c", "issue/8")
         check("다른 일감의 브랜치면 막는다", hook()[0] == "deny")
         git(root, "switch", "-q", "main")

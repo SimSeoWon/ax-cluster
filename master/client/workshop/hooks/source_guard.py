@@ -11,7 +11,8 @@
 - 시작한 일감이 있고 지금 브랜치가 `issue/<그 번호>` 일 때만 통과한다. 시작한 일감은 8101 이 답한다.
 - 분산작업 브랜치에서는 사이클 사이일 때 `Config` 만 통과한다(`#1498`). `Source` 는 다음 사이클의 티켓으로 고친다.
 - 서버에 닿지 못하면 막지 않고, 확인하지 못했다고 알린다. 분산작업 브랜치의 `Source` 는 답과 상관없이 막는다(`#1510`).
-- 한 명령에서 브랜치를 바꾼 뒤 고치면 막는다(`#1484`). 훅은 명령이 돌기 전의 브랜치만 안다.
+- 한 명령에서 브랜치를 바꾼 뒤 고치면 막는다(`#1484`). 훅은 명령이 돌기 전의 브랜치만 안다. 그 앞에 허용될 수정이 있어도
+  끝까지 본다(`#1497`).
 - 셸 명령은 리다이렉트와 흔한 쓰기 명령까지 본다. 스크립트 안에서 고치는 것처럼 명령 글로 알 수 없는 것은 보지
   못한다. 실수를 막는 장치이지 우회를 막는 장치가 아니다.
 - 출력은 ASCII 로 낸다(윈도우 콘솔은 CP949 다). 까닭은 사실만 적는다.
@@ -22,6 +23,7 @@ import ntpath
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -40,8 +42,11 @@ PS_COPY = {"copy-item", "copy", "cp"}                   # 받는 자리만 쓴�
 PS_FIRST = {"set-content", "sc", "add-content", "ac", "out-file", "new-item", "ni", "rename-item"}   # 둘째부터는 값이다
 PS_PATHS = ("path", "literalpath", "filepath", "pspath", "destination", "name")
 PS_VALUES = ("value", "newname", "encoding", "filter", "include", "exclude", "itemtype", "type", "inputobject", "credential",
-             "stream", "delimiter", "width", "erroraction", "warningaction")
-PS_TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|>>?|[|;\n]|&&|[^\s|;>&\"']+")
+             "stream", "delimiter", "width", "erroraction", "warningaction", "informationaction", "progressaction",
+             "errorvariable", "warningvariable", "informationvariable", "outvariable", "outbuffer", "pipelinevariable")
+PS_SHORT = {"ea", "wa", "infa", "proga", "ev", "wv", "iv", "ov", "ob", "pv"}   # 값을 받는 공통 매개변수의 별칭
+PS_TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|>>?|[|;\n,]|&&|[^\s|;>&\"',]+")
+FIND_RUNS = ("-exec", "-execdir", "-ok", "-okdir")
 
 
 class Place:
@@ -118,13 +123,53 @@ def switches(args: list, cwd: str, place: Place) -> bool:
     return not (place.guarded(names[0], cwd, whole=True) or path and os.path.exists(path))
 
 
-def bash_target(cmd: str, cwd: str, place: Place, moved: bool = False) -> tuple[str, bool]:
-    """셸 명령이 고치는 지키는 자리(없으면 빈 글)와, 그 전에 브랜치를 바꿨는지."""
+def _pick(found: list) -> tuple[str, bool]:
+    """고치는 자리들 가운데 판정할 하나 — 브랜치를 바꾼 뒤에 고치는 것이 먼저다."""
+    return next((f for f in found if f[1]), found[0] if found else ("", False))
+
+
+def _writes(name: str, args: list) -> list:
+    """명령 하나가 고치는 (경로, 위쪽 폴더도 치는가)."""
+    import guard_shell as S                             # noqa: PLC0415
+    hits = [(t, name in ("rm", "mv")) for t in S._write_targets(name, args)]
+    if name == "perl" and _inplace(args):
+        hits += [(a, False) for a in args]
+    if name == "git" and args[:1] and args[0] in ("rm", "mv") and "--cached" not in args:
+        hits += [(a, args[0] == "rm") for a in args[1:] if not a.startswith("-")]
+    return hits
+
+
+def _find_writes(text: str, starts: list) -> list:
+    """`find` 가 부르는 명령이 고치는 것. `{}` 자리는 찾기 시작한 폴더로 본다."""
+    import guard_shell as S                             # noqa: PLC0415
+    hits, words = [], shlex.split(text)                 # 끝을 알리는 ; 까지 필요해 따로 읽는다
+    for at, flag in enumerate(words):
+        if flag not in FIND_RUNS:
+            continue
+        run = []
+        for word in words[at + 1:]:
+            if word == ";" or word == "+" and run[-1:] == ["{}"]:
+                break
+            run.append(word)
+        run, _sudo = S._unwrap(run)
+        for raw, wide in _writes(re.split(r"[\\/]", run[0])[-1], run[1:]) if run else ():
+            if raw.startswith("{}"):
+                hits += [(s, True) for s in starts]
+            elif flag.endswith("dir") and not re.match(r"/|[A-Za-z]:", raw):
+                hits += [(f"{s}/{raw}", wide) for s in starts]          # 찾은 파일의 폴더에서 돈다
+            else:
+                hits.append((raw, wide))
+    return hits
+
+
+def _bash_found(cmd: str, cwd: str, place: Place, moved: bool = False) -> tuple[list, bool]:
+    """셸 명령이 고치는 지키는 자리마다 (경로, 그 전에 브랜치를 바꿨는지)와, 끝난 뒤 브랜치를 바꿨는지."""
     import guard_shell as S                             # noqa: PLC0415 — 못 읽으면 main 이 알리고 통과시킨다
+    found = []
     try:
         parts = [(p["op"], p["text"], *S._tokens(p["text"])) for p in S.split_ops(cmd)]
     except ValueError:
-        return "", moved                                # 셸도 해석하지 못하는 글이다
+        return found, moved                             # 셸도 해석하지 못하는 글이다
     piped = []                                          # 한 파이프에 나온 경로 — xargs 가 받을 수 있다
     for op, text, words, targets in parts:
         words, _sudo = S._unwrap(words)
@@ -136,46 +181,68 @@ def bash_target(cmd: str, cwd: str, place: Place, moved: bool = False) -> tuple[
         if name == "cd" and args:
             cwd = place.full(args[-1], cwd) or cwd
             continue
-        whole = name in ("rm", "mv")
-        hits = [(t, False) for t in targets] + [(t, whole) for t in S._write_targets(name, args)]
-        if name == "perl" and _inplace(args):
-            hits += [(a, False) for a in args]
-        if name == "git" and args[:1] and args[0] in ("rm", "mv") and "--cached" not in args:
-            hits += [(a, args[0] == "rm") for a in args[1:] if not a.startswith("-")]
-        inner = []
+        hits = [(t, False) for t in targets] + _writes(name, args)
         if name == "xargs":
             inner = next((args[i:] for i, a in enumerate(args) if a in S.WRITERS or a in ("sed", "perl")), [])
+            if inner and (inner[0] in S.WRITERS or _inplace(inner[1:])):
+                hits += piped
         elif name == "find":
-            at = next((i for i, a in enumerate(args) if a in ("-exec", "-execdir")), None)
-            inner = ["rm"] if "-delete" in args else args[at + 1:] if at is not None else []
-        if inner and (inner[0] in S.WRITERS or inner[0] in ("sed", "perl") and _inplace(inner[1:])):
-            hits += piped
-        for raw, wide in hits:
-            got = place.guarded(raw, cwd, whole=wide)
-            if got:
-                return got, moved
+            hits += (paths if "-delete" in args else []) + _find_writes(text, starts)
+        found += [(got, moved) for raw, wide in hits if (got := place.guarded(raw, cwd, whole=wide))]
         for body in S.substitutions(text):
-            got, moved = bash_target(body, cwd, place, moved)
-            if got:
-                return got, moved
+            more, moved = _bash_found(body, cwd, place, moved)
+            found += more
         moved = moved or name == "git" and switches(args, cwd, place)
-    return "", moved
+    return found, moved
+
+
+def bash_target(cmd: str, cwd: str, place: Place) -> tuple[str, bool]:
+    """셸 명령이 고치는 지키는 자리(없으면 빈 글)와, 그 전에 브랜치를 바꿨는지."""
+    return _pick(_bash_found(cmd, cwd, place)[0])
+
+
+def _ps_segments(cmd: str) -> list:
+    """PowerShell 명령을 조각마다 인자 목록으로 — 인자 하나는 쉼표로 이은 값들의 목록이다."""
+    segs, joined, array = [[]], False, False
+    for tok in PS_TOKEN.findall(cmd):
+        if tok == ",":
+            joined = bool(segs[-1])
+            continue
+        if tok in ("|", ";", "\n", "&&"):
+            if not (joined and tok == "\n"):            # 쉼표로 끝난 줄은 다음 줄로 이어진다
+                segs.append([])
+                joined = False
+            continue
+        if tok.startswith("@("):
+            tok, array = tok[2:], True
+        if array and tok.endswith(")"):
+            tok, array = tok[:-1], False
+        if not tok:
+            continue
+        value = tok.strip("\"'")
+        if joined:
+            segs[-1][-1].append(value)
+        else:
+            segs[-1].append([value])
+        joined = False
+    return segs
 
 
 def _ps_args(words: list) -> tuple[dict, list]:
-    """PowerShell 인자를 (이름 붙은 경로, 순서로 준 것)으로 나눈다. 값 인자는 버린다. 이름은 줄여 써도 된다."""
+    """PowerShell 인자를 (이름 붙은 경로들, 순서로 준 것)으로 나눈다. 값 인자는 버린다. 이름은 줄여 써도 된다."""
     named, rest, at = {}, [], 0
     while at < len(words):
         word = words[at]
         at += 1
-        param = re.fullmatch(r"-([A-Za-z]+)(?::(.*))?", word)
+        param = re.fullmatch(r"-([A-Za-z]+)(?::(.*))?", word[0])
         if not param:
             rest.append(word)
             continue
         short = param[1].lower()
         kind = next((n for n in (*PS_PATHS, *PS_VALUES) if n.startswith(short)), "") if len(short) > 1 else ""
-        value = param[2]
-        if kind and value is None and at < len(words):
+        kind = "value" if short in PS_SHORT else kind
+        value = [v for v in (param[2], *word[1:]) if v]
+        if kind and param[2] is None and at < len(words):
             value = words[at]
             at += 1
         if kind in PS_PATHS and value:
@@ -186,30 +253,25 @@ def _ps_args(words: list) -> tuple[dict, list]:
 def _ps_writes(name: str, words: list) -> list:
     """PowerShell 쓰기 명령이 고치는 경로들."""
     named, rest = _ps_args(words)
-    source = [named[n] for n in PS_PATHS[:4] if n in named]
+    source = [p for n in PS_PATHS[:4] for p in named.get(n, [])]
     if name in PS_COPY:
         rest = rest if source else rest[1:]
-        return [named.get("destination") or (rest[0] if rest else ".")]
+        return named.get("destination") or (rest[0] if rest else ["."])
     if name in PS_FIRST:
-        source = source or rest[:1]
+        source = source or (rest[0] if rest else [])
         if "name" in named:
-            return [(source[0] if source else ".") + "/" + named["name"]]
+            return [f"{at}/{one}" for at in source or ["."] for one in named["name"]]
         return source
-    return source + rest + ([named["destination"]] if "destination" in named else [])
+    return source + [p for one in rest for p in one] + named.get("destination", [])
 
 
 def powershell_target(cmd: str, cwd: str, place: Place) -> tuple[str, bool]:
     """PowerShell 명령이 고치는 지키는 자리와, 그 전에 브랜치를 바꿨는지 — 흔한 쓰기 명령과 리다이렉트만 본다."""
-    moved = False
-    segs = [[]]
-    for tok in PS_TOKEN.findall(cmd):
-        if tok in ("|", ";", "\n", "&&"):
-            segs.append([])
-        else:
-            segs[-1].append(tok.strip("\"'"))
-    for words in segs:
-        if not words:
+    found, moved = [], False
+    for given in _ps_segments(cmd):
+        if not given:
             continue
+        words = [",".join(one) for one in given]
         name = words[0].lower()
         if name in ("cd", "set-location", "sl", "push-location") and len(words) > 1:
             cwd = place.full(words[-1], cwd) or cwd
@@ -217,13 +279,10 @@ def powershell_target(cmd: str, cwd: str, place: Place) -> tuple[str, bool]:
         outs = [i for i, w in enumerate(words) if w in (">", ">>")]
         hits = [words[i + 1] for i in outs if i + 1 < len(words)]
         if name in PS_WRITERS:
-            hits += _ps_writes(name, [w for i, w in enumerate(words) if i and i not in outs and i - 1 not in outs])
-        for raw in hits:
-            got = place.guarded(raw, cwd)
-            if got:
-                return got, moved
+            hits += _ps_writes(name, [w for i, w in enumerate(given) if i and i not in outs and i - 1 not in outs])
+        found += [(got, moved) for raw in hits if (got := place.guarded(raw, cwd))]
         moved = moved or name in ("git", "git.exe") and switches(words[1:], cwd, place)
-    return "", moved
+    return _pick(found)
 
 
 def target(tool: str, given: dict, cwd: str, place: Place) -> tuple[str, bool]:
@@ -307,12 +366,11 @@ def main(stdin=None) -> int:
         where, moved = target(*ask, Place(root))
         if not where:
             return 0
-        source = target(*ask, Place(root, names=("Source",)))       # 한 명령이 둘 다 고치면 더 엄한 쪽으로 판정한다
-        where, moved = source if source[0] else (where, moved)
         if moved:
             _emit("deny", f"{where} 수정이 막혔다. 한 명령에서 브랜치를 바꾼 뒤 고치고 있어 어느 브랜치에서 고치는지 미리 "
                           "확인하지 못한다. 브랜치를 바꾸는 명령과 고치는 명령을 나눠 실행하면 확인할 수 있다")
             return 0
+        where = target(*ask, Place(root, names=("Source",)))[0] or where    # 둘 다 고치면 더 엄한 쪽으로 판정한다
         branch = branch_of(root)
         base = BASE.fullmatch(branch)
         try:
