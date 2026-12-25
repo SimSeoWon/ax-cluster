@@ -15,6 +15,7 @@ from __future__ import annotations
 import difflib
 import re
 import subprocess
+from bisect import bisect_left
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import PurePosixPath
@@ -33,6 +34,9 @@ DIFF_LINES = 40             # 한 자리에서 보일 줄 수
 _MACRO = re.compile(r"^[ \t]*(U(?:CLASS|STRUCT|ENUM|INTERFACE|PROPERTY|FUNCTION|DELEGATE)|GENERATED_\w*BODY"
                     r"|(?:UE_)?(?:DECLARE|DEFINE|IMPLEMENT)_\w+)[ \t]*\(", re.M)
 _INLINE = re.compile(r"\b(?:UMETA|UPARAM)[ \t]*\(")
+_ROW = re.compile(r"^[ \t]*([A-Z][A-Z0-9_]{3,})[ \t]*\(", re.M)                     # 줄 처음에 오는 매크로
+_CALL = re.compile(r"[A-Z][A-Z0-9_]{3,}")
+_QUIET = re.compile(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/|^[ \t]*#(?:\\\n|[^\n])*', re.S | re.M)
 _API = re.compile(r"\b[A-Z][A-Z0-9_]*_API\b")
 _SCOPES = ("class_specifier", "struct_specifier", "union_specifier", "enum_specifier", "namespace_definition")
 _INSIDE = ("function_definition", "declaration", "class_specifier", "struct_specifier", "field_declaration")
@@ -60,6 +64,7 @@ class Unit:
     sign: tuple = ()
     free: bool = False          # 본문이 없어도 되는 선언
     logic: bool = False         # 값 안에 계산(lambda)을 숨겼다
+    owner: str = ""             # 이름 없는 줄을 품은 클래스나 네임스페이스
 
 
 @dataclass(frozen=True)
@@ -122,6 +127,23 @@ def _blank(text: str) -> tuple[str, list[tuple[int, int, str, bool]]]:
     return _API.sub(lambda m: " " * len(m[0]), "".join(out)), sorted(marks)
 
 
+def _rows(text: str, bodies) -> list[tuple[int, int, str, bool]]:
+    """세미콜론 없이 한 줄을 차지한 매크로 → [(첫 자리, 끝 자리, 글, False)]. bodies 는 함수 안쪽의 자리들이고 거기는 보지 않는다."""
+    bare = _QUIET.sub(lambda m: m[0] if m[0][0] == '"' else re.sub(r"[^\n]", " ", m[0]), text)
+    out, last = [], 0
+    for m in _ROW.finditer(bare):
+        end = _close(bare, m.end())
+        rest = bare[end:].partition("\n")
+        before, after = bare[last:m.start()].strip()[-1:], rest[2].lstrip()[:1]
+        if rest[0].strip() or (before and before not in ";{}:") or (after and after in ";{,)+-*/.?|&<>=:"):
+            continue
+        if any(a < m.start(1) < b for a, b in bodies):
+            continue
+        out.append((m.start(1), end, " ".join(text[m.start(1):end].split()), False))
+        last = end
+    return out
+
+
 def _has(node, kind: str) -> bool:
     return node.type == kind or any(_has(c, kind) for c in node.children)
 
@@ -137,23 +159,39 @@ class _Reader:
 
     def __init__(self, text: str):
         clean, marks = _blank(text)
-        self.src, at = clean.encode("utf-8", "replace"), [0]
+        at = [0]
         for ch in clean:
             at.append(at[-1] + len(ch.encode("utf-8", "replace")))
+        root = self._parse(clean)
+        rows = _rows(clean, _bodies(root, at)) if _ROW.search(clean) else []
+        if rows:                                            # 매크로 줄을 빼서 더 못 읽게 되면 빼지 않는다
+            had, out = self.bad, list(clean)
+            for s, e, *_ in rows:
+                out[s:e] = [c if c == "\n" else " " for c in out[s:e]]
+            less = self._parse("".join(out))
+            if len(self.bad) <= len(had):
+                root, marks = less, sorted([*marks, *rows])
+            else:
+                root = self._parse(clean)
         self.marks = [(at[s], at[e], t) for s, e, t, own in marks if own]
         self.units: list[Unit] = []
-        self.bad: set[int] = set()
         self.used: set[int] = set()
+        self.scopes: list[tuple[int, int, str]] = []        # 클래스와 네임스페이스의 안쪽 자리와 이름
+        self._walk(root, "")
+        loose = [(at[s], at[e], t) for s, e, t, own in marks if not own]
+        loose += [m for i, m in enumerate(self.marks) if i not in self.used]        # 어느 선언에도 붙지 않은 표시
+        for s, e, t in loose:
+            owner = max((x for x in self.scopes if x[0] <= s < x[1]), default=(0, 0, ""))[2]
+            self.units.append(Unit(OTHER, "", f"· {t}", (t,), t, "", self.src.count(b"\n", 0, s) + 1,
+                                   self.src.count(b"\n", 0, e) + 1, owner=owner))
+        self.whole = (*self._tokens(root), *(t for _, _, t, _ in marks))
+
+    def _parse(self, clean: str):
+        """글을 읽는다. src 와 못 읽은 줄 bad 도 이 글의 것으로 바꾼다."""
+        self.src, self.bad = clean.encode("utf-8", "replace"), set()
         root = parse.Parser(parse._CPP_LANG).parse(self.src).root_node
         self._errors(root)
-        self._walk(root, "")
-        lines = [(text.count("\n", 0, s) + 1, text.count("\n", 0, e) + 1, t) for s, e, t, own in marks if not own]
-        self.units += [Unit(OTHER, "", f"· {t}", (t,), t, "", a, b) for a, b, t in lines]
-        for i, (s, e, t) in enumerate(self.marks):          # 어느 선언에도 붙지 않은 표시
-            if i not in self.used:
-                no = self.src.count(b"\n", 0, s) + 1
-                self.units.append(Unit(OTHER, "", f"· {t}", (t,), t, "", no, self.src.count(b"\n", 0, e) + 1))
-        self.whole = (*self._tokens(root), *(t for _, _, t, _ in marks))
+        return root
 
     def _text(self, a: int, b: int) -> str:
         return self.src[a:b].decode("utf-8", "replace")
@@ -212,7 +250,7 @@ class _Reader:
         named = decl.child_by_field_name("declarator")
         said = re.sub(r"\s+", "", self._text(named.start_byte, named.end_byte)) if named is not None else ""
         bare = _bare(said)
-        if not re.fullmatch(r"(?:\w+::)*(?:~?\w+|operator\W.*|operator\w+)", bare):
+        if not re.fullmatch(r"(?:\w+::)*(?:~?\w+|operator\W.*|operator\w+)", bare) or self._macro(real, decl, scope):
             return False
         params, body = self._params(decl), real.child_by_field_name("body")
         const = any(c.type == "type_qualifier" and self._text(c.start_byte, c.end_byte) == "const" for c in decl.children)
@@ -225,6 +263,11 @@ class _Reader:
                   body=tuple(self._tokens(body)[1:-1]) if body is not None else None,
                   sign=("".join(before), tuple(params), const), free=free)
         return True
+
+    def _macro(self, real, decl, scope: str) -> bool:
+        """매크로를 부른 줄인가 — 돌려주는 형과 안쪽이 없고, 대문자 이름이 클래스 이름과 다르다."""
+        name = self._text(real.start_byte, decl.end_byte).partition("(")[0].strip()
+        return bool(_CALL.fullmatch(name)) and real.child_by_field_name("body") is None and name != scope[:-2].split("::")[-1]
 
     def _member(self, node) -> str:
         """변수나 멤버의 이름. 없으면 빈 값."""
@@ -247,6 +290,7 @@ class _Reader:
                 name = scope + (self._text(named.start_byte, named.end_byte) if named is not None else "(이름 없음)")
                 inner = spec.type != "enum_specifier"
                 shell = [t for c in spec.children if not inner or c != body for t in self._tokens(c)]
+                self.scopes.append((body.start_byte, body.end_byte, name))
                 self._put(CLASS, name, name, n, shell, head=self._text(n.start_byte, body.start_byte),
                           end=body.start_point[0] + 1 if inner else 0)
                 if inner:
@@ -262,9 +306,17 @@ class _Reader:
             if decl is not None and self._func(n, real, decl, scope):
                 continue
             light = n.type in ("preproc_include", "access_specifier") or (spec is not None and len(tokens) <= 4)
-            name = self._member(real) if real.type in ("field_declaration", "declaration") and not light else ""
+            named = real.type in ("field_declaration", "declaration") and not light
+            name = self._member(real) if named and not (decl is not None and self._macro(real, decl, scope)) else ""
             self._put(LOOSE if light else OTHER, scope + name if name else "", f"{scope}· {' '.join(tokens)}", n, tokens,
-                      logic=_has(n, "lambda_expression"))
+                      logic=_has(n, "lambda_expression"), owner="" if name or light else scope[:-2])
+
+
+def _bodies(node, at) -> list[tuple[int, int]]:
+    """함수 안쪽의 자리들(글자 수). at 은 글자 자리 → 바이트 자리다."""
+    if node.type == "compound_statement":
+        return [(bisect_left(at, node.start_byte), bisect_left(at, node.end_byte))]
+    return [x for c in node.children for x in _bodies(c, at)]
 
 
 def _bare(name: str) -> str:
@@ -375,7 +427,7 @@ def _all(files: dict) -> list[Unit]:
 
 
 def _about(units, name: str) -> list[Unit]:
-    return [u for u in units if u.name and covers({name}, u.name)]
+    return [u for u in units if covers({name}, u.name or u.owner)]
 
 
 def promised(code: str) -> list[Unit] | None:
@@ -383,7 +435,7 @@ def promised(code: str) -> list[Unit] | None:
     code = (code or "").strip()
     if not code:
         return []
-    code += "" if code.endswith((";", "}")) else ";"
+    code += "" if code.endswith((";", "}")) or _CALL.match(code.rpartition("\n")[2].strip()) else ";"
     for text, cut in ((code, 0), (f"class AxWrap\n{{\n{code}\n}};", 1)):
         got = read(text)
         units = [u for u in got.units[cut:] if u.kind != LOOSE]
@@ -392,32 +444,74 @@ def promised(code: str) -> list[Unit] | None:
     return None
 
 
-def _full(name: str, want) -> str:
-    """항목의 선언에 적힌 이름을 대상의 전체 이름으로."""
+def _full(name: str, want, units) -> str:
+    """항목의 선언에 적힌 이름을 전체 이름으로. 클래스 이름 없이 적은 것은 대상이나 대상을 품은 클래스에서 찾는다."""
     name = name.removeprefix("AxWrap::")
     top, _, rest = name.partition("::")
-    full = next((t for t in sorted(want) if t.split("::")[-1] == top), top)
-    return f"{full}::{rest}" if rest else full
+    full = next((t for t in sorted(want) if t.split("::")[-1] == top), None)
+    if full is not None:
+        return f"{full}::{rest}" if rest else full
+    have = {u.name for u in units}
+    ups = [t.rsplit("::", i)[0] for t in sorted(want) for i in range(t.count("::") + 1)]
+    return next((f"{up}::{name}" for up in ups if f"{up}::{name}" in have), name)
 
 
-def _broken(said, units, want) -> list[str]:
-    """적힌 선언과 다른 것."""
-    out = []
+def _split(mark: str) -> tuple[str, list[str]]:
+    """표시 → (이름, 지정자들). meta=(A, B) 는 meta=A 와 meta=B 로 나눈다."""
+    name, _, inner = mark.partition("(")
+    inner, out, last, i = inner.rstrip()[:-1], [], 0, 0
+    while i <= len(inner):
+        c = inner[i:i + 1]
+        if c == '"':
+            i = next((k for k in range(i + 1, len(inner)) if inner[k] == '"' and inner[k - 1] != "\\"), len(inner))
+        elif c == "(":
+            i = _close(inner, i + 1) - 1
+        elif c in (",", ""):
+            one = re.sub(r"\s*([=(,)])\s*", r"\1", inner[last:i].strip())
+            key, _, value = one.partition("=")
+            if key.lower() == "meta" and value.startswith("("):
+                out += [f"meta={x}" for x in _split(f"meta{value}")[1]]
+            elif one:
+                out.append(one)
+            last = i + 1
+        i += 1
+    return name.strip(), out
+
+
+def _added(said, marks) -> list[str] | None:
+    """적힌 표시보다 더 적은 지정자. 적힌 표시나 지정자가 빠졌으면 None 이다. 표시를 적지 않았으면 견주지 않는다."""
+    have, more = dict(map(_split, marks)), []
+    for name, want in map(_split, said):
+        if name not in have or not set(want) <= set(have[name]):
+            return None
+        more += [x for x in have[name] if x not in want]
+    return more
+
+
+def _same(p: Unit, u: Unit) -> bool:
+    """표시를 뺀 선언이 같은가."""
+    return p.sign == u.sign if p.kind == FUNC else p.tokens[len(p.marks):] == u.tokens[len(u.marks):]
+
+
+def _broken(said, units, want) -> tuple[list[str], list[str]]:
+    """→ (적힌 선언과 다른 것, 티켓에 없는 지정자를 더한 것)."""
+    out, more = [], {}
+    rows = {re.sub(r"\s+", "", u.head).rstrip(";") for u in units if not u.name}
     for p in said:
         if not p.name:
+            row = re.sub(r"\s+", "", p.head).rstrip(";")
+            if _CALL.match(row) and not row.startswith("GENERATED_") and row not in rows:
+                out.append(f"적힌 줄이 코드에 없다 — `{p.head}`")
             continue
-        name = _full(p.name, want)
+        name = _full(p.name, want, units)
         here = [u for u in units if u.name == name]
-        if p.kind == FUNC:
-            good = any(u.sign == p.sign for u in here) and (not p.marks or any(u.marks == p.marks for u in here))
-        elif p.kind == CLASS:
-            good = any(u.tokens[len(u.marks):] == p.tokens[len(p.marks):] and (not p.marks or u.marks == p.marks) for u in here)
-        else:
-            good = any(u.tokens == p.tokens for u in here)
-        if not good:
+        fits = [x for u in here if _same(p, u) and (x := _added(p.marks, u.marks)) is not None]
+        if not fits:
             now = here[0].head if here else "없음"
             out.append(f"적힌 선언과 다르다 — 티켓 `{p.head}` · 코드 `{now}`")
-    return out
+        elif added := min(fits, key=len):
+            more.setdefault(", ".join(added), []).append(name.split("::")[-1])
+    return out, [f"티켓에 없는 지정자를 더했다 — `{k}` ({', '.join(v)})" for k, v in more.items()]
 
 
 def unusable(item: dict, texts: dict) -> list[str]:
@@ -467,12 +561,15 @@ def bodiless(old: dict, new: dict) -> list[str]:
 
 
 def judge(item: dict, old: dict, new: dict, lacking=()) -> tuple[bool | None, str]:
-    """이름을 가리키는 항목 하나가 됐나. old 와 new 는 파일 → 본문이고 lacking 은 bodiless 의 결과다."""
+    """이름을 가리키는 항목 하나가 됐나. old 와 new 는 파일 → 본문이고 lacking 은 bodiless 의 결과다.
+
+    됐는데 글이 있으면 워커가 티켓보다 더 적은 지정자다.
+    """
     want, kind = targets(item.get("target")), item.get("type")
     if not want:
         return None, "대상에서 이름을 읽지 못했다"
     said = promised(item.get("code") or "")
-    before, after, bad = _all(old), _all(new), []
+    before, after, bad, more = _all(old), _all(new), [], []
     unsure = any(read(t).bad for t in (*old.values(), *new.values()))
     for name in sorted(want):
         had, have = _about(before, name), _about(after, name)
@@ -487,16 +584,17 @@ def judge(item: dict, old: dict, new: dict, lacking=()) -> tuple[bool | None, st
             if have:
                 bad.append(f"{name} 이 남아 있다")
         elif not have:
-            if not any(_about(after, _full(p.name, want)) for p in said or [] if p.name):
+            if not any(_about(after, _full(p.name, want, after)) for p in said or [] if p.name):
                 bad.append(f"{name} 이 없어졌다")
         elif sorted((u.key, u.tokens) for u in had) == sorted((u.key, u.tokens) for u in have):
             bad.append(f"{name} 이 그대로다")
     if kind != TB.REMOVE:
-        bad += _broken(said or [], after, want) if not bad else []
+        if not bad:
+            bad, more = _broken(said or [], after, want)
         bad += [f"{n} 은 선언만 있고 .cpp 에 없다" for n in lacking if covers(want, n)]
     if bad and unsure:
         return None, " · ".join(bad) + " · 읽지 못한 줄이 있는 파일이라 직접 확인한다"
-    return not bad, " · ".join(bad)
+    return not bad, " · ".join(bad or more)
 
 
 # ── 0단계와 채우기 ──────────────────────────────────────────────────────

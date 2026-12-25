@@ -1,0 +1,193 @@
+[
+ {
+  "id": "A1",
+  "type": "신규",
+  "kind": "클래스",
+  "files": [
+   "Source/NS/Combat/NSStatusEffectTypes.h",
+   "Source/NS/Combat/NSStatusEffectTypes.cpp"
+  ],
+  "target": "FNSStatusEffectRow",
+  "todo": "상태이상 표의 행 형식. FTableRowBase 를 상속하고 CSV 열 이름이 필드 이름과 같다. 기본값은 아무 효과도 없는 행이다.",
+  "code": "USTRUCT(BlueprintType)\nstruct FNSStatusEffectRow : public FTableRowBase\n{\n\tGENERATED_BODY()\n\tUPROPERTY(EditDefaultsOnly) float DotDamage = 0.f;      // 한 번에 주는 피해\n\tUPROPERTY(EditDefaultsOnly) float DotInterval = 0.f;    // 피해 간격(초)\n\tUPROPERTY(EditDefaultsOnly) float DotDuration = 0.f;    // 지속 피해 시간(초), 0 이면 없음\n\tUPROPERTY(EditDefaultsOnly) float StunDuration = 0.f;   // 조작 불가 시간(초), 0 이면 없음\n\tUPROPERTY(EditDefaultsOnly) float MoveSpeedMultiplier = 1.f; // 이동 속도에 곱하는 값\n\tUPROPERTY(EditDefaultsOnly) float SlowDuration = 0.f;   // 감속 시간(초), 0 이면 없음\n};"
+ },
+ {
+  "id": "A2",
+  "type": "신규",
+  "kind": "함수",
+  "files": [
+   "Source/NS/Combat/NSStatusEffectTypes.h",
+   "Source/NS/Combat/NSStatusEffectTypes.cpp"
+  ],
+  "target": "NSStatusEffect::Validate",
+  "todo": "표 전체를 검사해 「행 이름 — 이유」 문장 목록을 돌려줄 함수. 게임 시작 검증과 검증 도구가 함께 부른다.",
+  "code": "namespace NSStatusEffect { TArray<FString> Validate(const UDataTable* Table); }"
+ },
+ {
+  "id": "A3",
+  "type": "수정",
+  "kind": "클래스",
+  "files": [
+   "Source/NS/Data/NSDataTypes.h"
+  ],
+  "target": "ENSDataTable",
+  "todo": "Count 바로 앞에 StatusEffect 항목(상태이상 표, FNSStatusEffectRow)을 넣는다. 다른 항목의 순서는 그대로 둔다.",
+  "code": ""
+ },
+ {
+  "id": "A5",
+  "type": "신규",
+  "kind": "함수",
+  "files": [
+   "Source/NS/Data/NSDataSubsystem.h",
+   "Source/NS/Data/NSDataSubsystem.cpp"
+  ],
+  "target": "UNSDataSubsystem::CollectRegisteredStatusEffectErrors",
+  "todo": "등록된 게임 상태이상 표의 오류 목록을 돌려줄 함수.",
+  "code": "TArray<FString> CollectRegisteredStatusEffectErrors() const;"
+ },
+ {
+  "id": "B1",
+  "type": "수정",
+  "kind": "클래스",
+  "files": [
+   "Source/NS/GAS/NSGameplayTags.h",
+   "Source/NS/GAS/NSGameplayTags.cpp"
+  ],
+  "target": "NSGameplayTags",
+  "todo": "네임스페이스에 조작 불가 상태 태그 Combat.State.Stunned(Combat_State_Stunned)를 기존 태그와 같은 방식으로 선언하고 정의한다.",
+  "code": "UE_DECLARE_GAMEPLAY_TAG_EXTERN(Combat_State_Stunned);"
+ },
+ {
+  "id": "B2",
+  "type": "수정",
+  "kind": "클래스",
+  "files": [
+   "Source/NS/GAS/NSCombatAttributeSet.h",
+   "Source/NS/GAS/NSCombatAttributeSet.cpp"
+  ],
+  "target": "UNSCombatAttributeSet",
+  "todo": "이동 속도 배율 속성 MoveSpeedMultiplier 를 DamageTakenMultiplier 와 같은 방식으로 선언한다. 기본값 1.0 을 넣는 것과 0 밑으로 내려가지 않게 막는 것은 기존 함수를 고치는 일이라 다음 사이클에 한다.",
+  "code": "FGameplayAttributeData MoveSpeedMultiplier;\nNS_ATTRIBUTE_ACCESSORS(UNSCombatAttributeSet, MoveSpeedMultiplier)"
+ },
+ {
+  "id": "B3",
+  "type": "신규",
+  "kind": "클래스",
+  "files": [
+   "Source/NS/Combat/NSStatusEffectComponent.h",
+   "Source/NS/Combat/NSStatusEffectComponent.cpp"
+  ],
+  "target": "UNSStatusEffectComponent",
+  "todo": "상태이상을 걸고 푸는 컴포넌트. 틱과 복제는 쓰지 않는다.",
+  "code": "UCLASS(ClassGroup=(Combat), meta=(BlueprintSpawnableComponent))\nclass UNSStatusEffectComponent : public UActorComponent\n{\n\tGENERATED_BODY()\n\npublic:\n\tUNSStatusEffectComponent();\n};"
+ },
+ {
+  "id": "B4",
+  "type": "신규",
+  "kind": "함수",
+  "files": [
+   "Source/NS/Combat/NSStatusEffectComponent.h",
+   "Source/NS/Combat/NSStatusEffectComponent.cpp"
+  ],
+  "target": "UNSStatusEffectComponent::ApplyStatusEffect",
+  "todo": "데이터 매니저의 상태이상 표에서 행을 찾아 걸 함수. 하나라도 걸리면 true.",
+  "code": "bool ApplyStatusEffect(FName RowName);"
+ },
+ {
+  "id": "B5",
+  "type": "신규",
+  "kind": "함수",
+  "files": [
+   "Source/NS/Combat/NSStatusEffectComponent.h",
+   "Source/NS/Combat/NSStatusEffectComponent.cpp"
+  ],
+  "target": "UNSStatusEffectComponent::ClearAllStatusEffects",
+  "todo": "걸려 있는 상태이상을 모두 풀 함수. 사망 처리와 검증 초기화가 부른다.",
+  "code": "void ClearAllStatusEffects();"
+ },
+ {
+  "id": "B6",
+  "type": "신규",
+  "kind": "함수",
+  "files": [
+   "Source/NS/Combat/NSStatusEffectComponent.h",
+   "Source/NS/Combat/NSStatusEffectComponent.cpp"
+  ],
+  "target": "UNSStatusEffectComponent::HasStatusEffect",
+  "todo": "그 이름의 상태이상에서 하나라도 효과가 남아 있는지 돌려줄 함수.",
+  "code": "bool HasStatusEffect(FName RowName) const;"
+ },
+ {
+  "id": "C1",
+  "type": "신규",
+  "kind": "함수",
+  "files": [
+   "Source/NS/NSCharacterBase.h",
+   "Source/NS/NSCharacterBase.cpp"
+  ],
+  "target": "ANSCharacterBase::GetStatusEffectComponent",
+  "todo": "StatusEffectComponent 멤버를 선언하고, 그것을 돌려주는 읽기 함수를 둔다. 생성자에서 만드는 것은 다음 사이클에 한다.",
+  "code": "UPROPERTY(VisibleAnywhere)\nTObjectPtr<UNSStatusEffectComponent> StatusEffectComponent;\nUNSStatusEffectComponent* GetStatusEffectComponent() const;"
+ },
+ {
+  "id": "C2",
+  "type": "신규",
+  "kind": "함수",
+  "files": [
+   "Source/NS/NSCharacterBase.h",
+   "Source/NS/NSCharacterBase.cpp"
+  ],
+  "target": "ANSCharacterBase::IsStunned",
+  "todo": "Combat.State.Stunned 태그가 있는지 돌려줄 함수. IsVulnerable 과 같은 방식으로 쓰인다.",
+  "code": "bool IsStunned() const;"
+ },
+ {
+  "id": "C3",
+  "type": "신규",
+  "kind": "함수",
+  "files": [
+   "Source/NS/NSCharacterBase.h",
+   "Source/NS/NSCharacterBase.cpp"
+  ],
+  "target": "ANSCharacterBase::OnStunnedChanged",
+  "todo": "조작 불가가 시작되고(true) 끝날(false) 때 불릴 함수. 플레이어와 적이 재정의한다.",
+  "code": "virtual void OnStunnedChanged(bool bStunned);"
+ },
+ {
+  "id": "C4",
+  "type": "신규",
+  "kind": "함수",
+  "files": [
+   "Source/NS/NSCharacterBase.h",
+   "Source/NS/NSCharacterBase.cpp"
+  ],
+  "target": "ANSCharacterBase::GetUnscaledMoveSpeed",
+  "todo": "감속을 곱하기 전의 이동 속도를 돌려줄 함수. 플레이어가 질주를 반영해 재정의한다.",
+  "code": "virtual float GetUnscaledMoveSpeed() const;"
+ },
+ {
+  "id": "C5",
+  "type": "신규",
+  "kind": "함수",
+  "files": [
+   "Source/NS/NSCharacterBase.h",
+   "Source/NS/NSCharacterBase.cpp"
+  ],
+  "target": "ANSCharacterBase::RefreshMoveSpeed",
+  "todo": "감속을 곱한 속도를 이동 컴포넌트에 넣을 함수.",
+  "code": "void RefreshMoveSpeed();"
+ },
+ {
+  "id": "C6",
+  "type": "신규",
+  "kind": "함수",
+  "files": [
+   "Source/NS/NSCharacterBase.h",
+   "Source/NS/NSCharacterBase.cpp"
+  ],
+  "target": "ANSCharacterBase::IsUnstoppableAttackActive",
+  "todo": "지금 저지 불가 공격 중인지 돌려줄 함수. 상태이상 컴포넌트가 조작 불가를 걸지 정할 때 부른다.",
+  "code": "bool IsUnstoppableAttackActive() const;"
+ }
+]

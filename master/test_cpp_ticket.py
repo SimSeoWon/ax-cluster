@@ -120,6 +120,51 @@ def test_judge() -> None:
     check("구간과 다른 곳이 바뀜", line({CPP: BODY.replace("Item->Cost : 0", "Item->Cost : 1")}, span)[0] is None)
 
 
+def test_macros() -> None:
+    """매크로 줄은 함수가 아니라 그것을 품은 클래스나 네임스페이스의 줄이다 (#1499)."""
+    attr = with_decl("	FData Speed;\n	SHOP_ACCESSORS(AShop, Speed)\n\n	FData Power;\n	SHOP_ACCESSORS(AShop, Power)")
+    got = C.read(attr)
+    check("세미콜론 없는 매크로를 읽는다", got.bad == () and not [u for u in got.units if u.kind == C.FUNC and "ACCESSORS" in u.name], got.bad)
+    check("매크로를 품은 클래스", [u.owner for u in got.units if "ACCESSORS" in u.head] == ["AShop", "AShop"], got.units)
+    check(".cpp 에 없다고 하지 않는다", C.bodiless(BASE, {**BASE, H: attr}) == [], C.bodiless(BASE, {**BASE, H: attr}))
+    check("세미콜론을 붙여도 같다", C.bodiless(BASE, {**BASE, H: with_decl("	SHOP_ACCESSORS(AShop, Speed);")}) == [])
+    log = BODY.replace("	// 돈이", "	SHOP_LOG(Item)\n	// 돈이")
+    check("함수 안의 매크로는 그 함수의 것이다", C.diff(log, log.replace("SHOP_LOG(Item)", "SHOP_LOG(Count)"))[1] == ["AShop::Buy(UItem*,int32)"])
+    check("대문자 이름의 생성자", C.bodiless({}, {H: "struct SHOP\n{\n	SHOP(int32 A);\n};\n"}) == ["SHOP::SHOP"])
+    tags = "namespace ShopTags\n{\n	UE_DECLARE_GAMEPLAY_TAG_EXTERN(Open);\n%s}\n"
+    old, item = {H: tags % ""}, job("ShopTags", kind="클래스", code="UE_DECLARE_GAMEPLAY_TAG_EXTERN(Closed);", files=[H])
+    for name, more, want in (("더함", "Closed", True), ("다른 것을 더함", "Other", False)):
+        line = run({H: tags % f"	UE_DECLARE_GAMEPLAY_TAG_EXTERN({more});\n"}, item, old=old).lines[0]
+        check(f"태그 {name}", line.ok is want and ("Closed" in line.why) is not want, line)
+    check("태그가 그대로다", run({}, item, old=old).lines[0].ok is False)
+
+
+def test_marks() -> None:
+    """표시는 티켓에 적은 만큼만 견주고, 더한 지정자는 알린다 (#1499)."""
+    def line(mark: str, code: str, target="AShop::Open", type_="신규") -> tuple:
+        text = {H: with_decl(f"	{mark}\n	int32 Count = 0;\n\n	void Open();"), CPP: BODY + "\nvoid AShop::Open()\n{\n	Money = 1;\n}\n"}
+        got = run(text, job(target, type_, code=code)).lines[0]
+        return got.ok, got.why
+
+    say = "UPROPERTY(EditAnywhere, meta = (ClampMin = \"0, 1\", Units))"
+    for name, mark, code, want, word in (
+            ("같다", say, f"{say} int32 Count = 0;", True, ""),
+            ("띄어쓰기와 순서", "UPROPERTY(meta=(Units,ClampMin=\"0, 1\"),EditAnywhere)", f"{say} int32 Count = 0;", True, ""),
+            ("적지 않음", say, "int32 Count = 0;", True, ""),
+            ("더함", say, "UPROPERTY(EditAnywhere) int32 Count = 0;", True, "meta=Units"),
+            ("뺌", "UPROPERTY()", "UPROPERTY(EditAnywhere) int32 Count = 0;", False, "다르다"),
+            ("값이 다름", say, "UPROPERTY(meta=(ClampMin=\"0\")) int32 Count = 0;", False, "다르다"),
+            ("표시가 없음", "", "UPROPERTY() int32 Count = 0;", False, "다르다"),
+            ("처음 값이 다름", say, "int32 Count = 1;", False, "다르다")):
+        got = line(mark, code)
+        check(f"표시 — {name}", got[0] is want and (word in got[1] if word else not got[1]), got)
+    check("클래스를 가리킨 항목의 멤버", line(say, "int32 Count = 0;", "class AShop", "수정")[0] is True)
+    check("없는 멤버", "코드 `없음`" in line(say, "int32 Other = 0;")[1])
+    func = {H: HEAD.replace('Category = "Shop"', 'Category = "Shop", Exec'), CPP: BODY.replace("* Count", "* Count + 1")}
+    got = run(func, job("AShop::Buy", code='UFUNCTION(BlueprintCallable, Category = "Shop")\nbool Buy(UItem* Item, int32 Count);')).lines[0]
+    check("함수에 더한 지정자", got.ok is True and "Exec" in got.why, got)
+
+
 def test_engine_made() -> None:
     """원래 본문이 없는 선언은 빠졌다고 적지 않는다."""
     for text, want in (
