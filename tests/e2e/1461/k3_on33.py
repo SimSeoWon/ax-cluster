@@ -267,7 +267,7 @@ def main() -> int:
         names = set(filter(None, RIG.git(rig.bare, "ls-tree", "-r", "-z", "--name-only", base, "--", SUB).split("\0")))
     cycle = CB.read(redmine.get_issue(parent)["description"]).cycles[-1]
     kids = {w.issue: redmine.get_issue(w.issue) for w in cycle.works}
-    dropped = [w for w in cycle.works if w.result]
+    dropped = [w for w in cycle.works if w.result.startswith("폐기")]
     open_root = redmine.get_issue(parent)["status"] != TK.CLOSED
     said = redmine.update_issue(parent, status_name="완료", done_ratio=100)
     need(not said.startswith("[주의]"), said)

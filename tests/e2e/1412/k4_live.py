@@ -152,7 +152,7 @@ def main() -> int:
     said = redmine.update_issue(parent, status_name="완료", done_ratio=100)
     need(not said.startswith("[주의]"), said)
     good = {
-        "고른 브랜치만 폐기": dropped and without and [w.issue for w in first.works if w.result] == [bad.issue],
+        "고른 브랜치만 폐기": dropped and without and [w.issue for w in first.works if w.result.startswith("폐기")] == [bad.issue],
         "사이클 1 완료": (first.state, first.end_rev, len(first.works)) == (CB.DONE, one["end_rev"], 5),
         "같은 메인 브랜치가 전진": ahead and section.main_branch == base and heads == {"main": rig.main, base: two["end_rev"]}
         and second.start_rev == one["end_rev"],

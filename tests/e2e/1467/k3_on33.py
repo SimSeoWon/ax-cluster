@@ -157,7 +157,8 @@ def main() -> int:
         with patch("master.auth.load_token", lambda: RIG.TOKEN):
             one = two_cycles(rig, parent)
         heads = rig.heads()
-        lost = next(w.branch for w in CB.read(redmine.get_issue(parent)["description"]).cycles[0].works if w.result)
+        lost = next(w.branch for w in CB.read(redmine.get_issue(parent)["description"]).cycles[0].works
+                    if w.result.startswith("폐기"))
         gate = B.BearerAuthMiddleware(rig.client.app.app, RIG.TOKEN, scoped=((token, B.REQUESTER_SCOPE),), node_ticket_grants=True)
         open_ = SimpleNamespace(client=SimpleNamespace(app=gate), bare=rig.bare, tmp=rig.tmp)
         with patch.object(ticket_finish, "span_source", source), patch.object(issue_infra, "project_root", lambda p: twin), \

@@ -38,6 +38,7 @@ REMOTE = "origin"
 TREE_PREFIX = "ax-cycle"
 SESSIONS = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")     # 명령이 도는 창
 DROPPED = "폐기"                      # 버린 하위 티켓의 「결과」 칸은 이 말로 시작한다
+MERGED = "머지"                       # 머지한 하위 티켓의 「결과」 칸은 이 말로 시작한다 (`#1501`)
 
 
 class CloseError(RuntimeError):
@@ -503,8 +504,13 @@ def merge(repo, work_id: str, *, seen: str, said: str, build_fn=None, api=None, 
     except CloseError as e:
         return stop(str(e))
     if r.cycle.state != CB.DONE:
-        saved = CB.save(r.parent, lambda old: CB.revise(old, state=CB.DONE, end_rev=out["end_rev"], result=r.result,
-                                                        opinion=opinion), rm=rm)
+        said_of = {p.issue: f"{MERGED} — 커밋 `{p.head[:12]}`" for p in r.pieces}
+
+        def mark(old: CB.Section) -> CB.Section:
+            works = tuple(replace(w, result=said_of.get(w.issue, w.result)) for w in old.cycles[-1].works)
+            return CB.revise(old, state=CB.DONE, end_rev=out["end_rev"], result=r.result, opinion=opinion, works=works)
+
+        saved = CB.save(r.parent, mark, rm=rm)
         if not saved["ok"]:
             return stop(f"머지는 됐지만 부모 일감 #{r.parent} 에 적지 못했다 — {saved['why']} · 같은 명령을 다시 부르면 이어서 적는다")
     left = _close_children(r, out["end_rev"], rm=rm)

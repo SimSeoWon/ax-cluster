@@ -517,6 +517,8 @@ def test_prefill_close():
         with patch.object(PC.review, "advance_work", side_effect=AssertionError("다시 머지했다")):
             got = close()
             cycle = CB.read(body(rm, 101)).cycles[0]
+            check("그때 「결과」 칸도 함께 적는다", [w.result for w in cycle.works]
+                  == [f"머지 — 커밋 `{p.head[:12]}`" for p in r.pieces], str(cycle.works))
             check("다시 부르면 기록만", got["ok"] and rig.heads()[base] == tip and (cycle.state, cycle.end_rev, cycle.opinion)
                   == (CB.DONE, tip, "이름이 맞다"), f"{got} {cycle}")
             check("하위 티켓이 닫힌다", all(rm.issues[w.issue]["closed"] for w in cycle.works) and len(cycle.works) == 2)
@@ -804,6 +806,7 @@ def test_first_cycle_close():
         check("검사가 실패하면 폴더를 남긴다", not ok and "깨짐" in said and len(c.folders()) == 1, f"{said} {c.folders()}")
         got = c.merge(build_fn=lambda t: {"passed": False, "summary": "실패: test_x"})
         check("머지가 멈춘 까닭에 실패한 검사를 적는다", not got["ok"] and "실패: test_x" in got["why"], str(got))
+        check("머지하지 못하면 「결과」 칸은 빈다", not any(w.result for w in c.cycles()[-1].works))
         got = c.merge()
         last = c.cycles()[-1]
         check("첫 사이클 머지", got["ok"] and last.state == CB.DONE and last.result == "하위 2개" and not c.folders()
@@ -913,6 +916,8 @@ def test_drop_one():
               str(rig.work(c.wid)))
         check("다시 보면 버린 티켓", "버린 티켓" in c.load().text() and c.load().seen != r.seen, c.load().text())
         got, last = c.merge(), c.cycles()[-1]
+        check("표의 모든 줄에 결과가 있다", [w.result for w in last.works]
+              == [f"머지 — 커밋 `{next(p.head for p in r.pieces if p.issue == 102)[:12]}`", "폐기 — 약속과 다르다"], str(last.works))
         check("머지해도 태스크 브랜치가 남는다", {k: v for k, v in rig.heads().items() if "/r1/" in k}
               == {k: v for k, v in before[1].items() if "/r1/" in k}, str(rig.heads()))
         check("나머지를 머지한다", got["ok"] and last.state == CB.DONE and last.result == "하위 2개 · 폐기 1개"
