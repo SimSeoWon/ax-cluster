@@ -369,13 +369,129 @@ def test_workers():
         check("시험은 운영 파견을 깨우지 않는다", not WC._live(me.twin, RIG.PROJECT) and not WC._live(tmp / RIG.PROJECT, RIG.PROJECT))
 
 
-def test_folder_refusals():
-    """에디터가 켜져 있거나 잃을 커밋이 있으면 그대로 둔다."""
+def test_workers_keep():
+    """다른 폴더가 쓰는 브랜치와, 보관 기록에 이름과 커밋이 함께 적히지 않은 브랜치는 남긴다 (`#1510`)."""
+    from master.client import bundle
+    from master.work import worker_clean as WC
+
+    def shell(facts, cmd):
+        r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    with RA.ready(drop=True) as me:
+        a, home, side = Artist(me), me.rig.tmp / "w2", me.rig.tmp / "side"
+        tidy(me)
+        heads = me.rig.heads()
+        RIG.git(me.rig.tmp, "clone", "-q", str(me.rig.bare), str(home))
+        lost = next(b for b in heads if b != "main" and heads[b] not in RIG.git(me.rig.bare, "rev-list", a.base).split())
+        used = next(b for b in heads if b not in ("main", a.base, lost))
+        for b in (a.base, lost, used):
+            RIG.git(home, "branch", "-q", "--no-track", b, f"origin/{b}")
+        RIG.git(home, "worktree", "add", "-q", str(side), used)
+        mine = RIG.git(home, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "올리지 않은 것").strip()
+        RIG.git(home, "branch", f"task/{me.wid}/mine", mine)
+        RIG.git(home, "branch", f"task/{me.wid}/other", heads[lost])
+        rc, said = me.do("main", me.show("main"), opinion=f"{mine} 은 내가 볼게. 적용하자")
+        check("승인한 말에 적힌 커밋도 Root 에 남는다", rc == 0 and mine in a.section().cleaned, said)
+        facts = [bundle.HostFacts(host="w2", user="u", path=str(home), driven="ssh", os="linux")]
+        got = WC.run(SimpleNamespace(root=me.twin, name=RIG.PROJECT), rm=me.rm, facts=lambda: facts, runner=shell)
+        left = RIG.git(home, "for-each-ref", "--format=%(refname:short)", f"refs/heads/task/{me.wid}").split()
+        note = next((n for i, n in me.rm.said if i == 101 and "워커 PC" in n), "")
+        check("보관한 브랜치와 들어간 브랜치는 정리한다", got["finished"] == 1 and lost not in left and a.base not in left, f"{left} {note}")
+        check("다른 폴더가 쓰는 브랜치는 남긴다", used in left and f"{used}(다른 작업 폴더" in note
+              and not RIG.git(side, "status", "--porcelain") and RIG.git(side, "rev-parse", "HEAD").strip() == heads[used], note)
+        check("승인한 말의 커밋은 보관 기록이 아니다", f"task/{me.wid}/mine" in left and mine[:12] in note, note)
+        check("이름이 다르면 보관 기록이 아니다", f"task/{me.wid}/other" in left and "/other(" in note, note)
+
+
+def folder_module():
     spec = importlib.util.spec_from_file_location("ticket_folder_repo", REPO / "client/runtime/ticket_folder.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    return mod
+
+
+def test_folder_keeps():
+    """잃을 것이 있으면 폴더도 브랜치도 파일도 그대로다 (`#1510`)."""
+    from master.work import coordinator
+    mod = folder_module()
+
+    def tip(me, name: str) -> str:
+        return RIG.git(me.root, "for-each-ref", "--format=%(objectname)", f"refs/heads/{name}").strip()
+
+    with RA.ready() as me:                                  # 무시 대상인 내 파일
+        a, f, mine = Artist(me), mod.Folder(me.root, coordinator._git_rc), me.root / "local.ini"
+        tidy(me)
+        old = a.tip()
+        RIG.git(me.root, "push", "-q", "origin", a.commit({"local.ini": "원격".encode()}) + f":refs/heads/{a.base}")
+        with (me.root / ".git/info/exclude").open("a", encoding="utf-8") as out:
+            out.write("local.ini\n")
+        mine.write_text("내 것", encoding="utf-8")
+
+        def refuse(name: str, branch: str) -> None:
+            before, ref = at(me), tip(me, branch)
+            try:
+                said = "바꿨다: " + f.to(branch)
+            except mod.FolderError as e:
+                said = str(e)
+            check(f"무시 파일이 덮이면 멈춘다 — {name}", "바꿨다" not in said and "local.ini" in said and at(me) == before
+                  and tip(me, branch) == ref and mine.read_text(encoding="utf-8") == "내 것", f"{said} {at(me)}")
+            RIG.git(me.root, "checkout", "-q", "-f", before[0])     # 바뀌었더라도 다음 경우는 처음부터 본다
+            RIG.git(me.root, "reset", "-q", "--hard", before[1])
+            mine.write_text("내 것", encoding="utf-8")
+        RIG.git(me.root, "switch", "-q", "main")
+        RIG.git(me.root, "branch", "-q", "-D", a.base) if tip(me, a.base) else None
+        refuse("새 브랜치", a.base)
+        RIG.git(me.root, "switch", "-q", "main")
+        RIG.git(me.root, "branch", "-q", "-f", a.base, old)
+        refuse("있던 브랜치", a.base)
+        mine.unlink()
+        RIG.git(me.root, "switch", "-q", "main")
+        RIG.git(me.root, "branch", "-q", "-f", a.base, old)
+        RIG.git(me.root, "switch", "-q", a.base)
+        mine.write_text("내 것", encoding="utf-8")
+        refuse("지금 브랜치", a.base)
+        mine.unlink()
+        check("파일을 치우면 바뀐다", bool(f.to(a.base)) and at(me) == (a.base, a.tip()), str(at(me)))
+
+    with RA.ready() as me:                                  # 다른 폴더가 쓰는 브랜치 · 갈라진 브랜치
+        a, f, side = Artist(me), mod.Folder(me.root, coordinator._git_rc), me.rig.tmp / "side"
+        tidy(me)
+        RIG.git(me.root, "fetch", "-q", "origin")
+        RIG.git(me.root, "switch", "-q", "main")
+        RIG.git(me.root, "branch", "-q", "--no-track", "-f", a.base, f"origin/{a.base}")
+        RIG.git(me.root, "worktree", "add", "-q", str(side), a.base)
+        RIG.git(me.root, "push", "-q", "origin", a.commit({"b.txt": b"1"}) + f":refs/heads/{a.base}")
+        before, ref = at(me), tip(me, a.base)
+        try:
+            said = "바꿨다: " + f.to(a.base)
+        except mod.FolderError as e:
+            said = str(e)
+        check("다른 폴더가 쓰는 브랜치면 그 폴더도 그대로다", "다른 작업 폴더" in said and at(me) == before and tip(me, a.base) == ref
+              and not RIG.git(side, "status", "--porcelain"), f"{said} {RIG.git(side, 'status', '--porcelain')}")
+        RIG.git(me.root, "worktree", "remove", "--force", str(side))
+        f.to(a.base)
+        mine = RIG.git(me.root, "commit-tree", "main^{tree}", "-p", "main", "-m", "내 것").strip()
+        theirs = RIG.git(me.rig.bare, "-c", "user.name=u", "-c", "user.email=u@example.com", "commit-tree", "main^{tree}",
+                         "-p", "main", "-m", "남의 것").strip()
+        RIG.git(me.root, "branch", "-q", "-f", "main", mine)
+        before = at(me)
+        check("올리지 않은 커밋만 있으면 전처럼 바꾸고 알린다", "올리지 않은 커밋이 1개" in f.to("main") and at(me) == ("main", mine))
+        f.to(a.base)
+        RIG.git(me.rig.bare, "update-ref", "refs/heads/main", theirs)
+        said = mod.follow(me.root, coordinator._git_rc, me.wid, home=True)
+        check("갈라진 브랜치로는 바꾸지 않는다", "바꾸지 않았다" in said and "갈라졌다" in said and at(me) == before
+              and tip(me, "main") == mine, f"{said} {at(me)}")
+
+
+def test_folder_refusals():
+    """에디터가 켜져 있거나 잃을 커밋이 있으면 그대로 둔다."""
+    mod = folder_module()
     for name, line, want in (
             ("이 폴더", r'"C:\UE\UnrealEditor.exe" "C:\Work\NS\NS.uproject"', True), ("이름만 준 것", "UnrealEditor.exe NS -game", True),
+            ("상대 경로", r"UnrealEditor.exe .\NS.uproject", True), ("위로 도는 경로", r'UnrealEditor.exe "..\NS\NS.uproject" -log', True),
+            ("인자로 준 상대 경로", r'UnrealEditor.exe -project="..\NS\NS.uproject"', True),
+            ("다른 프로젝트의 상대 경로", r"UnrealEditor.exe ..\NS2\NS2.uproject", False),
             ("읽을 수 없는 명령줄", "", True), ("옆의 임시 폴더", r'UnrealEditor.exe "C:\Work\ax-review-1\NS.uproject"', False),
             ("다른 프로젝트", r'UnrealEditor.exe "C:\Work\NS2\NS2.uproject"', False)):
         check(f"에디터 — {name}", mod.opens(line, r"C:\Work\NS", "NS") is want)
@@ -410,7 +526,7 @@ def test_folder_refusals():
 
 if __name__ == "__main__":
     for fn in (test_whole_way, test_only_assets_last, test_reverted_together, test_behind, test_source, test_resume_and_refusals,
-               test_folder, test_folder_follows, test_folder_refusals, test_clean, test_workers):
+               test_folder, test_folder_follows, test_folder_refusals, test_folder_keeps, test_clean, test_workers, test_workers_keep):
         fn()
     print(f"{'OK' if not T.FAIL else 'FAIL'} test_requester_assets: {T.PASS}/{T.PASS + T.FAIL} 통과")
     sys.exit(1 if T.FAIL else 0)

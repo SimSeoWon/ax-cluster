@@ -5,7 +5,8 @@
 티켓에 노트로 남긴다. 마운트된 프로젝트만 한다. 워커에 상주하는 것은 없다.
 
 원격 브랜치 정리(`branch_clean`)가 Root 티켓에 적힌 뒤에만 시작한다. 지우는 것은 그 작업의 로컬 브랜치와 추적 참조 중에서
-메인 브랜치에 들어 있거나 Root 티켓에 보관했다고 적힌 커밋인 것뿐이다. 나머지는 남기고 까닭을 적는다.
+메인 브랜치에 들어 있거나, Root 티켓의 보관 기록에 브랜치와 커밋이 함께 적힌 것뿐이다(`#1510`). 다른 작업 폴더가 쓰는 것과
+나머지는 남기고 까닭을 적는다.
 """
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ from .cleanup import _git, fmt_arg
 STATE, LOCK, RUNNING = "worker_clean.json", ".worker_clean.lock", ".worker_clean.run.lock"
 MAIN = "main"
 _ROW = re.compile(r"(refs/\S+):([0-9a-f]{40})")
+_KEPT_LINE = re.compile(r"메인 브랜치에 없는 커밋 \d+개는 \S.*?에 보관했다: (.+)")     # `branch_clean._remove` 가 적는 줄
+_KEPT = re.compile(r"(\S+) ([0-9a-f]{40})")
 
 
 def _log(msg: str) -> None:
@@ -69,6 +72,16 @@ def ask(root, project: str, work_id: str, issue: int) -> None:
         _log(f"[주의] {project}/{work_id} 정리할 일을 적지 못했다 — {type(e).__name__}: {e}")
 
 
+def kept_in(cleaned: str) -> set[tuple[str, str]]:
+    """Root 티켓의 정리 기록에서 보관한 (브랜치, 커밋)을 읽는다 (`#1510`).
+
+    보관 기록은 늘 마지막 줄이다. 그 앞의 줄에는 승인한 사용자의 말이 있어 읽지 않는다.
+    """
+    line = _KEPT_LINE.fullmatch((cleaned.splitlines() or [""])[-1])
+    rows = [_KEPT.fullmatch(part) for part in line[1].split(", ")] if line else []
+    return {(m[1], m[2]) for m in rows if m}
+
+
 @dataclass
 class Result:
     """워커 한 대의 결과. `error` 가 있으면 다음 차례에 다시 한다."""
@@ -95,8 +108,8 @@ def hosts(project: str) -> list[bundle.HostFacts]:
     return out
 
 
-def clean(facts, work_id: str, kept_at: set[str], *, runner=None) -> Result:
-    """워커 한 대를 정리한다. `kept_at` 은 다른 곳에 보관한 커밋들이다."""
+def clean(facts, work_id: str, kept_at: set[tuple[str, str]], *, runner=None) -> Result:
+    """워커 한 대를 정리한다. `kept_at` 은 다른 곳에 보관한 (브랜치, 커밋)들이다."""
     out = Result(facts.host)
 
     def git(args: str) -> str:
@@ -119,15 +132,21 @@ def clean(facts, work_id: str, kept_at: set[str], *, runner=None) -> Result:
             else:
                 git(f"checkout -q {MAIN}")
                 now = MAIN
+        trees = git("worktree list --porcelain").splitlines()
+        used = {ln.removeprefix("branch ").strip() for ln in trees if ln.startswith("branch ")}
         rows = _ROW.findall(git(f"for-each-ref {fmt_arg(facts, '%(refname):%(objectname)')} {heads} {tracking}"))
         for ref, tip in rows:
             name = ref.removeprefix("refs/heads/").removeprefix("refs/remotes/")
             if name == now:
                 continue
+            if ref in used:
+                out.kept.append(f"{name}(다른 작업 폴더가 쓰고 있다)")
+                continue
             if ref.startswith(tracking) and ref.replace(tracking, heads) in there:
                 out.kept.append(f"{name}(원격에 아직 있다)")
                 continue
-            if tip not in kept_at and _git(facts, f"merge-base --is-ancestor {tip} origin/{MAIN}", runner=runner)[0] != 0:
+            kept = (name.removeprefix("origin/"), tip) in kept_at
+            if not kept and _git(facts, f"merge-base --is-ancestor {tip} origin/{MAIN}", runner=runner)[0] != 0:
                 out.kept.append(f"{name}(메인 브랜치에도 보관한 곳에도 없는 커밋 {tip[:12]})")
                 continue
             git(f"update-ref -d {ref} {tip}")
@@ -148,7 +167,7 @@ def _one(root, project: str, work_id: str, item: dict, *, rm, facts, runner) -> 
     if not section.cleaned:
         _log(f"{project}/{work_id} 원격 브랜치 정리를 기다린다")
         return False
-    kept_at = set(re.findall(r"\b[0-9a-f]{40}\b", section.cleaned))
+    kept_at = kept_in(section.cleaned)
     got = [clean(f, work_id, kept_at, runner=runner) for f in facts() if f.host not in item["done"]]
     fresh, left = [r for r in got if not r.error], [r for r in got if r.error]
     for r in left:

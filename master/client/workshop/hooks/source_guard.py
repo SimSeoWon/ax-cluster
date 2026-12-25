@@ -10,7 +10,7 @@
 - 보는 자리는 체크아웃의 `Source` 와 `Config` 다. 문서와 `Content` 는 보지 않는다.
 - 시작한 일감이 있고 지금 브랜치가 `issue/<그 번호>` 일 때만 통과한다. 시작한 일감은 8101 이 답한다.
 - 분산작업 브랜치에서는 사이클 사이일 때 `Config` 만 통과한다(`#1498`). `Source` 는 다음 사이클의 티켓으로 고친다.
-- 서버에 닿지 못하면 막지 않고, 확인하지 못했다고 알린다.
+- 서버에 닿지 못하면 막지 않고, 확인하지 못했다고 알린다. 분산작업 브랜치의 `Source` 는 답과 상관없이 막는다(`#1510`).
 - 한 명령에서 브랜치를 바꾼 뒤 고치면 막는다(`#1484`). 훅은 명령이 돌기 전의 브랜치만 안다.
 - 셸 명령은 리다이렉트와 흔한 쓰기 명령까지 본다. 스크립트 안에서 고치는 것처럼 명령 글로 알 수 없는 것은 보지
   못한다. 실수를 막는 장치이지 우회를 막는 장치가 아니다.
@@ -256,6 +256,10 @@ def judge(where: str, branch: str, got) -> tuple[str, str]:
     """(`deny` · `note` · 빈 글, 까닭)."""
     now = branch or "브랜치 없음"
     got = got if isinstance(got, dict) else {}
+    base = BASE.fullmatch(branch)
+    if base and where.split("/")[0].lower() != "config":     # 답과 상관없이 막는 자리라 끊겨도 막는다 (`#1510`)
+        return "deny", (f"{where} 수정이 막혔다. 지금 브랜치 {now} 은 분산작업 브랜치이고, 여기서 고칠 수 있는 것은 Config 뿐이다. "
+                        "소스는 다음 사이클의 티켓으로 고친다")
     if not got.get("ok"):
         why = str(got.get("reason") or got.get("why") or got.get("error") or got.get("status") or "응답이 없다")[:160]
         if got.get("status") == "not_mounted" and not re.fullmatch(r"issue/\d+", branch):
@@ -263,10 +267,7 @@ def judge(where: str, branch: str, got) -> tuple[str, str]:
                             f"지금 브랜치는 {now} 이다. {why}")
         return "note", f"{where} — 시작한 일감이 있는지 확인하지 못했다: {why}. 막지 않고 통과시켰다"
     issue = got.get("issue_id")
-    if BASE.fullmatch(branch):
-        if where.split("/")[0].lower() != "config":
-            return "deny", (f"{where} 수정이 막혔다. 지금 브랜치 {now} 은 분산작업 브랜치이고, 여기서 고칠 수 있는 것은 Config 뿐이다. "
-                            "소스는 다음 사이클의 티켓으로 고친다")
+    if base:
         if not got.get("config"):
             return "deny", f"{where} 수정이 막혔다. 분산작업 브랜치의 Config 는 사이클 사이에만 고친다. {got.get('config_why') or ''}".strip()
         return "", ""

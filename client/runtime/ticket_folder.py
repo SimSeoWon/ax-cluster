@@ -6,7 +6,8 @@
 등록한 뒤에는 이 명령을 부르고, 머지 · 커밋 올리기 · 되돌리기 · 메인 브랜치 적용 뒤에는 그 명령이 `follow` 를 부른다.
 
 사용자의 것을 잃지 않는 때에만 바꾼다. 커밋하지 않은 변경이 있거나 이 폴더로 언리얼 에디터가 켜져 있으면 그대로 두고 까닭을
-알린다. 정리한 뒤 같은 명령을 다시 부르면 된다. 앞으로만 옮기고, 올리지 않은 커밋은 그대로 둔다. git 설정은 바꾸지 않는다.
+알린다. 무시 대상인 파일이 덮이거나, 브랜치가 원격과 갈라졌거나, 다른 작업 폴더가 그 브랜치를 쓸 때도 같다(`#1510`). 정리한 뒤
+같은 명령을 다시 부르면 된다. 앞으로만 옮기고, 올리지 않은 커밋은 그대로 둔다. git 설정은 바꾸지 않는다.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve()
 REMOTE, MAIN = "origin", "main"
 LONG = 1800                          # 에셋을 받는 git 의 제한 시간(초)
+KEEP = "--no-overwrite-ignore"       # 무시 대상인 파일도 덮지 않고 멈춘다 (`#1510`)
 SHOWN = 5                            # 까닭에 적을 파일의 수
 EDITORS = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter "
            "\"Name LIKE 'UnrealEditor%'\" -ErrorAction Stop | ForEach-Object { 'editor ' + $_.CommandLine }")
@@ -49,9 +51,13 @@ def editors() -> list[str]:
 
 
 def opens(line: str, root: Path, project: str) -> bool:
-    """그 명령줄의 에디터가 이 폴더를 열었나. 명령줄을 읽을 수 없으면 열었다고 본다."""
+    """그 명령줄의 에디터가 이 폴더를 열었나. 명령줄을 읽을 수 없거나 이름이 같은 상대 경로면 열었다고 본다."""
     said, here = line.replace("\\", "/").lower(), str(root).replace("\\", "/").rstrip("/").lower() + "/"
-    return not said or here in said or bool(re.search(rf"(?<![\w/.-]){re.escape(project.lower())}(?![\w-])", said))
+    if not said or here in said or re.search(rf"(?<![\w/.-]){re.escape(project.lower())}(?![\w-])", said):
+        return True
+    paths = [word.strip('"').rpartition("=")[2] for word in re.findall(r'"[^"]*"|[^\s"]+', said)]
+    return any(p.rpartition("/")[2] == f"{project.lower()}.uproject" and not re.match(r"(?:[a-z]:)?/", p)
+               for p in paths)                             # 상대 경로는 어느 폴더인지 알 수 없어 이름만 본다
 
 
 class Folder:
@@ -85,6 +91,35 @@ class Folder:
         if not self.now() and not self.git("for-each-ref", "--contains", "HEAD", "--count=1"):
             raise FolderError("어느 브랜치에도 없는 커밋 위에 있다 — 브랜치를 만들어 둔 뒤 바꾼다")
 
+    def used(self, ref: str) -> str:
+        """그 브랜치를 쓰는 작업 폴더. 없으면 빈 글."""
+        path = ""
+        for ln in self.git("worktree", "list", "--porcelain").splitlines():
+            if ln.startswith("worktree "):
+                path = ln.removeprefix("worktree ")
+            elif ln == f"branch {ref}":
+                return path
+        return ""
+
+    def move(self, branch: str, here: str, there: str) -> None:
+        """있던 로컬 브랜치를 원격의 최신으로 맞추고 옮겨 간다. 옮기지 못하면 브랜치도 되돌린다."""
+        other = self.used(here)
+        if other:
+            raise FolderError(f"다른 작업 폴더가 `{branch}` 를 쓰고 있다 — {other}")
+        old, new = self.git("rev-parse", here), self.git("rev-parse", there)
+        behind = self.ok("merge-base", "--is-ancestor", old, new)
+        if not behind and not self.ok("merge-base", "--is-ancestor", new, old):
+            raise FolderError(f"로컬 브랜치 `{branch}` 는 원격과 갈라졌다 — 원격에 올리지 않은 커밋이 "
+                              f"{self.git('rev-list', '--count', f'{new}..{old}')}개 있고 원격에도 새 커밋이 있다")
+        if behind:                                          # 옮겨 간 뒤에 다시 받지 않게 먼저 맞춘다
+            self.git("update-ref", here, new, old)
+        try:
+            self.git("switch", "-q", KEEP, branch)
+        except (FolderError, OSError, subprocess.TimeoutExpired):
+            if behind and self.now() != branch:
+                self.git("update-ref", here, old, new)
+            raise
+
     def to(self, branch: str) -> str:
         """`branch` 의 최신으로 바꾼다 → 알릴 말."""
         self.check()
@@ -92,13 +127,11 @@ class Folder:
         if not self.ok("fetch", "-q", REMOTE, f"+refs/heads/{branch}:{there}"):
             raise FolderError(f"원격에서 `{branch}` 를 받지 못했다")
         if not self.ok("rev-parse", "--verify", "-q", here):
-            self.git("switch", "-q", "--no-track", "-c", branch, there)
+            self.git("switch", "-q", KEEP, "--no-track", "-c", branch, there)
         elif self.now() != branch:
-            if self.ok("merge-base", "--is-ancestor", here, there):         # 옮겨 간 뒤에 다시 받지 않게 먼저 맞춘다
-                self.git("update-ref", here, self.git("rev-parse", there), self.git("rev-parse", here))
-            self.git("switch", "-q", branch)
+            self.move(branch, here, there)
         elif self.ok("merge-base", "--is-ancestor", "HEAD", there):
-            self.git("merge", "-q", "--ff-only", there)
+            self.git("merge", "-q", "--ff-only", KEEP, there)
         out = f"작업 폴더는 `{branch}` {self.git('rev-parse', 'HEAD')[:12]} 이다."
         mine = self.git("rev-list", "--count", f"{there}..HEAD")
         if mine == "0":

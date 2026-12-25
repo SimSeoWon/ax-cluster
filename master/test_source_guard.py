@@ -251,13 +251,23 @@ def test_base_branch():
             check("모르는 작업의 브랜치면 막는다", got[0] == "deny" and "분산 작업이 아니다" in got[1], str(got))
             net.down = True
             check("끊기면 막지 않고 알린다", hook("Edit", **ini)[0] == "")
-            check("Source 도 끊기면 알리기만 한다", "확인하지 못했다" in hook("Edit", file_path=str(root / "Source/a.cpp"))[1])
+            src = {"file_path": str(root / "Source/a.cpp")}
+            kind, why = hook("Edit", **src)
+            check("분산작업 브랜치의 Source 는 끊겨도 막는다", kind == "deny" and "다음 사이클" in why, why)
+            check("셸로 고쳐도 끊긴 채 막는다", hook("Bash", command="echo 1 > Source/a.cpp")[0] == "deny")
+            git(root, "switch", "-q", "-c", "issue/7")
+            kind, why = hook("Edit", **src)
+            check("일감 브랜치의 Source 는 끊기면 알리기만 한다", kind == "" and "확인하지 못했다" in why, why)
 
 
 def test_unmounted():
     away = {"ok": False, "status": "not_mounted", "reason": "지금 마운트는 AXCluster 다"}
     kind, why = G.judge("Source/a.cpp", "main", away)
     check("연결되지 않은 프로젝트의 main 에서는 막는다", kind == "deny" and "AXCluster" in why, why)
+    base = "task/20200101_0000_x/base"
+    for name, got in (("다른 프로젝트가 마운트돼 있다", away), ("끊겼다", {"ok": False, "why": "마스터에 닿지 못했다"})):
+        check(f"분산작업 브랜치의 Source 는 막는다 — {name}", G.judge("Source/a.cpp", base, got)[0] == "deny")
+    check("끊긴 채 Config 는 막지 않는다", G.judge("Config/a.ini", base, {"ok": False})[0] == "note")
     check("일감 브랜치에서 하던 일은 막지 않고 알린다", G.judge("Source/a.cpp", "issue/7", away)[0] == "note")
 
 
