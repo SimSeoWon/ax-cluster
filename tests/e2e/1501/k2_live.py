@@ -47,7 +47,9 @@ def reset() -> None:
         body = row["description"]
         if TB.marker(body).kind == "parent":
             first = CB.Section(CB.read(body).main_branch, (CB.Cycle(1),))
-            write(i, status_name="신규", description=CB.put(body, first))
+            lines = body.splitlines()               # 끝난 사이클은 고칠 수 없어 표를 걷어 내고 새로 적는다
+            begin, end = TB.cycles_at(lines)
+            write(i, status_name="신규", description=CB.put("\n".join(lines[:begin] + lines[end + 1:]), first))
         else:
             write(i, status_name="신규")
 
