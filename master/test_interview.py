@@ -627,8 +627,58 @@ def test_spec_digest_note_1337():
           note[-200:])
 
 
+def test_shut_questions_1502():
+    """`#1502` — 답을 기록할 수 없는 질문은 등록하지 않고, 남은 질문은 기록할 길이 없을 때만 까닭과 함께 닫는다."""
+    import tempfile
+    from master import interview_ledger as L
+    from master import plan_proposal as PP
+    from master import spec_block as SB
+
+    def order(stage):
+        return lambda: IV.ask_order(1, stage, getter=fi.get, cats=CATS)
+
+    fi = _spec_ready()
+    check("#1502 스펙 없이 플랜 질문 거절", _raises(order("plan"), "스펙 영역이 없다"))
+    fi.body = SB.put(fi.body, SIX)
+    check("#1502 스펙 뒤 단계 질문 거절", _raises(order("impact"), "스펙 영역이 이미"))
+    check("#1502 스펙 고치기는 등록", not _raises(order("spec"), ""))
+    check("#1502 제안 없이 플랜 질문 거절", _raises(order("plan"), "플랜 제안이 없다"))
+    PP.propose(1, [{"id": "T1", "goal": "목표"}], ["확인"], "까닭", getter=fi.get, noter=fi.note)
+    check("#1502 제안 뒤 플랜 질문은 등록", not _raises(order("plan"), ""))
+    fi.body = PB.append(fi.body, [PB.IssuePlanTask("T1", "대기", "목표")])
+    check("#1502 플랜이 있으면 스펙 질문 거절 · 쓸 도구를 알린다", _raises(order("spec"), "spec_cases_tool"))
+    check("#1502 결정 질문은 등록", not _raises(order("decision"), ""))
+    with tempfile.TemporaryDirectory() as root:
+        def left(stage, session="s"):
+            pid = L.record_prompt(root, "보여줘", session=session)["id"]
+            return L.ask(root, 1, stage, "이대로 할까요?", "한다", [], 90, prompt_id=pid,
+                         content=SIX if stage == "spec" else "")["id"]
+
+        def close(qid, why="기록할 길이 없다", get=None):
+            pid = L.record_prompt(root, "닫아", session="s")["id"]
+            return IV.close_question(1, qid, why, prompt_id=pid, ledger_root=root, getter=get or fi.get, noter=fi.note)
+
+        def blocked():
+            return L.stop_check(root, active_issue=None, verdict=None, session="s")["block"]
+
+        spec, notes = left("spec"), len(fi.journals)
+        check("#1502 까닭 없이 닫지 않는다", _raises(lambda: close(spec, " "), "까닭이 비었다"))
+        check("#1502 모르는 번호면 열린 질문을 알린다", _raises(lambda: close(""), f"{spec}(spec)"))
+        check("#1502 닫기 전에는 멈춤 훅이 막는다", blocked() and len(fi.journals) == notes)
+        got = close(spec)
+        check("#1502 닫고 노트를 남긴다", got["ok"] and fi.journals[-1]["notes"].startswith(IV.CLOSE_MARK)
+              and "기록할 길이 없다" in fi.journals[-1]["notes"], str(got))
+        check("#1502 닫은 뒤에는 막지 않는다", not blocked())
+        mine, other = left("decision"), left("decision", "t")
+        check("#1502 기록할 수 있는 질문은 닫지 않는다", _raises(lambda: close(mine), "기록할 수 있다")
+              and _raises(lambda: close(other), "기록할 수 있다"))
+        done = lambda n: {**fi.get(n), "status": "완료"}                                          # noqa: E731
+        check("#1502 닫힌 일감 — 다른 세션이 남긴 것만 닫는다", close(other, get=done)["ok"]
+              and _raises(lambda: close(mine, get=done), "기록할 수 있다"))
+
+
 def main() -> int:
-    for fn in (test_spec_digest_note_1337, test_review_fixes_1306, test_feature_full_flow_with_skip, test_wayfinder_ask_on_feature_classify_982, test_bug_has_reproduce, test_rejections,
+    for fn in (test_shut_questions_1502, test_spec_digest_note_1337, test_review_fixes_1306, test_feature_full_flow_with_skip, test_wayfinder_ask_on_feature_classify_982, test_bug_has_reproduce, test_rejections,
                test_redo_latest_wins_and_invalidates_later, test_resume_after_interrupt,
                test_write_failure_is_transport_error, test_foreign_marks_ignored,
                test_missing_skip_note_does_not_deadlock, test_record_decision_1057,

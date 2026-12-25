@@ -224,6 +224,21 @@ def interview_answer_tool(issue_id: int, user_answer: str, answer_context: dict,
 
 
 @mcp.tool()
+def interview_close_tool(issue_id: int, question_id: str, why: str, prompt_id: str) -> dict:
+    """답을 기록할 길이 없는 질문을 까닭과 함께 닫는다 (`#1502`).
+
+    기록 도구가 답을 거절하는 질문(예: 플랜이 이미 있는 일감의 spec 질문)과, 닫힌 일감에 다른 세션이 남긴 질문만
+    닫는다. 답을 기록할 수 있는 질문은 거절한다. `why` 는 필수이고 장부와 일감 노트에 남는다. `prompt_id` 는 현재
+    턴의 입력 훅이 준 ID 다. `question_id` 를 모르면 빈 글로 부른다 — 거절 사유에 열린 질문 번호가 실린다.
+    """
+    from ... import interview
+    try:
+        return interview.close_question(issue_id, question_id, why, prompt_id=prompt_id)
+    except Exception as e:                               # noqa: BLE001
+        return {"ok": False, "error": str(e)}          # #1273 — 맨 위 ok
+
+
+@mcp.tool()
 def check_result_tool(issue_id: int, check: str, rc: int, paths: list[str] | None = None, summary: str = "") -> str:
     """일감 작업 중 돌린 검사 결과를 실패 장부에 적는다 (`#1040` ③).
 

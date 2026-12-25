@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 
 from master import interview_categories as IC
 from master import plan_block as PB
+from master import plan_proposal as PP
 from master import spec_block as SB
 from master import spec_cases as SC
 
@@ -48,6 +49,7 @@ WAYFINDER_ASK = {
 }
 LABELS = {"classify": "분류", "investigate": "조사", "specify": "명세", "reproduce": "재현", "impact": "파급 측정"}
 SPEC = "spec"                         # 모든 단계 뒤에 오는 자리 — 스펙 영역 기록(T3)
+PLAN = "plan"                         # 플랜 등록 질문 — 인터뷰 순서 밖이다
 VERSION = 1
 MARK = re.compile(r"^\[ax:interview ([^\]]*)\]")
 INVESTIGATE = "investigate"
@@ -264,15 +266,49 @@ def status(issue_id, *, getter=None, cats=None) -> dict:
     return out
 
 
+def _shut(got: dict, stage: str) -> str:
+    """이 일감에서 그 단계의 답을 기록할 수 없는 까닭 (`#1502`). 기록할 수 있으면 빈 글이다.
+
+    기록 도구가 답을 거절하는 조건이다. 등록과 닫기도 이것으로 정한다. 결정(decision)은 언제나 기록할 수 있다.
+    """
+    body = got.get("description") or ""
+    light = _lightweight_prev(body)
+    if stage in ORDER:
+        if _plan_exists(body):
+            return "플랜 영역이 이미 있다 — 인터뷰가 아니라 플랜대로 진행한다. 물을 것은 decision 질문으로 묻는다"
+        if _spec_exists(body):
+            return "스펙 영역이 이미 있다 — 인터뷰는 끝났다. 스펙을 고치려면 spec 질문으로 묻는다"
+    if stage == SPEC:
+        if light is None and _plan_exists(body):
+            return ("플랜 영역이 이미 있다 — 스펙 영역은 플랜 전에 쓴다. 완료 조건은 마스터의 spec_cases_tool 로 바꾼다"
+                    "(approves [\"spec-rewrite\"] 인 decision 질문)")
+        if light is not None and any(t.id == "T3" and t.state == "완료" for t in light.tasks):
+            return "경량 플랜은 이미 마감됐다 — 재승인하지 않는다"
+    if stage == PLAN:
+        if light is not None:
+            return "경량 플랜이다 — 승인한 실행 범위는 spec 질문으로 다시 승인받는다"
+        if not _plan_exists(body) and not _spec_exists(body):
+            return "스펙 영역이 없다 — 착수 전 인터뷰로 스펙을 먼저 쓴다"
+        if not PP.proposals(got.get("journals") or []):
+            return "플랜 제안이 없다 — 플랜 제안(plan_propose)을 먼저 남긴다"
+    return ""
+
+
 def ask_order(issue_id, stage: str, *, getter=None, cats=None) -> None:
     """`#1273` — 인터뷰 단계·스펙 질문은 이미 기록한 단계(다시 묻기)나 바로 다음 단계만 등록한다.
 
     앞 단계 기록이 거절된 채 다음 질문을 등록하면 기록 안 된 답이 가려진다. 상태를 못 읽으면
-    등록하지 않는다(fail-closed, D1). `plan`·`decision` 등 인터뷰 밖 단계는 보지 않는다.
+    등록하지 않는다(fail-closed, D1). `plan` 은 순서를 보지 않는다. 답을 기록할 수 없는 질문은
+    등록하지 않는다(`_shut`, `#1502`). `decision` 은 보지 않는다.
     """
-    if stage not in ORDER and stage != SPEC:
+    if stage not in ORDER and stage not in (SPEC, PLAN):
         return
     got = _read(issue_id, getter or _default_getter)
+    shut = _shut(got, stage)
+    if shut:
+        raise InterviewError(f"#{issue_id} 에는 {stage} 질문의 답을 기록할 수 없다 — {shut} (#1502)")
+    if stage == PLAN:
+        return
     st = state_of(got.get("journals") or [], cats if cats is not None else IC.load())
     if stage == st.next or (stage in ORDER and stage in st.records and not st.records[stage].skipped):   # #1306 G
         return
@@ -299,10 +335,9 @@ def record(issue_id, step: str, result: str, user_answer: str, *, category: str 
     if not (user_answer or "").strip():
         raise InterviewError(f"{LABELS[step]}: 사용자 답이 비었다 — 결과를 보이고 확인받은 뒤 기록한다")
     got = _read(issue_id, getter)
-    if _plan_exists(got.get("description") or ""):
-        raise InterviewError(f"#{issue_id} 에 플랜 영역이 이미 있다 — 인터뷰가 아니라 플랜대로 진행한다")
-    if _spec_exists(got.get("description") or ""):
-        raise InterviewError(f"#{issue_id} 에 스펙 영역이 이미 있다 — 인터뷰는 끝났다. 스펙을 고치려면 write_spec")
+    shut = _shut(got, step)
+    if shut:
+        raise InterviewError(f"#{issue_id}: {shut}")
     st = state_of(got.get("journals") or [], cats)
     if step == CLASSIFY:
         if category not in cats:
@@ -422,6 +457,46 @@ def record_decision(issue_id, user_answer: str, *, answer_context: dict | None, 
             "log": [f"[interview] #{issue_id} decision 답 기록 — {got['status']} · {got['note_line']}"]}
 
 
+CLOSE_MARK = "[ax:question-closed v=1]"
+
+
+def close_question(issue_id, question_id: str, why: str, *, prompt_id: str, project: str = "", ledger_root=None,
+                   getter=None, noter=None) -> dict:
+    """답을 기록할 길이 없는 질문을 까닭과 함께 닫고 일감에 노트를 남긴다 (`#1502`).
+
+    닫는 것은 둘이다: 기록 도구가 답을 거절하는 질문(`_shut`), 닫힌 일감에 다른 세션이 남긴 질문. 그 밖은
+    거절한다 — 답을 빠뜨린 채 닫지 않는다. `prompt_id` 는 현재 턴의 입력 ID 이고 세션을 가리는 데 쓴다.
+    """
+    from master import interview_ledger as L
+    from master import tickets
+    if not (why or "").strip():
+        raise InterviewError("질문 닫기: 까닭이 비었다")
+    root = L.default_root(project) if ledger_root is None else ledger_root
+    try:
+        session = L.current_prompt(root, prompt_id)["session"]
+        q = L.unrecorded(root, issue_id, question_id)
+    except L.LedgerError as e:
+        raise InterviewError(str(e)) from e
+    got = _read(issue_id, getter or _default_getter)
+    reason = _shut(got, q["stage"])
+    if not reason:
+        if got.get("status") != tickets.CLOSED or q.get("session") == session:
+            raise InterviewError(f"질문 {question_id}({q['stage']}) 의 답은 기록할 수 있다 — 닫지 않고 그 단계의 기록 도구로 "
+                                 "기록한다")
+        reason = "닫힌 일감에 다른 세션이 남긴 질문이다"
+    try:
+        L.close_question(root, issue_id, question_id, f"{why.strip()} ({reason})")
+    except L.LedgerError as e:
+        raise InterviewError(str(e)) from e
+    try:
+        _note(issue_id, f"{CLOSE_MARK}\n**질문 닫음** — {q['question']}\n질문 {question_id} · {q['stage']}\n"
+                        f"까닭: {why.strip()}\n기록할 수 없던 까닭: {reason}", noter or _default_noter)
+    except InterviewTransportError as e:
+        raise InterviewTransportError(f"질문은 닫혔고 노트 쓰기만 실패했다 — {e}") from e
+    return {"ok": True, "issue_id": issue_id, "question_id": question_id, "stage": q["stage"], "reason": reason,
+            "log": [f"[interview] #{issue_id} {q['stage']} 질문 {question_id} 닫음 — {reason}"]}
+
+
 def _node_skip(body: str) -> str:
     """노드 일감이면 웨이파인더 질문을 생략하는 사유 한 줄, 아니면 빈 문자열 (`#1024`)."""
     from master import map_block as MB
@@ -539,10 +614,9 @@ def write_spec(issue_id, content: str, user_answer: str, *, getter=None, updater
     got = _read(issue_id, getter)
     body = got.get("description") or ""
     light_prev = _lightweight_prev(body)
-    if _plan_exists(body) and light_prev is None:
-        raise InterviewError(f"#{issue_id} 에 플랜 영역이 이미 있다 — 스펙 영역은 플랜 전에 쓴다")
-    if light_prev is not None and any(t.id == "T3" and t.state == "완료" for t in light_prev.tasks):
-        raise InterviewError(f"#{issue_id} 의 경량 플랜은 이미 마감됐다 — 재승인하지 않는다")
+    shut = _shut(got, SPEC)
+    if shut:
+        raise InterviewError(f"#{issue_id}: {shut}")
     st = state_of(got.get("journals") or [], cats)
     if st.next != SPEC:
         raise InterviewError(f"스펙 영역은 모든 단계 뒤에 쓴다 — 다음 단계는 "

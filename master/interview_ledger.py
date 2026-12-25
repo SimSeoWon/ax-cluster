@@ -354,6 +354,31 @@ def open_questions(root, issue_id=None) -> list[dict]:
     return out
 
 
+def _unrecorded(data: dict, issue_id, question_id: str) -> dict:
+    mine = [q for q in data["questions"]
+            if q["issue_id"] == int(issue_id) and q["status"] in ("open", "followup_required")]
+    q = next((q for q in mine if q["id"] == question_id), None)
+    if q is None:
+        left = ", ".join(f"{q['id']}({q['stage']})" for q in mine) or "없음"
+        raise LedgerError(f"#{int(issue_id)} 에 열린 질문 {question_id!r} 이 없다 — 열린 질문: {left}")
+    return q
+
+
+def unrecorded(root, issue_id, question_id: str) -> dict:
+    """그 일감에서 답이 확정되지 않은 질문 하나 (`#1502`). 없으면 열린 질문 번호를 실어 `LedgerError`."""
+    with _locked(root):
+        return dict(_unrecorded(_load(root), issue_id, question_id))
+
+
+def close_question(root, issue_id, question_id: str, why: str) -> None:
+    """답 없이 질문을 닫고 까닭을 적는다 (`#1502`). 닫아도 되는지는 부르는 쪽(`interview.close_question`)이 정한다."""
+    with _locked(root):
+        data = _load(root)
+        _unrecorded(data, issue_id, question_id).update(status="closed", closed_at=_now(),
+                                                        closed_why=_text(why, "까닭"))
+        _save(root, data)
+
+
 # ── 입력 장부 ────────────────────────────────────────────────────────────────
 
 PROMPT_KINDS = ("input", "choice")    # #1340 — 채팅 입력 · 선택지 창(AskUserQuestion) 선택
