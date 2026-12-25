@@ -181,7 +181,7 @@ class RagCallerTests(unittest.TestCase):
                 seen.append(search_log.current_context())
                 return "registered"
 
-            with patch.object(register, "_check_targets"), \
+            with patch.object(register, "_check_targets"), patch.object(register, "_need_items"), \
                     patch.object(register, "_prepare_specs", side_effect=prepare), \
                     patch.object(register, "create_work", return_value="work-1"), \
                     patch.object(register, "_register_after_create", side_effect=after):

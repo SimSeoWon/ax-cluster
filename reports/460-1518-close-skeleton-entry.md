@@ -26,6 +26,9 @@
 `tests/e2e/1381/rig.py` · `test_requester_apply.py` · `test_main_apply.py` · `test_requester_close.py` 는 티켓 없는 작업을
 등록으로 만들던 검사라 큐에 직접 넣게 바꿨다. 고치기 전에 묻지 않았고, 나중에 알리고 동의받았다.
 `test_doc_sync_apply.py` 는 동의받은 뒤 새 흐름도의 문장으로 고쳤다.
+첫 전체 검사에서 `test_project_profile.py` · `test_rag_callers.py` · `test_heuristic_loop.py` 가 걸렸다. 모두 작업 항목 없이
+등록하던 검사다. 동의받은 뒤 앞의 것은 작업 항목을 넣고, 뒤의 둘은 그 검사 안에서만 새 거절을 껐다.
+`test_heuristic_loop.py` 는 옛 골조 생성만 보므로 ②에서 옛 코드와 함께 지운다.
 
 ## 확인
 

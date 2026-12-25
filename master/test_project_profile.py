@@ -181,6 +181,7 @@ def test_index_only_kind(tmp):
 def test_code_kind(tmp):
     print("\n⑩ 🔴 `kind: code` — UE 가 아닌 소스에 분산 작업 (`#695`)")
     from master.work.register import RegisterError, TaskSpec, improve_work, register_work
+    ITEMS = [{"id": "A1"}]                    # 작업 항목이 있어야 이 판정까지 온다 (#1518)
 
     class _Paths:
         name = "C"
@@ -223,8 +224,8 @@ def test_code_kind(tmp):
         check("  unreal 은 확장자 게이트가 없다 (종전 그대로)",
               PF.target_violations("U", ["Source/A.cpp"]) == [])
 
-        ok_spec = TaskSpec(stem="a", target_files=["webui/a.py"])
-        bad_spec = TaskSpec(stem="b", target_file="src/b.cpp", header_file="src/b.hpp")
+        ok_spec = TaskSpec(stem="a", target_files=["webui/a.py"], items=ITEMS)
+        bad_spec = TaskSpec(stem="b", target_file="src/b.cpp", header_file="src/b.hpp", items=ITEMS)
         try:
             register_work("제목", [ok_spec, bad_spec], paths=_Paths(), target_repo="x")
             check("🔴 등록 — .py 밖 조각이 섞이면 거절", False, "예외가 안 났다")
@@ -256,6 +257,7 @@ def test_unreal_py_and_submodules(tmp):
     from master.context_search.paths import SourceScope
     from master.work import register as R
     from master.work.register import RegisterError, TaskSpec, improve_work, register_work
+    ITEMS = [{"id": "A1"}]                    # 작업 항목이 있어야 이 판정까지 온다 (#1518)
 
     ov = "텍스트로 애니메이션 모션을 만드는 언리얼 플러그인이다 " + "설명 " * 10
     with _Tmp(tmp):
@@ -287,8 +289,8 @@ def test_unreal_py_and_submodules(tmp):
         check("  `\\` 구분자·앞의 `./` 를 맞춰 비교한다",
               len(b) == 2 and "서브모듈 `vendor/kimodo.cpp`" in b[0] and "`#771` B 보류" in b[0], str(b))
 
-        spec_sub = TaskSpec(stem="s", target_file="vendor/kimodo.cpp/src/m.cpp")
-        spec_ok = TaskSpec(stem="a", target_file="Source/A.cpp")
+        spec_sub = TaskSpec(stem="s", target_file="vendor/kimodo.cpp/src/m.cpp", items=ITEMS)
+        spec_ok = TaskSpec(stem="a", target_file="Source/A.cpp", items=ITEMS)
         err = io.StringIO()
         try:
             with contextlib.redirect_stderr(err):
@@ -307,7 +309,7 @@ def test_unreal_py_and_submodules(tmp):
             check("🔴 개선요청도 서브모듈 게이트를 탄다", "서브모듈" in str(e), str(e)[:160])
         try:
             with contextlib.redirect_stderr(io.StringIO()):
-                improve_work("w1", [TaskSpec(stem="p", target_file="Tools/t.py")], round=2, paths=P)
+                improve_work("w1", [TaskSpec(stem="p", target_file="Tools/t.py", items=ITEMS)], round=2, paths=P)
             check("🔴 개선요청도 unreal `.py` 를 거절한다", False, "예외가 안 났다")
         except RegisterError as e:
             check("🔴 개선요청도 unreal `.py` 를 거절한다", "kind: unreal" in str(e), str(e)[:160])
@@ -330,7 +332,7 @@ def test_unreal_py_and_submodules(tmp):
         err = io.StringIO()
         try:
             with contextlib.redirect_stderr(err):
-                improve_work("w1", [TaskSpec(stem="c", target_file="cfg/sub/x.cpp")], round=2, paths=P2)
+                improve_work("w1", [TaskSpec(stem="c", target_file="cfg/sub/x.cpp", items=ITEMS)], round=2, paths=P2)
             check("  못 읽어도 config 서브모듈은 거절", False, "예외가 안 났다")
         except RegisterError as e:
             check("  못 읽어도 config 서브모듈은 거절", "cfg/sub" in str(e), str(e)[:160])

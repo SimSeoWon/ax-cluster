@@ -212,6 +212,7 @@ def test_accrued_reaches_the_next_prompt() -> None:
 
 
 def main() -> int:
+    REG._need_items = lambda specs: None       # 옛 등록은 닫혔다(#1518). 남은 옛 코드를 지울 때 이 파일도 지운다
     for fn in (test_questions_reach_the_result, test_answers_accrue_with_scope,
                test_once_reaches_this_skeleton_only, test_accrual_is_before_skeleton,
                test_bad_input_does_not_block_registration,
