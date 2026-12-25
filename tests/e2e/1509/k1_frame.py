@@ -2,6 +2,7 @@
 
 작은 시험 스크립트를 임시 폴더에 만들어 실제 프로세스로 돌린다. 긴 단계는 표시 파일에 글자 하나를 더하는 것으로 대신한다.
 연결은 이 PC 의 닫힌 포트로만 시험한다. 다른 PC, Redmine, 운영 장부는 쓰지 않는다.
+이름 대조를 보려고 #1498 의 시험을 불러오므로 이 스크립트도 틀로 돈다.
 """
 from __future__ import annotations
 
@@ -19,7 +20,9 @@ os.environ.setdefault("AX_PROJECTS_ROOT", "/home/sim/ax-cluster")
 
 from master import case_run as CR                   # noqa: E402
 from master import interview_ledger as IL           # noqa: E402
-from master import live_test as T                   # noqa: E402
+from master import live_test                        # noqa: E402
+
+T = live_test
 
 SCRIPT = '''import os, sys
 from pathlib import Path
@@ -63,8 +66,9 @@ class Box:
         return path
 
     def run(self, path: Path, *args: str) -> tuple[int, str]:
+        env = {k: v for k, v in os.environ.items() if k != T.CHILD}     # 안쪽 시험은 처음부터 돈다
         r = subprocess.run([sys.executable, "-B", str(path), *args], capture_output=True, text=True,
-                           env={**os.environ, "LIVE_ROOT": str(self.root)}, timeout=120)
+                           env={**env, "LIVE_ROOT": str(self.root)}, timeout=120)
         return r.returncode, r.stdout + r.stderr
 
     @staticmethod
@@ -84,12 +88,14 @@ def names_1498() -> tuple[list, list]:
     return T.missing_names(text, vars(module)), T.missing_names(wrong, vars(module))
 
 
-def main() -> int:
-    rows = []
+def collect() -> dict[str, bool]:
+    """경우마다 명세와 같은가."""
+    rows = {}
 
     def see(name: str, ok, why="") -> None:
-        rows.append(bool(ok))
-        print(f"{'맞음' if ok else '안 됨'} · {name}" + (f" · {str(why)[-400:]}" if not ok else ""))
+        rows[name] = bool(ok)
+        if not ok:
+            print(f"{name} · {str(why)[-400:]}")
 
     with tempfile.TemporaryDirectory() as td:
         box = Box(td)
@@ -163,8 +169,8 @@ def main() -> int:
         case = SimpleNamespace(id="K9", level="E2E", command="seq 1 40; exit 1", expect="끝")
         r = CR.run([case], cwd=td, keep=box.root / "cases")[0]
         see("실패한 케이스의 전체 로그를 남김", len(r["tail"]) == CR.TAIL and Path(r["log"]).read_text().startswith("1\n2\n"), r)
-    print(f"{sum(rows)}/{len(rows)}")
-    return 0 if all(rows) else 1
+    print(f"{sum(rows.values())}/{len(rows)}")
+    return rows
 
 
 def refused(call, word: str) -> bool:
@@ -176,4 +182,4 @@ def refused(call, word: str) -> bool:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(live_test.main(__file__, [], collect, dict, done="모든 경우가 명세와 같다"))
