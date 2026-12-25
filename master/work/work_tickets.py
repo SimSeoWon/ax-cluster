@@ -5,7 +5,7 @@
 
     등록        관계 있는 조각을 한 태스크로 묶음 → 부모 일감 → 사이클 1 「준비」 → 태스크 → 분산작업 브랜치
     0단계       초안만 보인다 → 확정한 초안과 같으면 등록한다 (`#1396`, 판정은 `prefill`)
-    파견 직전   하위 티켓 → 섹션에 시작 리비전과 하위 일감 → 태스크에 티켓 번호 → 사이클 「진행 중」
+    파견 직전   하위 티켓 → 섹션에 시작 리비전과 하위 일감 → 태스크에 티켓 번호 → 사이클 「진행 중」 → 부모 일감 「진행」
 
 [중요] 티켓을 못 만들면 파견하지 않는다. 다시 부르면 이미 만든 티켓을 쓰고 이어 간다.
 [중요] 조각의 배정과 재시도 상태는 큐가 기준이다. 머지와 버리기는 `prefill_close`, 되돌리기는 `cycle_revert`, 정리는
@@ -35,6 +35,7 @@ ITEM_TEXT = ("id", "type", "kind", "target", "todo")
 ITEM_FIELDS = (*ITEM_TEXT, "files", "code")
 OPINION_HEAD = "이 일을 하게 된 사용자 의견"
 _CLOSED = ("submitted", "verified", "failed", "cancelled")
+WAITING, STARTED = "신규", "진행"                        # 부모 일감의 Redmine 상태 (`#1500`)
 
 
 class WorkTicketError(RuntimeError):
@@ -474,8 +475,27 @@ def _publish_child(rm, child: TB.Child, *, title: str, project: str, version: st
     return got["id"]
 
 
+def _show_started(rm, issue: int) -> None:
+    """부모 일감이 「신규」면 「진행」으로 바꾼다 (`#1500`). 보여 주는 상태일 뿐이라 못 바꿔도 파견을 막지 않는다.
+
+    「신규」가 아니면 두어, 사람이 옮겨 둔 상태를 덮지 않는다. 못 바꾼 것은 다음 파견이 다시 한다.
+    """
+    try:
+        got = rm.get_issue(issue)
+        why = str(got.get("error") or "")
+        if not why:
+            if got.get("status") != WAITING:
+                return
+            said = str(rm.update_issue(issue, status_name=STARTED))
+            why = said if said.startswith("[주의]") else ""
+    except Exception as e:                                # noqa: BLE001 — 표시를 못 바꿔도 일은 시작한다
+        why = f"{type(e).__name__}: {e}"
+    print(f"[work_tickets] 부모 일감 #{issue} " + (f"상태를 「{STARTED}」으로 바꾸지 못했다 — {why} · 파견은 계속한다" if why
+                                               else f"「{WAITING}」 → 「{STARTED}」"), file=sys.stderr, flush=True)
+
+
 def _start(rm, call, issue: int, cycle: CB.Cycle, tasks: dict) -> None:
-    """태스크마다 티켓 번호를 큐에 적고 사이클을 「진행 중」으로 바꾼다. 이미 한 것은 건너뛴다."""
+    """태스크마다 티켓 번호를 큐에 적고 사이클과 부모 일감을 진행 중으로 바꾼다. 이미 한 것은 건너뛴다."""
     for w in cycle.works:
         task = tasks.get(w.branch)
         if task and int(task.get("ticket_id") or 0) != w.issue:
@@ -486,6 +506,7 @@ def _start(rm, call, issue: int, cycle: CB.Cycle, tasks: dict) -> None:
         saved = CB.save(issue, lambda old: CB.revise(old, state=CB.RUNNING), rm=rm)
         if not saved["ok"]:
             raise WorkTicketError(f"부모 일감 #{issue} 의 사이클을 「{CB.RUNNING}」으로 바꾸지 못했다 — {saved['why']}")
+    _show_started(rm, issue)
 
 
 def open_cycle(paths, work_id: str, *, call, rm) -> str | None:

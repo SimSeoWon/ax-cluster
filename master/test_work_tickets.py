@@ -5,11 +5,12 @@
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -636,6 +637,43 @@ def test_dispatch_resume():
         rig.push_base(wid)
         got = dispatched(rig, rm, wid)
         check("먼저 만든 티켓의 기준이 다르면 멈춘다", "작업 위치가 지금과 다르다" in got.get("reason", ""), str(got))
+
+
+def test_root_status():
+    """첫 파견 때 「신규」인 부모만 「진행」으로 바꾼다 (`#1500`)."""
+    def root(rm) -> str:
+        return rm.issues[101]["status"]
+
+    with running() as (rig, rm):
+        wid = rig.register(specs(), redmine=rm).work_id
+        check("등록만 하면 신규", root(rm) == "신규", root(rm))
+        rm.fail_at = 3
+        dispatched(rig, rm, wid)
+        check("하위 티켓을 못 만들면 신규", root(rm) == "신규", root(rm))
+        dispatched(rig, rm, wid)
+        check("첫 파견 때 진행", root(rm) == "진행", root(rm))
+        check("하위 티켓의 상태는 그대로", [i["status"] for i in rm.issues.values() if i["parent"]] == ["신규", "신규"])
+        rm.issues[101]["status"] = "검토"
+        dispatched(rig, rm, wid)
+        check("사람이 옮긴 상태는 덮지 않는다", root(rm) == "검토", root(rm))
+
+    def refused(*_a, **_kw):
+        return "[주의] HTTP 500"
+
+    def broken(*_a, **_kw):
+        raise OSError("끊김")
+
+    for name, bad, needle in (("Redmine 이 거절", refused, "HTTP 500"), ("Redmine 이 끊김", broken, "OSError: 끊김")):
+        with running() as (rig, rm):
+            wid, real, err = rig.register(specs(), redmine=rm).work_id, rm.update_issue, io.StringIO()
+            rm.update_issue = lambda iid, **kw: bad() if kw.get("status_name") else real(iid, **kw)
+            with redirect_stderr(err):
+                got = dispatched(rig, rm, wid)
+            check(f"{name} — 파견은 계속한다", got["dispatched"] and root(rm) == "신규", str(got))
+            check(f"{name} — 까닭이 로그에 남는다", needle in err.getvalue() and "파견은 계속한다" in err.getvalue(), err.getvalue())
+            rm.update_issue = real
+            dispatched(rig, rm, wid)
+            check(f"{name} — 다음 파견이 다시 한다", root(rm) == "진행", root(rm))
 
 
 def test_dispatch_refusals():
