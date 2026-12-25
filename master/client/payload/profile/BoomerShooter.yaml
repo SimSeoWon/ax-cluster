@@ -1,0 +1,9 @@
+engine: Unreal Engine
+engine_decided: true
+engine_version: '5.8'
+genre: 부머 슈터 (둠·볼트건풍 2.5D)
+kind: unreal
+language: C++ 중심 · 에디터·Blender용 Python
+notes: overview 는 2026-12-26 사용자 확인 초안
+overview: 둠이나 워해머 볼트건 스타일의 언리얼 부머 슈팅 게임. ax-comfy로 만든 3D 모델을 2D 스프라이트로 변환한 리소스를 쓴다.
+purpose: game
