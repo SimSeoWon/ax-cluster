@@ -125,6 +125,7 @@ class InterviewPromptReq(BaseModel):
     session: str = ""
     source: str = ""
     kind: str = "input"            # #1340 — "choice" = 선택지 창(AskUserQuestion) 선택
+    master: bool = False           # #1493 — 마스터 세션의 입력. 마운트와 무관하게 AXCluster 장부에도 적는다
 
 
 class InterviewStopReq(BaseModel):
@@ -133,6 +134,7 @@ class InterviewStopReq(BaseModel):
     project: str = ""
     session: str = ""
     stop_hook_active: bool = False
+    master: bool = False                    # #1493 — 마스터 세션. AXCluster 의 잠금·장부로 판정한다
     seen: list[str] = []                    # #1343 R1121-56 — Stop 훅이 출력한 가드 실패 고지 ID(표시 확인)
 
 
@@ -321,20 +323,37 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
 
     @app.post("/api/v1/interview/prompt")
     def interview_prompt_ep(req: InterviewPromptReq):
-        """입력 장부 한 건(`#1040`). [주의] 로그에는 길이만 — 원문은 장부에만 남는다."""
-        from .. import interview_ledger
+        """입력 장부 한 건(`#1040`). [주의] 로그에는 길이만 — 원문은 장부에만 남는다.
+
+        `#1493` — 마스터 세션(`master`)의 입력은 AXCluster 장부에 늘 적고, 태그가 마운트와 맞는 게임 프로젝트면
+        같은 번호로 그 장부에도 적는다. 게임 장부에만 적지 못했으면 `mounted_why` 로 까닭을 돌려준다.
+        """
+        from .. import interview_ledger as IL
         bad, project = ctx._mount_gate(req.project, require=True)
-        if bad:
+        if bad and not req.master:
             return bad
-        p = project or req.project.strip()
-        try:
-            got = interview_ledger.record_prompt(interview_ledger.default_root(p), req.text,
-                                                 session=req.session, source=req.source,
-                                                 kind=req.kind)
-        except Exception as e:                               # noqa: BLE001
-            got = {"ok": False, "why": f"{type(e).__name__}: {e}"}
-        _tq_log(f"[ledger] prompt project={p} source={req.source or '-'} kind={req.kind} len={len(req.text)} → ok={got.get('ok')}",
-                root)
+
+        def put(p, prompt_id=""):
+            try:
+                got = IL.record_prompt(IL.default_root(p), req.text, session=req.session, source=req.source,
+                                       kind=req.kind, prompt_id=prompt_id)
+            except Exception as e:                           # noqa: BLE001
+                got = {"ok": False, "why": f"{type(e).__name__}: {e}"}
+            _tq_log(f"[ledger] prompt project={p} source={req.source or '-'} kind={req.kind} len={len(req.text)} "
+                    f"master={req.master} → ok={got.get('ok')}", root)
+            return got
+
+        if not req.master:
+            return put(project or req.project.strip())
+        got = put(IL.HOME_PROJECT)
+        if bad:
+            why = str(bad.get("status") or "not_mounted")
+            _tq_log(f"[ledger] prompt tag={req.project.strip() or '-'} master=True → {why}", root)
+            return {**got, "mounted_why": f"{req.project.strip() or '태그 없음'} {why}"}
+        if project and project != IL.HOME_PROJECT:
+            also = put(project, got.get("id", ""))
+            if not also.get("ok"):
+                got["mounted_why"] = f"{project} {also.get('why', '')}"
         return got
 
     def _said(op, req, fn):
@@ -363,10 +382,13 @@ def register(app: FastAPI, ctx: ServerContext) -> None:
     def interview_stop_ep(req: InterviewStopReq):
         """멈춤 판정(`#1040` ②) — 잠금 활성 + 판정 resume/next + 정당 사유 없음이면 block. 오류는 막지 않는다."""
         from .. import interview_ledger, issue_lock, plan_tools
-        bad, project = ctx._mount_gate(req.project, require=True)
-        if bad:
-            return {**bad, "block": False}
-        p = project or req.project.strip()
+        if req.master:                                       # #1493 — 마스터 일감은 마운트와 무관하다
+            p = interview_ledger.HOME_PROJECT
+        else:
+            bad, project = ctx._mount_gate(req.project, require=True)
+            if bad:
+                return {**bad, "block": False}
+            p = project or req.project.strip()
         if req.seen:                                         # 표시 확인 — 판정 없이 보인 것으로만 적는다
             try:
                 n_seen = interview_ledger.guard_seen(interview_ledger.default_root(p), req.session, req.seen)

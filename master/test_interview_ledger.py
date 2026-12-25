@@ -150,11 +150,17 @@ def t_gate_switch():
         def __init__(self, raw):
             self.raw = raw
 
-        def config_of(self, _):
+        active = "NS"
+
+        def config_of(self, name):
+            self.asked = name
             return self
 
     check("관문 기본 꺼짐", L.gate_enabled(registry=R({})) is False)
     check("관문 enforce", L.gate_enabled(registry=R({"interview_gate": "enforce"})) is True)
+    reg = R({})
+    L.gate_enabled(registry=reg)
+    check("[중요] #1493 빈 프로젝트는 마운트가 아니라 장부와 같은 AXCluster", reg.asked == L.HOME_PROJECT, reg.asked)
 
 
 def t_record_gate(root):

@@ -482,6 +482,33 @@ def test_ledger_routes_live() -> None:
         r = c.post("/api/v1/interview/stop", json={"session": "s"}, headers=H)
         check("멈춤 판정 — 태그 없음 → 거절이지만 block False(fail-open)",
               r.json().get("status") == "no_project_tag" and r.json().get("block") is False, r.text[:200])
+        (proots / "NS").mkdir()
+        books = {n: proots / n / "interview_ledger.json" for n in ("AXCluster", "NS")}
+
+        def ids():
+            return {n: [x["id"] for x in json.loads(p.read_text(encoding="utf-8"))["prompts"]] if p.is_file() else []
+                    for n, p in books.items()}
+
+        def mount(name):
+            (proots / "projects.yaml").write_text(
+                f"version: 1\nactive: {name}\nprojects:\n- AXCluster\n- NS\n", encoding="utf-8")
+
+        mount("NS")
+        said = {"project": "NS", "session": "m", "text": "진행해"}
+        j = c.post("/api/v1/interview/prompt", json={**said, "master": True}, headers=H).json()
+        check("[중요] #1493 마스터 입력 — 두 장부에 같은 번호", j.get("ok") and ids()["AXCluster"][-1] == j["id"]
+              and ids()["NS"] == [j["id"]], str(j))
+        before = ids()["AXCluster"]
+        j = c.post("/api/v1/interview/prompt", json=said, headers=H).json()
+        check("[중요] #1493 마스터가 아니면 태그 프로젝트에만", ids()["AXCluster"] == before
+              and ids()["NS"][-1] == j["id"], str(j))
+        j = c.post("/api/v1/interview/stop", json={"project": "NS", "session": "m", "master": True}, headers=H).json()
+        check("#1493 마스터 멈춤 판정은 NS 마운트에서도 AXCluster 관문으로", "활성 일감 없음" in j.get("reason", ""), str(j))
+        mount("AXCluster")
+        n = len(ids()["NS"])
+        j = c.post("/api/v1/interview/prompt", json={**said, "master": True}, headers=H).json()
+        check("[중요] #1493 태그가 어긋나도 AXCluster 에는 적고 까닭을 준다", j.get("ok") and "NS" in j.get("mounted_why", "")
+              and ids()["AXCluster"][-1] == j["id"] and len(ids()["NS"]) == n, str(j))
         for path, body in (("/api/v1/interview/ask", ask), ("/api/v1/interview/answer", answer),
                            ("/api/v1/interview/prompt", {"project": "AXCluster", "text": "x"}),
                            ("/api/v1/interview/stop", {"project": "AXCluster"})):

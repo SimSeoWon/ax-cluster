@@ -18,6 +18,8 @@
   stderr 한 줄. 관문이 켜진 프로젝트에서는 장부가 비어 기록이 거절되므로 실패가 조용히 묻히지 않는다.
 - 성공하면 모델 컨텍스트에 현재 턴의 입력 장부 ID만 전달한다. 사용자 원문은 장부에 남긴다.
 - 마스터 자신은 배달된 `.ax/lib` 이 없다 → `--root`(ax-client 설정 디렉토리)를 받고 저장소의 클라를 쓴다.
+- `#1493` — `--root` 는 마스터 설치에만 붙는다. 그때 요청에 `master: true` 를 실어 서버가 마운트와 무관하게
+  AXCluster 장부에 적게 하고, 적지 못한 까닭을 `additionalContext` 에 사실 한 줄로 보인다. 배달된 훅은 종전 그대로다.
 - `#1072` 리뷰 큐 인증 대기 — 상태 파일(`review_queue.AUTH_HOLD_DEFAULT` 와 같은 자리)이 있으면 사실 한 줄을
   같은 `additionalContext` 에 덧붙인다. 그 파일은 리뷰 큐가 도는 마스터에만 생기므로 워커·`.33` 에서는 출력이 없다.
   [중요] 자동 경로 글이라 **사실만** 싣는다 — 명령형을 쓰면 세션이 주입으로 거부한다(리포트 60).
@@ -84,6 +86,22 @@ def _load_client(root: Path):
     raise RuntimeError(f"클라가 없다 ({lib} · {REPO_CLIENT})")
 
 
+def post(client, root: Path, path: str, payload: dict, *, master: bool):
+    """8101 호출 — 마스터 세션이면 `master` 를 싣는다(#1493).
+
+    이 훅은 저장소 파일이라 마감 직후 재기동 전에는 그 칸을 모르는 옛 서버(422)를 만난다 — 그때만 빼고 다시 보낸다.
+    """
+    api = client.queue_api(root)
+    if not master:
+        return api("POST", path, payload)
+    try:
+        return api("POST", path, {**payload, "master": True})
+    except Exception as e:                              # noqa: BLE001
+        if "→ 422" not in str(e):
+            raise
+        return api("POST", path, payload)
+
+
 def choice_text(data: dict) -> str:
     """선택지 창(AskUserQuestion) PostToolUse 입력에서 사람이 고른 글을 꺼낸다(#1340).
 
@@ -124,22 +142,30 @@ def main(argv=None, stdin=None) -> int:
         from hook_paths import checkout_root           # noqa: PLC0415
         root = checkout_root(data.get("cwd"))
     lines = []
+    master = bool(opts.get("root"))
+
+    def failed(head: str, why: str) -> None:
+        print(f"[입력 장부] {head} — {why}", file=sys.stderr)
+        if master:                                      # #1493 — stderr 는 세션에 보이지 않는다
+            lines.append(f"AX 입력 장부: {head} — {why}")
+
     try:
         client = _load_client(root)
         client.HTTP_TIMEOUT = HTTP_TIMEOUT_SEC
-        got = client.queue_api(root)("POST", "/api/v1/interview/prompt", {
+        got = post(client, root, "/api/v1/interview/prompt", {
             "text": text, "session": str(data.get("session_id") or ""),
-            "source": opts.get("source") or "claude", **({"kind": "choice"} if choice else {})})
+            "source": opts.get("source") or "claude", **({"kind": "choice"} if choice else {})}, master=master)
         if isinstance(got, dict) and got.get("ok"):
             prompt_id = got.get("id")
             if isinstance(prompt_id, str) and prompt_id and data.get("session_id"):
                 lines.append(f"AX interview prompt_id for this {'choice' if choice else 'user turn'}: {prompt_id}")
+            if got.get("mounted_why"):
+                failed("마운트된 프로젝트 장부에는 기록 안 됨", str(got["mounted_why"])[:160])
         else:
             why = got.get("why") or got.get("status") if isinstance(got, dict) else got
-            print(f"[입력 장부] 기록 안 됨 — {str(why)[:160]}", file=sys.stderr)
+            failed("기록 안 됨", str(why)[:160])
     except Exception as e:                              # noqa: BLE001 — fail-open
-        print(f"[입력 장부] 건너뜀 — {str(e).splitlines()[0][:160] if str(e) else type(e).__name__}",
-              file=sys.stderr)
+        failed("건너뜀" if not master else "기록 안 됨", str(e).splitlines()[0][:160] if str(e) else type(e).__name__)
     notice = "" if choice else auth_notice()
     if notice:
         lines.append(notice)

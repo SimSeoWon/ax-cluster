@@ -30,7 +30,7 @@ from pathlib import Path
 HTTP_TIMEOUT_SEC = 15
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from prompt_ledger import _args, _load_client       # noqa: E402 — 같은 배선(클라 찾기·--root)을 쓴다
+from prompt_ledger import _args, _load_client, post       # noqa: E402 — 같은 배선(클라 찾기·--root)을 쓴다
 
 
 # 일감을 바꾸는 도구 — 이름 끝의 `_tool` 은 있어도 없어도 같다(마스터 ax-projects · 요청자 ax-client)
@@ -112,14 +112,14 @@ def _session_touched(data: dict, issue_id) -> bool:
     return False
 
 
-def _ack(client, root, data: dict, got) -> None:
+def _ack(client, root, data: dict, got, master: bool = False) -> None:
     """출력한 가드 실패 고지를 서버에 「보였다」로 돌려준다 — 실패하면 다음 Stop 에 다시 실린다 (R1121-56)."""
     ids = got.get("guard_notice_ids") if isinstance(got, dict) else None
     if not isinstance(ids, list) or not ids:
         return
     try:
-        client.queue_api(root)("POST", "/api/v1/interview/stop", {
-            "session": str(data.get("session_id") or ""), "seen": [str(i) for i in ids]})
+        post(client, root, "/api/v1/interview/stop", {
+            "session": str(data.get("session_id") or ""), "seen": [str(i) for i in ids]}, master=master)
     except Exception as e:                              # noqa: BLE001 — fail-open
         print(f"[멈춤 판정] 고지 표시 확인 실패 — 다음 Stop 에 다시 보인다: {type(e).__name__}", file=sys.stderr)
 
@@ -135,11 +135,13 @@ def main(argv=None, stdin=None) -> int:
     else:
         from hook_paths import checkout_root           # noqa: PLC0415
         root = checkout_root(data.get("cwd"))
+    master = bool(opts.get("root"))                     # #1493 — --root 는 마스터 설치에만 붙는다
     try:
         client = _load_client(root)
         client.HTTP_TIMEOUT = HTTP_TIMEOUT_SEC
-        got = client.queue_api(root)("POST", "/api/v1/interview/stop", {
-            "session": str(data.get("session_id") or ""), "stop_hook_active": bool(data.get("stop_hook_active"))})
+        got = post(client, root, "/api/v1/interview/stop", {
+            "session": str(data.get("session_id") or ""), "stop_hook_active": bool(data.get("stop_hook_active"))},
+            master=master)
     except Exception as e:                              # noqa: BLE001 — fail-open
         print(f"[멈춤 판정] 건너뜀 — {str(e).splitlines()[0][:160] if str(e) else type(e).__name__}",
               file=sys.stderr)
@@ -150,7 +152,7 @@ def main(argv=None, stdin=None) -> int:
         print(f"[멈춤 판정] #{got.get('issue_id')} 을 다룬 기록이 이 세션에 없다 — 막지 않음", file=sys.stderr)
         if notice:                                      # R1121-45 — 막지 않아도 가드 실패 고지는 보인다
             print(json.dumps({"systemMessage": notice}), flush=True)
-            _ack(client, root, data, got)
+            _ack(client, root, data, got, master)
         return 0
     if isinstance(got, dict) and got.get("block"):
         # ensure_ascii — 윈도우 콘솔(CP949)에서 한글 print 가 죽지 않게 \u 로 내보낸다(JSON 으로는 같다)
@@ -159,7 +161,7 @@ def main(argv=None, stdin=None) -> int:
     elif notice:                                        # #1339 ④ — 가드가 판정 실패로 통과시킨 사실을 사람에게 보인다
         print(json.dumps({"systemMessage": notice}), flush=True)
     if notice:
-        _ack(client, root, data, got)
+        _ack(client, root, data, got, master)
     return 0
 
 

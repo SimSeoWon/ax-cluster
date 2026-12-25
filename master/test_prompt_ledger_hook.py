@@ -34,6 +34,10 @@ def queue_api(root):
         mode = os.environ.get("FAKE_MODE", "ok")
         if mode == "raise":
             raise RuntimeError("[미연결] 마스터에 닿지 않는다")
+        if mode == "old" and "master" in payload:
+            raise RuntimeError("[서버] POST x → 422: extra_forbidden")
+        if mode == "partial":
+            return {"ok": True, "id": "test-prompt", "mounted_why": "NS not_mounted"}
         if mode == "refuse":
             return {"ok": False, "status": "not_mounted"}
         if mode == "block":
@@ -61,14 +65,15 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 
 def run(root: Path, payload, mode: str = "ok", extra=(), hook: Path = HOOK,
-        hold: Path | None = None) -> tuple[subprocess.CompletedProcess, dict]:
+        hold: Path | None = None, master: bool = True) -> tuple[subprocess.CompletedProcess, dict]:
     calls = root / "calls.json"
     calls.unlink(missing_ok=True)
     Path(str(calls) + ".seen").unlink(missing_ok=True)
     env = {"CALLS": str(calls), "FAKE_MODE": mode, "PATH": "/usr/bin:/bin", "PYTHONIOENCODING": "utf-8",
            # `#1072` 검사는 실제 홈의 인증 대기 파일을 읽지 않는다
            "AX_REVIEW_AUTH_HOLD": str(hold or (root / "no-auth-hold.json"))}
-    p = subprocess.run([sys.executable, "-I", str(hook), "--root", str(root), *extra],
+    where = ("--root", str(root)) if master else ()
+    p = subprocess.run([sys.executable, "-I", str(hook), *where, *extra],
                        input=payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False),
                        capture_output=True, text=True, env=env, timeout=30)
     return p, (json.loads(calls.read_text(encoding="utf-8")) if calls.is_file() else {})
@@ -149,7 +154,7 @@ def t_auth_notice_1072(root: Path) -> None:
     check("#1072 고지에 명령형 없음", not any(w in ctx for w in ("하세요", "하라", "해라", "please", "Please")), ctx)
     p, _ = run(root, {"prompt": "x"}, mode="raise", hold=hold)
     ctx = json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"] if p.stdout.strip() else ""
-    check("#1072 장부 실패여도 고지는 싣는다(fail-open)", p.returncode == 0 and ctx.startswith("AX 리뷰 큐 상태:")
+    check("#1072 장부 실패여도 고지는 싣는다(fail-open)", p.returncode == 0 and "AX 리뷰 큐 상태:" in ctx
           and "인증 만료" in ctx, p.stdout)
     hold.write_text("{깨짐", encoding="utf-8")
     p, _ = run(root, {"prompt": "다음", "session_id": "s-3"}, hold=hold)
@@ -157,7 +162,32 @@ def t_auth_notice_1072(root: Path) -> None:
           == "AX interview prompt_id for this user turn: test-prompt", p.stdout)
     hold.write_text(json.dumps({"reviewers": {}}), encoding="utf-8")
     p, _ = run(root, {"prompt": "x"}, mode="raise", hold=hold)
-    check("#1072 대기 없음 + 장부 실패 → stdout 0", p.stdout.strip() == "", p.stdout)
+    ctx = json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"] if p.stdout.strip() else ""
+    check("#1072·#1493 대기 없음 + 장부 실패 → 까닭 한 줄만", ctx.startswith("AX 입력 장부: 기록 안 됨 — ")
+          and "\n" not in ctx, p.stdout)
+
+
+def t_master_1493(root: Path) -> None:
+    """`#1493` — --root(마스터)만 master 칸을 싣고 까닭을 보인다. 배달된 훅은 종전 그대로다."""
+    ask = {"prompt": "말", "session_id": "s-m", "cwd": str(root)}
+    _, call = run(root, ask)
+    check("[중요] #1493 마스터 훅은 master 를 싣는다", call.get("payload", {}).get("master") is True, str(call))
+    p, _ = run(root, ask, mode="refuse")
+    check("[중요] #1493 거절 까닭이 세션에 보인다",
+          "AX 입력 장부: 기록 안 됨 — not_mounted" in json.loads(p.stdout or "{}").get(
+              "hookSpecificOutput", {}).get("additionalContext", ""), p.stdout + p.stderr)
+    p, _ = run(root, ask, mode="partial")
+    ctx = json.loads(p.stdout or "{}").get("hookSpecificOutput", {}).get("additionalContext", "")
+    check("#1493 게임 장부에만 못 적으면 번호와 까닭을 함께 보인다", "test-prompt" in ctx and "NS not_mounted" in ctx, ctx)
+    _, call = run(root, ask, mode="old")
+    check("#1493 옛 서버(422)면 master 를 빼고 다시 보낸다",
+          call.get("payload", {}).get("text") == "말" and "master" not in call["payload"], str(call))
+    for hook, payload in ((HOOK, ask), (STOP, {"session_id": "s-m", "cwd": str(root)})):
+        _, call = run(root, payload, hook=hook, master=False)
+        check(f"[중요] #1493 배달된 {hook.name} 은 master 를 싣지 않는다",
+              call and "master" not in call["payload"], str(call))
+    p, _ = run(root, ask, mode="refuse", master=False)
+    check("#1493 배달된 훅의 거절은 stderr 에만", p.stdout == "" and "not_mounted" in p.stderr, p.stdout + p.stderr)
 
 
 def t_choice_1340(root: Path) -> None:
@@ -296,7 +326,7 @@ def main() -> int:
         check("[중요] Stop — 서버가 block 이면 decision block + 사실 사유", p.returncode == 0
               and out.get("decision") == "block" and "resume" in out.get("reason", ""), p.stdout + p.stderr)
         check("Stop — 판정 라우트·세션·stop_hook_active 전달", call.get("path") == "/api/v1/interview/stop"
-              and call["payload"] == {"session": "s-9", "stop_hook_active": True}, str(call))
+              and call["payload"] == {"session": "s-9", "stop_hook_active": True, "master": True}, str(call))
         check("Stop — stdout 은 ASCII(윈도우 콘솔 안전)", p.stdout.isascii(), p.stdout)
         other = transcript("other.jsonl", claude_call("mcp__ax-projects__plan_transition_tool", {"issue_id": 10390}))
         p, _ = run(root, {**stop, "transcript_path": str(other)}, mode="block", hook=STOP)
@@ -308,7 +338,7 @@ def main() -> int:
               and "decision" not in p.stdout, p.stdout + p.stderr)
         seen = root / "calls.json.seen"
         check("R1121-56 출력한 고지 ID 를 서버에 돌려준다", seen.is_file()
-              and json.loads(seen.read_text(encoding="utf-8")) == {"session": "s-9", "seen": ["g1"]},
+              and json.loads(seen.read_text(encoding="utf-8")) == {"session": "s-9", "seen": ["g1"], "master": True},
               seen.read_text(encoding="utf-8") if seen.is_file() else "호출 없음")
         p, _ = run(root, stop, mode="notice", hook=STOP)
         check("고지만 있을 때도 출력 뒤 표시 확인", json.loads(p.stdout or "{}").get("systemMessage")
@@ -345,6 +375,7 @@ def main() -> int:
         t_repo_client_path(root)
         t_auth_notice_1072(root)
         t_choice_1340(root)
+        t_master_1493(root)
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_prompt_ledger_hook: {PASS}/{total} 통과")
     return 1 if FAIL else 0

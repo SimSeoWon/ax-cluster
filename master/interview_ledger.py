@@ -33,6 +33,7 @@ from master import json_state as JS
 SCHEMA = 1
 STATE_NAME = "interview_ledger.json"
 LOCK_NAME = ".interview_ledger.lock"
+HOME_PROJECT = "AXCluster"                  # 마스터 자신의 일감 장부가 있는 프로젝트 — 마운트와 무관하다 (#1493)
 CAP = 300                                   # 질문·입력 각각 최근 N 건만 남긴다
 
 STEPS = ("classify", "investigate", "specify", "reproduce", "impact")
@@ -66,7 +67,7 @@ class LedgerError(ValueError):
 
 def default_root(project: str = "") -> Path:
     from master import issue_lock as IL
-    return IL.default_root(project) if project else IL.default_root()
+    return IL.default_root(project or HOME_PROJECT)
 
 
 def _path(root) -> Path:
@@ -126,12 +127,16 @@ def _locked(root):
 
 
 def gate_enabled(project: str = "", *, registry=None) -> bool:
-    """프로젝트 트윈 `config.yaml` 의 `interview_gate: enforce` — 기본 꺼짐. 못 읽으면 꺼짐(종전 동작)."""
+    """프로젝트 트윈 `config.yaml` 의 `interview_gate: enforce` — 기본 꺼짐. 못 읽으면 꺼짐(종전 동작).
+
+    `#1493` — 프로젝트를 비우면 `default_root()` 와 같은 `HOME_PROJECT` 를 본다. 마운트를 보면 게임 프로젝트가
+    마운트된 동안 마스터 일감의 답 대조가 꺼진다.
+    """
     try:
         if registry is None:
             from master.projects.config import Registry
             registry = Registry.load()
-        name = project or registry.active
+        name = project or HOME_PROJECT
         return str(registry.config_of(name).raw.get(GATE_KEY, "")).strip() == GATE_ON
     except Exception:                                    # noqa: BLE001 — 설정 못 읽음 = 관문 꺼짐
         return False
@@ -354,17 +359,19 @@ def open_questions(root, issue_id=None) -> list[dict]:
 PROMPT_KINDS = ("input", "choice")    # #1340 — 채팅 입력 · 선택지 창(AskUserQuestion) 선택
 
 
-def record_prompt(root, text: str, *, session: str = "", source: str = "", kind: str = "input") -> dict:
+def record_prompt(root, text: str, *, session: str = "", source: str = "", kind: str = "input",
+                  prompt_id: str = "") -> dict:
     """사용자 입력 원문 한 건 — 훅만 부른다. 빈 입력은 남기지 않는다.
 
     kind="choice" 는 선택지 창에서 고른 보기 글이다(#1340, PostToolUse 훅이 적는다). 답 대조는
     채팅 입력과 같은 원문 일치이고, 승인 질문(approves)의 답으로는 받지 않는다.
+    `prompt_id` 는 같은 입력을 두 장부에 적을 때 앞 장부의 번호를 그대로 쓰는 칸이다(#1493).
     """
     if not isinstance(text, str) or not text.strip():
         return {"ok": False, "why": "빈 입력"}
     if kind not in PROMPT_KINDS:
         return {"ok": False, "why": f"입력 종류는 {'·'.join(PROMPT_KINDS)} 중 하나다"}
-    item = {"id": uuid4().hex, "at": _now(), "text": text, "session": str(session or "")[:80],
+    item = {"id": prompt_id or uuid4().hex, "at": _now(), "text": text, "session": str(session or "")[:80],
             "source": str(source or "")[:40]}
     if kind != "input":
         item["kind"] = kind
