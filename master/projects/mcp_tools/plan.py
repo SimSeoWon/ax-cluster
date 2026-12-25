@@ -243,7 +243,7 @@ def check_result_tool(issue_id: int, check: str, rc: int, paths: list[str] | Non
     """일감 작업 중 돌린 검사 결과를 실패 장부에 적는다 (`#1040` ③).
 
     rc≠0 이면 열린 실패로 남고, 같은 `check` 를 rc 0 으로 다시 적으면 닫힌다. `paths` 는 실패가 가리키는 저장소
-    상대 경로다. 다음 `plan_start_tool` 판정이 이것을 읽는다 — 실패 경로가 전부 이번 일감 변경(시작 리비전 이후
+    상대 경로다. 저장소 밖 파일은 전체 경로로 적는다 — 플랜 대상에 전체 경로로 적힌 파일이면 이번 일감 것으로 본다(`#1503`). 다음 `plan_start_tool` 판정이 이것을 읽는다 — 실패 경로가 전부 이번 일감 변경(시작 리비전 이후
     커밋 + 미커밋) 안이면 resume(고치고 다시 검사), 밖이거나 경로를 모르면 stop(보고하고 멈춘다, 공용 규칙 §1.1).
     """
     from ... import interview_ledger as L

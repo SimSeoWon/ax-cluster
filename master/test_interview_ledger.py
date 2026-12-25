@@ -278,6 +278,11 @@ def t_failures(root):
     PT._apply_failures(out, 1039, "AXCluster", [{"check": "x", "rc": 1, "paths": []}], [])
     check("resume·next 가 아니면 손대지 않는다", out == {"verdict": "plan_needed", "ok": False}, str(out))
     check("rc bool 거절", "정수" in refused(L.record_check, root, 1, "c", True))
+    L.record_check(root, 1503, "outside", 1, paths=["/srv/x/k.py", "../up.py", "./master/a.py", ".agents/b.md"])
+    fails = L.open_failures(root, 1503)
+    check("[중요] #1503 경로는 앞의 ./ 만 뗀다",
+          fails[0]["paths"] == ["../up.py", ".agents/b.md", "/srv/x/k.py", "master/a.py"], str(fails))
+    check("#1503 ../ 경로를 저장소 파일로 읽지 않는다", L.split_failures([{"paths": ["../up.py"]}], ["up.py"])[0] == [])
 
 
 def t_stop_check(root):

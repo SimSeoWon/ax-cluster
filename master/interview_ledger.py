@@ -29,6 +29,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from master import json_state as JS
+from master import plan_outside
 
 SCHEMA = 1
 STATE_NAME = "interview_ledger.json"
@@ -533,7 +534,7 @@ def record_check(root, issue_id, check: str, rc: int, *, paths=(), summary: str 
     name = _text(check, "검사 이름")
     if isinstance(rc, bool) or not isinstance(rc, int):
         raise LedgerError("rc 는 정수다")
-    clean = sorted({str(x).strip().lstrip("./") for x in (paths or []) if str(x).strip()})
+    clean = sorted({plan_outside.clean(x) for x in (paths or []) if str(x).strip()})
     with _locked(root):
         data = _load(root)
         closed = 0
@@ -556,14 +557,17 @@ def open_failures(root, issue_id) -> list[dict]:
     return [dict(f) for f in data["failures"] if f["issue_id"] == int(issue_id) and f["status"] == "open"]
 
 
-def split_failures(failures: list[dict], changed) -> tuple[list[dict], list[dict]]:
-    """(이번 일감 변경 안의 실패, 그 밖의 실패). 경로가 없거나 변경 목록을 모르면(`changed=None`) 밖으로 친다."""
+def split_failures(failures: list[dict], changed, outside=None) -> tuple[list[dict], list[dict]]:
+    """(이번 일감 변경 안의 실패, 그 밖의 실패). 경로가 없거나 변경 목록을 모르면(`changed=None`) 밖으로 친다.
+
+    `outside(path)` 는 저장소 밖 경로가 플랜 대상인지 답한다(`#1503`). 없으면 바깥 경로는 모두 밖이다."""
     if changed is None:
         return [], list(failures)
-    changed = {str(c).strip().lstrip("./") for c in changed}
+    changed = {plan_outside.clean(c) for c in changed}
     own, foreign = [], []
     for f in failures:
-        (own if f["paths"] and all(p in changed for p in f["paths"]) else foreign).append(f)
+        mine = f["paths"] and all(p in changed or (outside is not None and outside(p)) for p in f["paths"])
+        (own if mine else foreign).append(f)
     return own, foreign
 
 

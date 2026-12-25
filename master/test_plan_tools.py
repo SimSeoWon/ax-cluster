@@ -492,8 +492,42 @@ def test_lightweight_stage_gate_1198():
         check("일반 플랜 완료는 관문 밖", out["ok"], str(out))
 
 
+def test_outside_targets_1503():
+    """`#1503` — 플랜 대상에 전체 경로로 적힌 저장소 밖 파일의 실패는 멈추지 않는다."""
+    from master import plan_outside as PO
+    home, repo = str(Path.home()), "/srv/x/repo"
+    box = f"{home}/box/9"
+
+    def own(cells, path):
+        return PO.own(PO.clean(path), PO.targets(cells), repo)
+
+    check("[중요] #1503 대상 파일 · 폴더 안 파일", own([f"{box}/a.py(신규) · {box}/k.py(신규)"], f"{box}/k.py")
+          and own([f"{box}/"], f"{box}/out/k.py") and own(["~/box/9"], f"{box}/k.py"))
+    check("[중요] #1503 대상에 없으면 아니다", not own([f"{box}/a.py · k.py"], f"{box}/k.py")
+          and not own([box], f"{box}9/k.py") and not own([box], f"{box}/../8/k.py"))
+    check("#1503 (읽기만) 대상은 아니다 · 가까운 대상이 정한다", not own([f"{box}/k.py(읽기만)"], f"{box}/k.py")
+          and not own([f"{box}/ · {box}/k.py (읽기만)"], f"{box}/k.py")
+          and own([f"{box}/(읽기만) · {box}/k.py"], f"{box}/k.py"))
+    check("#1503 너무 넓은 폴더 · 운영 저장소는 아니다", not own(["/tmp"], "/tmp/k.py") and not own([home], f"{box}/k.py")
+          and not own(["/srv/x"], "/srv/x/k.py") and not own([f"{repo}/a.py"], f"{repo}/a.py"))
+    check("#1503 주소와 상대 경로는 대상으로 읽지 않는다", PO.targets(["http://h/a/b · master/x.py · .33 / .2"]) == {})
+    reads, asked = [], PT._outside
+    PT._outside = lambda *a: reads.append(a) or (lambda p: p == f"{box}/k.py")
+    try:
+        def verdict(paths, changed=("m.py",)):
+            out = {"verdict": "next", "ok": True, "detail": []}
+            PT._apply_failures(out, 1, "AXCluster", [{"check": "k", "rc": 1, "paths": paths}],
+                               lambda *_: changed and list(changed), getter=lambda n: {})
+            return out["verdict"]
+        check("#1503 저장소 안 실패면 플랜을 다시 읽지 않는다", verdict(["m.py"]) == "next" and not reads)
+        check("[중요] #1503 대상이면 이어 가고 섞이면 멈춘다", verdict([f"{box}/k.py", "m.py"]) == "next"
+              and verdict([f"{box}/k.py", "/etc/a/b"]) == "stop" and verdict([f"{box}/k.py"], None) == "stop")
+    finally:
+        PT._outside = asked
+
+
 def main() -> int:
-    for fn in (test_checklist_transitions, test_no_pending_live_1333, test_set_requires_spec_area, test_start_interview_hands_materials,
+    for fn in (test_outside_targets_1503, test_checklist_transitions, test_no_pending_live_1333, test_set_requires_spec_area, test_start_interview_hands_materials,
                test_start_materials_failure_is_reported,
                test_evidence_warning_judgement,
                test_transition_evidence_warning_is_warning_only,

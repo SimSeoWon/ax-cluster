@@ -35,6 +35,7 @@ from contextlib import contextmanager
 from master import plan_block as PB
 from master import plan_events as PE
 from master import plan_metrics as PM
+from master import plan_outside
 from master import plan_start as ST
 from master import plan_state as PS
 from master import plan_steps as STEPS
@@ -142,7 +143,7 @@ def start(issue_id, *, project: str = "", getter=None, kind_of=None, active=None
         out["steps"] = [s.__dict__ for s in STEPS.steps_for_project(project, kind_of=kind_of)]
     except STEPS.StepError as e:
         out["steps"], out["steps_error"] = [], str(e)
-    _apply_failures(out, issue_id, project, failures, changes)
+    _apply_failures(out, issue_id, project, failures, changes, getter=getter or _default_getter)
     return out
 
 
@@ -175,7 +176,21 @@ def issue_changes(issue_id, project: str) -> list[str] | None:
     return sorted({ln.strip() for ln in (diff + "\n" + new).splitlines() if ln.strip()})
 
 
-def _apply_failures(out: dict, issue_id, project: str, failures, changes) -> None:
+def _outside(issue_id, project: str, getter):
+    """`#1503` — 바깥 경로가 이 일감 플랜의 대상인지 답하는 함수. 플랜이나 설정을 못 읽으면 None(→ 모두 변경 밖)."""
+    from master.projects.config import Registry
+    try:
+        repo = Registry.load().config_of(project).master_checkout
+        plan = PB.parse(_read(issue_id, getter))
+    except Exception:                                    # noqa: BLE001 — 모르면 지금처럼 stop
+        return None
+    if not repo or plan is None:
+        return None
+    listed = plan_outside.targets(t.target for t in plan.tasks)
+    return lambda path: plan_outside.own(path, listed, repo)
+
+
+def _apply_failures(out: dict, issue_id, project: str, failures, changes, getter=None) -> None:
     """`#1040` ③ — 열린 실패가 있으면 resume/next 판정을 가른다. 실패 장부를 못 읽으면 판정은 그대로 둔다."""
     if out.get("verdict") not in ST.OK_VERDICTS:
         return
@@ -190,7 +205,8 @@ def _apply_failures(out: dict, issue_id, project: str, failures, changes) -> Non
         return
     changed = changes(issue_id, project) if callable(changes) else (
         changes if changes is not None else issue_changes(issue_id, project))
-    own, foreign = L.split_failures(failures, changed)
+    far = getter and any(str(p).startswith("/") for f in failures for p in f["paths"])
+    own, foreign = L.split_failures(failures, changed, _outside(issue_id, project, getter) if far else None)
     out["failures"] = {"own": own, "foreign": foreign}
     own_lines = [f"{f['check']} rc={f['rc']} — 이번 일감 변경({', '.join(f['paths'])})에서 난 실패: 고치고 다시 검사해 "
                  f"record_check 로 rc 0 을 남긴다" for f in own]
