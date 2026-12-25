@@ -170,5 +170,22 @@ check("#1366 MCP 세 도구(ask·spec_cases·spec)가 executable 을 넘긴다",
 check("#1366 8101 대행(ask·spec)이 프로젝트별로 넘긴다", routes_src.count("executable=spec_cases.runs_cases(p)") == 2,
       str(routes_src.count("executable=spec_cases.runs_cases(p)")))
 
+# #1466 — 재기동 뒤에 다시 돌릴 케이스
+def again(line: str) -> bool:
+    return SC.parse(spec(line))[0].after_restart
+
+
+_HEAD = "- K1 [E2E] x · 경로: master/mcp_call.py · 입력: a · 기대: ok · 명령: "
+check("#1466 운영 서비스를 부르는 E2E 는 다시", again(_HEAD + "python -m master.mcp_call a_tool")
+      and again(_HEAD + "curl -s http://localhost:8103/cluster"))
+check("#1466 다른 E2E 는 다시 안 돈다", not again(_HEAD + "python tests/e2e/1/a.py"))
+check("#1466 이름만 출력하는 명령은 세지 않는다", not again(_HEAD + "echo master.mcp_call; python tests/e2e/1/a.py"))
+check("#1466 통합 케이스는 표시한 것만 다시", not again("- K1 [통합] x · 기대: ok · 명령: python -m master.mcp_call a_tool")
+      and again("- K1 [통합] x · 기대: ok · 명령: python a.py · 재기동 뒤: 다시"))
+_c = SC.parse(spec(_HEAD + "python a.py · 재기동 뒤: 다시"))[0]
+check("[중요] #1466 표시가 명령에 섞이지 않는다", _c.command == "python a.py", _c.command)
+w = refused(E2E + " · 재기동 뒤: 아니오")
+check("#1466 「다시」 말고는 거절", "「다시」 만" in w, w)
+
 print(f"{'OK' if FAIL == 0 else 'FAIL'} test_spec_cases: {PASS}/{PASS + FAIL} 통과")
 sys.exit(1 if FAIL else 0)

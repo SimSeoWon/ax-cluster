@@ -136,6 +136,7 @@ def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, 
     `#1363` — `store_root`(트윈 폴더)를 주면 미리보기가 전부 통과한 결과를 키 다섯 개와 적어 두고, 확정
     (`confirm`) 때 키가 모두 같으면 명령을 다시 돌리지 않고 그 결과를 쓴다(`case_preview`). 저장·조회 실패는
     재사용 없이 지금처럼 실행한다. `store_root` 가 None 이면(대역·잠금 위치 없음) 저장·재사용을 하지 않는다.
+    `#1466` — 미리보기도 같은 키의 기록을 쓴다. `master.finish_check` 가 먼저 돌려 둔 결과가 여기로 온다.
     """
     from master import case_run as CR
     if injected and runner is None:
@@ -153,7 +154,7 @@ def cases_gate(issue_id, *, getter, injected: bool, log: Log, cwd, runner=None, 
         if why:
             return refuse(log, "cases", why, **extra)
         key = _preview_key(issue_id, cwd, body, cases, store_root, log)
-        if confirm and _preview_reused(store_root, key, log):
+        if _preview_reused(store_root, key, log):
             return None
         results = CR.run(cases, cwd=str(cwd) if cwd else None, runner=runner)
     except Exception as e:                              # noqa: BLE001 — 관문은 구조화된 거절로 끝난다

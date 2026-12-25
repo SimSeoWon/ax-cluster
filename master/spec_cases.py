@@ -19,6 +19,8 @@
             명령 안에서 대입되지 않은 변수(표준 환경 `ENV_ALLOW` 밖) · 찾을 수 없는 프로그램(절대 경로는 실행 가능한
             파일, 이름은 검사 프로세스의 PATH — 마감 관문과 같은 ax-projects 서비스 환경). 상대 경로 프로그램은
             일감이 만들 파일이라 통과한다. #1321 의 `${PY} -B …` 가 기록을 지나 마감에서 rc 127 로 드러난 자리.
+    #1466   재기동 뒤에는 운영 서비스를 부르는 E2E(명령에 `master.mcp_call`·운영 포트)만 다시 돈다. 그 밖에 다시
+            돌릴 케이스는 「 · 재기동 뒤: 다시」를 적는다 — 스크립트 안에서 서비스를 부르면 여기서 보이지 않는다.
 """
 from __future__ import annotations
 
@@ -32,7 +34,8 @@ LEVELS = {"단위": "단위", "unit": "단위", "통합": "통합", "integration
 CASE_RE = re.compile(r"^\s*[-*+]\s+(?P<id>[A-Za-z]+\d+)\s*[\[(](?P<level>[^\])]+)[\])]\s*(?P<rest>.*)$")
 BULLET_RE = re.compile(r"^\s*[-*+]\s+\S")
 NUMBERED_RE = re.compile(r"^\s*\d+[.)]\s+\S")
-FIELD_RE = re.compile(r"(경로|입력|기대|명령)\s*:\s*(.+?)(?=\s+[·|]\s+(?:경로|입력|기대|명령)\s*:|$)")
+FIELD_RE = re.compile(r"(경로|입력|기대|명령|재기동 뒤)\s*:\s*(.+?)"
+                      r"(?=\s+[·|]\s+(?:경로|입력|기대|명령|재기동 뒤)\s*:|$)")
 # E2E 명령에 있으면 대역으로 본다 — 실경로를 돌지 않는 표지들
 # 영문 표지는 단어 경계로 찾는다(#1337 — 주소 속 mockup 오탐), 한글 표지는 그대로 포함 검사
 PROXY_MARKS = (
@@ -55,6 +58,9 @@ SEGMENT_RE = re.compile(r"\|\||&&|\$\(|[;|&\n()`]")
 ASSIGN_RE = re.compile(r"^[A-Za-z_]\w*=")
 NON_EXEC = frozenset({"echo", "printf", "true", "false", ":", "test", "[", "cat", "head", "tail", "grep", "rg",
                       "ls", "wc", "stat", "file", "diff", "sed", "awk"})
+# #1466 — 재기동된 서비스를 부르는 명령
+OPS_CALL_RE = re.compile(r"\bmaster\.mcp_call\b|\bmaster/mcp_call\.py\b|:810[123]\b")
+AGAIN = "다시"
 DONE_WORDS = ("완료 조건", "완료 기준", "증명")
 # #1366 — 실행 가능성 검사. 케이스는 ax-projects 서비스 환경의 /bin/sh 로 돈다
 ENV_ALLOW = frozenset({"HOME", "PATH", "USER", "LOGNAME", "PWD", "SHELL", "LANG", "TMPDIR"})
@@ -87,6 +93,13 @@ class Case:
     @property
     def expect(self) -> str:
         return self.fields.get("기대", "").strip()
+
+    @property
+    def after_restart(self) -> bool:
+        """재기동 뒤에 다시 돌릴 케이스인가 (`#1466`)."""
+        if self.fields.get("재기동 뒤"):
+            return True
+        return self.level == "E2E" and any(OPS_CALL_RE.search(s) for s in _exec_segments(self.command))
 
 
 def done_section(content: str) -> str:
@@ -274,6 +287,9 @@ def check(content: str, *, executable: bool = False) -> list[Case]:
             raise CaseError(f"{c.id} [{c.level}] 에 {'·'.join(lack)} 가 없다 (#1333)")
         if not c.command:
             raise CaseError(f"{c.id} [{c.level}] 는 빈 명령이다(백틱만 있다) — 실행할 명령을 쓴다 (#1337)")
+        if c.fields.get("재기동 뒤", AGAIN).strip() != AGAIN:
+            raise CaseError(f"{c.id} 의 「재기동 뒤」 칸은 「{AGAIN}」 만 받는다 — 다시 돌리지 않을 케이스에는 적지 않는다 "
+                            "(#1466)")
         if executable:
             _check_executable(c)
         if c.level == "E2E":

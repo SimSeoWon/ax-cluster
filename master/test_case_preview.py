@@ -88,8 +88,48 @@ def t_other_issue_kept():
         check("다른 일감 기록은 남는다", CP.match(root, k8) is not None and CP.match(root, k7) is None)
 
 
+def t_finish_check_1466():
+    """먼저 돌리는 명령 — 더러운 트리와 다른 브랜치는 돌리지 않고, 실패는 적지 않고, 통과한 뒤에는 다시 안 돌린다."""
+    from master import finish_check as FC
+    from master import issue_flow as IF
+    from master import issue_infra as INF
+    with tempfile.TemporaryDirectory() as d:
+        r = repo(Path(d))
+        said, ran = [], []
+
+        def go(gate=None, runner=lambda c, cwd: (ran.append(c), (0, "a"))[1]):
+            keep = INF.cases_gate
+            INF.cases_gate = gate or keep
+            try:
+                return FC.run(7, repo=r, getter=lambda n: {}, lock_root=Path(d) / "lk", runner=runner,
+                              out=said.append)
+            finally:
+                INF.cases_gate = keep
+        got = go()
+        check("#1466 일감 브랜치가 아니면 거절", not got["ok"] and "브랜치가 아니다" in got["why"], str(got))
+        git(r, "switch", "-qc", IF.branch_name(7))
+        (r / "x").write_text("x")
+        got = go()
+        check("[중요] #1466 더러운 트리면 돌리지 않는다", not got["ok"] and not ran and got["dirty"], str(got))
+        (r / "x").unlink()
+        seen = {}
+
+        def gate(n, **kw):
+            seen.update(kw)
+            rc, text = kw["runner"]("echo a", str(r))
+            return {"ok": False, "why": "실측 케이스 0/1", "cases": [{"id": "K1", "expect": "b", "ok": False,
+                                                                 "tail": [text]}]}
+        got = go(gate)
+        check("#1466 일감 폴더에서 돌리고 결과 자리를 준다",
+              Path(seen["cwd"]) == r and seen["store_root"] == Path(d) / "lk" and not seen.get("confirm"), str(seen))
+        text = "\n".join(said)
+        check("#1466 실패한 케이스의 출력 끝을 보인다", not got["ok"] and "K1 실패 · 기대 「b」" in text
+              and "시작 — echo a" in text, text)
+    check("#1466 번호가 없으면 rc2", FC.main([]) == 2)
+
+
 def main() -> int:
-    for fn in (t_key, t_save_match_clear, t_other_issue_kept):
+    for fn in (t_key, t_save_match_clear, t_other_issue_kept, t_finish_check_1466):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if FAIL == 0 else 'FAIL'} test_case_preview: {PASS}/{total} 통과")

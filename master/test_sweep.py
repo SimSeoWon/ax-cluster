@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import contextlib
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -83,6 +84,35 @@ def test_sweep_real_children() -> None:
     only = S.sweep(root, jobs=1, python=sys.executable, timeout=60, only=["a", "test_b.py"],
                    log=lambda m: None)
     check("--only 는 접두어·확장자 생략 가능", only["files"] == 2 and not only["failed"], str(only["files"]))
+
+
+def test_listed_verdict_1466() -> None:
+    """`#1466` — 통합 목록에 있는 검사는 rc 0 이어도 통과 건수가 안 맞으면 실패다. 목록 밖은 종료코드로 본다."""
+    root = _fixture({
+        "test_good.py": "import os\nprint('ROOT', os.environ['AX_PROJECTS_ROOT'])\nprint('5/5 통과')\n",
+        "test_short.py": "print('4/5 통과')\n",
+        "test_quiet.py": "print('hello')\n",
+        "test_free.py": "print('4/5 통과')\n",
+    })
+    manifest = root / S.MANIFEST
+    manifest.parent.mkdir(parents=True)
+    pattern = r"(?m)^(?P<count>\d+)/(?P<total>\d+) 통과$"
+    manifest.write_text(json.dumps([{"path": f"master/test_{n}.py", "count_pattern": pattern}
+                                    for n in ("good", "short", "quiet")]), encoding="utf-8")
+    logs = []
+    s = S.sweep(root, jobs=2, python=sys.executable, timeout=60, log=logs.append)
+    check("[중요] #1466 rc 0 이라도 건수가 모자라거나 없으면 실패",
+          s["failed"] == ["master/test_quiet.py", "master/test_short.py"], str(s["failed"]))
+    good = next(r for r in s["results"] if r["path"].endswith("test_good.py"))
+    check("#1466 목록 검사는 격리 루트에서 돈다", "ROOT" in good["tail"] and "ax-integration-check-" in good["tail"],
+          good["tail"])
+    check("#1466 어느 판정인지 로그", any("통합 판정(통과 건수·완료 신호) 3파일 · 종료코드 판정 1파일" in m for m in logs),
+          "\n".join(logs))
+    manifest.write_text("{", encoding="utf-8")
+    err = io.StringIO()
+    with patch.object(S, "ROOT", root), contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+        rc = S.main(["--jobs", "1"])
+    check("#1466 목록이 깨졌으면 돌리지 않고 rc2", rc == 2 and "못 읽었다" in err.getvalue(), f"{rc} {err.getvalue()}")
 
 
 def test_parallel_is_actually_parallel() -> None:
@@ -192,6 +222,7 @@ def _import_fixture() -> Path:
         "master/pkg/__init__.py": "",
         "master/pkg/c.py": "Z = 3\n",
         "master/pkg/d.py": "from . import c\n",
+        "master/test_a.py": "from master import a\n",
         "master/test_b.py": "import master.b\n",
         "master/test_x.py": "print('x')\n",
         "master/test_c.py": "from master.pkg import c\n",
@@ -214,14 +245,17 @@ def test_changed_selection_1205() -> None:
     root = _import_fixture()
     t = lambda changed: CT.select(root, changed)["tests"]  # noqa: E731
     got = t(["master/a.py"])
-    check("간접 import — a 를 쓰는 b 를 쓰는 test_b", got == {"master/test_b.py": "← master.a"}, str(got))
+    check("#1466 직접 import 만 — a 를 쓰는 b 를 거친 test_b 는 안 고른다",
+          got == {"master/test_a.py": "← master.a"}, str(got))
+    r = CT.select(root, ["master/pkg/d.py", "client/runtime/e.py"])
+    check("#1466 직접 쓰는 검사가 없는 모듈을 알린다",
+          set(r["tests"]) == {"master/test_d.py"} and r["bare"] == ["client.runtime.e"], str(r))
     got = t(["master/test_x.py"])
     check("바뀐 test 파일은 그대로", got == {"master/test_x.py": "변경"}, str(got))
     r = CT.select(root, ["docs/x.md"])
     check("비파이썬만 바뀌면 0건 · other 에 남는다", r["tests"] == {} and r["other"] == ["docs/x.md"], str(r))
     got = t(["master/pkg/c.py"])
-    check("패키지 모듈 — from 패키지 import 와 상대 import 둘 다",
-          set(got) == {"master/test_c.py", "master/test_d.py"}, str(got))
+    check("패키지 모듈 — from 패키지 import", set(got) == {"master/test_c.py"}, str(got))
     got = t(["master/pkg/__init__.py"])
     check("패키지 __init__ 변경은 그 아래를 쓰는 쪽까지",
           set(got) == {"master/test_c.py", "master/test_d.py"}, str(got))
@@ -237,7 +271,7 @@ def test_changed_selection_1205() -> None:
           {"master/a.py", "master/test_new.py", "master/gone.py"} <= set(res["changed"]), str(res["changed"]))
     check("새 test 파일도 고른다", res["tests"].get("master/test_new.py") == "변경", str(res["tests"]))
     line = CT.summary_line(res)
-    check("근거 한 줄", line.count("\n") == 0 and "고른 검사" in line and "test_b(← master" in line, line)
+    check("근거 한 줄", line.count("\n") == 0 and "고른 검사" in line and "test_a(← master" in line, line)
 
 
 def test_cli_changed_1205() -> None:
@@ -257,8 +291,8 @@ def test_cli_changed_1205() -> None:
             contextlib.redirect_stdout(out):
         rc = S.main(["--changed", "--base", base, "--jobs", "1"])
     check("--changed rc0", rc == 0, out.getvalue()[-400:])
-    check("고른 것만 넘긴다", seen.get("only") == ["test_b"], str(seen))
-    check("근거 한 줄을 찍는다", "고른 검사 1: test_b(← master.a)" in out.getvalue(), out.getvalue()[-400:])
+    check("고른 것만 넘긴다", seen.get("only") == ["test_a"], str(seen))
+    check("근거 한 줄을 찍는다", "고른 검사 1: test_a(← master.a)" in out.getvalue(), out.getvalue()[-400:])
     (root / "master/a.py").write_text("X = 1\n", encoding="utf-8")
     (root / "docs/x.md").write_text("doc2\n", encoding="utf-8")
     seen.clear()
@@ -297,7 +331,7 @@ def test_changed_files_odd_paths_1303() -> None:
 
 
 def main() -> int:
-    for t in (test_changed_files_odd_paths_1303, test_parse_counts, test_sweep_real_children, test_parallel_is_actually_parallel,
+    for t in (test_changed_files_odd_paths_1303, test_parse_counts, test_sweep_real_children, test_listed_verdict_1466, test_parallel_is_actually_parallel,
               test_timeout_and_child_env, test_unittest_ok_variants_and_timeout_bytes_970, test_child_tmpdir_is_isolated_and_removed_970,
               test_cli_projects_root_warning, test_cli_setting_source, test_changed_selection_1205,
               test_cli_changed_1205):

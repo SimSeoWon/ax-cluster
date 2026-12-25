@@ -3,8 +3,12 @@
     .venv/bin/python -m master.sweep [--jobs N] [--timeout S] [--only 이름... | --changed [--base REV]]
 
 `#1205` — `--changed` 는 작업 중 국소 검사다: 기준(기본 `origin/main` 갈림점) 이후 바뀐 파일과 그 파일을
-직·간접 import 하는 `master/test_*.py` 만 돈다(`master/changed_tests.py`). 정적 선택이라 동적 import·데이터
-파일 의존은 못 잡는다 — 커밋 전·마감 전에는 옵션 없이 전수를 돌린다.
+직접 import 하는 `master/test_*.py` 만 돈다(`master/changed_tests.py`). 정적 선택이라 동적 import·데이터
+파일 의존은 못 잡는다 — 그것은 마감 때 한 번 도는 전수가 잡는다(`#1466`).
+
+`#1466` — 전체 검사는 이 명령 하나다. `tests/integration/checks.json` 에 있는 파일은 공식 통합과 같은
+`integration_checks.run_check` 로 돌려 종료코드에 더해 통과 건수·완료 신호까지 본다(격리 루트·제한 시간도 같다).
+목록에 없는 파일만 아래의 종료코드 판정이다. 그래서 공식 통합을 따로 또 돌리지 않는다.
 
 종전 `CLAUDE.md` bash 반복문과 **같은 판정**을 한다:
 
@@ -34,10 +38,11 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from master.integration_checks import parallel_jobs  # noqa: E402
+from master.integration_checks import CheckConfigError, load_checks, parallel_jobs, run_check  # noqa: E402
 
 DEFAULT_TIMEOUT = 900
 SLOWEST = 10
+MANIFEST = Path("tests/integration/checks.json")
 _RE_A = re.compile(r"([0-9]+)/([0-9]+) 통과")
 _RE_B_PASS = re.compile(r"통과 ([0-9]+)")
 _RE_B_FAIL = re.compile(r"실패 ([0-9]+)")
@@ -108,17 +113,36 @@ def run_file(path: Path, root: Path, *, python: str, timeout: float, runner=None
             "seconds": time.monotonic() - t0, "tail": out[-3000:], **counts}
 
 
+def run_listed(entry: dict, root: Path, *, python: str, timeout: float, runner=None) -> dict:
+    """공식 통합 목록의 검사 하나를 그 판정으로 돌리고 `run_file` 과 같은 모양으로 돌려준다."""
+    t0 = time.monotonic()
+    got = run_check(root, dict(entry, timeout=min(entry["timeout"], timeout)), python=python, runner=runner)
+    out = got["stdout"] + "\n" + got["stderr"]
+    return {"path": entry["path"], "rc": got["rc"], "ok": got["ok"], "reason": "" if got["ok"] else got["reason"],
+            "tmp_left": 0, "seconds": time.monotonic() - t0, "tail": out[-3000:], **parse_counts(out)}
+
+
 def sweep(root: Path = ROOT, *, jobs: int = 1, python: str = "", timeout: float = DEFAULT_TIMEOUT,
           only=(), runner=None, log=None) -> dict:
     log = log or (lambda m: print(m, flush=True))
     files = discover(root, only)
     python = python or sys.executable
+    manifest = Path(root) / MANIFEST
+    listed = {e["path"]: e for e in load_checks(manifest, root)} if manifest.exists() else {}
+
+    def one(path: Path) -> dict:
+        entry = listed.get(path.relative_to(root).as_posix())
+        if entry:
+            return run_listed(entry, root, python=python, timeout=timeout, runner=runner)
+        return run_file(path, root, python=python, timeout=timeout, runner=runner)
+
     t0 = time.monotonic()
     log(f"[sweep] {len(files)}파일 · 병렬 {jobs} · 파일당 제한 {timeout:g}초")
+    known = sum(f.relative_to(root).as_posix() in listed for f in files)
+    log(f"[sweep] 통합 판정(통과 건수·완료 신호) {known}파일 · 종료코드 판정 {len(files) - known}파일")
     results = []
     with ThreadPoolExecutor(max_workers=max(1, jobs), thread_name_prefix="ax-sweep") as pool:
-        futures = [pool.submit(run_file, f, root, python=python, timeout=timeout, runner=runner)
-                   for f in files]
+        futures = [pool.submit(one, f) for f in files]
         for fut in futures:
             r = fut.result()
             results.append(r)
@@ -160,7 +184,7 @@ def main(argv=None) -> int:
     ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="파일당 제한(초)")
     ap.add_argument("--only", nargs="*", default=(), help="이 파일만 (test_ 접두어 생략 가능)")
     ap.add_argument("--changed", action="store_true",
-                    help="바뀐 파일과 그것을 import 하는 검사만 (#1205 — 작업 중 국소 검사)")
+                    help="바뀐 파일과 그것을 직접 import 하는 검사만 (#1205·#1466 — 작업 중 국소 검사)")
     ap.add_argument("--base", default="", help="--changed 의 기준 리비전 (기본: origin/main 과의 갈림점)")
     try:
         args = ap.parse_args(argv)
@@ -188,7 +212,7 @@ def main(argv=None) -> int:
             print(f"[sweep] [주의] 파이썬 모듈이 아닌 변경 {len(picked['other'])}개는 선택에 반영되지 않는다"
                   f" (예: {', '.join(picked['other'][:3])})", flush=True)
         if not picked["tests"]:
-            print("[sweep] 고른 검사 0건 — 커밋 전에는 옵션 없이 전수를 돌린다 (python -m master.sweep)", flush=True)
+            print("[sweep] 고른 검사 0건 — 전수는 마감 때 한 번 돌린다 (python -m master.finish_check <N>)", flush=True)
             return 0
         only = [Path(p).stem for p in picked["tests"]]
     if not os.environ.get("AX_PROJECTS_ROOT", "").strip():
@@ -201,7 +225,11 @@ def main(argv=None) -> int:
             print(f"[sweep] {setting['reason']}", flush=True)
         jobs, source = setting["jobs"], setting["source"]
     print(f"[sweep] 병렬 개수 출처: {source}", flush=True)
-    summary = sweep(ROOT, jobs=jobs, timeout=args.timeout, only=only)
+    try:
+        summary = sweep(ROOT, jobs=jobs, timeout=args.timeout, only=only)
+    except CheckConfigError as e:
+        print(f"[sweep] 통합 검사 목록을 못 읽었다 — {e}", file=sys.stderr)
+        return 2
     for r in summary["results"]:
         if not r["ok"]:
             print(f"\n----- {r['path']} ({r['reason']}) 꼬리 -----\n{r['tail'][-1500:]}")

@@ -1,24 +1,23 @@
 """변경 기준 국소 검사 선택 (`#1205`) — 바뀐 파일로 돌릴 `master/test_*.py` 를 고른다.
 
 `python -m master.sweep --changed [--base REV]` 가 쓴다. 작업 중 검사를 전수 대신 국소로 돌려
-같은 검사를 거듭 돌리며 출력이 세션 문맥에 쌓이는 것을 줄인다. 커밋 전·마감 전 전수는 그대로다.
+같은 검사를 거듭 돌리며 출력이 세션 문맥에 쌓이는 것을 줄인다. 전수는 마감 때 한 번 돈다(`#1466`).
 
 고르는 규칙(정적 — 실행하지 않는다):
 
 - 기준은 `base`(기본: `origin/main` 과의 갈림점)다. 커밋된 변경·미커밋 변경·추적 안 되는 새 파일을 모두 센다.
 - 바뀐 `master/test_*.py` 는 그대로 고른다.
-- 바뀐 `.py` 모듈을 직·간접으로 import 하는 `master/test_*.py` 를 고른다 — `master/`·`client/` 아래
-  파이썬 파일의 `import`·`from … import` 를 `ast` 로 읽어 거꾸로 따라간다. 패키지 `__init__.py` 가
+- 바뀐 `.py` 모듈을 **직접** import 하는 `master/test_*.py` 를 고른다(`#1466`) — `master/`·`client/` 아래
+  파이썬 파일의 `import`·`from … import` 를 `ast` 로 읽는다. 직접 쓰는 검사가 없는 모듈은 `bare` 로 알린다. 패키지 `__init__.py` 가
   바뀌면 그 패키지 아래 모듈을 import 하는 쪽도 영향으로 본다.
 
 [주의] 한계 — `importlib`·`__import__`·`sys.path` 조작 뒤의 import·`python -m` 서브프로세스·데이터 파일
-(`checks.json` 등) 의존은 못 잡는다. 그래서 커밋·마감 전 전수(`master.sweep` + 공식 통합 검사)를 남긴다.
+(`checks.json` 등) 의존과 다른 모듈을 거친 영향은 못 잡는다. 그것은 마감 때 전수(`master.sweep`)가 잡는다.
 """
 from __future__ import annotations
 
 import ast
 import subprocess
-from collections import deque
 from pathlib import Path
 
 SCAN_DIRS = ("master", "client")
@@ -140,7 +139,8 @@ def _is_test(rel: str) -> bool:
 def select(root: Path, changed: list[str]) -> dict:
     """바뀐 파일 → 고른 검사.
 
-    돌려주는 값: `tests`(경로 → 근거 한 줄) · `seeds`(바뀐 파이썬 모듈) · `other`(범위 밖·비파이썬 변경).
+    돌려주는 값: `tests`(경로 → 근거 한 줄) · `seeds`(바뀐 파이썬 모듈) · `other`(범위 밖·비파이썬 변경) ·
+    `bare`(직접 쓰는 검사가 없는 모듈).
     """
     paths, deps, raw = import_graph(root)
     rdeps: dict[str, set[str]] = {}
@@ -164,25 +164,16 @@ def select(root: Path, changed: list[str]) -> dict:
         seeds.append(mod)
         if _is_test(rel) and (root / rel).is_file():
             tests[rel] = "변경"
-    # 바뀐 모듈마다 역의존을 넓이 우선으로 — 처음 닿은 사슬을 근거로 남긴다
-    via: dict[str, str] = {}
-    queue = deque()
-    for s in seeds:
-        if s not in via:
-            via[s] = s
-            queue.append(s)
-    while queue:
-        cur = queue.popleft()
-        for up in rdeps.get(cur, ()):
-            if up in via:
-                continue
-            via[up] = via[cur]
-            queue.append(up)
-    for mod, seed in via.items():
-        rel = paths.get(mod)
-        if rel and _is_test(rel) and rel not in tests:
-            tests[rel] = f"← {seed}"
-    return {"tests": dict(sorted(tests.items())), "seeds": sorted(set(seeds)), "other": other}
+    # #1466 — 바뀐 모듈을 직접 import 하는 검사만. 사슬 끝까지 따라가면 #1498 에서 314개 중 224개였다
+    bare = []
+    for seed in sorted(set(seeds)):
+        users = [paths[m] for m in rdeps.get(seed, ()) if m in paths and _is_test(paths[m])]
+        for rel in users:
+            tests.setdefault(rel, f"← {seed}")
+        if not users and not _is_test(paths.get(seed, "")):
+            bare.append(seed)
+    return {"tests": dict(sorted(tests.items())), "seeds": sorted(set(seeds)), "other": other,
+            "bare": bare}
 
 
 def plan(root: Path, base: str | None = None) -> dict:
@@ -202,4 +193,6 @@ def summary_line(result: dict, limit: int = 12) -> str:
     more = f" 외 {len(tests) - limit}" if len(tests) > limit else ""
     return (f"[sweep] 변경 기준 — 기준 {result['base'][:12]} · 바뀐 파일 {len(result['changed'])}"
             f"(파이썬 모듈 {len(result['seeds'])}) · 고른 검사 {len(tests)}"
-            + (": " + ", ".join(shown) + more if shown else ""))
+            + (": " + ", ".join(shown) + more if shown else "")
+            + (f" · 직접 쓰는 검사가 없는 모듈 {len(result['bare'])}: {', '.join(result['bare'][:5])}"
+               if result.get("bare") else ""))

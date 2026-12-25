@@ -42,6 +42,7 @@ class World:
         self.e2e_v = e2e if e2e is not None else [{"id": "K1", "level": "E2E", "command": "c", "expect": "x",
                                                      "rc": 0, "ok": True, "tail": ["x"]}]
         self.e2e_why = e2e_why
+        self.e2e_skipped = []
         self.verdicts = verdicts if verdicts is not None else [V("ax-projects"), V("ax-broker")]
         self.after = after
         self.handoff, self.dirty, self.branch, self.origin = handoff, dirty, branch, origin
@@ -123,7 +124,7 @@ class World:
 
         def e2e(n, repo):
             self.calls.append(("e2e", n))
-            return self.e2e_v, self.e2e_why
+            return self.e2e_v, self.e2e_why, self.e2e_skipped
 
         def post_e2e(n, failed, occupant):
             self.calls.append(("post_e2e", n, [f["id"] for f in failed], occupant))
@@ -401,6 +402,11 @@ def test_post_e2e_1333() -> None:
     order = [c[0] for c in w.calls if c[0] in ("restart", "e2e", "deliver")]
     check("[중요] #1333 재기동 → E2E → 배달 순서", order == ["restart", "e2e", "deliver"], str(order))
     check("#1333 통과 로그", "e2e: 재기동 뒤 E2E 1/1 통과" in log, log)
+    w7 = World(e2e=[])
+    w7.e2e_skipped = ["K1", "K3"]
+    r7, log7 = go(w7)
+    check("[중요] #1466 다시 돌릴 것이 없으면 생략한 이름을 남기고 배달로 간다", r7.rc == W.RC_DONE and w7.did("deliver")
+          and "재기동 뒤 다시 돌릴 케이스 없음 · 마감 때 통과해 생략 K1, K3" in log7, log7)
     bad = [{"id": "K2", "level": "E2E", "command": "curl", "expect": "카드", "rc": 7, "ok": False,
             "tail": ["connection refused"]}]
     w2 = World(e2e=bad, lock={"issue_id": 1400})
@@ -433,20 +439,24 @@ def test_e2e_targets_ops_1337() -> None:
     real_get, real_run = INF.default_getter, CR.run
     seen = {}
     body = ("<!-- ax:spec:begin v=1 -->\n## 완료 조건\n\n- K1 [E2E] 화면 · 경로: master/mcp_call.py · 입력: - · "
-            "기대: ops · 명령: python -m master.mcp_call x --args-file a.json\n<!-- ax:spec:end -->")
+            "기대: ops · 명령: python -m master.mcp_call x --args-file a.json\n"
+            "- K2 [E2E] 긴 시험 · 경로: tests/e2e/a.py · 입력: - · 기대: ok · 명령: python tests/e2e/a.py\n"
+            "- K3 [통합] 표시 · 기대: ok · 명령: python b.py · 재기동 뒤: 다시\n"
+            "- K4 [통합] 전체 · 기대: ok · 명령: python -m master.sweep\n<!-- ax:spec:end -->")
     INF.default_getter = lambda n: {"description": body}
 
     def run(cases, cwd=None, levels=(), runner=None):
         seen["env"] = runner("echo $AX_MCP_CALL_TARGET", cwd)
-        seen["levels"] = levels
+        seen["ids"] = [c.id for c in cases]
         return []
     CR.run = run
     try:
-        W._e2e(1337, Path("/tmp"))
+        got = W._e2e(1337, Path("/tmp"))
     finally:
         INF.default_getter, CR.run = real_get, real_run
-    check("#1337 재기동 뒤 E2E 는 운영 대상으로 · E2E 만", seen.get("env", (None, ""))[1].strip() == "ops"
-          and seen.get("levels") == ("E2E",), str(seen))
+    check("#1337 재기동 뒤 E2E 는 운영 대상으로", seen.get("env", (None, ""))[1].strip() == "ops", str(seen))
+    check("[중요] #1466 운영 서비스를 부르는 E2E 와 표시한 케이스만 다시 · 나머지는 이름을 돌려준다",
+          seen.get("ids") == ["K1", "K3"] and got == ([], "", ["K2", "K4"]), str((seen, got)))
 
 
 def test_cap_keeps_open_1337() -> None:

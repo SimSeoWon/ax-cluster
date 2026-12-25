@@ -136,19 +136,25 @@ def _session_mcp(git: Callable, repo: Path, base: str, end: str) -> str:
     return f"세션 MCP 재연결 필요 — {' · '.join(hits)}" if hits else ""
 
 
-def _e2e(issue_id: int, repo: Path) -> tuple[list, str]:
-    """`#1333` — 운영 저장소에서 스펙의 E2E 케이스를 다시 돌린다. (결과 목록, 못 돌린 사유)."""
+def _e2e(issue_id: int, repo: Path) -> tuple[list, str, list]:
+    """`#1333` — 운영 저장소에서 스펙 케이스를 다시 돌린다. (결과 목록, 못 돌린 사유, 생략한 케이스 ID).
+
+    `#1466` — 재기동된 서비스를 부르는 E2E 와 「재기동 뒤: 다시」 케이스만이다(`Case.after_restart`). 나머지는 마감 때
+    같은 커밋에서 이미 돌았고 재기동이 결과를 바꾸지 않는다.
+    """
     from master import case_run as CR
     from master import issue_infra as INF
     got = INF.default_getter(issue_id)
     if not isinstance(got, dict) or got.get("error"):
-        return [], f"일감을 읽지 못했다 — {(got or {}).get('error') if isinstance(got, dict) else got}"
+        return [], f"일감을 읽지 못했다 — {(got or {}).get('error') if isinstance(got, dict) else got}", []
     cases, why = CR.from_body(got.get("description") or "")
     if why:
-        return [], why
+        return [], why, []
+    again = [c for c in cases if c.after_restart]
     # #1337 — 재기동 뒤에는 mcp_call 케이스가 새로 띄운 서버가 아니라 재기동된 운영 8103 을 부른다
-    return CR.run(cases, cwd=str(repo), levels=("E2E",),
-                  runner=lambda c, cwd: CR.default_runner(c, cwd, env={"AX_MCP_CALL_TARGET": "ops"})), ""
+    results = CR.run(again, cwd=str(repo),
+                     runner=lambda c, cwd: CR.default_runner(c, cwd, env={"AX_MCP_CALL_TARGET": "ops"}))
+    return results, "", [c.id for c in cases if not c.after_restart]
 
 
 def _post_e2e(issue_id: int, failed: list, occupant) -> None:
@@ -313,9 +319,9 @@ def run(issue_id: int, *, project: str = "AXCluster", repo: Path | None = None, 
         say("e2e", "(dry-run) 재기동 뒤 E2E 생략")
     else:
         try:
-            results, why = d.e2e(issue_id, repo)
+            results, why, passed_by = d.e2e(issue_id, repo)
         except Exception as e:                                      # noqa: BLE001
-            results, why = [], f"{type(e).__name__}: {e}"
+            results, why, passed_by = [], f"{type(e).__name__}: {e}", []
         if why:
             # #1337 — 못 돌린 것도 재기동 뒤 실측 실패로 기록한다(Stop 멈춤 · Y/N 정리가 걸리게)
             unrun = [{"id": "E2E", "level": "E2E", "command": "-", "expect": "재기동 뒤 E2E 실행", "rc": None,
@@ -337,7 +343,9 @@ def run(issue_id: int, *, project: str = "AXCluster", repo: Path | None = None, 
             return fail("e2e", "재기동 뒤 E2E 실패 — " + " · ".join(
                 f"{r['id']} rc={r['rc']} 기대 「{r['expect']}」 끝줄 {(r['tail'] or [''])[-1][:120]}" for r in bad)
                 + " · 잠금·일감 상태는 그대로다. 기록을 남겼다(다음 Stop 에서 Y/N)")
-        say("e2e", f"재기동 뒤 E2E {len(results)}/{len(results)} 통과")
+        say("e2e", (f"재기동 뒤 E2E {len(results)}/{len(results)} 통과" if results
+                    else "재기동 뒤 다시 돌릴 케이스 없음")
+            + (f" · 마감 때 통과해 생략 {', '.join(passed_by)}" if passed_by else ""))
 
     # ⑤ 인수인계 확인 — 배달 전에. `#1203` — 사용자가 갱신을 거절했으면(--no-handoff) 확인 없이 배달로 간다
     skipped = False
