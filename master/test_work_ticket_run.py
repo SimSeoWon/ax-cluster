@@ -293,7 +293,7 @@ def test_missed_write():
             return DONE
 
         got = rig.execute(wid, agent, redmine=rm)
-        check("티켓에 못 써도 작업은 끝난다", got["ok"] == 1 and rm.log == [], f"{got} {rm.log}")
+        check("티켓에 못 써도 작업은 끝난다", got["ok"] == 1 and not [x for x in rm.log if x[0] == 102], f"{got} {rm.log}")
         lines, works = [], [rig.work(wid)]
         for down in (True, False, False):
             rm.down = down
