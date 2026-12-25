@@ -173,7 +173,7 @@ def test_merge() -> None:
 def test_skill_is_readable() -> None:
     for name in ("ax-work", "ax-infer", "ax-request", "ax-ontology", "ax-review"):
         t = bundle.skill_text(name)
-        check(f"{name}: 읽힌다", len(t) > 1000, str(len(t)))
+        check(f"{name}: 읽힌다", len(t) > 500, str(len(t)))
         check(f"{name}: frontmatter", t.startswith("---") and f"name: {name}" in t)
         # [중요] 스킬에 머신별 경로가 박히면 안 된다 — 그게 오늘 잡은 사고의 원인이었다
         for bad in ("E:\\trunk", "/home/sim/trunk", "C:\\Users\\janus", "C:\\Users\\USER"):
@@ -1180,8 +1180,8 @@ def test_registration_doc_matches_reality() -> None:
     check("실제 도구 이름을 적는다", "register_work(" in skill)
     check("[중요] `target_branch` 를 보내지 말라고 말한다",
           "target_branch" in skill and "보내지 마라" in skill)
-    check("[중요] 골조는 마스터가 만들지 않는다고 말한다",
-          "골조는 마스터가 만들지 않는다" in skill)
+    check("[중요] 작업 항목이 없으면 거절된다고 말한다 (`#1518`)",
+          "`items` 가 없으면 거절된다" in skill and "골조" not in skill)
     check("[주의] 타임아웃이 실패가 아니라고 말한다",
           "타임아웃" in skill and "실패가 아니다" in skill)
     check("[주의] 재시도가 중복이라고 말한다", "중복 등재" in skill)
@@ -1198,22 +1198,18 @@ def test_registration_doc_matches_reality() -> None:
 
     check("[중요] 도구 설명이 「마스터가 골조를 만든다」고 말하지 않는다",
           "마스터가 분해·골조" not in desc, desc[:120])
-    check("도구 설명이 골조는 요청자 몫이라고 말한다", "골조는 마스터가 만들지 않는다" in desc)
-    check("도구 설명이 target_branch 를 비우라고 말한다", "보내지 마라" in desc)
+    check("도구 설명도 작업 항목이 없으면 거절된다고 말한다", "없으면 거절된다" in desc and "골조" not in desc)
+    check("도구 설명이 target_branch 를 적으면 거절된다고 말한다", "`target_branch` 를 적으면 거절된다" in desc)
     check("[주의] 도구 설명이 타임아웃≠실패를 말한다", "실패가 아니다" in desc)
     check("[중요] specs 설명이 contracts 의 **형**을 말한다", "한 문자열" in specs)
-    check("[중요] specs 설명이 depth_set 의 **형과 뜻**을 말한다",
-          "정수 배열" in specs and "PSEUDO:N" in specs)
+    check("[중요] specs 설명에 골조 방식의 칸이 없다", not [w for w in ("depth_set", "PSEUDO", "skeleton") if w in specs])
 
-    # [중요] **조각 독립성** — 실측 2026-08-30: 서로 다른 파일 넷에 `depends_on` 을 붙여
-    #    병렬로 갈 수 있는 것을 직렬로 묶었고, 첫 조각 뒤 나머지가 안 풀렸다. 설명이
-    #    「언제 쓰는가」를 안 적었기 때문이다.
-    check("[중요] depends_on 을 보통 비우라고 말한다", "보통 비운다" in specs, specs[:200])
-    check("  같은 파일 뎁스일 때만이라고 말한다", "같은 파일" in specs)
+    # 이어진 조각은 한 티켓이 된다 — 티켓 방식에서는 관계를 적어야 한다
+    check("[중요] depends_on 의 뜻을 말한다", "한 "
+          "티켓으로 묶이고" in specs, specs[:200])
     check("[중요] requires 가 능력 라우팅이고 추론엔 UE5 가 필요 없다고 말한다",
           "능력 라우팅" in specs and "필요 없다" in specs)
-    check("[중요] 절차서도 조각이 독립이라고 말한다",
-          "depends_on` 을 붙이지 마라" in skill or "붙이지 마라" in skill, skill[:100])
+    check("[중요] 절차서도 이어진 조각을 적으라고 말한다", "이어진 조각은 `depends_on` 에 적는다" in skill, skill[:100])
 
 
 def test_consent_rule_reaches_the_requester() -> None:

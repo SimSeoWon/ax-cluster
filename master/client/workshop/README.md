@@ -113,7 +113,7 @@
 | 지운 스킬 | 무엇을 했나 | 대응물 | 부를 수 있나 |
 |---|---|---|---|
 | `skills/review-work/` | `mcp__master-orchestrator__review_work`·`integration_build`·`finalize_work`·`reject_work` 를 부르는 검수 절차 | `master/client/skills/ax-review/SKILL.md` — `review.review_work`/`reject_work`/`finalize_work` 를 호출자로 명시 | [완료] **예** (감사 확인) |
-| `skills/distribute/` | 원전 로컬 오케스트레이션 — `prepare_work_branch`·`generate_skeletons`·`register_skeletons`·`build_project` 등 8종 + `mcp__context-search__list_task_templates`·`get_task_template` | 요청자 `ax-request`(등재·골조 커밋) + 마스터 `autodispatch`(분해·파견) | [완료] **예** (태스크 템플릿 2종도 `ax-client` 로 이식됨 — §4 2단계) |
+| `skills/distribute/` | 원전 로컬 오케스트레이션 — `prepare_work_branch`·`generate_skeletons`·`register_skeletons`·`build_project` 등 8종 + `mcp__context-search__list_task_templates`·`get_task_template` | 요청자 `ax-request`(작업 항목·티켓 확정) + 마스터 `autodispatch`(파견) | [완료] **예** (태스크 템플릿 2종도 `ax-client` 로 이식됨 — §4 2단계) |
 
 [중요] **왜 지금 지웠나.** 둘 다 `.33` 으로 **배달되는** 자산인데, 부르라고 적힌 MCP 서버
 (`master-orchestrator`·`context-search`·`task-queue`)가 #226 에서 `.mcp.json` 에서 제거됐다.

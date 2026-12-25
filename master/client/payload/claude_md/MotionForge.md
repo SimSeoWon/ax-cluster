@@ -18,7 +18,7 @@ file**, generated per machine by the master. Read that before assuming you can b
   `Plugins/MotionForge/**`, `Source/**`, `*.uproject`, `Config/*.ini`, `Content/**`. Reading,
   searching and proposing are free — what is gated is **writing**.
   🔴 [중요] **A dispatched piece (`ax-work`) already has that consent** — registering it was the
-  approval, and the instruction names the files. Fill the named files' `[DOC]`/`[PSEUDO]` bodies
+  approval, and the ticket names the files. Handle the ticket's items in the named files
   without asking (a non-interactive run has nobody to approve; asking ends in `RESULT: BLOCKED`).
   Files outside that list still need consent.
 - `/CLAUDE.md` and `/.claude/` are **gitignored** at the repo root; this file is local to each
@@ -72,4 +72,4 @@ Not in git (local only): `vendor/kimodo.cpp/models`, `vendor/kimodo.cpp/generate
 ## Commit conventions
 
 Short imperative subjects (Korean or English). Machine-generated work uses the AX prefixes
-(`[skeleton]`, `[verify-merge]`, `[review fix]`, `Merge work <id>`).
+(`[verify-merge]`, `[review fix]`, `Merge work <id>`).

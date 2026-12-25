@@ -218,17 +218,27 @@ def main() -> int:
         return register_work("제목", specs, paths=paths, target_repo="r",
                              poster=poster, **kw)
 
+    def rows(specs, post=poster, *, make_skeleton=None, require_base=False):
+        """입구를 지난 뒤의 공용 부분 — work 를 만들고 조각을 큐에 싣는다. 입구 전체는 `test_work_tickets` 가 본다."""
+        prep = _reg._prepare_specs(specs, paths=paths, make_skeleton=make_skeleton, gate=None, heuristics=None)
+        return _reg._register_after_create(
+            _reg.create_work("t", paths=paths, target_repo="r", poster=post), specs, paths=paths, target_branch="",
+            queue_url=_reg.DEFAULT_QUEUE, token=None, post=post, patcher=post, require_base=require_base, **prep)
+
+    one = {"id": "A1", "type": "신규", "kind": "함수", "files": ["a.py"], "target": "def a()", "todo": "1 을 돌려준다"}
+    from master.work import register as _reg
     for bad, why in [
         ([], "태스크 0개"),
-        ([TaskSpec(stem="")], "stem 비었음"),
-        ([TaskSpec(stem="A")], "classes·target_file 둘 다 없음"),
-        ([TaskSpec(stem="A", classes=["U"]), TaskSpec(stem="A", classes=["V"])], "stem 중복"),
+        ([TaskSpec(stem="A", classes=["U"])], "작업 항목 없음"),
+        ([TaskSpec(stem="", items=[one])], "stem 비었음"),
+        ([TaskSpec(stem="A", items=[one])], "classes·target_file 둘 다 없음"),
+        ([TaskSpec(stem="A", classes=["U"], items=[one]), TaskSpec(stem="A", classes=["V"], items=[one])], "stem 중복"),
     ]:
         n = len(calls)
         check(f"  거부: {why}", _raises(lambda: reg(bad), RegisterError))
         check(f"    HTTP 호출 0건 (반쪽 work 를 안 남긴다)", len(calls) == n, str(len(calls) - n))
     check("빈 title 거부",
-          _raises(lambda: register_work("", [TaskSpec(stem="A", classes=["U"])],
+          _raises(lambda: register_work("", [TaskSpec(stem="A", classes=["U"], items=[one])],
                                         paths=paths, target_repo="r", poster=poster),
                   RegisterError))
 
@@ -245,56 +255,19 @@ def main() -> int:
                                         work_id="20260905_0014_work_682fa5e5"), RegisterError))
     check("  개선요청은 라운드 1을 거절한다 (라운드 1은 등록이다)",
           _raises(lambda: improve_work("20260905_0014_work_682fa5e5",
-                                       [TaskSpec(stem="R2", classes=["UR2"])],
+                                       [TaskSpec(stem="R2", classes=["UR2"], items=[one])],
                                        round=1, paths=paths, poster=poster), RegisterError))
     calls.clear()
-    got_re = improve_work("20260905_0014_work_682fa5e5",
-                          [TaskSpec(stem="R2", classes=["UR2"])],
-                          round=2, paths=paths, poster=poster, require_base=False)
-    check("  🔴 `/works` 를 부르지 않는다 (새 work 없음)",
-          not any(u.endswith("/works") for u, _ in calls),
-          str([u for u, _ in calls]))
-    check("  🔴 **승격이 조각보다 먼저다** — reopen 이 첫 호출이다",
-          calls and calls[0][0].endswith("/reopen"), str([u for u, _ in calls]))
-    check("  라운드 값을 실어 보낸다 (확인용)", calls and calls[0][1].get("round") == 2,
-          str(calls[0][1]) if calls else "")
-    check("  그 work 에 조각을 등록한다",
-          any("/tasks" in u for u, _ in calls), str([u for u, _ in calls]))
-    check("  돌려주는 work_id 가 받은 그것이다", got_re.work_id == "20260905_0014_work_682fa5e5",
-          got_re.work_id)
-    check("  결과가 라운드를 말한다", got_re.round == 2, str(got_re.round))
-
-    def poster_refuse(url, payload):
-        if url.endswith("/reopen"):
-            return {"ok": False, "reason": "round_mismatch", "error": "라운드가 어긋난다"}
-        return {"work_id": "wX"}
-
-    check("🔴 큐가 라운드를 거절하면 등재로 넘어가지 않는다",
+    check("  작업 항목 없는 다음 라운드는 큐를 부르지 않고 거절한다 (`#1518`)",
           _raises(lambda: improve_work("W1", [TaskSpec(stem="R2", classes=["UR2"])],
-                                       round=2, paths=paths, poster=poster_refuse),
-                  RegisterError))
-
-    def poster_boom_task(url, payload):
-        if url.endswith("/reopen"):
-            return {"ok": True, "round": 2, "target_branch": "task/W1/base"}
-        if "/tasks" in url:
-            raise RuntimeError("태스크 등록이 죽었다")
-        return {}
-
-    check("[중요] 개선요청이 실패해도 그 work 을 **종결시키지 않는다** "
-          "(지난 라운드 산출물까지 닫힌다)",
-          _raises(lambda: improve_work("W1", [TaskSpec(stem="R2", classes=["UR2"])],
-                                       round=2, paths=paths, poster=poster_boom_task,
-                                       require_base=False), RegisterError))
-    check("  그 실패에 `cancelled` 를 쓰지 않는다",
-          not any(p.get("merge_status") == "cancelled" for _, p in calls),
-          str([p for _, p in calls if isinstance(p, dict) and p.get("merge_status")]))
+                                       round=2, paths=paths, poster=poster, require_base=False),
+                  RegisterError) and not calls, str(calls))
 
     print("\n[13] 정상 등록")
     calls.clear()
-    got = reg([TaskSpec(stem="ManagerBase", classes=["UManagerBase"], contracts="Init() 동결",
+    got = rows([TaskSpec(stem="ManagerBase", classes=["UManagerBase"], contracts="Init() 동결",
                         skeleton="class UManagerBase {};", requires=["ue5"]),
-               TaskSpec(stem="TableData", classes=["UManager_TableData"])])
+                TaskSpec(stem="TableData", classes=["UManager_TableData"])])
     check("ok", got.ok, got.summary())
     # [중요] `#319` 로 호출이 하나 늘었다 — work 생성 → **작업 브랜치 patch** → task ×2.
     #    이름은 work_id 를 받은 뒤에야 만들어지므로 생성 POST 에 실을 수 없다.
@@ -327,70 +300,32 @@ def main() -> int:
             raise RegisterError("HTTP 500")
         return {"task_id": "task_ok"}
 
-    got2 = register_work("t", [TaskSpec(stem="Good", classes=["U"]),
-                               TaskSpec(stem="Bad", classes=["V"])],
-                         paths=paths, target_repo="r", poster=flaky)
+    got2 = rows([TaskSpec(stem="Good", classes=["U"]), TaskSpec(stem="Bad", classes=["V"])], flaky)
     check("ok=False", not got2.ok)
     check("실패 1건", len(got2.failed) == 1 and got2.failed[0].stem == "Bad")
     check("성공분은 살아 있다", got2.tasks[0].ok)
     check("요약에 실패 표시", "실패 1건" in got2.summary(), got2.summary())
 
     print("\n[15] task_id 를 못 받으면 실패로 잡는다")
-    got3 = register_work("t", [TaskSpec(stem="A", classes=["U"])], paths=paths,
-                         target_repo="r",
-                         poster=lambda u, p: {"work_id": "w3"} if u.endswith("/works") else {})
+    got3 = rows([TaskSpec(stem="A", classes=["U"])],
+                lambda u, p: {"work_id": "w3"} if u.endswith("/works") else {})
     check("ok=False", not got3.ok and "task_id" in got3.tasks[0].error)
 
-    print("\n[16-b] `require_base` 기본값은 **off** — `#336` ① (사용자 결정 2026-08-30)")
-    # [중요] 종전 기본값(`poster is None`)은 실전에서 항상 True 였고, 그것이 `#317` ①
-    #    (등재를 0번으로)과 정면으로 부딪혔다 — 브랜치 이름이 `task/<work_id>/base` 라
-    #    work_id 를 받은 뒤에야 생기므로 등재 시점에 base 는 **있을 수 없다.**
-    #    부재 판정을 없앤 것이 아니라 파견·통합(`#331`)으로 자리를 옮겼다.
-    from master.work import register as _reg
+    print("\n[16-b] base 확인은 켤 때만 한다 — `#336` ① (사용자 결정 2026-08-30)")
+    # 브랜치 이름이 `task/<work_id>/base` 라 work_id 를 받은 뒤에야 생긴다. 등록 시점에는 있을 수 없다.
     seen = []
     _orig_bs = _reg.base_status
     _reg.base_status = lambda *a, **k: seen.append(k.get("branch") or a) or _orig_bs(*a, **k)
     try:
-        seen.clear()
-        register_work("t", [TaskSpec(stem="A", classes=["U"])], paths=paths,
-                      target_repo="r", poster=poster)
-        check("[중요] 기본값에서 base 를 확인하지 않는다 (등재는 기록이다)", not seen, str(seen))
-
-        seen.clear()
+        rows([TaskSpec(stem="A", classes=["U"])])
+        check("끄면 확인하지 않는다", not seen, str(seen))
         try:
-            register_work("t", [TaskSpec(stem="A", classes=["U"])], paths=paths,
-                          target_repo="r", poster=poster,
-                          require_base=True)
+            rows([TaskSpec(stem="A", classes=["U"])], require_base=True)
         except Exception:                                   # noqa: BLE001
             pass                    # 트윈이 없는 테스트 환경이라 거절/예외 어느 쪽이든 좋다
-        check("[주의] 명시하면 종전대로 확인한다 — 게이트를 없앤 것이 아니다", bool(seen))
+        check("켜면 확인한다", bool(seen))
     finally:
         _reg.base_status = _orig_bs
-
-    print("\n[16-c] `#336` ③ — 등재가 죽으면 **반쪽 work 를 남기지 않는다**")
-    # [중요] 실측 2026-08-30: `.33` 첫 실전 등재가 예외로 죽어
-    #    `total=1`(specs 는 4) 인 work 이 `in_progress` 로 남았고, 다음 세션이 그것을
-    #    「이미 등재돼 있다」로 읽어 판단이 흐려졌다. 큐엔 삭제 API 가 없으니 **종결**시킨다.
-    seen_patch = []
-
-    def poster_boom(url, payload):
-        seen_patch.append((url, payload))
-        if url.endswith("/works"):
-            return {"work_id": "wboom"}
-        raise RuntimeError("태스크 등록이 죽었다")
-
-    try:
-        register_work("t", [TaskSpec(stem="A", classes=["U"])], paths=paths,
-                      target_repo="r", poster=poster_boom)
-        check("[중요] 죽으면 예외를 올린다", False, "조용히 통과해버렸다")
-    except Exception as e:                                  # noqa: BLE001
-        check("[중요] 죽으면 예외를 올린다", True)
-        check("[중요] 사람에게 종결 사실을 말한다", "cancelled" in str(e), str(e)[:160])
-    cancels = [p for _u, p in seen_patch if p.get("merge_status") == "cancelled"]
-    check("[중요] 실패한 work 를 cancelled 로 종결한다", len(cancels) == 1, str(seen_patch)[:200])
-    if cancels:
-        check("[주의] 사유를 남긴다",
-              "등재 실패" in str(cancels[0].get("review_decision") or ""), str(cancels[0]))
 
     print("\n[16-e] [중요] 등재는 **골조를 만들지 않는다** — 마스터가 LLM 을 부르지 않는다")
     # [중요] 실측 2026-08-30 21:57: `.33` 이 `instruction` 을 실은 명세 5개를 등재하자
@@ -415,15 +350,11 @@ def main() -> int:
     called = []
     spec_with_instruction = TaskSpec(stem="A", classes=["UA"], target_file="A.cpp",
                                      instruction="이걸 만들어라")   # skeleton 은 비었다
-    got = register_work("t", [spec_with_instruction], paths=paths, target_repo="r",
-                        poster=poster,
-                        make_skeleton=_probe_skeleton(called))
+    got = rows([spec_with_instruction], make_skeleton=_probe_skeleton(called))
     check("[중요] 주입하면 돈다 (테스트 자리는 살아 있다)", bool(called), str(called))
 
     called.clear()
-    got = register_work("t", [TaskSpec(stem="B", classes=["UB"], target_file="B.cpp",
-                                       instruction="이것도 만들어라")],
-                        paths=paths, target_repo="r", poster=poster)
+    got = rows([TaskSpec(stem="B", classes=["UB"], target_file="B.cpp", instruction="이것도 만들어라")])
     check("[중요] **기본값에서는 골조를 만들지 않는다** — instruction 이 있어도",
           not called and not got.generated, f"called={called} generated={got.generated}")
     check("등재 자체는 성립한다", got.work_id and len(got.tasks) == 1, got.summary())
@@ -440,9 +371,7 @@ def main() -> int:
             return {"work_id": "wdep"}
         return {"task_id": f"id_{payload.get('stem')}"}
 
-    got = register_work("t", [TaskSpec(stem="A", classes=["UA"]),
-                              TaskSpec(stem="B", classes=["UB"], depends_on=["A"])],
-                        paths=paths, target_repo="r", poster=poster_dep)
+    got = rows([TaskSpec(stem="A", classes=["UA"]), TaskSpec(stem="B", classes=["UB"], depends_on=["A"])], poster_dep)
     dep_payload = [p for u, p in sent if u.endswith("/tasks") and p.get("stem") == "B"]
     check("[중요] stem 이 task_id 로 바뀌어 나간다",
           dep_payload and dep_payload[0]["depends_on"] == ["id_A"],
@@ -451,9 +380,7 @@ def main() -> int:
 
     # [주의] 뒤엣것을 가리키면 거절한다 — 그때는 id 가 아직 없다
     sent.clear()
-    got2 = register_work("t", [TaskSpec(stem="A", classes=["UA"], depends_on=["B"]),
-                               TaskSpec(stem="B", classes=["UB"])],
-                         paths=paths, target_repo="r", poster=poster_dep)
+    got2 = rows([TaskSpec(stem="A", classes=["UA"], depends_on=["B"]), TaskSpec(stem="B", classes=["UB"])], poster_dep)
     bad = [t for t in got2.tasks if t.stem == "A"]
     check("[주의] 뒤에 오는 조각을 가리키면 거절한다",
           bad and "뒤에 오는 조각" in (bad[0].error or ""), str(bad[:1]))
@@ -461,8 +388,7 @@ def main() -> int:
 
     # 모르는 이름은 조용히 통과시키지 않는다
     sent.clear()
-    got3 = register_work("t", [TaskSpec(stem="A", classes=["UA"], depends_on=["없는거"])],
-                         paths=paths, target_repo="r", poster=poster_dep)
+    got3 = rows([TaskSpec(stem="A", classes=["UA"], depends_on=["없는거"])], poster_dep)
     check("[중요] 모르는 의존 이름은 거절한다",
           got3.tasks and "task_id 도 아니다" in (got3.tasks[0].error or ""),
           str(got3.tasks[:1]))

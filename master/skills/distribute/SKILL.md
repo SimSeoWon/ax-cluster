@@ -70,7 +70,7 @@ description: AX 마스터에서 인프라 변경을 RAG로 조사하고 사용�
 
 | kind | 계약 |
 |---|---|
-| unreal | 등록된 엔진·버전·소스 경계에 따른 UE 골조·빌드·RunTests |
+| unreal | 등록된 엔진·버전·소스 경계에 따른 티켓·UE 빌드·RunTests |
 | code | 프로필 `work_exts`, 트윈 `config.yaml`의 `source`, 테스트 계약을 사용. 현재 분산 허용은 `.py` |
 | index_only | 색인·검색 대상. 소스 조각 파견은 제외 |
 | 비어 있음 | 프로필 결정이 필요하며 분산 등재 차단을 우회하지 않음 |
@@ -137,11 +137,7 @@ Claude에서는 제공된 위임 도구와 실제 등록 에이전트 역할을 
 같은 물결의 파일이 겹치면 분해를 조정하고, 의존이 있는 조각의 순서를 보존한다.
 워커는 본문 텍스트만 반환하는 방식이 아니라 자기 브랜치에 구현을 남긴다.
 
-항목 없이 골조로 등록하는 길은 옛 방식이고 언리얼 실증 뒤 지운다(`#1452`). 새 작업은 티켓으로 한다. 아래 문단은 옛 방식에만 해당한다.
-
-등재와 골조 기준 준비의 실제 호출 순서는 현재 API를 읽는다. 초기 골조 전 등재를 사용하는
-경로도 있으므로, `work_id`를 만들기 위해 임의 값을 쓰거나 오래된 CLI의 자동 골조 생성을
-정본으로 사용하지 않는다. **골조 기준의 원격 존재와 게이트 통과를 확인하기 전 파견하지 않는다.**
+작업 항목이 없는 등록과 다음 사이클은 거절된다(`#1518`). 골조를 먼저 올리는 옛 방식은 없다.
 
 ### 티켓 작업의 0단계 (`#1396`)
 
@@ -151,27 +147,21 @@ Claude에서는 제공된 위임 도구와 실제 등록 에이전트 역할을 
 작업 항목(`items`)이 있는 등록에서 새로 만들거나 고칠 클래스가 둘 이상이면, 클래스와 서로 부르는 선언만 먼저 만드는
 0단계를 쓸지 사용자에게 묻고 `prefill` 에 답을 적는다. 비우면 등록이 멈춘다. 초안 확정 · 선언 확인 · 머지 순서는
 [`ax-plan/reference/prefill.md`](../ax-plan/reference/prefill.md) 를 읽고 따른다. 티켓 작업은
-사이클마다(`#1405`) 아래 `advance_work` 를 직접 부르지 않고 그 문서의 `show` · `drop` · `merge` 명령을 쓴다(`#1412`). 머지한 사이클 되돌리기와
+사이클마다(`#1405`) 그 문서의 `show` · `drop` · `merge` 명령을 쓴다(`#1412`). 머지한 사이클 되돌리기와
 메인 브랜치 적용(`#1439`)도 그 문서를 따른다. 적용하면 그 작업의 브랜치를 원격 · 마스터 · 워커에서 이어서 지운다(`#1498`).
 
 ### 실제 호출 표면
 
 - 마스터 현재 MCP: `ax-projects:register_work_tool(title, target_repo, specs_json, original_request,
-  target_branch, project, prefill, parent_issue, draft)`. `specs_json`은 `TaskSpec` 배열이며 target/header 파일, 골조,
-  동결 계약, 의존 관계, 필요한 능력을 명시한다. code에 `requires=["ue5"]`를 붙이지 않는다.
-- 등재 서비스는 Git 브랜치 생성·골조 커밋을 하지 않는다. 요청자 역할이 수행한다.
+  target_branch, project, prefill, parent_issue, draft)`. `specs_json`은 `TaskSpec` 배열이며 작업 항목(`items`), target/header 파일,
+  지킬 것(`contracts`), 의존 관계, 필요한 능력을 명시한다. code에 `requires=["ue5"]`를 붙이지 않는다.
+- 확정하면 등록이 Root 티켓과 분산작업 브랜치를 만든다. 손으로 브랜치를 만들지 않는다.
 - 최초 등재와 개선 요청을 구분한다. 개선은 `ax-projects:improve_work_tool(work_id, round, specs_json, project,
-  target_branch, worker_mode, draft)` 이고 `round` 는 현재+1 이다. 골조 실패의 재작업(`rework`)은 이 도구에 없다 —
-  `master.work.register.improve_work` 의 실제 호출 계약·큐 인증을 확인하고 쓴다.
+  target_branch, worker_mode, draft)` 이고 `round` 는 현재+1 이다.
 - 마스터 Python 구현은 `master.work.register`, `master.work.review`에 있다.
   요청자 배달본은 `.ax/lib`의 `axmaster`와 실제 `ax-client` 도구를 사용한다.
-- 라운드 통합은 `review.fetch_work`로 work/tasks를 확인하고 `review.advance_work(...,
-  build_fn=타입별 검사, confirm=False)`로 준비한다. 실제 결과의 질문을 사용자에게 전달한다.
-  승인 후 `confirm=True`, `decision_note=사용자 판단`으로 base를 전진시킨다.
-- 티켓 작업의 메인 브랜치 적용은 `master.work.main_apply` 로 한다(위 절). `finalize_work` 를 직접 부르면 Root 티켓이 닫히지 않는다.
-- 티켓 없는 작업의 전체 마감은 `review.review_work`로 별도 검수 후 `review.finalize_work`다.
-  기본 `confirm=False`, 별도 finalize 승인 뒤 main 반영과 종결 결과를 확인한다.
-  요청자에는 큐 토큰을 두지 않으므로 실제 `queue_api()`를 `api=`로 주입한다.
+- 사이클 머지는 `master.work.prefill_close`, 메인 브랜치 적용은 `master.work.main_apply` 로 한다(위 절의 문서).
+  `review.advance_work` · `review.finalize_work` 를 직접 부르지 않는다. 티켓과 Root 의 기록이 빠진다.
 
 ### 완료 이후 — 공통 핵심을 부른다 (`#798`)
 
@@ -207,7 +197,7 @@ stderr 에 `[wait] <work_id> r<N> · 큐 … · 조각 …/… · 준비 … · 
 
 「완료 상태를 확인했다」로 턴을 끝내지 않는다 — 그 멈춤이 `#798` 이다.
 
-골조·코드 커밋/푸시는 매번 별도 승인이다. ⑦ 전진과 finalize도 서로 다른 승인이다.
+코드 커밋/푸시는 매번 별도 승인이다. ⑦ 사이클 머지와 메인 브랜치 적용도 서로 다른 승인이다.
 작업 시작 또는 분산 선택을 이 승인들 전체로 확대하지 않는다.
 워커 조각 커밋은 승인된 파견의 계약으로 수행하며 요청자 main 반영 승인과 혼동하지 않는다.
 
@@ -215,7 +205,7 @@ stderr 에 `[wait] <work_id> r<N> · 큐 … · 조각 …/… · 준비 … · 
 
 회수한 브랜치·커밋·실제 파일·검사 출력을 대조한다. 부분 성공은 분모와 남은 실패를 적는다.
 요청자는 같은 파일을 다시 단독 구현해 실패한 파견을 성공으로 덮지 않는다.
-분산 완주는 큐·골조·조각 구현·회수·통합·사람 게이트의 실증 범위를 구분해 보고한다.
+분산 완주는 큐·티켓·조각 구현·회수·통합·사람 게이트의 실증 범위를 구분해 보고한다.
 
 진행 정본은 Redmine, 근거는 `reports/`, 다음 세션 상태는 handoff다.
 단독 작업도 결정 근거·변경·검사·미커밋 여부를 기록한다. 배달 버전과 실행 서비스가 확인되지

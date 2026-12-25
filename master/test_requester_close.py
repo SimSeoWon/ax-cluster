@@ -239,7 +239,7 @@ def test_refusals():
         check("서버 — 이미 적용한 작업", direct(path, project=RIG.PROJECT) == 409)
         rig.idx.works[wid]["merge_status"] = "ready_for_review"
         check("거절한 뒤에도 그대로다", same() and next(t for t in rig.tasks() if t["task_id"] == task)["status"] != "cancelled")
-        old = rig.register([RIG.spec("a")]).work_id
+        old = rig.old_work()
         rc, said = me.run("drop", old, "--ticket", "103", "--seen", "x", "--reason", "r", "--opinion", "o")
         check("골조 작업은 거절한다", rc != 0 and "티켓으로 도는" in said, said)
         bone = next(t["task_id"] for t in rig.tasks() if t["work_id"] == old)

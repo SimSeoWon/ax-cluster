@@ -278,10 +278,8 @@ def test_register_wiring() -> None:
     bad = S.Skeleton(stem="Bad", files={"c.h": "완성된 파일"}, frozen=set(), pseudo=0)
     posted.clear()
     try:
-        R.register_work("제목", [R.TaskSpec(stem="Bad", classes=["UBad"],
-                                            target_files=["c.h"], instruction="만든다")],
-                        paths=None, target_repo="r", poster=poster,
-                        make_skeleton=lambda p, s: bad)
+        R._prepare_specs([R.TaskSpec(stem="Bad", classes=["UBad"], target_files=["c.h"], instruction="만든다")],
+                         paths=None, make_skeleton=lambda p, s: bad, gate=None, heuristics=None)
         check("[중요] 골조 아닌 것은 거부", False)
     except R.RegisterError as e:
         check("[중요] 골조 아닌 것은 거부", "골조 생성 실패" in str(e), str(e))

@@ -63,8 +63,8 @@ Cluster-wide rules live in [`sim-desktop.md`](sim-desktop.md); repo rules in
 
 순서는 `#1474` 에서 정했다: 일감 → 인터뷰 → 스펙·플랜 → 작업할 클래스가 둘 이상이면 분산을 묻는다 → 허락하면 위 ①,
 아니면 이 기계에서 로컬 브랜치 `issue/<번호>` 로 바로 작업한다. 분산하면 하위 티켓이 끝난 뒤 `ax-advance` 의
-`reference/ticket-close.md` 로 분산작업 브랜치에 머지하고 만족했는지 묻는다. 골조로 등록하고 `finalize_work` 로
-닫는 길은 옛 방식이다.
+`reference/ticket-close.md` 로 분산작업 브랜치에 머지하고 만족했는지 묻는다. 작업 항목 없는 등록은
+거절된다(`#1518`).
 
 [주의] 종전에는 ①에 `work_id` 를 실으면 ②가 됐다 — 한 입구에 두 뜻이라 라운드를 **상태로
 추론**했고, 상태가 예상 밖이면(도는 중 · 마감됨) 조각이 지난 라운드에 섞이거나 pending 에 박혀

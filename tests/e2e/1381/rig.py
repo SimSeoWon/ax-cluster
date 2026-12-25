@@ -158,6 +158,15 @@ class Rig:
         shown = getattr(got, "draft", None)
         return self._register(specs, title, **{**kw, "draft": shown.id}) if shown and confirm else got
 
+    def old_work(self, name: str = "a") -> str:
+        """티켓 없이 시작한 옛 작업을 큐에 넣는다. 등록은 이제 이런 작업을 받지 않는다(`#1518`)."""
+        from master.work import register as R
+        given = {"paths": self.paths(), "queue_url": QUEUE, "poster": self.post}
+        wid = R.create_work("옛 작업", target_repo="Sim/demo", **given)
+        self.patch_(f"{QUEUE}/api/v1/works/{wid}", {"project": PROJECT, "target_branch": f"task/{wid}/base"})
+        R.register_tasks(wid, [R.TaskSpec(**spec(name))], **given)
+        return wid
+
     def _register(self, specs: list[dict], title: str, **kw):
         from master.work.register import TaskSpec, register_work
         return register_work(title, [TaskSpec(**s) for s in specs], paths=self.paths(), target_repo="Sim/demo",

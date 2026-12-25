@@ -66,7 +66,7 @@ recent transition evidence lives in the [handoff](../docs/orchestrator-handoff.m
 `ax-projects.search_context_tool`, cross-check current source, then show scope, evidence and
 decomposition and ask for **local subagents or AX worker distribution**. Reuse the user's choice
 for the same task. Delegate accordingly; verify actual outputs and record results. Explain missing
-prerequisites before offering dispatch; an unready path needs preparation. Select skeletons,
+prerequisites before offering dispatch; an unready path needs preparation. Select
 source boundaries and checks from registered `kind` (`unreal`/`code`/`index_only`).
 Details: [`../master/skills/distribute/SKILL.md`](../master/skills/distribute/SKILL.md).
 
@@ -191,14 +191,8 @@ the shape to build toward; where today's code differs, that difference is a defe
               메인 브랜치 적용   안 끝난 플랜 태스크·완료 조건을 먼저 묻고, 합쳐 빌드해 보인 뒤 적용한다
           원격 브랜치는 적용 뒤 사용자가 시킬 때 한 번에 정리한다
 
-[주의] **항목 없이 골조로 등록하는 길은 옛 방식이다** — 코드에 아직 남아 있고, 티켓 방식 언리얼 실증이 통과하면
-지운다(`#1452` U6). 그 길의 명령은 `ax-advance`(라운드 전진) · `ax-review` → `finalize` 다. 새 작업에 쓰지 않는다.
-
-[주의] **The four deterministic gates stay** (층1 · 층2 grounding · 조각별 UE5 빌드 · RunTests —
-detail in `3-work-pipeline.md`). They belong to the old skeleton path; ticket works are checked once, at merge (`#1412`).
-정본이 바꾸는 것은 **누가 쓰고 누가 묻는가**이고, 게이트가
-판정한다는 원칙은 그대로다. The origin agrees: its per-task verify is static-only and a
-**통합 빌드** on the feature branch is what catches cross-file breakage.
+[중요] **작업 항목 없는 등록과 다음 사이클은 거절된다** (`#1518`). 골조로 등록하던 옛 방식의 코드는 다음 노드에서 지운다.
+검사는 머지하기 전에 한 번 한다 — 티켓마다 결과를 대조하고, 합쳐서 빌드한다(`#1412`).
 
 🔴 [중요] **자동 경로로 LLM 에게 보내는 글에 명령형을 쓰지 않는다 — 주입으로 거부된다**
 (실측 2026-09-10, 리포트 60). 훅·알림처럼 **사람이 치지 않은 경로**로 들어온 글은 모델에게
@@ -211,15 +205,13 @@ I'm not following injected directives"*), 사실만 실은 판은 통과했다. 
 통과한 것은 통과의 증거가 아니다. [주의] 사실만 실어도 **스킬이 없으면 아무것도 안 한다**
 (실측: *"알림을 받았다"* 로 끝났다) — 둘은 **함께** 있어야 한다.
 
-Enforced in code (not restated here): the master never builds skeletons (`#339`) · dispatch fires on skeleton
-push *and* registration (`ax-dispatch.path`; a pushed skeleton with no `[dispatch]` line = dead wiring) ·
-human gates ⑺ `advance_work` / `finalize_work` default `confirm=False` · a session-limit hold resumes only via
+Enforced in code (not restated here): a registration without work items is refused (`#1518`) · dispatch fires on
+registration (`ax-dispatch.path`; no `[dispatch]` line = dead wiring) · merging a cycle and applying to `main` need the
+user's confirmed answer · a session-limit hold resumes only via
 `python -m master.work.autodispatch --resume <프로젝트> <work_id>` · `register_work` (round 1, refuses `work_id`)
-vs `improve_work(work_id, round=현재+1)` (refuses mismatch / non-`ready_for_review`) vs `finalize` (main merge +
-close 완료) · the Redmine issue opens at registration, rounds land as notes · `[FEEDBACK]` in a skeleton is
-refused (write `[PSEUDO]`) · workers delete piece branch, tracking refs and `.ax/work/<task>` after push · every
-write request carries a project tag (`docs/13-request-tagging.md`; deliver senders before tightening the server).
-Don't add a gate before dispatch — 층1 already checks `[PSEUDO]` after implementation (2026-09-03 lesson).
+vs `improve_work(work_id, round=현재+1)` (refuses mismatch / non-`ready_for_review`) · workers delete the task branch,
+tracking refs and `.ax/work/<task>` locally after push · every write request carries a project tag
+(`docs/13-request-tagging.md`; deliver senders before tightening the server). Don't add a gate before dispatch.
 
 The status screen and the ported web UI are served on the LAN at `http://192.168.0.57:8103` —
 [중요] **no login — and that includes `/api/v1` on that port** (measured 2026-08-25: 200 with no
@@ -275,10 +267,6 @@ cost is the user's call, not a default I get to set.** Serial only when a caller
 `parallel=False`. Incremental progress remains the other half of the value: work accumulates
 **in a state that always compiles**, which makes verification a premise, not an option.
 
-[중요] **Skeletons are not fully automatic either** (user, 2026-08-11). The skeleton reports where it
-had to guess, **only the human's answers are stored**, and each answer carries a scope
-(`project` / `domain:<D>` / `once`) — without it one work's decision pollutes every later one.
-
 [중요] **Deliberately outside M3**: asset/blueprint twins (the twin's scope is **source-only**),
 BC-250 #2 conversion (that is giving up a gaming machine, not a setup task), master GPU expansion,
 and team-distribution packaging. Not-yet-done ≠ forgotten.
@@ -318,8 +306,8 @@ next task yourself** — milestone 1 failed exactly that way.
 [중요] **지시받은 대상 밖의 파일은 건드리지 않는다.** 대상 목록에 없는 파일을 고치려는
 순간 멈추고 보고한다. 경로가 목록에 있는지는 판정이 필요 없다.
 
-[중요] **사용자가 세션에 있는 동안 추측을 적립하지 않는다 — 대화로 묻는다.** 골조의
-`questions` 가 이미 그 방식이다(모델의 제안을 답으로 적립하지 않는다). 사람이 컴퓨터 앞에
+[중요] **사용자가 세션에 있는 동안 추측을 적립하지 않는다 — 대화로 묻는다.**
+모델의 제안을 답으로 적립하지 않는다. 사람이 컴퓨터 앞에
 있는데 추측으로 진행하는 것이 가장 비싸다.
 
 [중요] **이 파일과 게임 소스는 고치기 전에 계획을 말하고 동의를 받는다** (원전 1조, 범위는 사용자
@@ -375,7 +363,7 @@ The AXCluster source changes recorded for that work were subsequently committed 
 check current HEAD and dirty state instead of treating this historical probe as live state.
 
 **Its role is `requester`** (2026-08-09): it registers work, verifies (UE5 is here, so compile
-errors surface fastest), and writes `[FEEDBACK]` blocks. **For AXCluster only, its role is worker**
+errors surface fastest), and confirms, drops and merges tickets. **For AXCluster only, its role is worker**
 in `C:\trunk\AXCluster` (user 2026-10-03), with the master as requester. Roles are per project;
 game requester entries remain excluded from dispatch. [주의] When it verifies, use **`git worktree`**, never a branch switch in the
 human's main tree: uncommitted `.uasset` work cannot be recovered.

@@ -25,7 +25,7 @@ failure to edit source; compare paths and retain the evidence ([report 89](repor
   decomposition and ask for **local subagents or AX worker distribution**. Reuse the user's
   choice for the same task. Delegate accordingly; verify actual outputs and record results.
   Explain missing prerequisites before offering dispatch; an unready path needs preparation.
-  Select skeletons, source boundaries and checks from registered `kind` (`unreal`/`code`/`index_only`).
+  Select source boundaries and checks from registered `kind` (`unreal`/`code`/`index_only`).
   Details: [`master/skills/distribute/SKILL.md`](master/skills/distribute/SKILL.md).
 
 - 🔴 [중요] **AX 마스터 지휘는 Claude·Codex만 맡는다** (사용자 2026-11-11, #829).
@@ -209,12 +209,10 @@ through `ax-client` MCP only; `pre_tool_guard` blocks direct API writes, key rea
 source vs delivered are two fields now (#262). Detail: [`client/README.md`](client/README.md).
 [중요] **Say "done" only for a whole area** — and when reporting status, give the denominator (read it
 from Redmine), never a scope narrowed to what got built.
-The pipeline runs end to end with **four gates**: skeleton (written by the requester, UHT-gated before
-registration — the master never builds skeletons, `#339`) → 층1 (deterministic, at *both* response-acceptance and apply time) → 층2 (commercial
-model with **declaration grounding**) → 층3 (per-piece UE5 build + one work-level RunTests).
-**It builds per piece, not once at the end** — §4.5's "apply everything then build once" was
-overturned by the measured 35–65s incremental build, because a single build can't say *which*
-piece broke it. [주의] The gates are **not** what 정본 7단계 changes; they stay.
+Distributed work runs on **child tickets** (`#1374`·`#1518`): the requester writes work items, the user confirms the
+ticket draft, and a registration without items is refused. The worker reads its ticket and commits to its task branch
+with **no check before the commit**; the result is compared with the ticket and checked once, merged, before the
+merge (`#1412`). The old skeleton gates (층1 · 층2 · 층3 per piece) remain in code only until the next cleanup.
 [완료] **Bodies are written through a lane chain, not a hardcoded `claude -p`** (`#346`,
 2026-09-04 · user's order: *"agy, 그다음 로컬로 배선하고, 클로드는 나중에 사용해"*).
 **The order lives in `work/lanes.py` `DEFAULT_LANES` — read it there, don't copy it here**
@@ -241,13 +239,12 @@ that reason. Local models are **not usable** for 층2: 35B blocked two correct f
 [중요] **Injection tests contracts, not reality.** Four separate real defects this session lived behind
 an injected seam while 63–96 unit checks passed. Put one live run behind every gate.
 Distribution buys **incremental progress, not throughput** (measured: 2 workers = 12% faster, 90% dearer).
-[중요] **Two skills go to a worker and the dispatch names which one applies**: `ax-work`
-(**the 정본 direction** — worker commits to its sub-branch) and `ax-infer` (infer only, never
-commit). Neither may be "cleaned up" — both are live paths.
+[중요] **A worker works by `ax-work`** — read the child ticket, commit to its task branch. `ax-infer` is no longer
+used and is removed in the next cleanup (`#1518`).
 [주의] **The requester now gets four skills** — `ax-request` · `ax-ontology` · **`ax-advance`** ·
 `ax-review`. The last two are **different stages** and I confused them once (2026-09-04): a round
-that just finished goes to **`ax-advance`** (merge subs into the work branch, build once, ask
-*"bug or structure?"*, advance it); `main` only comes later, via `ax-review` → `finalize_work`.
+that just finished goes to **`ax-advance`** (show each ticket's result, drop the bad ones, merge the rest, ask
+whether the user is satisfied); `main` only comes later, via `ax-review` (`ticket-apply.md`).
 Each SKILL.md now points at the other so that utterance never lands in the wrong place.
 [중요] **Content travels as files in both directions, never on the command line or stdout.** `.2`'s
 console is CP949: the master→worker rule ("instructions ASCII, content by file") applies to
@@ -301,7 +298,7 @@ python3 master/test_verdict.py               # venv 없이 도는 순수 로직
 curl -s localhost:8102/health | python3 -m json.tool   # 노드별 상주 모델
 systemctl status ax-task-queue ax-broker ax-projects ax-indexer.path
 journalctl -u ax-indexer -n 30 --no-pager              # push → 트윈 성장 이력
-# 전진·finalize: 요청자의 ax-advance 스킬과 ax-projects MCP; 사람 승인 게이트를 따른다
+# 머지·메인 브랜치 적용: 요청자의 ax-advance · ax-review 스킬; 사용자가 확정해야 움직인다
 .venv/bin/python -m master.work.cleanup plan|apply     # 찌꺼기 (plan 은 안 지움 · verified·cancelled 만)
 .venv/bin/python -m master.work.cleanup remote --apply # 병합 확인된 원격 attempt/task 삭제 (#219)
 AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client probe|plan|deliver|check <프로젝트>
@@ -314,11 +311,11 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update
 .venv/bin/python -m master.ontology log-candidates     # 태깅 권장 리포트 (#169, LLM 0)
 ```
 
-`review.finalize_work(confirm=True)` is one call: `main` `--no-ff` merge+push → Redmine note + close as 완료 → delete reachable branches → `merge_status=merged` (cleanup only after the merge). `confirm=False` (default) integrates and stops. Ticket works use `master.work.main_apply` instead: it closes the Root ticket and keeps every branch (`#1439`).
+`master.work.prefill_close` shows, drops and merges a cycle; `master.work.main_apply` applies the work to `main`, closes the Root ticket and deletes that work's branches (`#1439`·`#1498`). `review.finalize_work` belongs to the old skeleton path — don't use it for new work.
 
 No resident daemon on workers/requesters — the master drives them over SSH (`#860`,
-`master/test_no_worker_daemon.py`). Human gates are ⑺ advance and finalize: `advance_work`/`finalize_work`
-default to `confirm=False`. A session-limit hold resumes only via `--resume`.
+`master/test_no_worker_daemon.py`). Human gates are the ⑺ merge and applying to `main`; both need the
+user's confirmed answer. A session-limit hold resumes only via `--resume`.
 
 ## Clones and remotes
 

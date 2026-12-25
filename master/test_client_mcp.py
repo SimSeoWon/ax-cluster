@@ -1034,42 +1034,19 @@ def test_find_invariants_sweeps_and_says_how_it_matched():
           any(k == "ontology/domain/MissionRuntime" for k in cache.puts), str(cache.puts))
 
 
-def test_rework_improve_surface():
-    """새 재작업 인자가 MCP → 서버 → 기존 개선 함수까지 보존되는지 확인한다."""
-    from types import SimpleNamespace
+def test_old_way_fields_are_gone():
+    """`#1518` — 골조 방식의 칸이 도구 설명에 없고, 적어 보내도 싣지 않는다."""
     from unittest.mock import patch
-    from master.projects import register_route
-    from master.work import register
-    from master.context_search import paths
-    payload = {"work_id": "dry-work", "round": 2, "specs": [{"stem": "repair"}],
-               "rework": True, "expected_base_commit": "a" * 40}
-    forwarded = []
-    def write_api(method, path, body):
-        forwarded.append((method, path, body))
-        return {"ok": True}
-    with patch.object(M, "projects_write_api", return_value=write_api):
-        M.tool_improve_work(None, payload)
-    body = forwarded[0][2]
-    check("재작업 옵션은 기존 improve 경로로 전달", forwarded[0][:2] == ("POST", "/work/improve")
-          and body["rework"] is True and body["expected_base_commit"] == "a" * 40)
-    result = SimpleNamespace(ok=True, work_id="dry-work", round=2, tasks=[], summary=lambda: "dry")
-    with patch.object(paths, "resolve", return_value=SimpleNamespace(name="AXCluster")), \
-            patch.object(register, "improve_work", return_value=result) as improve:
-        got = register_route._run(dict(body, project="AXCluster"), improve=True)
-    check("서버는 재작업 옵션을 개선 함수에 보존", got["ok"] and improve.call_args.kwargs["rework"] is True
-          and improve.call_args.kwargs["expected_base_commit"] == "a" * 40)
-    schema = next(t for t in M.TOOLS if t["name"] == "improve_work")["inputSchema"]["properties"]
-    check("MCP 스키마에 재작업 기준 노출", schema["rework"]["type"] == "boolean"
-          and schema["expected_base_commit"]["type"] == "string")
-    with patch.object(M, "projects_write_api", return_value=write_api):
-        before = len(forwarded)
-        try:
-            M.tool_improve_work(None, dict(payload, rework="false"))
-            check("문자열 재작업 플래그 거절", False)
-        except M.ClientError:
-            check("문자열 재작업 플래그 거절", len(forwarded) == before)
-    refused = register_route._run(dict(payload, project="AXCluster", rework="false"), improve=True)
-    check("서버도 문자열 재작업 플래그 거절", refused.get("reason") == "bad_rework")
+    sent = []
+    with patch.object(M, "projects_write_api", return_value=lambda *a: sent.append(a) or {"ok": True}):
+        M.tool_improve_work(None, {"work_id": "dry-work", "round": 2, "specs": [{"stem": "repair"}],
+                                   "rework": True, "expected_base_commit": "a" * 40})
+    check("다음 사이클은 재작업 칸을 싣지 않는다", sent[0][:2] == ("POST", "/work/improve")
+          and not {"rework", "expected_base_commit"} & set(sent[0][2]), str(sent))
+    tools = {t["name"]: t for t in M.TOOLS}
+    check("스키마에도 없다", not {"rework", "expected_base_commit"} & set(tools["improve_work"]["inputSchema"]["properties"]))
+    text = json.dumps([tools["register_work"], tools["improve_work"]], ensure_ascii=False)
+    check("설명에 골조 절차가 없다", not [w for w in ("골조", "PSEUDO", "skeleton", "rework") if w in text], text[:200])
 
 
 def test_requester_management_delegation():
@@ -1261,7 +1238,7 @@ def main() -> int:
                test_find_invariants_sweeps_and_says_how_it_matched,
                test_redmine_delegation_goes_to_queue,
                test_redmine_wiki_tools, test_redmine_wiki_project_injection,
-               test_task_templates_read_surface, test_rework_improve_surface,
+               test_task_templates_read_surface, test_old_way_fields_are_gone,
                test_issue_tools_queue_delegation, test_requester_management_delegation,
                test_review_tickets_issue_bool_1274, test_update_fix_status_note_issue_1269):
         fn()

@@ -297,8 +297,8 @@ def tool_register_work(_unused, args: dict, *, root=None) -> dict:
     `#297` 부류다. 그동안 마스터가 대신 등재했고, `~/CLAUDE.md` 는 그것을 *"standing in"* 이라
     적어 뒀다. 이제 요청자가 직접 한다.
 
-    [주의] **판단은 마스터가 한다.** 이 함수는 명세를 실어 보내기만 한다 — 분해·골조·게이트·
-    매니페스트·carry 는 전부 서버 쪽이다(κ.0 경계).
+    [주의] **판단은 마스터가 한다.** 이 함수는 명세를 실어 보내기만 한다 — 묶기·초안·티켓 발행은
+    전부 서버 쪽이다(κ.0 경계).
     """
     title = str(args.get("title") or "").strip()
     if not title:
@@ -350,7 +350,7 @@ def tool_improve_work(_unused, args: dict, *, root=None) -> dict:
 
         ① 등록      `register_work`   새 분산 작업 (round = 1)
         ② 개선요청   **여기**          이미 있는 work · round = 현재 + 1
-        ③ 마감      `ax-review` → `finalize_work`   main 머지 · 레드마인 완료
+        ③ 적용      `ax-review`      메인 브랜치 적용 · Root 티켓 완료
 
     [중요] `round` 는 **확인용**이다 — 값은 큐가 이미 안다(현재+1). 어긋나면 큐가 거절하고
     맞추지 않는다: 요청자와 큐가 서로 다른 라운드를 보고 있다는 뜻이기 때문이다.
@@ -377,14 +377,6 @@ def tool_improve_work(_unused, args: dict, *, root=None) -> dict:
         body["target_branch"] = v
     if args.get("worker_mode") not in (None, ""):
         body["worker_mode"] = args["worker_mode"]
-    if "rework" in args:
-        if not isinstance(args["rework"], bool):
-            raise ClientError("rework 는 boolean 이어야 한다")
-        body["rework"] = args["rework"]
-    if args.get("expected_base_commit") not in (None, ""):
-        if not isinstance(args["expected_base_commit"], str):
-            raise ClientError("expected_base_commit 은 문자열이어야 한다")
-        body["expected_base_commit"] = args["expected_base_commit"]
     _add_draft(body, args)
     return _attach_wait(projects_write_api(root)("POST", "/work/improve", body), root, round_no)
 
@@ -1480,16 +1472,11 @@ TOOLS = [
     {"name": "register_work",
      "description": (
          "분산 작업을 마스터에 등재한다 (work + 태스크 N개) → `work_id` 를 돌려준다. "
-         "**티켓 방식이 기본이다** — 모든 조각에 `items` 를 적는다. `draft` 없이 부르면 아무것도 "
+         "모든 조각에 `items` 를 적는다. 없으면 거절된다. `draft` 없이 부르면 아무것도 "
          "만들지 않고 티켓 초안(`tickets`)과 `draft` 값만 온다. 사용자가 확정한 뒤 같은 내용에 그 값을 "
          "더해 다시 부르면 일감과 브랜치가 생긴다. 내용이 달라졌으면 거절된다. "
-         "`items` 없는 등록은 골조 방식이고, 사용자가 골조로 하자고 할 때만 쓴다. 그때 "
-         "[중요] **골조는 마스터가 만들지 않는다** — 등재 뒤 네가 "
-         "`task/<work_id>/base` 브랜치를 만들고 골조(.h + 컴파일되는 .cpp 스텁)를 "
-         "**실물로 한 커밋**에 올려야 조각들이 같은 계약을 본다 (`#317`·`#319`). "
-         "[중요] **`target_branch` 는 보내지 마라** — 비우면 마스터가 "
-         "`task/<work_id>/base` 로 잡는다. `main` 을 넣으면 조각이 main 에서 갈라진다. "
-         "[주의] **동기 호출이라 매니페스트 수집만큼 걸린다.** 타임아웃이 나도 서버는 계속 "
+         "분산작업 브랜치는 마스터가 만드므로 `target_branch` 를 적으면 거절된다. "
+         "[주의] 타임아웃이 나도 서버는 계속 "
          "돈다 — **실패가 아니다.** 먼저 `list_works` 로 들어갔는지 보고, 있으면 "
          "재시도하지 마라(중복 등재가 된다). "
          "[주의] 거절은 200 + `ok:false` 로 온다 — `reason`·`hint`·`valid_fields` 를 "
@@ -1517,29 +1504,20 @@ TOOLS = [
                                        "태스크 명세 목록. [중요] **아래 필드만** 쓴다 — "
                                        "다른 이름을 넣으면 거절된다. "
                                        "stem(필수, 조각 이름) · classes(문자열 배열) · "
-                                       "contracts(**한 문자열** — 동결 인터페이스. 여러 줄이면 "
-                                       "줄바꿈으로 이어 붙인다. 워커가 읽는 계약이다) · "
+                                       "contracts(**한 문자열** — 티켓의 「지킬 것」. 여러 줄이면 "
+                                       "줄바꿈으로 이어 붙인다) · "
                                        "target_file/target_files(이 조각이 맡는 파일) · "
                                        "header_file · "
-                                       "depends_on(**보통 비운다** — 클래스 단위 조각은 "
-                                       "서로 **다른 파일**이라 병렬이다. 골조가 모든 클래스의 "
-                                       "선언을 미리 다 만들어 두므로 조각끼리 기다릴 이유가 "
-                                       "없다. **같은 파일**을 `[PSEUDO:N]` 뎁스로 쪼갤 때만 "
-                                       "줄을 세운다) · "
+                                       "depends_on(먼저 끝낼 조각의 stem 배열. 이어진 조각은 한 "
+                                       "티켓으로 묶이고 그 순서로 처리한다) · "
                                        "requires(배열 — **능력 라우팅**이다. 추론에는 UE5 가 "
                                        "필요 없다; `ue5` 는 빌드·층3 판정을 누가 하느냐를 정한다. "
                                        "보통 비운다) · "
                                        "priority(정수) · source_files(배열) · "
-                                       "depth_set(**정수 배열** — `[PSEUDO:N]` 의 N 목록, 예 [1,2]. "
-                                       "쓸 일 없으면 아예 넣지 마라) · "
-                                       "instruction(**보통 넣지 마라** — 골조를 마스터가 만들던 "
-                                       "옛 경로의 재료다. 지금은 골조를 요청자가 만든다) · "
-                                       "skeleton(감사용 사본. 워커는 작업 브랜치에서 읽는다) · "
-                                       "items(티켓의 작업 항목. 일부 조각에만 적으면 거절된다) · "
+                                       "instruction(티켓의 「배경」) · "
+                                       "items(티켓의 작업 항목. 모든 조각에 적는다) · "
                                        "separate(이어진 파일이지만 따로 맡겨도 되는 조각의 stem 목록) · "
-                                       "opinion(다음 사이클에서만 — 이 일을 하게 된 사용자의 말). "
-                                       "**티켓 방식에서는** contracts 가 티켓의 「지킬 것」, instruction 이 "
-                                       "「배경」이고, depends_on 으로 이어진 조각은 한 티켓이 된다"),
+                                       "opinion(다음 사이클에서만 — 이 일을 하게 된 사용자의 말)"),
                                    "items": {"type": "object",
                                              "required": ["stem"],
                                              "properties": {
@@ -1574,7 +1552,7 @@ TOOLS = [
                          "draft": {"type": "string",
                                    "description": "사용자가 확정한 초안의 값. 초안을 받을 때는 비운다"},
                          "prompt_id": {"type": "string", "description": (
-                             "지금 턴의 입력 번호. items 가 있으면 초안과 확정에 모두 적는다. 확정은 초안을 보인 뒤 "
+                             "지금 턴의 입력 번호. 초안과 확정에 모두 적는다. 확정은 초안을 보인 뒤 "
                              "같은 창에서 받은 말로만 된다")},
                          "original_request": {"type": "string",
                                               "description": "[중요] 사용자 원문 그대로"},
@@ -1834,7 +1812,7 @@ TOOLS = [
                     "0건이면 0건이라고 답한다.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "get_task_template",
-     "description": "태스크 템플릿 1건 — 구조·예시·계약·test_spec. 골조를 짜기 전에 같은 종류의 "
+     "description": "태스크 템플릿 1건 — 구조·예시·계약·test_spec. 작업 항목을 적기 전에 같은 종류의 "
                     "작업이 이미 표준화돼 있는지 여기서 확인한다.",
      "inputSchema": {"type": "object", "required": ["task_type"],
                      "properties": {"task_type": {"type": "string"}}}},
@@ -2042,7 +2020,7 @@ TOOLS = [
 #
 #     ① 등록      register_work   새 분산 작업          round = 1
 #     ② 개선요청   improve_work    이미 있는 work        round = 현재 + 1
-#     ③ 마감      ax-review → finalize_work            main 머지 · 레드마인 완료
+#     ③ 적용      ax-review       메인 브랜치 적용 · Root 티켓 완료
 #
 # [중요] **`specs` 스키마를 복사하지 않는다** — 등재의 것을 그대로 참조한다. 조각 명세의 규칙은
 #    하나여야 하고, 갈라 두면 한쪽만 고치는 사고가 난다(등재/개선요청을 가른 이유와 같은 논리).
@@ -2056,24 +2034,17 @@ def _register_specs_schema() -> dict:
 TOOLS.append(
     {"name": "improve_work",
      "description": (
-         "🔴 **이미 있는 분산 작업의 다음 라운드를 연다** (개선요청). ⑺ 에서 서브 브랜치를 "
-         "작업 브랜치에 머지하고 검사한 뒤 **더 고칠 것이 있으면** 이것을 부른다 — 새 등재가 "
-         "아니다. 라운드가 +1 되고, 서브 브랜치는 `task/<work_id>/r<N>/<조각>` 으로 갈리며, "
-         "⑺ 의 머지 대상도 **그 라운드 조각만**이다. 기록은 그 work 의 레드마인 이슈에 노트로 "
-         "쌓인다(라운드마다 새 이슈를 만들지 않는다). "
+         "🔴 **이미 있는 분산 작업의 다음 사이클(라운드)을 연다.** 앞 사이클의 태스크 브랜치를 "
+         "분산작업 브랜치에 머지한 뒤 **더 고칠 것이 있으면** 이것을 부른다 — 새 등재가 "
+         "아니다. 번호가 +1 되고, 태스크 브랜치는 `task/<work_id>/r<N>/<조각>` 으로 갈리며, "
+         "머지 대상도 **그 사이클의 티켓만**이다. 기록은 같은 Root 티켓에 쌓인다. "
          "[중요] **`round` 는 확인용이다** — 값은 큐가 이미 안다(현재+1). `get_work` 로 현재 "
          "라운드를 보고 +1 을 실어라. 어긋나면 큐가 **거절**한다(맞추지 않는다) — 너와 큐가 "
          "서로 다른 라운드를 보고 있다는 뜻이기 때문이다. "
-         "일반 개선은 `ready_for_review` 에서만 가능하다. 골조 실패 라운드는 재작업 통합 "
-         "전진 후 `rework=true` 와 수정 골조의 `expected_base_commit` 을 함께 실어 연다. "
-         "통합 기준에서 이어진 골조인지 확인하며 실패 이력은 유지한다. "
-         "[주의] **`target_branch` 는 보통 비운다** — 비우면 큐에 저장된 작업 브랜치를 쓴다. "
-         "지어내면 ⑺ 이 전진시킨 브랜치가 원복된다. "
-         "**티켓으로 시작한 작업은** 조각에 `items` 를 적고 `draft` 없이 먼저 불러 초안을 받는다. "
+         "앞 사이클이 「완료」·「취소」·「되돌림」일 때만 열린다. `target_branch` 는 비운다. "
+         "모든 조각에 `items` 를 적고 `draft` 없이 먼저 불러 초안을 받는다. "
          "`not_assigned` 는 비어 있는데 어느 티켓에도 없는 함수다. 확정하면 같은 내용에 `draft` 를 더한다. "
-         "[주의] 골조로 시작한 작업의 골조는 여기서도 **네가** 만든다 — 전진한 `.h`/`.cpp` 에 `[PSEUDO]` 지시 주석을 "
-         "남겨 작업 브랜치에 커밋하고 부른다. **`[FEEDBACK]` 은 쓰지 마라**(게이트가 막는다). "
-         "마감(`main` 머지)은 또 다른 호출이다 — `ax-review` 의 `finalize`."),
+         "메인 브랜치 적용은 다른 일이다 — `ax-review` 스킬이 한다."),
      "inputSchema": {"type": "object", "required": ["work_id", "round", "specs"],
                      "properties": {
                          "work_id": {"type": "string",
@@ -2085,12 +2056,8 @@ TOOLS.append(
                          "draft": {"type": "string",
                                    "description": "사용자가 확정한 초안의 값. 초안을 받을 때는 비운다"},
                          "prompt_id": {"type": "string", "description": (
-                             "지금 턴의 입력 번호. items 가 있으면 초안과 확정에 모두 적는다. 확정은 초안을 보인 뒤 "
+                             "지금 턴의 입력 번호. 초안과 확정에 모두 적는다. 확정은 초안을 보인 뒤 "
                              "같은 창에서 받은 말로만 된다")},
-                         "rework": {"type": "boolean", "default": False,
-                                    "description": "골조 실패 라운드의 통합 전진 후 재작업 개선요청"},
-                         "expected_base_commit": {"type": "string",
-                                    "description": "통합본에서 수정한 골조의 현재 원격 커밋"},
                          "worker_mode": {"type": "string", "enum": ["lane", "claude", "codex"],
                                          "description": "이번 라운드의 실행 모드. 생략하면 기존 값을 유지한다"},
                          "target_branch": {"type": "string",

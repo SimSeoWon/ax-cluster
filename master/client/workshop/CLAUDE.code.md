@@ -13,16 +13,14 @@
 
 | 단계 | 자리 |
 |---|---|
-| 등재 | 스킬 `ax-request` → MCP `ax-client` 의 `register_work` |
-| 골조 | `task/<work_id>/base` 에 `.py` 골조 커밋 — 모양은 `ax-request` §3.6 (`# [DOC]` · `# [PSEUDO]` · `raise NotImplementedError`) |
-| 골조 게이트 | push 전: `py -3.12 -m axmaster.work.skeleton_gate --py <파일…>` (`PYTHONPATH=.ax\lib`, HEAD 를 잰다). 마스터도 파견 전에 같은 판정을 강제로 돌린다 |
-| 파견 | 골조 push 가 트리거다 — 워커 `.2`·`.43` 이 조각마다 서브 브랜치에 커밋한다 |
-| ⑦ 전진 | 스킬 `ax-advance` — 통합 검사는 UE 빌드가 아니라 `.ax/config.json` 의 `tests`(`unittest discover`)다 |
-| 마감 | 스킬 `ax-review` → `finalize` (`main` 머지) |
+| 등록 | 스킬 `ax-request` — 작업 항목을 적고 티켓 초안을 사용자가 확정하면 MCP `ax-client` 의 `register_work` |
+| 파견 | 등록이 트리거다 — 워커 `.2`·`.43` 이 하위 티켓을 읽고 조각마다 태스크 브랜치에 커밋한다 |
+| ⑦ 머지 | 스킬 `ax-advance` — 티켓마다 결과를 보고 합쳐 검사한다. 검사는 UE 빌드가 아니라 `.ax/config.json` 의 `tests`(`unittest discover`)다 |
+| 적용 | 스킬 `ax-review` — 사용자가 확정하면 메인 브랜치에 적용한다 |
 
 ### 사실로 알아 둘 것
 
-- 함수·메서드·클래스의 **이름·인자·기본값·반환 표기는 골조에서 동결**된다. 워커가 바꾸면 층1 이 막는다.
+- 워커는 **티켓의 항목에 적힌 것만** 고친다. 티켓에 없는 기존 코드가 바뀌면 머지하기 전 대조에서 드러난다.
 - 통합 검사가 **0개 실행**이면 통과가 아니다. 서버·실행파일을 띄우는 테스트는 없다.
 - `ax-client` 는 **로컬 스코프**로 등록돼 있다(`~/.claude.json`) — 이 레포의 `.mcp.json` 은
   사람 것이고 마스터가 건드리지 않는다. 같은 이유로 루트 `CLAUDE.md`·`AGENTS.md` 도 건드리지 않는다.

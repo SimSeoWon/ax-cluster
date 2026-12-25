@@ -3,10 +3,10 @@
 검증하는 것:
 
     ① 자립형이다 — 외부 자원 0 · 인라인 SVG · 단계 팝업 스크립트 하나
-    ② 흐름이 코드대로다 — 레인 4 · 단계 10 · 고리 2(실패 갈래→본문 작성 · 전진 판단→골조 게이트) ·
-       kind 갈림(라운드 끝 → unreal · code) · 단계마다 상세 하나
-    ③ 🔴 사실을 지어내지 않는다 — 시도 상한·층2 체인·정적 차단 규칙·kind·골조 게이트 방식이 코드 상수에서 온다
-    ④ 사람 게이트 둘(⑦ 전진·마감) · 실패 갈래 셋 · 「조각별 빌드·RunTests 미배선」 한 줄 · 이웃 흐름 링크
+    ② 흐름이 코드대로다 — 레인 4 · 단계 9 · 고리 2(실패 갈래→티켓 구현 · 버리기·머지→티켓 확정) ·
+       kind 갈림(티켓 대조 → unreal · code) · 단계마다 상세 하나
+    ③ 🔴 사실을 지어내지 않는다 — 시도 상한·정적 차단 규칙·kind 가 코드 상수에서 온다
+    ④ 사람 게이트 둘(버리기·머지 · 메인 브랜치 적용) · 실패 갈래 셋 · 「조각별 빌드·RunTests 미배선」 한 줄 · 이웃 흐름 링크
     ⑤ 🔴 토큰·절대경로·IP 가 없다 (이 포트는 무인증 공개다 — `layer2_verify` 의 원격 호스트 포함)
     ⑥ 좌측 목록·허브 플로우차트 표·앱 라우트가 이 화면을 가리킨다
     ⑦ 크기 규칙(#1083)과 라벨 겹침 0(#1086)이 이 흐름도에도 선다
@@ -33,7 +33,6 @@ from master.webui import onboarding_hub as HUB                    # noqa: E402
 from master.work import followup as FU                            # noqa: E402
 from master.work import pystatic as PY                            # noqa: E402
 from master.work import revise as RV                              # noqa: E402
-from master.work import skeleton_gate as SG                       # noqa: E402
 
 PASS = FAIL = 0
 ROUTE = "/gate-flow"
@@ -63,18 +62,18 @@ def test_흐름이_코드대로다():
     check("② 레인 4", [l.key for l in g.lanes] == ["requester", "worker", "master", "person"],
           str([l.key for l in g.lanes]))
     order = [s.key for s in g.stages]
-    check("② 단계 10", order == ["skeleton", "write", "layer1", "layer2", "commit", "triage",
-                                 "unreal", "code", "advance", "finalize"], str(order))
+    check("② 단계 9", order == ["ticket", "write", "commit", "triage", "check", "unreal", "code", "pick", "apply"],
+          str(order))
     back = sorted((e.source, e.target) for e in g.edges if order.index(e.target) < order.index(e.source))
-    check("② 고리 둘 — 재시도 · 개선요청", back == [("advance", "skeleton"), ("triage", "write")], str(back))
-    split = sorted(e.target for e in g.edges if e.source == "commit")
-    check("② 라운드 끝에 kind 갈림", split == ["code", "unreal"], str(split))
+    check("② 고리 둘 — 재시도 · 다음 사이클", back == [("pick", "ticket"), ("triage", "write")], str(back))
+    split = sorted(e.target for e in g.edges if e.source == "check")
+    check("② 티켓 대조 뒤에 kind 갈림", split == ["code", "unreal"], str(split))
     to_triage = sorted(e.source for e in g.edges if e.target == "triage")
-    check("② 층1·층2 가 막으면 실패 갈래로", to_triage == ["layer1", "layer2"], str(to_triage))
+    check("② 구현이 막히면 실패 갈래로", to_triage == ["write"], str(to_triage))
     h = GP.render()
     targets = re.findall(r'href="#(gate-flow-stage-[a-z0-9-]+)"', h)
     details = re.findall(r'class="flow-detail" id="([^"]+)"', h)
-    check("② 단계마다 상세 하나", len(set(targets)) == 10 and sorted(set(targets)) == sorted(details),
+    check("② 단계마다 상세 하나", len(set(targets)) == 9 and sorted(set(targets)) == sorted(details),
           f"{len(set(targets))} / {len(details)}")
     check("② 팝업 대화상자 하나", h.count('<dialog class="flow-dialog"') == 1)
 
@@ -82,24 +81,20 @@ def test_흐름이_코드대로다():
 def test_사실은_코드에서_온다():
     h = GP.render()
     check("③ 시도 상한", f"최대 {RV.MAX_ATTEMPTS}회" in h, str(RV.MAX_ATTEMPTS))
-    labels = {"agy": "Antigravity", "claude": "Claude", "codex": "Codex"}
-    chain = " → ".join(labels.get(n, n) for n, _f in L2.BACKENDS)
-    check("③ 층2 체인", chain.replace(">", "&gt;") in h, chain)
     check("③ pyflakes 차단 규칙", " · ".join(PY.BLOCKING_FLAKES) in h, str(PY.BLOCKING_FLAKES))
     check("③ mypy 차단 규칙", " · ".join(PY.BLOCKING_MYPY) in h, str(PY.BLOCKING_MYPY))
     check("③ kind 목록", " · ".join(FU.KINDS) in h, str(FU.KINDS))
-    check("③ 골조 게이트 방식", SG.MODE_UHT.upper() in h and SG.MODE_PY in h)
-    with patch.object(RV, "MAX_ATTEMPTS", 7), patch.object(L2, "BACKENDS", [("zz1272", None)]), \
-            patch.object(PY, "BLOCKING_MYPY", ("arg-type",)):
+    check("③ 옛 방식의 말이 없다", not [w for w in ("골조", "PSEUDO", "층1", "층2") if w in h])
+    with patch.object(RV, "MAX_ATTEMPTS", 7), patch.object(PY, "BLOCKING_MYPY", ("arg-type",)):
         stages = {s.key: s for s in FG.load("gate-flow").stages}
         text = " ".join(s.summary + " " + s.consumes for s in stages.values())
         page = GP.render()
         # 자리표시자에 들어간 값만 본다 — 앞뒤 문구는 doc-sync 가 다듬을 수 있다 (#1266)
-        # #1272 R894·R895 — triage 단계가 없으면 중단 대신 실패로 · 체인은 이름 하나뿐인 대역 값으로 앞말 없이 본다
+        # #1272 R894·R895 — triage 단계가 없으면 중단 대신 실패로
         triage = stages.get("triage")
         check("③ 흐름에 triage 단계가 있다", triage is not None, str(sorted(stages)))
         check("③ 흐름 Markdown 자리표시자가 상수를 따른다",
-              triage is not None and "7회" in triage.summary and "zz1272" in text and "arg-type" in text, text[:200])
+              triage is not None and "7회" in triage.summary and "arg-type" in text, text[:200])
         check("③ 화면 문장도 같은 상수를 따른다", "최대 7회" in page and "arg-type" in page)
     with patch.object(RV, "MAX_ATTEMPTS", 11):
         triage = next((s.summary for s in FG.load("gate-flow").stages if s.key == "triage"), "")
@@ -109,7 +104,7 @@ def test_사실은_코드에서_온다():
 
 def test_게이트와_갈래():
     h = GP.render()
-    for gate in ("⑦ 전진", "마감"):
+    for gate in ("버리기·머지", "메인 브랜치 적용"):
         check(f"④ 사람 게이트 「{gate}」", f"<b>{gate}</b>" in h)
     for branch in ("재시도", "즉시 멈춤", "다른 워커로"):
         check(f"④ 실패 갈래 「{branch}」", f"<b>{branch}</b>" in h)

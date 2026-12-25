@@ -32,10 +32,14 @@ class TransportTests(unittest.TestCase):
         def post(url, body):
             sent.append((url, body))
             return {"ok": True, "round": 2}
-        with patch.object(R, "_prepare_specs", return_value={}), patch.object(
-                R, "_register_after_create", return_value=SimpleNamespace(round=0)):
-            R.improve_work("W", [R.TaskSpec(stem="X")], round=2, worker_mode="codex",
-                           paths=SimpleNamespace(name="NS"), poster=post)
+        plan = SimpleNamespace(opened=False, specs=[], have={}, notices=[], parent=1)
+        with patch.object(R, "_prepare_specs", return_value={}), patch.object(R, "_check_targets"), patch.object(
+                R.work_tickets, "prepare_next", return_value=({}, plan)), patch.object(
+                R.work_tickets, "draft", return_value=SimpleNamespace(id="d")), patch.object(
+                R.work_tickets, "add_cycle"), patch.object(
+                R, "_register_after_create", return_value=SimpleNamespace(round=0, failed=[])):
+            R.improve_work("W", [R.TaskSpec(stem="X", items=[{"id": "A1"}])], round=2, worker_mode="codex", draft="d",
+                           paths=SimpleNamespace(name="NS"), poster=post, getter=lambda _: {}, redmine=object())
         self.assertTrue(sent[0][0].endswith("/reopen"))
         self.assertEqual(sent[0][1]["worker_mode"], "codex")
 

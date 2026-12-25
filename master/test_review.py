@@ -1100,7 +1100,6 @@ def test_advance_stops_whole_on_conflict():
         shutil.rmtree(root, ignore_errors=True)
 
 def test_rework_integrates_failed_results_and_keeps_main_and_history():
-    from unittest.mock import patch
     from types import SimpleNamespace
     from master.work import cleanup as CL, register as REG
     root, repo, work, tasks = fixture()
@@ -1150,61 +1149,22 @@ def test_rework_integrates_failed_results_and_keeps_main_and_history():
               and work["review_decision"]["head"] == advanced.head)
         check("수정골조commit이전진head조상", g(repo, "merge-base", corrected, advanced.head).strip() == corrected)
         check("main불변", g(repo, "rev-parse", "origin/main").strip() == main)
-        # 전진한 통합본 위에 다음 골조 커밋을 작성한 뒤 2차 등록한다.
-        write(Path(advanced.tree) / "round2.txt", "다음 수정 골조\n")
-        g(Path(advanced.tree), "add", "round2.txt")
-        g(Path(advanced.tree), "commit", "-m", "round two skeleton")
-        g(Path(advanced.tree), "push", "origin", "HEAD:refs/heads/feature/w1")
-        next_tip = g(Path(advanced.tree), "rev-parse", "HEAD").strip()
+        # 다음 라운드는 작업 항목이 있어야 열린다 (`#1518`). 재작업 표시가 있어도 큐를 부르기 전에 거절한다.
         posted = []
-        def post(url, payload):
-            posted.append((url, payload))
-            if url.endswith("/reopen"):
-                return {"ok": True, "round": 2, "target_branch": "feature/w1"}
-            return {"ok": True, "task_id": "round2-task"}
-        paths = SimpleNamespace(repo=repo, name="T")
-        with patch.object(REG, "_check_targets"), patch.object(REG, "base_status",
-                return_value=SimpleNamespace(checked=True, exists=True, commit=next_tip)):
-            result = REG.improve_work(WORK, [REG.TaskSpec(stem="repair", target_file="round2.txt")],
-                    round=2, paths=paths, rework=True, expected_base_commit=next_tip,
-                    getter=lambda _: {"work": work}, poster=post)
-        check("통합head조상+수정골조exacttip후2차등재", result.round == 2 and result.tasks[0].task_id == "round2-task")
-        check("재작업모드를큐reopen에명시", next(p for u, p in posted if u.endswith("/reopen"))["rework"] is True)
-        check("미확인base는reopen전에거절", _rework_base_rejected(REG, paths, work, next_tip, post))
-        unrelated = g(repo, "commit-tree", g(repo, "rev-parse", "HEAD^{tree}").strip(),
-                      "-m", "unrelated root").strip()
-        changed_work = dict(work, review_decision=dict(work["review_decision"], head=unrelated))
-        with patch.object(REG, "_check_targets"), patch.object(REG, "base_status",
-                return_value=SimpleNamespace(checked=True, exists=True, commit=next_tip)):
-            rejected = False
-            before_posts = len(posted)
-            try:
-                REG.improve_work(WORK, [REG.TaskSpec(stem="repair", target_file="round2.txt")],
-                    round=2, paths=paths, rework=True, expected_base_commit=next_tip,
-                    getter=lambda _: {"work": changed_work}, poster=post)
-            except REG.RegisterError:
-                rejected = True
-            check("통합본조상아니면reopen전에거절", rejected and len(posted) == before_posts)
+        try:
+            REG.improve_work(WORK, [REG.TaskSpec(stem="repair", target_file="round2.txt")], round=2,
+                             paths=SimpleNamespace(repo=repo, name="T"), rework=True, expected_base_commit=advanced.head,
+                             getter=lambda _: {"work": work}, poster=lambda *a: posted.append(a))
+        except REG.RegisterError as e:
+            check("항목없는재작업라운드거절", "작업 항목" in str(e) and not posted, str(e))
+        else:
+            check("항목없는재작업라운드거절", False, "거절하지 않았다")
         for status in ("merged", "cancelled"):
             refused = R.advance_work(repo, work_id=WORK, work=dict(work, merge_status=status),
                                      tasks=tasks, rework=True)
             check(f"재작업도{status}상태거절", not refused.ok and not refused.tree)
     finally:
         shutil.rmtree(root, ignore_errors=True)
-
-
-def _rework_base_rejected(REG, paths, work, next_tip, post):
-    from unittest.mock import patch
-    from types import SimpleNamespace
-    with patch.object(REG, "_check_targets"), patch.object(REG, "base_status",
-            return_value=SimpleNamespace(checked=True, exists=True, commit=next_tip)):
-        try:
-            REG.improve_work(WORK, [REG.TaskSpec(stem="repair", target_file="round2.txt")],
-                round=2, paths=paths, rework=True, expected_base_commit="0" * 40,
-                getter=lambda _: {"work": work}, poster=post)
-        except REG.RegisterError:
-            return True
-    return False
 
 
 def test_rework_skips_revise_feedback_commits():

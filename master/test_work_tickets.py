@@ -165,7 +165,8 @@ def test_refusals():
     refuse("서로 먼저", "서로를 먼저 끝낼 조각으로 적었다", lambda g: g[0].update(depends_on=["b"]))
     refuse("모르는 조각", "이 등록에 없다 — z", lambda g: g[2].update(depends_on=["z"]))
     refuse("브랜치 지정", "target_branch 를 비운다", target_branch="task/x/base")
-    refuse("항목 없는 등록의 separate", "separate 는 작업 항목이 있는", lambda g: [s.pop("items") for s in g]
+    refuse("작업 항목 없는 등록", "작업 항목(items)을 적어", lambda g: [s.pop("items") for s in g])
+    refuse("항목 없는 등록의 separate", "작업 항목(items)을 적어", lambda g: [s.pop("items") for s in g]
            and g[2].update(separate=["a"]))
     refuse("섞인 조각", "항목이 없는 조각: b", lambda g: g[1].pop("items"))
     refuse("조각 밖 파일", "이 조각의 파일이 아니다 — pkg/a.py", each(files=["pkg/b.py", "pkg/a.py"]))
@@ -415,7 +416,10 @@ def test_first_draft():
             check("도구와 통로가 같은 초안을 답한다", tool == reply and not tool["registered"] and not rig.idx.works, f"{tool} {reply}")
             done = call(specs(), draft=tool["draft"])
             check("도구 — 확정", done["ok"] and len(done["tasks"]) == 2 and done["work_id"] in done["wait"], str(done))
-            check("도구 — 작업 항목 없는 등록은 바로 한다", call([RIG.spec("c")])["work_id"])
+            before = len(rig.idx.works)
+            said = call([RIG.spec("c")])
+            check("도구 — 작업 항목 없는 등록은 거절한다", not said["ok"] and "작업 항목(items)을 적어" in str(said)
+                  and len(rig.idx.works) == before, str(said))
 
 
 def test_first_draft_main_moved():
@@ -1205,7 +1209,7 @@ def test_revert_refusals():
         c.drop(102, 103)
         check("버린 사이클뿐이다", "되돌릴 것이 없다" in c.refusal(0), c.refusal(0))
     with running() as (rig, rm):
-        c = Closer(rig, rm, rig.register([RIG.spec("a")]).work_id)
+        c = Closer(rig, rm, rig.old_work())
         check("티켓 없는 작업", "티켓으로 도는 분산 작업이 아니다" in c.refusal(0), c.refusal(0))
 
 
@@ -1228,8 +1232,8 @@ def test_opinion():
         check("발행된 티켓에 적힌다", kid.background == f"{line}\n\n목록을 한 번만 읽는다.", kid.background)
     refuse("첫 등록에는 쓰지 않는다", "다음 사이클을 열 때만", lambda given: given[0].update(opinion="x"))
     with running() as (rig, rm):
-        wid = rig.register([RIG.spec("a")]).work_id
-        check("항목 없이 의견만", "섞였다" in said_by(lambda: improve(rig, rm, wid, [RIG.spec("a", opinion="x")])))
+        wid = rig.old_work()
+        check("항목 없이 의견만", "작업 항목(items)을 적어" in said_by(lambda: improve(rig, rm, wid, [RIG.spec("a", opinion="x")])))
 
 
 # ── 한 번에 정리 (`#1422`) ─────────────────────────────────────────────────
@@ -1318,7 +1322,7 @@ def test_clean():
         said = said_by(lambda: improve(rig, rm, c.wid, changes("return 3"), 3))
         check("적용한 뒤에는 다음 사이클이 없다", "큐 상태 merged" in said, said)
     with running() as (rig, rm):
-        c = Closer(rig, rm, rig.register([RIG.spec("a")]).work_id)
+        c = Closer(rig, rm, rig.old_work())
         check("티켓 없는 작업은 정리하지 않는다", "티켓으로 도는" in not_yet(c), not_yet(c))
 
 
@@ -1399,7 +1403,7 @@ def test_next_cycle_refusals():
         check("머지한 뒤 브랜치가 바뀜", "끝낸 뒤에 바뀌었다" in why(), why())
         check("아무것도 쓰지 않았다", rig.work(wid)["round"] == 1 and len(CB.read(body(rm, 101)).cycles) == 1)
     with running() as (rig, rm):
-        wid = rig.register([RIG.spec("a")]).work_id
+        wid = rig.old_work()
         check("티켓 없는 작업", "티켓으로 시작한 작업이 아니다" in said_by(lambda: improve(rig, rm, wid)))
         r = rig.client.post(f"/api/v1/works/{wid}/reopen", json={"project": RIG.PROJECT, "round": 2, "tickets": True})
         check("큐도 거절", r.status_code == 409 and "티켓으로 시작한 작업이 아니다" in r.text, r.text)

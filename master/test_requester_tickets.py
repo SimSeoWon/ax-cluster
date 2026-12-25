@@ -205,15 +205,14 @@ def test_refusals():
         check("④ 요청자가 없는 프로젝트", "요청자가 정해지지 않았다" in got.get("error", "") and nothing(rig, rm), str(got))
 
 
-def test_skeleton_unchanged():
+def test_without_items():
     with running() as (rig, rm, me):
         old = {"stem": "Item", "target_files": list(FILES), "contracts": "고정"}
         got = me.call("register_work", title="골조", specs=[old], original_request="골조로 해줘")
-        check("⑥ 골조 방식은 한 번에 등록된다", got.get("ok") is True and bool(got.get("work_id")), str(got))
-        check("⑥ 보내는 내용이 전과 같다", me.sent == [("/work/register", {
-            "title": "골조", "specs": [old], "original_request": "골조로 해줘"})], str(me.sent))
-        check("⑥ 티켓과 브랜치를 만들지 않는다", not rm.issues and list(rig.heads()) == ["main"]
-              and not rig.work(got["work_id"]).get("tickets"), str(rig.heads()))
+        check("⑥ 작업 항목 없는 등록은 거절하고 아무것도 쓰지 않는다", "작업 항목(items)을 적어" in got.get("error", "")
+              and nothing(rig, rm), str(got))
+        got = me.call("improve_work", work_id="W", round=2, specs=[old])
+        check("⑥ 다음 사이클도 같다", "작업 항목(items)을 적어" in got.get("error", "") and nothing(rig, rm), str(got))
 
 
 def test_schema():
@@ -228,7 +227,7 @@ def test_schema():
 
 
 def main() -> int:
-    for fn in (test_draft_then_confirm, test_prefill, test_next_cycle, test_refusals, test_skeleton_unchanged, test_schema):
+    for fn in (test_draft_then_confirm, test_prefill, test_next_cycle, test_refusals, test_without_items, test_schema):
         try:
             fn()
         except Exception as e:                                # noqa: BLE001

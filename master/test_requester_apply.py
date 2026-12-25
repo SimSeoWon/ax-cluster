@@ -215,7 +215,7 @@ def test_refusals():
             check(f"다른 프로젝트의 작업 — {what}", rc == 1 and "다른 프로젝트" in said and me.world() == before, said)
         me.configure()
         check("--repo 와 --project 는 받지 않는다", all(me.run("main", "show", wid, a, "x")[0] == 2 for a in ("--repo", "--project")))
-        old = rig.register([RIG.spec("a")]).work_id
+        old = rig.old_work()
         for what, more in (("revert", ("--to", "0")), ("main", ()), ("clean", ())):
             rc, said = me.run(what, "show", old, *more)
             check(f"골조 작업 — {what}", rc == 1 and "티켓으로 도는" in said, said)

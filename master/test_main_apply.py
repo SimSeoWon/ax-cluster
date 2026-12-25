@@ -170,7 +170,7 @@ def test_refusals():
         RIG.git(a.op, "push", "-q", "origin", "main")
         stays("충돌", a, "합치지 못했다")
     with T.running() as (rig, rm):
-        a = Applier(rig, rm, rig.register([RIG.spec("a")]).work_id)
+        a = Applier(rig, rm, rig.old_work())
         check("티켓 없는 작업", "티켓으로 도는" in a.refused(), a.refused())
 
 

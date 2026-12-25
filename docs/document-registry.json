@@ -131,7 +131,7 @@
       "role": "공개 흐름도 — 분산 작업 검증 게이트",
       "protected": false,
       "instructions": "공개 흐름도 정의(무인증 8103 공개). 표 머리(레인·단계·연결의 열)와 레인·단계 키, 연결 쌍, {{자리표시자}} 를 그대로 둔다 — 적용 단계가 바뀐 것을 거절한다(#1088). 사실값(모델·횟수·규칙 이름)은 문장에 숫자·이름으로 박지 않고 자리표시자로 둔다. 근거 코드와 달라진 설명 문장·요약·입력·출력 칸만 고친다. IP·절대경로·토큰·이메일은 넣지 않는다. 근거로 확인되지 않으면 unchanged.",
-      "evidence": ["master/webui/gate_flow_page.py", "master/webui/flow_guide.py", "master/work/skeleton_gate.py", "master/work/wcommit.py", "master/work/layer1.py", "master/layer2_verify.py", "master/work/revise.py", "master/work/followup.py", "master/work/pystatic.py"]
+      "evidence": ["master/webui/gate_flow_page.py", "master/webui/flow_guide.py", "master/work/skeleton_gate.py", "master/work/wcommit.py", "master/work/layer1.py", "master/layer2_verify.py", "master/work/revise.py", "master/work/followup.py", "master/work/pystatic.py", "master/work/ticket_run.py", "master/work/ticket_check.py", "master/work/prefill_close.py", "master/work/main_apply.py"]
     }
 ]
 }

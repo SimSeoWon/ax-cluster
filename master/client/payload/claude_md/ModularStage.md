@@ -220,7 +220,6 @@ This repo is also written to by the AX cluster's distributed pipeline, so histor
 machine commits. Machine-generated subjects use these prefixes — match them if you are producing
 work in that flow, and otherwise write a plain Korean subject like the human commits:
 
-- `[skeleton] <feature>: N files for distributed implementation`
 - `[verify-merge] <hash> <path> by <workshop-host>`
 - `[review fix] <what> (work=<work-id>)`
 - `Merge work <work-id>: <Title>` with `Reviewed-by:` and `Refs-work:` trailers.

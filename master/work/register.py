@@ -47,6 +47,13 @@ class RegisterError(Exception):
     pass
 
 
+def _need_items(specs) -> None:
+    """작업 항목이 없는 요청을 아무것도 쓰기 전에 거절한다 (`#1518`). 분산 작업은 티켓으로만 나간다."""
+    if not any(s.items for s in specs):
+        raise RegisterError("작업 항목이 없다. 조각마다 작업 항목(items)을 적어 다시 부른다. "
+                            "골조만 올리는 등록과 다음 라운드는 받지 않는다 (#1518)")
+
+
 def _profile_target_violations(project: str, files: list) -> list:
     """`#695` 확장자 게이트의 기본 경로. 주입은 테스트 자리다(`_profile_blockers` 와 같은 관례)."""
     from ..projects import profile as _profile                       # noqa: PLC0415
@@ -542,11 +549,12 @@ def register_work(
             + " · ".join(_blocked)
             + ". 사람에게 물어 `set_project_profile` 로 적립한 뒤 다시 등재한다 "
               "(물을 문장은 `project_profile` 이 준다). "
-              "[주의] 모델의 추측을 답으로 적립하지 않는다 — 골조 `questions` 와 같은 규약이다")
+              "[주의] 모델의 추측을 답으로 적립하지 않는다")
     if not (title or "").strip():
         raise RegisterError("title 이 비었다")
     if not specs:
         raise RegisterError("등록할 태스크가 없다")
+    _need_items(specs)
     _check_targets(paths, specs, target_check)
     from ..context_search.search_log import search_context
     # 실제 전달 인자만 원문으로 기록한다. 제목/조각 명세로 빈 원문을 채우지 않는다.
@@ -686,6 +694,7 @@ def improve_work(
             "새 작업이면 `register_work(title=…, specs=[…])` 를 쓴다")
     if not specs:
         raise RegisterError("등록할 태스크가 없다")
+    _need_items(specs)
     tickets = any(s.items or s.separate or s.opinion.strip() for s in specs)
     if tickets and rework:
         raise RegisterError("작업 항목이 있는 요청은 rework 로 열지 않는다")

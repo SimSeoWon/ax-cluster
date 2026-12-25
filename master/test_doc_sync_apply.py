@@ -224,7 +224,7 @@ class PublicGuideApplyTests(unittest.TestCase):
         renamed = text.replace('| triage | master', '| retry | master').replace('| triage |', '| retry |')
         self.assert_rejected('flow-gate', self.flow, renamed, 'stages')
         self.assert_rejected('flow-gate', self.flow,
-                             text.replace('| advance | skeleton | 개선요청 · 라운드 +1 |\n', ''), 'edges')
+                             text.replace('| pick | ticket | 다음 사이클 |\n', ''), 'edges')
         self.assert_rejected('flow-gate', self.flow, text.replace('push · 파견', 'push · 파견 10.0.0.7'), '공개 제약')
         self.assert_rejected('flow-gate', self.flow, text.replace('| 키 | 제목 | 설명 |', '| 키 | 이름 | 설명 |', 1),
                              '파서')
@@ -247,16 +247,16 @@ class PublicGuideApplyTests(unittest.TestCase):
     def test_flow_new_label_overflow_rejected_1187(self):
         """#1187 — 라벨이 흐름도 밖으로 나가는 수정안은 거절·쓰기 0."""
         text = self.flow.read_text(encoding='utf-8')
-        long = '마감 승인 · 사람 게이트 · ' + '아주 긴 설명 ' * 12
+        long = '적용 선택 · ' + '아주 긴 설명 ' * 12
         self.assert_rejected('flow-gate', self.flow,
-                             text.replace('| advance | finalize | 마감 승인 · 사람 게이트 |',
-                                          f'| advance | finalize | {long} |'), '라벨 배치 위반')
+                             text.replace('| pick | apply | 적용 선택 |',
+                                          f'| pick | apply | {long} |'), '라벨 배치 위반')
 
     def test_flow_existing_label_problem_not_blocking_1187(self):
         """#1187 — 원본에 이미 있던 라벨 위반은 막지 않는다: 설명 문장 수정은 적용된다."""
-        long = '마감 승인 · 사람 게이트 · ' + '아주 긴 설명 ' * 12
+        long = '적용 선택 · ' + '아주 긴 설명 ' * 12
         base = self.flow.read_text(encoding='utf-8').replace(
-            '| advance | finalize | 마감 승인 · 사람 게이트 |', f'| advance | finalize | {long} |')
+            '| pick | apply | 적용 선택 |', f'| pick | apply | {long} |')
         self.flow.write_text(base, encoding='utf-8')
         after = base.replace('막히면 파견되지 않는다', '막히면 보내지 않는다')
         self.assertNotEqual(after, base)

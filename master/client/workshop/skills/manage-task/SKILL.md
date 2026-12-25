@@ -61,7 +61,7 @@ prescriptive — 사람이 "이 작업 유형 = 이런 구조·예제·규약·�
    example, conventions, contracts, tdd, test_spec)` 호출. 결과 보고(path, structure_roles).
 
 ### 조회/소비 (show)
-- `ax-client:get_task_template(task_type)` → 구조 dict + raw YAML. **이게 소비 진입점** — 마스터의 분해·골조 단계나
+- `ax-client:get_task_template(task_type)` → 구조 dict + raw YAML. **이게 소비 진입점** — 작업 항목을 적는 단계나
   code-writer 가 신규 작업(예 "보스 레이드 태스크") 시 매칭되는 템플릿을 읽어 구조·예제(참조 경로)·
   규약·계약대로 구현. (소비 자동 배선은 후속 — 현재는 사람/에이전트가 명시 조회.)
 

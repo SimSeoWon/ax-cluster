@@ -57,7 +57,7 @@ def render() -> str:
 Redmine 의 Root 일감 본문이 <b>지도</b>이고, Git 서버의 Root 브랜치가 그 지도를 따라 쌓인 <b>결과</b>다.</p>
 
 <div class="note"><b>분산 작업과 무엇이 다른가</b>
-<a href="/distributed-work">분산 작업</a>은 골조로 <b>할 일을 먼저 다 정한 뒤</b> 조각을 나눠 맡긴다.
+<a href="/distributed-work">분산 작업</a>은 티켓으로 <b>할 일을 먼저 다 정한 뒤</b> 조각을 나눠 맡긴다.
 웨이파인더는 <b>할 일을 아직 모르는 상태</b>에서 출발해, 노드 결과를 보고 다음 걸음을 정한다.</div>
 
 <h2>흐름</h2>

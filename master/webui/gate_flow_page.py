@@ -1,22 +1,19 @@
 """검증 게이트 화면 — **분산 작업의 무엇이 무엇을 막는가** (`/gate-flow`, `#1087`).
 
 Root #962 노드 P2 · #1080 리포트 242 후보 2위. 분산 작업 흐름도(`/distributed-work`)가 한 칸으로
-보이는 「검증」을 펼쳐 — 골조 게이트 · 층1 · 층2 · 실패 갈래 · 라운드 끝 kind 별 통합 검사 · 사람 게이트
+보이는 「검증」을 펼쳐 — 티켓 확정 · 실패 갈래 · 티켓 대조 · 종류별 합친 검사 · 사람이 정하는 자리
 둘을 한 장에 보인다.
 
 ## [중요] 코드가 하는 대로 그린다 (사용자 결정 2026-11-30)
 
-스펙의 「조각별 UE5 빌드·RunTests」는 지금 호출부가 없다 — `wcommit` 은 층1 → 층2 → 커밋이고,
-`layer3_verify.run_tests_on_workshop` 은 검사 밖 호출이 0 이며, ⑦ unreal 은 요청자 로컬 빌드뿐이다.
-그래서 화면에는 그것을 「지금 배선되지 않았다」로 한 줄 적는다.
+티켓 방식은 커밋 전에 검사하지 않고(`work.ticket_run`), 머지하기 전에 한 번 대조하고 합쳐 검사한다
+(`work.prefill_close`, `#1412`). 조각별 UE5 빌드와 RunTests 는 부르는 곳이 없어 「배선되지 않았다」로 적는다.
 
 ## [중요] 사실은 코드에서 가져온다 — 여기서 지어내지 않는다
 
     시도 상한       work.revise.MAX_ATTEMPTS
-    층2 체인        layer2_verify.BACKENDS (이름만 — 원격 호스트 값은 읽지 않는다)
     정적 차단 규칙  work.pystatic.BLOCKING_FLAKES · BLOCKING_MYPY
     kind 목록       work.followup.KINDS
-    골조 게이트     work.skeleton_gate.MODE_UHT · MODE_PY
 
 흐름 단계는 `docs/webui/flows/gate-flow.md` 가 정본이고 자리표시자는 `flow_guide.gate_constants` 가 채운다.
 이 모듈의 설명 문장도 같은 함수를 읽는다.
@@ -54,12 +51,11 @@ def render() -> str:
 <title>AX 클러스터 — 검증 게이트</title><style>{_CSS}{_EXTRA}{FLOW_CSS}</style></head><body>
 <div class="shell">{nav_html("/gate-flow")}<main>
 <h1>분산 작업의 무엇이 무엇을 막는가</h1>
-<div class="sub">골조 게이트 · 층1 · 층2 · 통합 검사 · 사람 게이트</div>
+<div class="sub">티켓 확정 · 실패 갈래 · 티켓 대조 · 합친 검사 · 사람이 정하는 자리</div>
 
-<p class="lede">분산 작업의 조각 하나는 <b>골조 게이트 → 본문 작성 → 층1 → 층2 → 커밋</b>을 지난다.
-막히면 커밋하지 않고 <b>실패 갈래</b>로 간다. 라운드의 조각이 모두 끝나면 요청자가 프로젝트 종류별로
-<b>통합 검사를 한 번</b> 돌리고, 그 근거로 <b>사람이 전진과 마감을 정한다</b>.
-판정은 모델의 말이 아니라 <b>결정적 검사와 근거가 붙은 판정</b>이 한다.</p>
+<p class="lede">분산 작업의 조각 하나는 <b>티켓 확정 → 구현 → 커밋</b>을 지난다. 태스크 브랜치는 문제가 있으면
+버리는 자리라서 <b>커밋하기 전에는 검사하지 않는다</b>. 티켓이 모두 끝나면 요청자가 티켓과 결과를
+<b>한 번 대조하고 합쳐 검사</b>하며, 그 결과를 본 <b>사람이 버릴 티켓과 머지를 정한다</b>.</p>
 
 <div class="note"><b>다른 흐름과의 관계</b>
 요청·파견·완료 공지의 큰 흐름은 <a href="/distributed-work">분산 작업</a>에, 일감 하나의 인터뷰·플랜·마감은
@@ -70,38 +66,37 @@ def render() -> str:
 {flow}
 <div class="legend">
   <span><b>■</b> 사람이 정하는 자리</span>
-  <span>고리: 실패 갈래 → 본문 작성(재시도) · 전진 판단 → 골조 게이트(개선요청)</span>
+  <span>고리: 실패 갈래 → 티켓 구현(재시도) · 버리기·머지 → 티켓 확정(다음 사이클)</span>
 </div>
 
-<h2>조각마다 — 커밋 전에 막는 자리</h2>
+<h2>조각마다 — 막는 자리</h2>
 <div class="note"><ul class="blocks">
-  <li><b>골조 게이트</b> — 등재 뒤 골조를 커밋하고 <b>push 전에</b> 요청자가 본다. unreal 은 <code>{c["GATE_SKELETON_UNREAL"]}</code>,
-      code 는 <code>{c["GATE_SKELETON_CODE"]}</code>. code 골조는 마스터가 파견 전에 한 번 더 본다. 막히면 파견되지 않는다.</li>
-  <li><b>층1</b> — 마스터가 워커 디스크에서 <b>되읽은 본문</b>을 본다. LLM 없이 즉시 판정하고, 위반이면 커밋하지 않는다.</li>
-  <li><b>층2</b> — 상용 모델이 <b>선언부를 근거로</b> 지어낸 멤버·호출을 찾는다. 체인은 <code>{c["GATE_LAYER2_CHAIN"]}</code>.
-      판정을 받지 못한 것은 승인이 아니다.</li>
+  <li><b>티켓 확정</b> — 작업 항목이 없거나 고칠 대상이 시작 지점의 코드와 맞지 않으면 등록이 거절된다. 사용자가
+      초안을 확정하기 전에는 아무것도 쓰지 않는다.</li>
+  <li><b>티켓 대조</b> — 티켓마다 항목이 됐는지, 티켓에 없는 기존 코드가 바뀌었는지 본다. 문제가 있는 티켓은
+      버려야 나머지를 머지할 수 있다.</li>
 </ul></div>
 
 <h2>실패 갈래</h2>
 <div class="gates">
-  <div><b>재시도</b><br>코드 실패는 피드백을 실어 같은 조각을 다시 보낸다. 최대 {c["GATE_MAX_ATTEMPTS"]}회, 넘으면 거절</div>
-  <div><b>즉시 멈춤</b><br>실행 환경·인증 실패는 피드백으로 고칠 수 없어 첫 번에 멈춘다</div>
+  <div><b>재시도</b><br>고칠 수 있는 실패는 사유를 티켓에 적어 다시 맡긴다. 최대 {c["GATE_MAX_ATTEMPTS"]}회, 넘으면 끝낸다</div>
+  <div><b>즉시 멈춤</b><br>실행 환경·인증 실패와 「티켓대로는 할 수 없다」는 다시 맡겨도 같아 첫 번에 멈춘다</div>
   <div><b>다른 워커로</b><br>사용 한도 소진은 조각을 죽이지 않고 넘긴다 — 한도는 공용 자원이다</div>
 </div>
 
-<h2>라운드 끝 — 종류별 통합 검사</h2>
+<h2>머지하기 전 — 종류별 합친 검사</h2>
 <div class="note"><ul class="blocks">
   <li><b>unreal</b> — 요청자 PC 에서 UE5 빌드를 한 번 돌린다. 판정 줄이 없으면 실패다.</li>
   <li><b>code</b> — 공식 통합 검사 · 바뀐 파일의 회귀 검사 · 정적 검사(pyflakes <code>{c["GATE_FLAKES"]}</code> ·
       import · mypy <code>{c["GATE_MYPY"]}</code>)가 모두 통과해야 한다. <b>못 돌린 것도 실패</b>다.</li>
   <li><b>index_only</b> — 분산 작업을 받지 않는다. 종류 목록은 <code>{c["GATE_KINDS"]}</code>.</li>
 </ul>
-조각별 UE5 빌드와 RunTests 는 지금 배선되지 않았다 — 빌드 판정은 위 통합 빌드 하나다.</div>
+조각별 UE5 빌드와 RunTests 는 지금 배선되지 않았다 — 빌드 판정은 위 합친 빌드 하나다.</div>
 
 <h2>사람이 정하는 자리 — 둘</h2>
 <div class="gates">
-  <div><b>⑦ 전진</b><br>통합 검사 근거를 보고 「버그냐 구조 수정이냐」 답한다. 승인해야 작업 브랜치가 전진한다</div>
-  <div><b>마감</b><br>작업 전체가 끝났을 때만 main 에 머지하고 일감을 닫는다</div>
+  <div><b>버리기·머지</b><br>티켓별 결과와 합친 검사를 보고 버릴 티켓을 고른 뒤 분산작업 브랜치에 머지한다</div>
+  <div><b>메인 브랜치 적용</b><br>만족했을 때만 메인 브랜치와 합친 결과를 다시 확인하고 적용한 뒤 Root 티켓을 닫는다</div>
 </div>
 </main></div></body></html>"""
 
