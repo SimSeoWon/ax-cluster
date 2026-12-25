@@ -97,13 +97,70 @@ def starting(root: Path):
     asked = typed("이 플랜으로 하자")
     got = start(TWO, asked)
     check("① 묻지 않고 시작하면 거절한다", not got["ok"] and got["step"] == "distribute" and runs == [True] and not notes, str(got))
+    before = IL._load(root)
     check("① 점검에서도 미리 알린다", start(TWO, check_only=True).get("step") == "distribute" and runs == [True])
-    got = start(TWO, typed("아니, 여기서 하자"))
+    check("① 답이 없는 점검은 입력 기록에도 적지 않는다", IL._load(root) == before)
+    said = typed("아니, 여기서 하자")
+    before = IL._load(root)
+    check("① 점검은 아무것도 적지 않는다", start(TWO, said, check_only=True)["ok"] and runs == [True] and not notes
+          and IL._load(root) == before, str(IL._load(root).get("used")))
+    got = start(TWO, said)
     check("① 사용자의 답이 있으면 시작하고 그 말을 남긴다", got["ok"] and runs == [True, False] and "아니, 여기서 하자" in "".join(notes), str(notes))
-    check("① 점검은 아무것도 적지 않는다", start(TWO, typed("아니"), check_only=True)["ok"] and runs == [True] and not notes)
     check("① 클래스가 하나면 바로 시작한다", start(ONE)["ok"] and runs == [True, False] and not notes)
     check("① 하던 일감은 다시 묻지 않는다", start(TWO, lock="paused")["ok"] and start(TWO, lock="active")["ok"])
     check("① 다른 거절은 그대로 전한다", start(TWO, ok=False).get("why") == "잠금" and runs == [True])
+
+
+def test_registered():
+    """플랜에 동의한 말은 분산하지 않는다는 답이 아니다 (`#1484`). 요청자가 부르는 8101 경로로 본다."""
+    from master import interview_ledger as IL
+    from master import issue_remote
+    from master import plan_tools as PT
+    issue, box = {"description": PB.append("본문", plan()[0][:1]), "journals": []}, {}
+    notes, started = [], []
+
+    def note(_i, notes="", **_k):
+        issue["journals"].append({"id": len(issue["journals"]) + 1, "notes": notes})
+        return "ok"
+
+    def update(_i, *, description, **_k):
+        issue["description"] = description
+        return "ok"
+
+    def begin(_project, number, *, check_only, **_k):
+        if not check_only:
+            started.append(number)
+        return {"ok": True, "lock_state": "free"}
+    with T.running() as (rig, _rm), patch.object(PP, "_default_getter", lambda _i: issue), \
+            patch.object(PP, "_default_noter", note), patch.object(PP, "_default_diagnose", lambda *_a: None), \
+            patch.object(PP, "_default_linked", lambda *_a: []), patch.object(PT, "_default_getter", lambda _i: issue), \
+            patch.object(PT, "_default_updater", update), patch.object(issue_remote, "infra_start", begin), \
+            patch.object(issue_remote, "default_getter", lambda _i: issue), \
+            patch.object(issue_remote, "default_noter", lambda _i, **k: notes.append(k["notes"]) or "ok"):
+        root = rig.tmp / T.RIG.PROJECT
+
+        def call(path, **given):
+            return rig._call("POST", f"/api/v1/{path}", {"project": T.RIG.PROJECT, "issue_id": 7, **given})
+
+        def register(name: str, agreed: str, goal: str) -> dict:
+            listed = [{"id": "T1", "goal": "인벤토리"}, *({**t, "id": f"N{i}", "goal": goal} for i, t in enumerate(tasks(*TWO), 1))]
+            before = IL._load(root).get("shown", [])
+            asked = call("plan/propose", tasks=listed, checklist=[], why="시험", prompt_id=T.typed(rig, "플랜 보여 줘"))
+            check(f"① {name} — 제안은 물을 말만 준다", "분산" in asked.get("distribute_ask", {}).get("question", "")
+                  and IL._load(root).get("shown", []) == before, str(asked))
+            box["agreed"] = T.typed(rig, agreed)
+            return call("plan/set", tasks=listed, why="시험", user_answer=agreed,
+                        answer_context={"prompt_id": box["agreed"], "action": "confirm", "option": 1})
+        got = register("첫 플랜", "이 플랜으로 등록하고 직접 하자", "만들기")
+        check("① 등록하면 분산을 물으라고 알린다", got["ok"] and "분산" in got.get("distribute_ask", {}).get("question", ""), str(got))
+        got = call("issue/start", prompt_id=box["agreed"])
+        check("① 플랜에 동의한 말로는 시작하지 못한다", got.get("step") == "distribute" and not started, str(got))
+        got = register("고친 플랜", "고친 플랜도 좋다", "고치기")
+        check("① 고친 플랜도 등록된다", got["ok"], str(got))
+        got = call("issue/start", prompt_id=box["agreed"])
+        check("① 고친 플랜에 동의한 말로도 시작하지 못한다", got.get("step") == "distribute" and not started, str(got))
+        got = call("issue/start", prompt_id=T.typed(rig, "여기서 하자"))
+        check("① 등록한 뒤에 한 말로 시작한다", got["ok"] and started == [7] and "여기서 하자" in "".join(notes), str(got))
 
 
 # ── ② ③ 일감 진행 안내 ──────────────────────────────────────────────────
@@ -247,7 +304,7 @@ def test_sync():
 
 
 if __name__ == "__main__":
-    for fn in (test_count, test_propose, test_start, test_issue_skill, test_after_merge, test_open_plan, test_notes, test_guides, test_sync):
+    for fn in (test_count, test_propose, test_start, test_registered, test_issue_skill, test_after_merge, test_open_plan, test_notes, test_guides, test_sync):
         try:
             fn()
         except Exception as e:                      # noqa: BLE001 — 하나가 멈춰도 나머지를 본다

@@ -57,23 +57,34 @@ def test_rules():
         check("선택지 창의 답", "채팅" in why(lambda: US.said(root, typed("좋다", kind="choice"), "a", "x")))
         old, now = typed("잠깐"), typed("좋다, 머지하자")
         check("가장 최근의 말이 아니다", "현재 사용자 입력" in why(lambda: US.said(root, old, "a", "x")))
-        got = US.said(root, now, "a", "버리기")
+        got = US.said(root, now, "a", "drop [2]")
         check("원문을 그대로 돌려준다", got["text"] == "좋다, 머지하자" and not got["again"], str(got))
         US.shown(root, "b", session="창")
         US.shown(root, "a 다음", after="a")
-        check("한 화면에서 이어진 것에는 함께 쓴다", US.said(root, now, "a 다음", "머지")["text"] == "좋다, 머지하자")
+        check("한 화면에서 이어진 것에는 함께 쓴다", US.said(root, now, "a 다음", "merge")["text"] == "좋다, 머지하자")
+        for what in ("drop [3]", "drop [2, 3]", "revert", "apply", "test"):
+            check(f"같은 화면이어도 그 말로 다른 일은 못 한다 — {what}",
+                  "이미 다른 승인" in why(lambda what=what: US.said(root, now, "a", what)))
         later = typed("이것도 하자")
-        check("끊긴 명령은 뒤에 다시 불러도 받는다", US.said(root, now, "a", "버리기")["again"])
-        check("그 말로 다른 일은 못 한다", "거절하지" not in why(lambda: US.said(root, now, "a", "되돌리기")))
-        US.said(root, later, "b", "적용")
+        check("끊긴 명령은 뒤에 다시 불러도 받는다", US.said(root, now, "a", "drop [2]")["again"])
+        US.said(root, later, "b", "apply")
         US.shown(root, "a", session="창")
-        check("한 번 쓴 말은 다른 승인에 못 쓴다", "이미 다른 승인" in why(lambda: US.said(root, later, "a", "정리")))
-        check("다시 보여도 처음 보인 때를 지킨다", US.said(root, typed("그래"), "a", "정리")["text"] == "그래")
+        check("한 번 쓴 말은 다른 승인에 못 쓴다", "이미 다른 승인" in why(lambda: US.said(root, later, "a", "clean")))
+        check("다시 보여도 처음 보인 때를 지킨다", US.said(root, typed("그래"), "a", "clean")["text"] == "그래")
         US.shown(root, "c", session="창")
         tested, go = typed("시험은 잘 됐다"), typed("넣자")
-        check("시험 결과는 승인보다 먼저 말해도 된다", US.said(root, tested, "c", "시험", earlier=True)["text"] == "시험은 잘 됐다"
-              and US.said(root, go, "c", "적용")["text"] == "넣자")
-        check("그래도 보이기 전의 말은 안 된다", "보이기 전" in why(lambda: US.said(root, early, "c", "시험", earlier=True)))
+        check("시험 결과는 승인보다 먼저 말해도 된다", US.said(root, tested, "c", "test", earlier=True)["text"] == "시험은 잘 됐다"
+              and US.said(root, go, "c", "apply")["text"] == "넣자")
+        US.shown(root, "d", session="창")
+        both = typed("시험 잘 됐다, 넣자")
+        check("시험 결과와 적용은 한 번에 말해도 된다", US.said(root, both, "d", "test", earlier=True)["text"]
+              == US.said(root, both, "d", "apply")["text"] == "시험 잘 됐다, 넣자")
+        check("그 말로 정리까지는 못 한다", "이미 다른 승인" in why(lambda: US.said(root, both, "d", "clean")))
+        US.shown(root, "e", session="창")
+        merged = typed("머지하자")
+        US.said(root, merged, "e", "merge")
+        check("머지에 쓴 말로 버리지 못한다", "이미 다른 승인" in why(lambda: US.said(root, merged, "e", "drop [2]")))
+        check("그래도 보이기 전의 말은 안 된다", "보이기 전" in why(lambda: US.said(root, early, "c", "test", earlier=True)))
 
 
 # ── 여덟 자리 ────────────────────────────────────────────────────────────
