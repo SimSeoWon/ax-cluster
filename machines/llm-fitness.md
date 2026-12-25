@@ -69,7 +69,7 @@
 
 ### 골조·본문 A/B — 실측 2026-09-05 (Codex 도입 판단)
 
-하네스 `master/bench_skeleton_codex.py`(골조) · `master/bench_lane_codex.py`(본문).
+하네스 `master/bench_skeleton_codex.py`(골조) · `master/bench_lane_codex.py`(본문) — 둘 다 `#1519` 에서 지웠다.
 판정은 **골조=동결 선언 수·공개 시그니처 보존**, **본문=층1(`layer1.check`)** — 둘 다 결정적이다.
 
 **본문 작성** (같은 골조 · 같은 프롬프트)

@@ -1,56 +1,26 @@
-"""정본 ⑸-a — **워커가 자기 서브 브랜치에 커밋한다** (사용자 확정 2026-09-02).
+"""워커 한 대에서 태스크 브랜치를 세우고, 본문을 쓰게 하고, 커밋해 push 하는 명령과 순서.
 
-사용자 서술 7단계 ⑤: *"작업을 전달받은 워커들은 해당 파일의 서술된 내용을 바탕으로 …
-내용물을 코드로 변환하고 **각각 지정된 서브 브랜치에 커밋**하고 작업을 마치고 다음 작업을
-요청해"*.
+    체크아웃(`fetch` · `reset --hard` · `checkout -B <태스크 브랜치>`) → 본문 쓰기 → 커밋·push → `main` 복귀와 정리
 
-## [중요] 원전을 그대로 옮긴다 — 사이클은 원전 `worker/worker.py` 것이다
+[중요] **git 은 LLM 이 만지지 않는다.** checkout·add·commit·push 는 여기 코드가 정해진 대로 하고, LLM 은 파일 본문만
+쓴다. 커밋 경계를 LLM 판단에 맡기면 무엇이 들어갔는지 아무도 모른다. 상주 데몬이 없어 마스터가 SSH 로 돌린다(`#860`).
 
-    docs/distributed-workers.md § 워커 사이클 (per task)
-      claim → git fetch --all --prune → git reset --hard HEAD → git checkout -B <branch> <base_commit>
-            → spawn `claude -p` (prompt 에 target_file/스켈레톤/컨텍스트 주입)
-            → 디스크 검증: [PSEUDO] 마커 0 · 빈 함수 본문 없음 · 마크다운 펜스 잔재 없음
-            → git add <target_files> → git commit → git push --force-with-lease
-            → submit_result → 다음 사이클
+커밋하기 전에 검사하지 않는다(`#1412`). 결과는 머지하기 전에 티켓과 대조한다(`prefill_close`).
 
-[중요] **git 은 LLM 이 만지지 않는다.** 원전에서 checkout·add·commit·push 는 데몬의
-`git_ops.py` 가 결정적으로 하고, LLM 은 **파일 본문만** 쓴다. 그 분리를 유지한다 — 커밋
-경계를 LLM 판단에 맡기면 무엇이 들어갔는지 아무도 모른다.
+## [주의] `--force-with-lease` 를 쓴다
 
-[주의] **지금은 상주 데몬이 없어 마스터가 SSH 로 그 사이클을 돈다**(⑸-b 가 상주를 되살리면
-같은 함수가 워커 로컬에서 돈다 — 그래서 명령 생성과 실행을 갈라 뒀다). `#320` 이 걷은 것이
-데몬이고, 사이클 자체는 이 파일이 들고 있다.
-
-## [중요] 검증은 마스터가 한다 — 워커의 선의에 의존하지 않는다
-
-원전은 `worker/validator.py` 가 **제출 전에 워커 안에서** 자기검증했다. 우리는 `layer1` 을
-**마스터에서** 돌린다. 근거는 실측이다(`layer1.py` 머리말): *"워커는 실제로 계약을 어겼다 —
-마커를 응답 파일에 써 넣었다"*. 그래서 순서가 원전과 한 칸 다르다:
-
-    원전   LLM → (워커가) 검증 → 커밋 → push
-    우리   LLM → **되읽어 마스터가 검증** → 통과분만 커밋 → push       ← verify-then-commit
-
-[중요] **그 순서가 계약이다.** 위반이면 **커밋하지 않는다** — 깨진 것이 서브 브랜치에 박히면
-⑺ 통합이 그것을 물고, 원전이 정확히 그 사고를 냈다(빌드를 등재 뒤에 둬서 깨진 골조가
-`origin` 에 박히고 워커 전원이 그 위에서 작업).
-
-## [주의] `--force-with-lease` 를 그대로 쓴다 — 다만 이유가 좁다
-
-원전 주석: *"직전 attempt 가 reclaim 으로 무효화된 후 같은 host 가 재청구하면 origin 에
-남아있는 직전 commit chain 을 덮어써야 함. lease 옵션은 fetch 직후 본 remote tip 과 다르면
-거절하므로 진짜 동시성 충돌은 차단됨."* 서브 브랜치는 (work, task) 가 독점하므로 같은 논리가
-성립한다. [중요] **`--force` 는 쓰지 않는다** — lease 없는 force 는 남의 커밋을 지운다.
+재청구된 태스크는 원격에 남은 직전 시도의 커밋을 덮어써야 한다. lease 는 fetch 직후 본 원격 끝과 다르면 거절하므로
+진짜 동시 쓰기는 막힌다. 태스크 브랜치는 (work, task) 가 독점한다. [중요] **`--force` 는 쓰지 않는다** — 남의 커밋을 지운다.
 """
 from __future__ import annotations
 
 import os
 import re
 import time
-import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import branch_names, layer1
+from . import branch_names
 from .runner import DispatchError
 
 
@@ -59,36 +29,12 @@ from .runner import DispatchError
 #    운영에서 한 번도 발동하지 않았다(검사는 `"llm"` 을 주입해 통과했다).
 STAGE_LLM = "본문 작성"
 
-def _log(msg: str) -> None:
-    """파견 로그 한 줄 — `infer._log` 와 **같은 형식**(`[dispatch]` 접두어)이라 journalctl 에서
-    한 줄기로 읽힌다. [주의] 테스트는 이 자리를 바꿔 끼운다(`#818`)."""
-    print(f"[dispatch] {msg}", flush=True)
-
-
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _last_frame(exc: BaseException) -> str:
-    """예외의 마지막 프레임 → `파일:줄 in 함수` (`#818`). 저장소 안이면 상대 경로, 밖이면 파일명만.
-
-    [주의] 절대 경로를 큐 기록에 싣지 않는다 — 사유(`c.reason`)는 화면·일감으로 나간다.
-    """
-    try:
-        fr = traceback.extract_tb(exc.__traceback__)[-1]
-    except IndexError:
-        return "?"
-    try:
-        name = Path(fr.filename).resolve().relative_to(_REPO_ROOT).as_posix()
-    except (ValueError, OSError):
-        name = Path(fr.filename).name
-    return f"{name}:{fr.lineno} in {fr.name}"
-
 # 원전 커밋 메시지 규약 (`docs/distributed-workers.md` § 워커 사이클)
 COMMIT_FMT = "[task:{task_id}] worker={host} target={target}"
 # 🔴 [중요] 사이클이 끝나면 **`main` 으로 돌아오고 그 작업의 흔적을 전부 지운다**
 # (사용자 2026-09-04: *"작업 워커는 그냥 임시 저장소로 쓰는거야. 거기 뭘 남길 필요가 없어"*).
 # 지우는 것: 조각 브랜치 · 원격추적 캐시 · `.ax/work/<task_id>`. 커밋은 push 된 순간
-# 원격에 있고, 통과 못 한 본문은 마스터 스풀에 원문이 남는다.
+# 원격에 있다.
 #    실측 2026-09-03: 이 단계가 없어서 `.2` 가 조각 브랜치에 체크아웃된 채 남았고, 그러면
 #    **정리기가 그 브랜치를 영영 못 지운다**(체크아웃된 브랜치는 삭제 대상에서 빠진다).
 #    작업물은 이미 원격에 있으므로 돌아와도 잃는 것이 없다.
@@ -102,57 +48,26 @@ class Committed:
     task_id: str = ""
     branch: str = ""
     head: str = ""                                  # 워커가 만든 커밋
-    files: dict = field(default_factory=dict)       # 되읽은 본문 {경로: 내용}
     want: list = field(default_factory=list)
-    layer1_violations: list = field(default_factory=list)
-    layer2_findings: list = field(default_factory=list)
-    layer2_failure: str = ""
     notes: list = field(default_factory=list)       # [주의] 로 시작하는 것은 비치명 경고다
     stage: str = ""                                 # 어디까지 갔나 (실패 지점)
     reason: str = ""
-    # 🔴 **할 일이 없던 조각** (원전 `worker/validator.py:547` = `ok_no_op`).
-    #    골조에 `[PSEUDO]` 가 하나도 없으면 그것은 **완성된 파일**이고(`skeleton.py` 머리말),
-    #    워커가 그대로 돌려준 것이 정답이다. 그때 커밋은 생기지 않는다 — **실패가 아니다.**
-    no_op: bool = False
     # 🔴 **파견 계측** (`#387`) — 본문 작성 호출이 쓴 것. `runner.Outcome.usage` 와 **같은 모양**.
     #    [중요] **rc≠0 일 때도 채운다** — 실패한 실행도 토큰은 태웠다(사용자 지적 2026-09-08).
     #    비어 있으면 **모른다**는 뜻이고, 0 이 아니다.
     usage: dict = field(default_factory=dict)
     seconds: float = 0.0                            # 본문 작성에 걸린 시간
-    read: bool = True                               # 본문을 되읽었나 — 티켓 작업은 읽지 않는다 (`#1412`)
-
-    @property
-    def missing(self) -> list:
-        return [w for w in self.want if not (self.files.get(w) or "").strip()] if self.read else []
 
     @property
     def ok(self) -> bool:
-        """[중요] **fail-closed.** 커밋 해시가 있고 층1 위반이 없고 빠진 파일이 없어야 통과다.
-
-        [주의] 예외는 `no_op` 하나다 — 골조에 `[PSEUDO]` 가 없어 **채울 것이 없던** 조각이고,
-        원전이 `ok_no_op` 으로 통과시키는 그 경우다. 커밋 해시가 없는 것이 정상이다.
-        """
-        if self.no_op:
-            return not self.layer1_violations and not self.missing
-        return (bool(self.head) and not self.reason
-                and not self.layer1_violations and not self.missing)
+        """커밋 해시가 있고 막힌 사유가 없어야 통과다."""
+        return bool(self.head) and not self.reason
 
     @property
     def summary(self) -> str:
-        if self.no_op:
-            return (f"[완료] 할 일이 없는 조각이었다 — 골조에 `[PSEUDO]` 가 0개다 "
-                    f"({self.branch} · 파일 {len(self.files)}). 커밋 없음이 정상이다")
         if self.ok:
-            return f"[완료] {self.branch} ← {self.head[:8]} · 파일 {len(self.files if self.read else self.want)}"
-        bits = [f"[중요] {self.stage or '미상'}"]
-        if self.reason:
-            bits.append(self.reason)
-        if self.layer1_violations:
-            bits.append(f"층1 위반 {len(self.layer1_violations)}: "
-                        + "; ".join(self.layer1_violations[:2]))
-        if self.missing:
-            bits.append(f"빠진 파일 {len(self.missing)}: {', '.join(self.missing[:3])}")
-        return " — ".join(bits)
+            return f"[완료] {self.branch} ← {self.head[:8]} · 파일 {len(self.want)}"
+        return " — ".join([f"[중요] {self.stage or '미상'}"] + ([self.reason] if self.reason else []))
 
 
 def _q(path: str, windows: bool) -> str:
@@ -286,20 +201,6 @@ def _last_sha(out: str) -> str:
     return ""
 
 
-def run(facts, task, *, work_id: str, base_commit: str, want, llm,
-        ssh=None, reader=None, baseline=None, branch: str = "", verifier=None) -> Committed:
-    """워커 한 대에서 ⑸-a 사이클을 한 바퀴 돈다. **예외를 던지지 않고 사유를 담아 돌려준다.**
-
-    `llm(facts, task_id, files)` — 본문을 쓰게 하는 호출(주입). 반환은 `(rc, stdout)`.
-    `ssh(facts, cmd, timeout)` · `reader(facts, abs_path)` — 주입 자리(테스트·오프라인).
-    `baseline(path)` — 동결 대조용 원본 본문(층1). 없으면 동결 검사는 **미검사로 기록**된다.
-    `verifier(files)` — 층2 Verdict. 누락·예외·승인되지 않은 판정이면 커밋하지 않는다.
-    """
-    return session(facts, task, lambda tid, c, base, do_ssh, do_read: _cycle(
-        facts, tid, c, base, llm, do_ssh, do_read, baseline, verifier),
-        work_id=work_id, base_commit=base_commit, want=want, ssh=ssh, reader=reader, branch=branch)
-
-
 def session(facts, task, cycle, *, work_id: str, base_commit: str, want, ssh=None, reader=None,
             branch: str = "") -> Committed:
     """서브 브랜치를 세우고 `cycle(task_id, c, base, do_ssh, do_read)` 을 돌린 뒤 워커를 원래대로 돌려놓는다."""
@@ -388,127 +289,6 @@ def write_body(facts, task_id: str, c: "Committed", llm) -> str | None:
         c.reason = f"본문 작성이 실패했다 (rc={rc}) — {detail}"
         return None
     return out or ""
-
-
-def _cycle(facts, task_id: str, c: "Committed", base: str, llm, do_ssh, do_read,
-           baseline, verifier) -> "Committed":
-    """체크아웃이 선 뒤의 사이클 — 본문 → 되읽기 → 층1 → 층2 → 커밋·push."""
-    out = write_body(facts, task_id, c, llm)
-    if out is None:
-        return c
-
-    # ③ 되읽기 — [중요] **판정은 디스크 상태로 한다** (원전 `_validate_disk_after_agent` 와 같은 논지)
-    c.stage = "되읽기"
-    sep = "\\" if facts.windows else "/"
-    for w in c.want:
-        try:
-            c.files[w] = do_read(facts, f"{facts.path}{sep}{_q(w, facts.windows)}")
-        except Exception as e:                               # noqa: BLE001
-            # [중요] **못 읽은 것을 「없음」으로 접지 않는다** — `_remote_read` 가 그러라고 예외를 던진다
-            c.reason = f"{w} 를 되읽지 못했다 — {type(e).__name__}: {e}"
-            return c
-    if c.missing:
-        c.reason = "본문이 비어 있다 — 커밋하지 않는다"
-        return c
-
-    # ④ 층1 — [중요] **verify-then-commit.** 위반이면 커밋하지 않는다
-    c.stage = "층1"
-    l1 = layer1.check(c.files, baseline=baseline)
-    # 🔴 [중요] **통과도 기록한다** (`#695` P3) — 종전에는 위반만 남아서, 동결을 못 본 통과가
-    #    「통과」와 구분되지 않았다(파견 로그에 층1 통과·동결 미검사 0건 — 안 본 것이 안 보였다).
-    c.notes.append(f"[층1] {l1.summary}"
-                   + (f" — 동결 미검사: {', '.join(l1.skipped[:5])}" if l1.skipped else ""))
-    if not l1.ok:
-        c.layer1_violations = list(l1.problems)
-        c.reason = "층1 이 막았다 — 커밋하지 않는다"
-        # 🔴 [중요] **층1 이 막았을 때가 지휘자의 말이 가장 필요한 순간이다** (`#391`).
-        #    「`[PSEUDO]` 가 남아 있다」는 **증상**이고, 왜 안 채웠는지는 지휘자만 안다.
-        #    실측 2026-09-09: codex 가 *"파일 쓰기 도구가 실패했다"* 고 말했는데 그 말이
-        #    어디에도 안 남아, 환경 실패가 **코드 실패로 위장**됐다(재시도 3회 낭비).
-        #    [주의] 기록(task md)에 남긴다 — 저널만으로는 `.33` 이 못 본다.
-        try:
-            from . import runner as _R                       # noqa: PLC0415
-            c.notes.extend(f"[지휘자] {ln}" for ln in _R.agent_report(out, rc=0))
-        except Exception as e:                                # noqa: BLE001
-            c.notes.append(f"[주의] 지휘자 출력을 못 뽑았다 — {type(e).__name__}: {e}")
-        return c
-
-    # 층2도 커밋 전에 마스터가 판정한다. 미가용·예외·계약 오류는 승인되지 않는다.
-    c.stage = "층2"
-    if verifier is None:
-        c.layer2_failure = "no_verifier"
-        c.reason = "층2 검증기가 없다 — 커밋하지 않는다"
-        return c
-    try:
-        from ..verdict import Verdict
-        verdict = verifier(c.files)
-        if not isinstance(verdict, Verdict):
-            raise TypeError("층2 검증 결과가 Verdict 계약이 아니다")
-        c.layer2_findings = list(verdict.findings)
-        c.layer2_failure = verdict.failure or ""
-        c.notes.append(f"[층2] {verdict.summary()}")
-        c.notes.extend(f"[층2] {s}" for s in verdict.warnings)
-        c.notes.extend(f"[층2 지적] {s}" for s in verdict.findings)
-        if verdict.raw_tail:
-            c.notes.append(f"[층2 판정 원문] {verdict.raw_tail}")
-        if not verdict.approved or verdict.failure is not None:
-            c.reason = f"층2 이 막았다 — {verdict.summary()} — 커밋하지 않는다"
-            return c
-    except Exception as e:                                   # noqa: BLE001
-        c.layer2_failure = "verifier_exception"
-        # 🔴 **추적을 버리지 않는다** (`#818`, 실측 2026-10-11 20:48). 병렬 9조각 중 하나의 층2 가
-        #    마스터에서 `RuntimeError: dictionary changed size during iteration` 으로 죽었는데,
-        #    종전에는 예외 한 줄만 남아 **경합 자리를 알 수 없었다.**
-        #    [중요] 전체 추적은 **파견 로그(저널)** 로 — 줄마다 태스크 id 를 붙여 섞여도 가른다.
-        #    사유(`c.reason`)는 큐 `fail_detail` 에서 잘리므로 짧게 두고 **마지막 프레임만** 싣는다.
-        where = _last_frame(e)
-        for ln in traceback.format_exc().rstrip().splitlines():
-            _log(f"[wcommit] {task_id} 층2 예외 추적: {ln}")
-        c.reason = f"층2 검증 실패 — {type(e).__name__}: {e} @ {where} — 커밋하지 않는다"
-        return c
-
-    # ⑤ 커밋 + push
-    c.stage = "커밋"
-    rc, out = do_ssh(facts, commit_command(facts, c.branch, task_id, c.want), PUSH_TIMEOUT)
-    head = _last_sha(out)
-    text = (out or "")
-    # 🔴 **원전 계약 이식** (`worker/git_ops.py:149` · `worker/validator.py:547`).
-    #
-    #     git_ops    `if rc != 0 and "nothing to commit" not in out:`  ← 그 문구는 에러가 아니다
-    #     validator  양쪽 다 변화 없음 → 원본에 `[PSEUDO]` 가 없었으면 **`ok_no_op`(정상)**,
-    #                있었으면 `no_changes_but_pseudo_present`(진짜 실패)
-    #
-    # [중요] **이 이식이 빠져서 정상 조각이 두 라운드 연속 죽었다** (실측 2026-09-03):
-    # `NSInteractionPromptWidget` 의 골조가 *"UpdatePrompt 는 BlueprintImplementableEvent 라
-    # C++ 기본 구현이 없다 — 이 클래스에는 C++ 로직을 추가하지 않는다"* 라고 적어 놨고
-    # `[PSEUDO]` 가 0개였다. 워커는 골조를 **바이트 동일**하게 돌려줬고(그것이 정답이다)
-    # 커밋 단계가 `nothing to commit` → rc=1 → BLOCKED 로 읽었다. 조각당 $0.66~$1.08 을
-    # 두 번 태우고 실패로 기록했다.
-    #
-    # [주의] 판정 근거는 **되읽은 본문의 `[PSEUDO]` 유무**다. 변화가 없었으므로 되읽은 것이
-    # 곧 원본이고, 원전이 `original_target` 으로 보는 것과 같은 값이다.
-    # [중요] 판정은 **`HEAD == base`** 다 — 지역화된 메시지를 읽지 않는다(위 § 참조).
-    #    문구 검사는 `rev-parse` 가 못 돈 경우의 **보조 신호**로만 남긴다.
-    from .skeleton import pseudo_count
-    had_pseudo = any(pseudo_count(v) for v in c.files.values())
-    nothing = ("nothing to commit" in text) or ("커밋할 사항 없음" in text)
-    unchanged = bool(head and head == base) or (not head and nothing)
-    if unchanged:
-        if had_pseudo:
-            # 채울 것이 있었는데 아무것도 안 바뀌었다 — 진짜 실패다(원전과 같은 판정)
-            c.reason = ("변경이 없는데 골조에 `[PSEUDO]` 가 남아 있다 — 워커가 본문을 "
-                        f"쓰지 않았다 (마커 {sum(pseudo_count(v) for v in c.files.values())}개)")
-            return c
-        # [중요] HEAD 는 **base 그대로**다 — 서브 브랜치가 base 에서 갈라진 뒤 아무것도
-        #    안 얹혔으니 그 팁이 base 다. 원전도 `commit_and_push` 가 `rev-parse HEAD`
-        #    (= base)를 돌려주고 그 값으로 제출한다. 사실을 그대로 싣는다.
-        c.no_op, c.head, c.stage = True, (head or base), ""
-        return c
-    if rc != 0 or not head:
-        c.reason = f"커밋·push 가 실패했다 (rc={rc}) — {text.strip()[-300:]}"
-        return c
-    c.head, c.stage = head, ""
-    return c
 
 
 # 🔴 **위임 결과를 마스터로 회수한다** (`#764`, 사용자 결정 2026-10-09). 지휘자는 agy 응답 봉투를

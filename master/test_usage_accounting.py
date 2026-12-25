@@ -84,16 +84,14 @@ class Envelope(unittest.TestCase):
 
 
 class CycleCarriesUsage(unittest.TestCase):
-    """`wcommit._cycle` 이 `out` 을 버리지 않는가 — 이 일감의 증상 자체."""
+    """`wcommit.write_body` 가 `out` 을 버리지 않는가 — 이 일감의 증상 자체."""
 
     def _run(self, rc, out):
         c = wcommit.Committed(task_id="t", want=["a.cpp"])
         facts = type("F", (), {"windows": False, "path": "/ws", "host": "h"})()
         def llm(*_a, **_k):
             return rc, out
-        def read(*_a, **_k):
-            return "body"
-        wcommit._cycle(facts, "t", c, "base", llm, lambda *a, **k: "", read, None, None)
+        wcommit.write_body(facts, "t", c, llm)
         return c
 
     def test_success_keeps_usage(self):

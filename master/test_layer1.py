@@ -16,7 +16,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from master.work import infer as INF        # noqa: E402
 from master.work import layer1 as L1        # noqa: E402
 
 PASS = FAIL = 0
@@ -71,12 +70,11 @@ def test_feedback_left_in_source_is_a_violation() -> None:
 
 def test_retry_feedback_block_residue_is_a_violation() -> None:
     """`#806` — 재시도 피드백 블록(C·`#` 둘 다)이 남으면 위반. 문장 중간의 인용은 아니다."""
-    from master.work import revise as RV
-    r = L1.check({C: RV.build_block(["x"], 2, C) + "\n\nvoid UFoo::F() {}\n"})
+    r = L1.check({C: "/* AUTO-VERIFY FEEDBACK (attempt #2)\n * - x\n */\n\nvoid UFoo::F() {}\n"})
     check("C 피드백 블록 잔재는 위반", not r.ok, r.summary)
     check("  사유가 AUTO-VERIFY FEEDBACK 을 지목",
           any("AUTO-VERIFY FEEDBACK" in p for p in r.problems), str(r.problems))
-    r = L1.check({"m.py": RV.build_block(["x"], 2, "m.py") + "\n\ndef f():\n    return 1\n"})
+    r = L1.check({"m.py": "# AUTO-VERIFY FEEDBACK (attempt #2)\n# - x\n# END AUTO-VERIFY FEEDBACK\n\ndef f():\n    return 1\n"})
     check("`#` 피드백 블록 잔재는 위반 (구문은 멀쩡해도)", not r.ok
           and any("AUTO-VERIFY FEEDBACK" in p for p in r.problems)
           and not any("구문 오류" in p for p in r.problems), str(r.problems))
@@ -175,30 +173,6 @@ def test_fail_closed_directions() -> None:
     check("기준 원본 없이도 잔재는 본다", no_base.checked)
     check("동결은 미검사라고 적는다", "미검사" in no_base.summary, no_base.summary)
 
-
-# ── [중요] 배선 — 응답 수락 경로 (소 2.1.3) ─────────────────────────────────────────
-
-def test_residue_response_is_rejected_at_acceptance_not_at_apply() -> None:
-    """[중요] 잔재가 있는 응답이 *"통과"* 로 스풀에 들어가면 왕복이 하나 더 든다."""
-    want = [H, C]
-    good = f"=== FILE: {H} ===\n{HDR}=== FILE: {C} ===\nvoid UFoo::F() {{}}\n"
-    ok = INF.judge("RESPONSE: 2\nRESULT: DONE", good, want=want)
-    check("정상 응답은 통과", ok.ok, ok.summary)
-
-    bad = f"=== FILE: {H} ===\n{HDR}=== FILE: {C} ===\n// [PSEUDO] 나중에\n"
-    r = INF.judge("RESPONSE: 2\nRESULT: DONE", bad, want=want)
-    check("[중요] 잔재가 있으면 수락 단계에서 막는다", not r.ok, r.summary)
-    check("치명 메모로 남는다", any("휘발 태그" in n for n in r.fatal), str(r.notes))
-
-    fb = f"=== FILE: {H} ===\n{HDR}=== FILE: {C} ===\n// [FEEDBACK] 남았다\n"
-    r2 = INF.judge("RESPONSE: 2\nRESULT: DONE", fb, want=want)
-    check("[FEEDBACK] 잔재도 수락 단계에서 막는다", not r2.ok, r2.summary)
-
-
-# [중요] **여기 있던 `test_integrate_still_runs_layer1_as_the_last_line` 를 지웠다**
-# (2026-09-03, 통합자 삭제). 층1 이 「두 곳」에 있다는 계약이 한 곳으로 줄었다 —
-# 통합 시점 검사는 마스터에 없고, 응답 수락(`infer.judge`)과 커밋 직전(`wcommit`)이 남는다.
-# 통합 검사는 `.33` 이 서브 브랜치를 전부 머지한 뒤 한 번 한다.
 
 def test_a_citation_is_not_a_marker() -> None:
     """🔴 **`[DOC]` 문장이 태그를 인용한 것은 위반이 아니다** (실측 2026-09-05).
@@ -380,7 +354,6 @@ def main() -> int:
                test_fence_residue_is_a_violation, test_fence_baseline_aware_819,
                test_freeze_semantics, test_cpp_is_not_a_freeze_target,
                test_new_file_has_nothing_to_freeze, test_fail_closed_directions,
-               test_residue_response_is_rejected_at_acceptance_not_at_apply,
                test_python_freeze_stub_and_syntax,
                test_pyflakes_undefined_name_815, test_pyflakes_unavailable_is_unchecked_not_blocked):
         fn()

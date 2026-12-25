@@ -1,14 +1,13 @@
-"""정본 ⑸-a — 워커가 자기 서브 브랜치에 커밋한다 (사용자 확정 2026-09-02).
+"""워커가 태스크 브랜치에 커밋하는 순서 — 체크아웃 · 본문 쓰기 · 커밋·push · 복귀.
 
 **실물 git 으로 잰다.** `ssh` 를 주입해 「원격 셸」을 로컬 `bash -c` 로 바꿔 놓으면, 명령
 문자열이 실제로 도는지·ref 가 실제로 서는지가 그대로 잡힌다. 여기서 지키는 계약:
 
-    ① 서브 브랜치에 **커밋이 실제로 생기고 원격에 올라간다**
-    ② 층1 위반이면 **커밋하지 않는다** (verify-then-commit — 원전과 순서가 다른 그 칸)
-    ③ 본문이 비면 커밋하지 않는다 · 커밋이 안 생겼으면(HEAD==base) 성공으로 읽지 않는다
-    ④ `add` 는 **명시 목록만** — 사람의 WIP 를 삼키지 않는다
-    ⑤ `clean -fd` 에 `-x` 가 없다 (gitignore 대상 보존)
-    ⑥ [중요] **끝나면 `main` 으로 돌아온다** — 조각 브랜치에 서 있으면 정리기가 못 지운다
+    ① 태스크 브랜치에 **커밋이 실제로 생기고 원격에 올라간다**
+    ② 본문 쓰기가 실패하면 커밋하지 않는다
+    ③ `add` 는 **명시 목록만** — 사람의 WIP 를 삼키지 않는다
+    ④ `clean -fd` 에 `-x` 가 없다 (gitignore 대상 보존)
+    ⑤ [중요] **끝나면 `main` 으로 돌아온다** — 태스크 브랜치에 서 있으면 정리기가 못 지운다
 
 `python3 master/test_wcommit.py`
 """
@@ -22,8 +21,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from master.work import wcommit                                     # noqa: E402
-from master.verdict import Verdict                                  # noqa: E402
+from master.work import ticket_run, wcommit                         # noqa: E402
 
 PASS = FAIL = 0
 WORK = "20260902_0035_ns_1_ea254ff3"
@@ -120,15 +118,16 @@ def _llm_writes(bodies: dict):
 
 
 GOOD = {SRC: "// [DOC] 상호작용\nvoid NSInteract::Use() { DoTheThing(); }\n"}
-KEEP_HDR = "// [DOC] 상호작용 인터페이스\nclass NSInteract { void Use(); };\n"
 
 
-def _approved(files):
-    return Verdict(True, None)
+def _llm_fails(facts, task_id, want):
+    """파일을 고치다 만 채 실패한 LLM."""
+    _llm_writes({SRC: "// 쓰다 말았다\n"})(facts, task_id, want)
+    return 1, "못 했다"
 
 
-def _verified_run(*args, **kwargs):
-    return wcommit.run(*args, verifier=_approved, **kwargs)
+def _run(facts, task, **kwargs):
+    return ticket_run.commit(facts, task, log=lambda _line: None, **kwargs)
 
 
 def test_commands():
@@ -169,17 +168,16 @@ def test_returns_to_main():
     """
     with tempfile.TemporaryDirectory() as td:
         facts, bare, base, worker = _world(Path(td))
-        c = _verified_run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                        want=[SRC], llm=_llm_writes(GOOD), ssh=_shell, reader=_reader,
-                        baseline=lambda p: KEEP_HDR if p == HDR else None)
+        c = _run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
+                        want=[SRC], llm=_llm_writes(GOOD), ssh=_shell, reader=_reader)
         check("통과한다", c.ok, c.summary)
         cur = sh(worker, "git", "rev-parse", "--abbrev-ref", "HEAD")
         check("[중요] **`main` 으로 돌아왔다**", cur == "main", cur)
         check("  그래도 커밋은 원격에 있다",
               _heads(bare).get(f"task/{WORK}/{TASK}") == c.head, f"{_heads(bare)}")
         # 실패 경로도 돌아와야 한다 — 잔재가 남는 것은 성공/실패와 무관하다
-        c2 = _verified_run(facts, {"task_id": "bad1"}, work_id=WORK, base_commit=base,
-                         want=[SRC], llm=_llm_writes({SRC: "// [PSEUDO] 안 채웠다\n"}),
+        c2 = _run(facts, {"task_id": "bad1"}, work_id=WORK, base_commit=base,
+                         want=[SRC], llm=_llm_fails,
                          ssh=_shell, reader=_reader)
         check("막혔어도 돌아온다", not c2.ok and
               sh(worker, "git", "rev-parse", "--abbrev-ref", "HEAD") == "main",
@@ -202,9 +200,8 @@ def test_return_home_syncs_main_871():
         sh(seed, "git", "push", "-q", str(bare), "main")
         new_main = _heads(bare)["main"]
         check("#871 전제 — 워커 로컬 main 은 옛 커밋", old_main != new_main)
-        c = _verified_run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                          want=[SRC], llm=_llm_writes(GOOD), ssh=_shell, reader=_reader,
-                          baseline=lambda p: KEEP_HDR if p == HDR else None)
+        c = _run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
+                          want=[SRC], llm=_llm_writes(GOOD), ssh=_shell, reader=_reader)
         check("#871 통과한다", c.ok, c.summary)
         check("#871 복귀 뒤 로컬 main == origin/main(앞선 원격을 따라잡는다)",
               sh(worker, "git", "rev-parse", "main") == new_main
@@ -215,8 +212,8 @@ def test_return_home_syncs_main_871():
         (worker / "LOCAL").write_text("z\n", encoding="utf-8")
         sh(worker, "git", "add", "LOCAL")
         sh(worker, "git", "commit", "-q", "-m", "diverged")
-        c2 = _verified_run(facts, {"task_id": "bad871"}, work_id=WORK, base_commit=base,
-                           want=[SRC], llm=_llm_writes({SRC: "// [PSEUDO] 안 채웠다\n"}),
+        c2 = _run(facts, {"task_id": "bad871"}, work_id=WORK, base_commit=base,
+                           want=[SRC], llm=_llm_fails,
                            ssh=_shell, reader=_reader)
         check("#871 막힌(실패) 경로도 · 갈라진 로컬 main 도 origin/main 으로",
               not c2.ok and sh(worker, "git", "rev-parse", "main") == new_main
@@ -250,9 +247,8 @@ def test_worker_keeps_nothing() -> None:
         art.mkdir(parents=True, exist_ok=True)
         (art / "response.txt").write_text("x\n", encoding="utf-8")
 
-        c = _verified_run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                        want=[SRC], llm=_llm_writes(GOOD), ssh=_shell, reader=_reader,
-                        baseline=lambda p: KEEP_HDR if p == HDR else None)
+        c = _run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
+                        want=[SRC], llm=_llm_writes(GOOD), ssh=_shell, reader=_reader)
         check("통과한다", c.ok, c.summary)
         local = sh(worker, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads")
         check("🔴 **조각 브랜치가 로컬에 안 남는다**",
@@ -263,8 +259,8 @@ def test_worker_keeps_nothing() -> None:
         check("  부산물 디렉토리도 지운다", not art.exists(), str(art))
 
         # 실패 경로도 같다 — 잔재가 남는 것은 성공/실패와 무관하다
-        c2 = _verified_run(facts, {"task_id": "bad9"}, work_id=WORK, base_commit=base,
-                         want=[SRC], llm=_llm_writes({SRC: "// [PSEUDO] 안 채웠다\n"}),
+        c2 = _run(facts, {"task_id": "bad9"}, work_id=WORK, base_commit=base,
+                         want=[SRC], llm=_llm_fails,
                          ssh=_shell, reader=_reader)
         local2 = sh(worker, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads")
         check("막혔어도 로컬에 안 남는다",
@@ -274,10 +270,9 @@ def test_worker_keeps_nothing() -> None:
 def test_happy_path():
     with tempfile.TemporaryDirectory() as td:
         facts, bare, base, worker = _world(Path(td))
-        c = _verified_run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
+        c = _run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
                         want=[SRC], llm=_llm_writes(GOOD),
-                        ssh=_shell, reader=_reader,
-                        baseline=lambda p: KEEP_HDR if p == HDR else None)
+                        ssh=_shell, reader=_reader)
         check("통과한다", c.ok, c.summary)
         check("커밋이 기준 커밋과 다르다", c.head and c.head != base, f"{c.head[:8]} vs {base[:8]}")
         heads = _heads(bare)
@@ -320,9 +315,8 @@ def test_collects_delegations():
             (Path(f.path) / ".agy-work" / "in" / "src").mkdir(parents=True, exist_ok=True)
             return inner(f, task_id, want)
         try:
-            c = _verified_run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                              want=[SRC], llm=llm, ssh=_shell, reader=_reader,
-                              baseline=lambda p: KEEP_HDR if p == HDR else None)
+            c = _run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
+                              want=[SRC], llm=llm, ssh=_shell, reader=_reader)
         finally:
             _os.environ.pop("AX_DELEGATIONS_ROOT", None)
         check("[중요] 체크아웃이 .agy-work/in·out 을 미리 세운다 (`.2` 세션1 BLOCKED 재발 방지)",
@@ -388,93 +382,6 @@ def test_collect_delegations_continues_after_failure():
         check(f"{failure}: 임시 루트 정리", not root.exists())
 
 
-def test_layer1_blocks_commit():
-    """[중요] 층1 위반이면 **커밋하지 않는다** — verify-then-commit."""
-    with tempfile.TemporaryDirectory() as td:
-        facts, bare, base, worker = _world(Path(td))
-        bad = {SRC: "// [PSEUDO] 아직 안 채웠다\nvoid NSInteract::Use() {}\n"}
-        c = _verified_run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                        want=[SRC], llm=_llm_writes(bad), ssh=_shell, reader=_reader)
-        check("막힌다", not c.ok and c.layer1_violations, c.summary)
-        check("  단계가 층1 로 남는다", c.stage == "층1", c.stage)
-        check("[중요] **커밋이 생기지 않았다**", not c.head, c.head)
-        check("[중요] **원격에 서브 브랜치가 안 생겼다**",
-              f"task/{WORK}/{TASK}" not in _heads(bare), f"{_heads(bare)}")
-
-
-def test_layer1_block_records_what_the_conductor_said():
-    """🔴 **층1 이 막았을 때 지휘자의 말이 기록에 남는다** (`#391` · 실측 stdout).
-
-    아래 `REAL` 은 2026-09-09 에 `.2` 에서 **실제로 나온 출력**이다. codex 는 파일 쓰기 도구가
-    죽었다고 자기 입으로 말했는데 그 말이 어디에도 안 남아, 마스터에는 층1 의 `[PSEUDO]` 한
-    줄만 보였다 ⇒ **환경 실패가 코드 실패로 위장**돼 재시도 3회를 태웠다.
-
-    [중요] **`rc=0` 이다** — 이 사고의 핵심이 그것이라 그대로 재현한다.
-    [주의] 이 못은 `#385` 회귀를 막는다: 레인 경로는 처음부터 시도마다 남기고 있었다.
-    """
-    REAL = (
-        '{"type":"thread.started","thread_id":"01a0868f"}\n'
-        '2026-09-09T14:26:13Z ERROR codex_core::tools::router: error=exec_command failed: '
-        'CreateProcess { message: "Rejected(\\"Failed to create unified exec process: '
-        'timed out after 15000ms connecting runner pipe-in\\")" }\n'
-        '{"type":"item.completed","item":{"id":"item_2","type":"agent_message",'
-        '"text":"Unable to create probe.txt because the file-writing tools failed."}}\n'
-        '{"type":"turn.completed","usage":{"input_tokens":127154,"output_tokens":314}}\n'
-    )
-
-    def _llm_writes_nothing(facts, task_id, want):
-        return 0, REAL          # 🔴 아무것도 안 쓰고 rc=0 — 그날의 상태 그대로
-
-    with tempfile.TemporaryDirectory() as td:
-        facts, bare, base, _w = _world(Path(td))
-        c = _verified_run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                        want=[SRC], llm=_llm_writes_nothing, ssh=_shell, reader=_reader)
-        check("막힌다 (골조가 그대로라 층1 이 잡는다)",
-              not c.ok and c.layer1_violations, c.summary)
-        notes = " | ".join(c.notes)
-        check("🔴 지휘자가 한 말이 기록에 남는다",
-              "file-writing tools failed" in notes, notes[:200])
-        check("🔴 실패 원인 줄이 남는다 — 진짜 원인은 여기 있다",
-              "pipe-in" in notes or "Rejected(" in notes, notes[:200])
-        check("  누가 말했는지 표시한다", "[지휘자]" in notes, notes[:80])
-        check("[중요] 커밋은 여전히 안 생긴다 (로그를 남긴다고 통과시키지 않는다)",
-              not c.head, c.head)
-        # `#764` 3a — codex 이벤트가 있는데 위임 명령이 없으면 「위임 없음」이 조각 기록에 남는다
-        check("`#764` 위임 여부가 조각 기록에 남는다", "[지휘자] 위임 없음" in notes, notes[-200:])
-
-
-def test_empty_body_blocks():
-    with tempfile.TemporaryDirectory() as td:
-        facts, bare, base, _w = _world(Path(td))
-        c = _verified_run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                        want=[SRC], llm=_llm_writes({SRC: "   \n"}),
-                        ssh=_shell, reader=_reader)
-        check("빈 본문은 막힌다", not c.ok and c.missing, c.summary)
-        check("  커밋 없음", not c.head and f"task/{WORK}/{TASK}" not in _heads(bare))
-
-
-def test_no_change_is_not_success():
-    """[주의] 채울 것이 있었는데 아무것도 안 바뀌었으면 **통과가 아니다.**
-
-    🔴 [중요] **이 테스트의 전제가 2026-09-03 에 좁혀졌다** (사용자 결정 ⓑ · 원전 이식).
-    종전에는 *"변경 0 이면 무조건 실패"* 였는데, 원전 `worker/validator.py:547` 은
-    *"원본에 `[PSEUDO]` 가 없었으면 no-op(정상), 있었으면 진짜 실패"* 로 가른다.
-    그래서 잼대를 **`[PSEUDO]` 가 있는 파일**(`.cpp` 골조)로 바꿨다 — 헤더는 `[DOC]` 만
-    있어서 이제 정상 no-op 이다(`test_no_pseudo_and_no_change_is_a_no_op_not_a_failure`).
-
-    [주의] 실제로 막는 것은 **층1** 이다 — 휘발 태그 잔재를 커밋 **전에** 잡는다. 커밋
-    단계의 검사는 그 뒤를 받치는 두 번째 그물이다.
-    """
-    with tempfile.TemporaryDirectory() as td:
-        facts, _bare, base, _w = _world(Path(td))
-        c = _verified_run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                        want=[SRC], llm=lambda f, t, w: (0, "아무것도 안 했다"),
-                        ssh=_shell, reader=_reader, baseline=lambda p: None)
-        check("변경 0 + `[PSEUDO]` 잔존 = 통과가 아니다", not c.ok, c.summary)
-        check("  no_op 으로 접지 않는다", not c.no_op, c.summary)
-        check("  사유를 말한다", bool(c.reason or c.layer1_violations), c.summary)
-
-
 def test_refusals():
     f = _Facts(Path("/nope"))
     boom = lambda *a, **k: (_ for _ in ()).throw(AssertionError("여기까지 오면 안 된다"))
@@ -485,14 +392,14 @@ def test_refusals():
                 "ssh": boom, "reader": boom}
         args.update(kw)
         task = args.pop("task")
-        c = _verified_run(f, task, **args)
+        c = _run(f, task, **args)
         check(f"[중요] {name} → 아무것도 하지 않고 거절", not c.ok and c.stage == "입력", c.summary)
 
 
 def test_llm_failure_does_not_commit():
     with tempfile.TemporaryDirectory() as td:
         facts, bare, base, _w = _world(Path(td))
-        c = _verified_run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
+        c = _run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
                         want=[SRC], llm=lambda f, t, w: (1, "세션 한도"),
                         ssh=_shell, reader=_reader)
         check("본문 작성 실패는 커밋으로 가지 않는다",
@@ -501,130 +408,12 @@ def test_llm_failure_does_not_commit():
 
 
 
-# ── 🔴 할 일이 없는 조각 (원전 `ok_no_op` 이식 · 사용자 결정 ⓑ 2026-09-03) ──────────
-
-def test_no_pseudo_and_no_change_is_a_no_op_not_a_failure():
-    """🔴 **정상 조각이 두 라운드 연속 죽은 자리다** (실측 2026-09-03).
-
-    `NSInteractionPromptWidget` 의 골조가 *"UpdatePrompt 는 BlueprintImplementableEvent 라
-    C++ 기본 구현이 없다 — 이 클래스에는 C++ 로직을 추가하지 않는다"* 이고 `[PSEUDO]` 0개다.
-    워커는 골조를 **바이트 동일**하게 돌려줬고 **그것이 정답인데**, 커밋 단계가
-    `nothing to commit` → rc=1 → BLOCKED 로 읽었다. 조각당 $0.66~$1.08 × 2 라운드.
-
-    원전 계약: `worker/git_ops.py:149` 는 그 문구를 에러로 안 보고,
-    `worker/validator.py:547` 이 *"원본에 `[PSEUDO]` 가 없었으면 no-op(정상), 있었으면
-    진짜 실패"* 로 가른다. 여기 want 는 헤더뿐이고 헤더에는 `[DOC]` 만 있다.
-    """
-    with tempfile.TemporaryDirectory() as td:
-        facts, _bare, base, _w = _world(Path(td))
-        c = _verified_run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                        want=[HDR], llm=lambda f, t, w: (0, "채울 것이 없다"),
-                        ssh=_shell, reader=_reader, baseline=lambda p: KEEP_HDR)
-        check("[중요] 실패가 아니다", c.ok, c.summary)
-        check("  no_op 으로 표시한다", c.no_op, c.summary)
-        check("  사유를 남기지 않는다", not c.reason, c.reason)
-        check("  무엇이었는지 말한다", "[PSEUDO]" in c.summary and "0개" in c.summary, c.summary)
-
-
-def test_layer2_commit_boundary():
-    from master import layer2_verify as L2
-    for label, verify in (
-            ("reject", lambda files: L2.verify_files(list(files.items()), backends=[
-                ("agy", lambda *a, **k: "- Unknown member\nVERDICT: REQUEST_CHANGES")], cooldown_sec=0)),
-            ("invalid", lambda files: L2.verify_files(list(files.items()), backends=[
-                ("agy", lambda *a, **k: "looks good")], cooldown_sec=0)),
-            ("no_backend", lambda files: L2.verify_files(list(files.items()), backends=[], cooldown_sec=0)),
-            ("exception", lambda files: (_ for _ in ()).throw(RuntimeError("backend failed"))),
-            ("missing", None)):
-        with tempfile.TemporaryDirectory() as td, patch.object(wcommit, "_log"):
-            facts, bare, base, worker = _world(Path(td))
-            c = wcommit.run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                            want=[SRC], llm=_llm_writes(GOOD), ssh=_shell, reader=_reader,
-                            verifier=verify)
-            check(f"층2 {label}: 커밋·push 차단", not c.ok and not c.head and
-                  f"task/{WORK}/{TASK}" not in _heads(bare), c.summary)
-            check(f"층2 {label}: finally main 복귀", c.stage == "층2" and
-                  sh(worker, "git", "rev-parse", "--abbrev-ref", "HEAD") == "main", c.summary)
-            if label == "reject":
-                check("층2 지적·backend·원문 보존", c.layer2_findings == ["Unknown member"] and
-                      "backend=agy" in " ".join(c.notes) and
-                      "VERDICT: REQUEST_CHANGES" in " ".join(c.notes), str(c.notes))
-    with tempfile.TemporaryDirectory() as td:
-        facts, bare, base, worker = _world(Path(td))
-        calls = []
-        verify = lambda files: calls.append(files) or _approved(files)
-        c = wcommit.run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                        want=[SRC], llm=_llm_writes({SRC: "// [PSEUDO] leftover\n"}),
-                        ssh=_shell, reader=_reader, verifier=verify)
-        check("층1 거절 때 층2 호출 0", not c.ok and calls == [], c.summary)
-    with tempfile.TemporaryDirectory() as td:
-        facts, bare, base, worker = _world(Path(td))
-        verify = lambda files: L2.verify_files(list(files.items()), backends=[
-            ("agy", lambda *a, **k: "VERDICT: APPROVE")], cooldown_sec=0)
-        c = wcommit.run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                        want=[SRC], llm=_llm_writes(GOOD), ssh=_shell, reader=_reader,
-                        verifier=verify)
-        check("실제 verify_files Verdict 승인 뒤에만 원격 커밋", c.ok and
-              _heads(bare).get(f"task/{WORK}/{TASK}") == c.head, c.summary)
-    with tempfile.TemporaryDirectory() as td:
-        facts, bare, base, worker = _world(Path(td))
-        c = wcommit.run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                        want=[HDR], llm=lambda *a: (0, "unchanged"),
-                        ssh=_shell, reader=_reader, baseline=lambda p: KEEP_HDR,
-                        verifier=lambda files: Verdict(False, "no_backend"))
-        check("no-op도 층2 우회 없음", not c.ok and not c.no_op and
-              f"task/{WORK}/{TASK}" not in _heads(bare), c.summary)
-
-
-def _racing_verifier(files):
-    """`#818` 실측 증상을 흉내낸다 — 순회 중 크기가 바뀐 dict."""
-    d = {"a": 1}
-    for k in d:
-        d[k + "x"] = 2
-
-
-def test_layer2_exception_keeps_traceback():
-    """🔴 `#818` — 층2 검증기 예외의 추적을 버리지 않는다.
-
-    전체 추적은 파견 로그(`wcommit._log` → 저널)에 줄마다 태스크 id 를 붙여 남고,
-    사유(`c.reason`)는 짧은 모양 그대로 **마지막 프레임**만 더 싣는다.
-    """
-    logs = []
-    with tempfile.TemporaryDirectory() as td, \
-            patch.object(wcommit, "_log", side_effect=logs.append):
-        facts, bare, base, worker = _world(Path(td))
-        c = wcommit.run(facts, {"task_id": TASK}, work_id=WORK, base_commit=base,
-                        want=[SRC], llm=_llm_writes(GOOD), ssh=_shell, reader=_reader,
-                        verifier=_racing_verifier)
-        check("층2 예외: 커밋·push 차단", not c.ok and not c.head and
-              f"task/{WORK}/{TASK}" not in _heads(bare), c.summary)
-    check("층2 예외: verifier_exception 분류", c.layer2_failure == "verifier_exception",
-          c.layer2_failure)
-    check("층2 예외: 사유에 예외 원문", "RuntimeError: dictionary changed size during iteration"
-          in c.reason, c.reason)
-    check("층2 예외: 사유에 마지막 프레임(상대 경로:줄 in 함수)",
-          " @ master/test_wcommit.py:" in c.reason and "in _racing_verifier" in c.reason
-          and c.reason.endswith("— 커밋하지 않는다"), c.reason)
-    check("층2 예외: 사유가 짧다(추적 전체를 싣지 않는다)", "Traceback" not in c.reason
-          and "\n" not in c.reason and len(c.reason) < 300, c.reason)
-    tb = [ln for ln in logs if ln.startswith(f"[wcommit] {TASK} 층2 예외 추적: ")]
-    check("층2 예외: 추적이 로그로 — 줄마다 태스크 id", len(tb) >= 3 and len(tb) == len(logs) and
-          "Traceback (most recent call last):" in tb[0] and
-          "RuntimeError: dictionary changed size during iteration" in tb[-1], str(logs))
-    check("층2 예외: 추적에 경합 자리(파일·함수)", any(
-          "test_wcommit.py" in ln and "_racing_verifier" in ln for ln in tb), str(tb))
-
-
 def main() -> int:
-    for fn in (test_no_pseudo_and_no_change_is_a_no_op_not_a_failure,
-               test_commands, test_returns_to_main, test_return_home_syncs_main_871,
+    for fn in (test_commands, test_returns_to_main, test_return_home_syncs_main_871,
                test_return_home_command_shape_871, test_worker_keeps_nothing,
                test_happy_path, test_collects_delegations,
-               test_collect_delegations_continues_after_failure, test_layer1_blocks_commit,
-               test_layer1_block_records_what_the_conductor_said,
-               test_empty_body_blocks, test_no_change_is_not_success,
-               test_refusals, test_llm_failure_does_not_commit, test_layer2_commit_boundary,
-               test_layer2_exception_keeps_traceback):
+               test_collect_delegations_continues_after_failure,
+               test_refusals, test_llm_failure_does_not_commit):
         fn()
     total = PASS + FAIL
     print(f"{'OK' if not FAIL else 'FAIL'} test_wcommit: {PASS}/{total} 통과")

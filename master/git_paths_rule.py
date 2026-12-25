@@ -47,7 +47,6 @@ BASELINE: dict[str, int] = {
     "master/test_review.py": 1,
     "master/test_source_scope.py": 1,
     "master/work/declarations.py": 3,
-    "master/work/decompose.py": 1,
     "master/work/followup.py": 2,
     "master/work/pystatic.py": 1,
     "master/work/revalidation.py": 1,

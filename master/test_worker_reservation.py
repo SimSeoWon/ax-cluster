@@ -191,32 +191,11 @@ def t_broken_ledger(tmp):
     IL.state_path(tmp).write_text("{깨짐", encoding="utf-8")
     hand, ev = many(tmp, ["a"], [{"task_id": "t1"}])
     check("장부를 못 읽으면 집지 않는다", ev == [] and "장부" in hand.note, hand.note)
-    calls = []
-    with patch.object(WR, "default_root", lambda: tmp):
-        got = R.run_once(SimpleNamespace(name="P"), facts=[worker("a")], clean=None, api=lambda *a: calls.append(a))
-    check("run_once 도 멈춘다", calls == [] and got["task"] is None and "멈췄다" in got["note"], str(got))
     check("장부 바이트 그대로", IL.state_path(tmp).read_text(encoding="utf-8") == "{깨짐")
 
 
-def t_run_once(tmp):
-    seen = []
-
-    def api(method, path, body=None):
-        seen.append((path.rsplit("/", 1)[-1], dict(IL.busy_workers(tmp))))
-        return {}
-    real = WR.reserve
-
-    def late(f, **kw):
-        return None if f.host == "a" else real(f, **kw)
-    with patch.object(WR, "default_root", lambda: tmp), patch.object(WR, "reserve", late), \
-            contextlib.redirect_stdout(io.StringIO()):
-        R.run_once(SimpleNamespace(name="P"), facts=[worker("a"), worker("b")], clean=None, api=api)
-    check("run_once — 경합이면 다음 워커를 예약한 뒤 집는다", seen and list(seen[0][1]) == ["b"], str(seen))
-    check("run_once — 빈 claim 뒤 예약이 남지 않는다", IL.busy_workers(tmp) == {})
-
-
 def main() -> int:
-    for fn in (t_owner, t_hold, t_recheck, t_by_hand, t_run_many, t_broken_ledger, t_run_once):
+    for fn in (t_owner, t_hold, t_recheck, t_by_hand, t_run_many, t_broken_ledger):
         with tempfile.TemporaryDirectory() as d:
             try:
                 # 로그인 확인(`#1435`)은 여기서 보지 않는다 — 예약만 본다

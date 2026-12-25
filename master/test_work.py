@@ -25,16 +25,13 @@ from master.work import branch_names as bn  # noqa: E402
 from master.work.register import (  # noqa: E402
     RegisterError, TaskSpec, register_work,
 )
-from master.work.generate import (  # noqa: E402
-    # [DOC] #734: `generate.dispatch` 는 골조에서 걷혔다 — 아래 import 는 지금 ImportError 다.
-    GenerateError, build_prompt, generate, strip_fence,
-)
+from master.work.generate import GenerateError, strip_fence  # noqa: E402
 from master.work import register as _R  # noqa: E402  (프로필 게이트 주입용)
 
 # 🔴 [중요] **프로필 게이트를 이 파일에서는 끈다** (`#650`). `register_work` 는 이제
 #    `projects.profile.blockers()` 가 비지 않으면 등재를 거절하는데, 이 파일의 프로젝트 이름은
 #    **가짜**라 실물 프로필이 있을 수 없다. 실물을 요구하면 저장소의 **정본 디렉토리에 파일을
-#    써야 하고** 그건 더 나쁘다 — `poster`·`gate` 와 같은 주입 관례를 쓴다.
+#    써야 하고** 그건 더 나쁘다 — `poster` 와 같은 주입 관례를 쓴다.
 #    [주의] 끄는 것은 **이 파일뿐**이다. 게이트 자체는 `test_project_profile.py` 가 검증한다.
 _R._profile_blockers = lambda _project: []
 
@@ -218,12 +215,12 @@ def main() -> int:
         return register_work("제목", specs, paths=paths, target_repo="r",
                              poster=poster, **kw)
 
-    def rows(specs, post=poster, *, make_skeleton=None, require_base=False):
+    def rows(specs, post=poster, *, require_base=False):
         """입구를 지난 뒤의 공용 부분 — work 를 만들고 조각을 큐에 싣는다. 입구 전체는 `test_work_tickets` 가 본다."""
-        prep = _reg._prepare_specs(specs, paths=paths, make_skeleton=make_skeleton, gate=None, heuristics=None)
+        _reg._prepare_specs(specs)
         return _reg._register_after_create(
             _reg.create_work("t", paths=paths, target_repo="r", poster=post), specs, paths=paths, target_branch="",
-            queue_url=_reg.DEFAULT_QUEUE, token=None, post=post, patcher=post, require_base=require_base, **prep)
+            queue_url=_reg.DEFAULT_QUEUE, token=None, post=post, patcher=post, require_base=require_base)
 
     one = {"id": "A1", "type": "신규", "kind": "함수", "files": ["a.py"], "target": "def a()", "todo": "1 을 돌려준다"}
     from master.work import register as _reg
@@ -265,8 +262,7 @@ def main() -> int:
 
     print("\n[13] 정상 등록")
     calls.clear()
-    got = rows([TaskSpec(stem="ManagerBase", classes=["UManagerBase"], contracts="Init() 동결",
-                        skeleton="class UManagerBase {};", requires=["ue5"]),
+    got = rows([TaskSpec(stem="ManagerBase", classes=["UManagerBase"], contracts="Init() 동결", requires=["ue5"]),
                 TaskSpec(stem="TableData", classes=["UManager_TableData"])])
     check("ok", got.ok, got.summary())
     # [중요] `#319` 로 호출이 하나 늘었다 — work 생성 → **작업 브랜치 patch** → task ×2.
@@ -283,7 +279,7 @@ def main() -> int:
     check("  patch 도 프로젝트 스탬프를 싣는다 (#257)", pp.get("project") == paths.name, str(pp))
     check("  결과에 작업 브랜치가 실린다", got.base_branch == "task/w1/base", got.base_branch)
     tp = calls[2][1]
-    check("task_data 에 감사 사본이 남는다", tp["task_data"]["skeleton"] == "class UManagerBase {};")
+    check("골조 칸을 보내지 않는다 (`#1519`)", "skeleton" not in tp["task_data"])
     check("동결 계약이 실린다", tp["task_data"]["contracts"] == "Init() 동결")
     check("능력 라우팅", tp["requires"] == ["ue5"])
     check("[중요] 저장소를 만지는 필드가 없다",
@@ -326,38 +322,6 @@ def main() -> int:
         check("켜면 확인한다", bool(seen))
     finally:
         _reg.base_status = _orig_bs
-
-    print("\n[16-e] [중요] 등재는 **골조를 만들지 않는다** — 마스터가 LLM 을 부르지 않는다")
-    # [중요] 실측 2026-08-30 21:57: `.33` 이 `instruction` 을 실은 명세 5개를 등재하자
-    #    마스터가 `claude:opus` 를 **동시 2프로세스**로 돌리기 시작했다. `#317` ①·`#319` 는
-    #    골조 제작을 요청자로 옮겼는데 `_fill_skeletons` 가 등재 경로에 남아 있었다.
-    #    사용자: *"골조를 니가 왜 만드는데?"* → 제거(사용자 결정 2026-08-30).
-    # [주의] **내가 라우트를 만들 때 이걸 확인했어야 했다** — 내 테스트는 `instruction` 없는
-    #    명세만 썼고, 그래서 이 경로가 한 번도 안 걸렸다. 첫 실전 페이로드가 밟았다.
-    def _probe_skeleton(sink):
-        """골조 생성기가 **불렸는지만** 잰다 — 실제 생성은 `test_skeleton` 의 몫이다."""
-        from master.work.skeleton import Skeleton
-
-        def fn(_paths, spec):
-            sink.append(spec.stem)
-            # [주의] `Skeleton.ok` 는 fail-closed 다 — files·pseudo·frozen 셋이 다 있어야
-            #    골조로 인정된다. 프로브도 그 계약을 지킨다.
-            return Skeleton(stem=spec.stem,
-                            files={f: "// [PSEUDO] x\n" for f in spec.files},
-                            frozen={"void F()"}, pseudo=1)
-        return fn
-
-    called = []
-    spec_with_instruction = TaskSpec(stem="A", classes=["UA"], target_file="A.cpp",
-                                     instruction="이걸 만들어라")   # skeleton 은 비었다
-    got = rows([spec_with_instruction], make_skeleton=_probe_skeleton(called))
-    check("[중요] 주입하면 돈다 (테스트 자리는 살아 있다)", bool(called), str(called))
-
-    called.clear()
-    got = rows([TaskSpec(stem="B", classes=["UB"], target_file="B.cpp", instruction="이것도 만들어라")])
-    check("[중요] **기본값에서는 골조를 만들지 않는다** — instruction 이 있어도",
-          not called and not got.generated, f"called={called} generated={got.generated}")
-    check("등재 자체는 성립한다", got.work_id and len(got.tasks) == 1, got.summary())
 
     print("\n[16-f] `depends_on` 은 stem 으로 받고 **task_id 로 보낸다** (`#343`)")
     # [중요] 실측 2026-08-30: `.33` 이 `depends_on=['interactable_component']`(stem)로 보냈다.
@@ -408,38 +372,6 @@ def main() -> int:
     code, st = strip_fence(mid)
     check("[중요] 중간 펜스는 남긴다 (층2 가 잡아야 한다)", F in code and not st, code)
     check("빈 입력", strip_fence("") == ("", False))
-
-    print("\n[18] 생성 프롬프트와 생성 결과")
-    context = "관련 코드: UFoo"
-    declarations = "void Init();"
-    prompt = build_prompt(context=context, instruction="Init 구현", target_file="Foo.cpp",
-                          declarations=declarations)
-    check("컨텍스트·선언부·대상·지시를 싣는다",
-          all(part in prompt for part in (context, declarations, "Foo.cpp", "Init 구현")))
-    check("선언부는 컨텍스트 뒤, TASK 앞이다",
-          prompt.index(context) < prompt.index(declarations) < prompt.index("TASK:"))
-    gp = ProjectPaths(name="G", root=tmp / "G")
-    generated = generate(gp, "t1", instruction="Init 구현", context=context,
-                         target_file="Foo.cpp",
-                         caller=lambda url, payload: f"{F}cpp\nvoid UFoo::Init(){{}}\n{F}")
-    check("생성 결과의 펜스를 벗긴다",
-          generated.code == "void UFoo::Init(){}" and generated.stripped_fence)
-    check("생성 메타데이터를 남긴다",
-          generated.task_id == "t1" and not generated.empty and
-          generated.raw_len > len(generated.code) and generated.prompt_chars > 0)
-
-    print("\n[19] [중요] 컨텍스트가 비면 생성하지 않는다 (grounding 0 = 환각 조건)")
-    gp = ProjectPaths(name="G", root=tmp / "G")
-    called = []
-
-    def caller(url, payload):
-        called.append((url, payload))
-        return "void UFoo::Init(){}"
-
-    check("[중요] 빈 컨텍스트는 GenerateError",
-          _raises(lambda: generate(gp, "t1", instruction="x", context="   ",
-                                   caller=caller), GenerateError))
-    check("  브로커를 부르지 않는다", not called, str(called))
 
     shutil.rmtree(tmp, ignore_errors=True)
 

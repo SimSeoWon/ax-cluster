@@ -171,7 +171,7 @@ def test_merge() -> None:
 
 
 def test_skill_is_readable() -> None:
-    for name in ("ax-work", "ax-infer", "ax-request", "ax-ontology", "ax-review"):
+    for name in ("ax-work", "ax-request", "ax-ontology", "ax-review"):
         t = bundle.skill_text(name)
         check(f"{name}: 읽힌다", len(t) > 500, str(len(t)))
         check(f"{name}: frontmatter", t.startswith("---") and f"name: {name}" in t)
@@ -186,8 +186,8 @@ def test_role_skills() -> None:
     #    남아 4/4 가 `BLOCKED` 됐고 워커가 근거로 스킬을 댔다("Per skill §2/§8").
     #    **명령줄과 문서가 갈리면 문서가 이긴다** — 그래서 `ax-work` SKILL.md 본문도 같이
     #    정본으로 고쳤다(git 금지·`RESULT: DONE` 한 줄).
-    check("워커는 ax-work + ax-infer",
-          tuple(bundle.skills_for("worker")) == ("ax-work", "ax-infer"),
+    check("워커는 ax-work 하나",
+          tuple(bundle.skills_for("worker")) == ("ax-work",),
           str(bundle.skills_for("worker")))
     check("  [중요] 파일은 남아 있다 (되돌릴 수 있음 — §8.4)",
           (Path(bundle.__file__).with_name("skills") / "ax-work" / "SKILL.md").is_file())
@@ -473,7 +473,7 @@ def test_shadow_skills_are_reported() -> None:
         return 0, ("PRESENT" if "ax-work" in cmd else "ABSENT")
 
     win = _facts(os="windows", home=r"C:\Users\janus", host="192.168.0.2", user="janus")
-    got = bundle.shadow_skills(win, ("ax-work", "ax-infer"), ssh=win_ssh)
+    got = bundle.shadow_skills(win, ("ax-work", "ax-request"), ssh=win_ssh)
     check("🔴 [중요] 남은 옛 사본을 이름으로 잡는다", got == ["~/.agents/skills/ax-work"], str(got))
     check("  윈도우 경로를 쓴다", any(r"C:\Users\janus\.agents\skills\ax-work\SKILL.md" in c
                                      for c in calls), str(calls))
@@ -681,7 +681,7 @@ def test_role_block() -> None:
     # 🔴 정본 ⑸ — 워커 블록은 `ax-work` 를 가리킨다. 요청자에게는 여전히 주지 않는다
     #    (사람이 편집 중인 트리에서 에이전트가 파일을 고치는 것이 더티 체크가 막던 사고다).
     check("워커 블록은 ax-work 를 가리킨다", "ax-work" in w, w[:200])
-    check("워커 블록은 ax-infer 도 가리킨다", "ax-infer" in w, w[:200])
+    check("워커 블록은 ax-infer 를 가리키지 않는다 (`#1519`)", "ax-infer" not in w, w[:200])
     check("[중요] 요청자 블록은 ax-work 를 가리키지 않는다", "ax-work" not in r, r[:200])
     check("요청자 블록은 ax-request 를 가리킨다", "ax-request" in r)
     # [중요] 2026-08-20 계약 변경 (사용자 확정) — 이식본이 「분배」 한 차선으로 좁혔던 것을

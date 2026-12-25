@@ -10,8 +10,8 @@ work `#817` 의 한 조각이 마스터 층2 검증기 예외(`verifier_exceptio
 
 ## 못박는 계약
 
-    ① VERIFICATION 판단 → submit-fail 에 `infra_undecided=True` + 「인프라 서버 오동작」 사유
-       CODE 실패 → False (회귀)
+    ① `runner.submit_fail` 이 표지를 싣고 큐가 레코드에 남긴다 (기본값 False)
+       파견은 검사를 돌리지 않으므로 이제 이 표지를 달지 않는다 (`#1519`)
     ② 형제가 도는 동안 표지 조각은 즉시 통보 없음 · 진짜 실패는 그대로 통보
     ③ completed_work_status — 성공+표지 → ready_for_review · 진짜 실패+표지 → rejected
     ④ 라운드 공지가 표지 조각을 자기 절에 적는다(태스크 id · 파일 · 사유 · 스풀) · 명령형 없음
@@ -41,7 +41,6 @@ from master.task_queue import logic_lifecycle as LL                        # noq
 from master.task_queue.logic_persist import completed_work_status          # noqa: E402
 from master.task_queue.persistence import TaskIndex                        # noqa: E402
 from master.work import cleanup as CL                                      # noqa: E402
-from master.work import infer as I                                         # noqa: E402
 from master.work import review as RV                                       # noqa: E402
 from master.work import runner as R                                        # noqa: E402
 from master.work import workmodel as WM                                    # noqa: E402
@@ -124,63 +123,8 @@ def _fail_piece(idx, t, *, infra: bool) -> dict:
                           epoch=int(t.get("epoch", 1)), worker_id=WORKER, infra_undecided=infra)
 
 
-# ── ① infer → submit-fail ──────────────────────────────────────────────────
-
-def _commit_failure(committed, *, attempt: int = 1) -> dict:
-    from master.work import revise as RV, wcommit
-    calls, logs = [], []
-
-    def api(method, path, body=None):
-        calls.append((method, path, body))
-        return {"ok": True}
-
-    usage = {"lane": "", "input_tokens": 0, "output_tokens": 0,
-             "cost_known": False, "measured": False}
-    with ExitStack() as st:
-        st.enter_context(patch("master.work.twin_base.local_baseline", return_value={}))
-        st.enter_context(patch.object(wcommit, "run", return_value=committed))
-        st.enter_context(patch("master.work.usage.record", return_value=usage))
-        st.enter_context(patch.object(I._MODE, "current", return_value=("codex", "test")))
-        st.enter_context(patch.object(I, "_notify_blocked"))
-        st.enter_context(patch.object(I, "_log", side_effect=logs.append))
-        st.enter_context(patch.object(RV, "embed",
-                                      return_value=RV.Embedded(task_id="t", error="격리")))
-        res = I.commit_task(SimpleNamespace(usage_log=Path("/unused")), _Facts(),
-                            {"task_id": "t", "epoch": 3, "attempt_count": attempt},
-                            work_id="w", base="1" * 40, want=[], branch="t", api=api)
-    body = calls[0][2] if calls else {}
-    return {"calls": calls, "body": body, "logs": logs, "res": res}
-
-
-def test_infer_marks_verification() -> None:
-    print("\n[1] infer — VERIFICATION 은 표지, CODE 는 표지 없음")
-    from master.work import wcommit
-    c = wcommit.Committed(task_id="t", stage="층2", layer2_failure="verifier_exception",
-                          reason="층2 검증 실패 — RuntimeError: boom — 커밋하지 않는다")
-    out = _commit_failure(c)
-    body = out["body"]
-    check("submit-fail 1회", len(out["calls"]) == 1
-          and out["calls"][0][1] == "/api/v1/tasks/t/submit-fail", str(out["calls"]))
-    check("🔴 infra_undecided=True", body.get("infra_undecided") is True, str(body))
-    check("  사유 = 인프라 서버 오동작 — 판단 불가 (verifier_exception)",
-          body.get("reason") == "인프라 서버 오동작 — 판단 불가 (verifier_exception)", str(body))
-    check("  재시도(revise) 아님", body.get("result") != "revise", str(body))
-    check("  기존 노트 「코드 재작성 재시도 제외」 유지",
-          any("층2 검증 불가(verifier_exception)" in n for n in out["res"].notes), str(out["res"].notes))
-    check("  [layer2] 로그 줄", any(m.startswith("[layer2] t 인프라 판단 불가") and "#821" in m
-                                  for m in out["logs"]), str(out["logs"]))
-
-    code = wcommit.Committed(task_id="t", stage="층1", layer1_violations=["층1 위반 1: x"],
-                             reason="층1 이 막았다")
-    out2 = _commit_failure(code)
-    check("회귀 — CODE 실패는 infra_undecided=False",
-          out2["body"].get("infra_undecided") is False and out2["body"].get("reason") == R.BLOCKED,
-          str(out2["body"]))
-    check("  CODE 실패엔 인프라 로그 없음", not any("인프라 판단 불가" in m for m in out2["logs"]))
-
-
 def test_runner_and_queue_carry_flag() -> None:
-    print("\n[1b] runner.submit_fail 이 필드를 싣고 큐가 레코드에 남긴다")
+    print("\n[1] runner.submit_fail 이 필드를 싣고 큐가 레코드에 남긴다")
     calls: list = []
     fake = lambda m, p, b=None: calls.append(b) or {"ok": True}  # noqa: E731
     R.submit_fail("T1", "r", infra_undecided=True, api=fake)
@@ -437,7 +381,7 @@ def test_reject_note_keeps_branches() -> None:
 
 def main() -> int:
     print("=== 「인프라 판단 불가」 조각 — 표지만 남기고 계속 (#821) ===")
-    for fn in (test_infer_marks_verification, test_runner_and_queue_carry_flag,
+    for fn in (test_runner_and_queue_carry_flag,
                test_no_immediate_notice, test_completed_status, test_round_notice_section,
                test_survey_terminal, test_split_push_tasks, test_advance_rendering,
                test_reject_note_keeps_branches):

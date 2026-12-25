@@ -250,24 +250,14 @@ def test_failure_decisions():
         ({"notes": ["AX_CLAUDE_AUTH_FAILED", "usage limit"]}, "auth", RV.REJECT),
         ({"notes": ["usage limit"]}, "quota", RV.REJECT),
         ({"notes": ["0xC0000142"]}, "environment", RV.REJECT),
-        ({"notes": ["usage limit"], "stage": "층2"}, "code", RV.REVISE),
-        ({"layer2_failure": "invalid judgement"}, "verification", RV.REJECT),
+        ({"summary": "usage limit"}, "quota", RV.REJECT),
+        ({"refused": "이 티켓대로는 할 수 없다"}, WM.REFUSED, RV.REJECT),
         ({}, "code", RV.REVISE),
     ]
     for kwargs, kind, verdict in cases:
         got = WM.decide_failure(task, issues=[FB_STUB], **kwargs)
         check(f"순수판정 {kind}", (got.kind, got.verdict) == (kind, verdict), str(got))
-    got = WM.decide_failure(task, issues=[FB_734_A])
-    check("시도2지만 직전스텁 → 첫동결은 code", got.kind == "code", str(got))
-    prev = dict(task, last_feedback=FB_734_A)
-    got = WM.decide_failure(prev, issues=[FB_734_A])
-    check("직전동결 + 현재동결 → skeleton", got.kind == "skeleton" and got.verdict == RV.REJECT)
     notes = ["same"]
-    prev = dict(task, last_feedback=RV.tag_detail(FB_734_A, RV.output_fingerprint(notes)))
-    got = WM.decide_failure(prev, issues=[FB_734_A], notes=notes)
-    check("동결반복은 fp반복보다 우선해 해당태스크만 종결", got.kind == "skeleton", str(got))
-    decisions = [WM.decide_failure(dict(task, task_id=tid), issues=[FB_734_A]) for tid in ("a", "b")]
-    check("동시 두조각 첫동결은 각각 재시도", all(d.kind == "code" and d.verdict == RV.REVISE for d in decisions))
     pending = T(status="pending", release_reason="quota_exhausted", release_detail=WM.failure_detail("usage limit", "quota"))
     check("pending 실패이력은 대기상태 유지", pending.state == WM.WAITING and pending.assignable)
     check("pending 저장종류는 재할당 권고", pending.recorded_failure_kind == "quota" and pending.classify()[0] == "quota")
@@ -327,14 +317,14 @@ def test_work_rework_after_other_tasks_finish():
           and all(o["requires_confirmation"] for o in p["decision_options"].values()))
 
 
-def test_parallel_continues_after_skeleton_failure():
+def test_parallel_continues_after_failure():
     import threading
     from contextlib import ExitStack
     from types import SimpleNamespace
     from unittest.mock import patch
-    from master.work import infer as I, runner as R, wcommit as WC
+    from master.work import infer as I, runner as R, ticket_run as TK, wcommit as WC
     tasks = [{"task_id": tid, "work_id": "w", "round": 1, "status": "pending", "epoch": 7,
-              "attempt_count": 2, "last_feedback": FB_734_A if tid == "a" else ""} for tid in ("a", "b", "c")]
+              "attempt_count": 3, "ticket_id": 7} for tid in ("a", "b", "c")]
     tasks_by_id = {t["task_id"]: t for t in tasks}
     workers = [SimpleNamespace(host=h, capabilities=[]) for h in ("one", "two")]
     queue_lock = threading.Lock()
@@ -351,6 +341,8 @@ def test_parallel_continues_after_skeleton_failure():
                     next_claimed.set()
             return task
     def api(method, path, body=None):
+        if path.endswith("/ticket"):
+            return {"ok": True}
         if method == "POST" and path.endswith("/a/submit-fail"):
             tasks_by_id["a"].update(status="failed", fail_reason=body["reason"], fail_detail=body["detail"])
             return {"ok": True}
@@ -363,63 +355,59 @@ def test_parallel_continues_after_skeleton_failure():
             return I.commit_task(paths, facts, task, work_id="w", base="abc", want=[], branch="a", api=api)
         if tid == "b":
             if not next_claimed.wait(3):
-                raise AssertionError("골조실패 워커가 다음태스크를 집지 않았다")
+                raise AssertionError("실패한 워커가 다음 태스크를 집지 않았다")
         task["status"] = "verified"
         return I.Response(task_id=tid, worker=facts.host, status=R.DONE)
     with ExitStack() as stack:
-        stack.enter_context(patch.object(I, "prescreen_nowork"))
         stack.enter_context(patch.object(I, "_free_workers", return_value=(workers, [])))
         stack.enter_context(patch.object(R, "waiting_summary", return_value={"reclaimed": 0}))
         stack.enter_context(patch.object(R, "claim", side_effect=claim))
         stack.enter_context(patch.object(I, "dispatch_task", side_effect=dispatch))
-        stack.enter_context(patch("master.work.twin_base.local_baseline", return_value={}))
-        stack.enter_context(patch.object(WC, "run", return_value=WC.Committed(task_id="a", stage="층1",
-            reason="동결 위반", layer1_violations=[FB_734_A])))
+        stack.enter_context(patch.object(TK, "commit", return_value=WC.Committed(
+            task_id="a", stage="변경 확인", reason="바뀐 파일이 없다")))
         stack.enter_context(patch("master.work.usage.record", return_value={"lane": "", "input_tokens": 0,
             "output_tokens": 0, "cost_known": False, "measured": False}))
         stack.enter_context(patch.object(I._MODE, "current", return_value=("codex", "test")))
         notice = stack.enter_context(patch.object(I, "_notify_blocked"))
-        embed = stack.enter_context(patch.object(RV, "embed"))
         hand = I.run_many(SimpleNamespace(name="T", usage_log=Path("/unused")), limit=3,
                           facts=workers, clean=False, work_id="w", api=api)
     w = _work(tasks)
-    check("골조실패 워커가 바로 다른태스크 처리", claimed_hosts.get("a") == claimed_hosts.get("c")
+    check("실패한 워커가 바로 다른태스크 처리", claimed_hosts.get("a") == claimed_hosts.get("c")
           and tasks_by_id["c"]["status"] == "verified", str(claimed_hosts))
     check("병렬 실행중 다른워커 성공결과 회수", tasks_by_id["b"]["status"] == "verified"
           and len(hand.items) == 3)
-    check("골조태스크는 재시도/즉시고지 안함", not embed.called and not notice.called)
-    check("모두소진후 Work골조재작업+성공보존", w.rework_required
+    check("상한에 닿은 실패는 즉시고지 안함", tasks_by_id["a"]["status"] == "failed" and not notice.called)
+    check("모두 끝난 뒤 성공 결과가 남는다", w.finished
           and [t["task_id"] for t in w.execution_summary()["successful_tasks"]] == ["b", "c"])
 
 
-def test_stale_skeleton_does_not_change_queue_or_success():
+def test_stale_failure_does_not_change_queue_or_success():
     from contextlib import ExitStack
     from types import SimpleNamespace
     from unittest.mock import patch
-    from master.work import infer as I, wcommit as WC
+    from master.work import infer as I, ticket_run as TK, wcommit as WC
     tasks = [{"task_id": "a", "status": "claimed", "round": 1, "epoch": 8, "worker_id": "new-owner"},
              {"task_id": "b", "status": "verified", "round": 1, "worker_id": "done-owner"}]
     before = copy.deepcopy(tasks)
     with ExitStack() as stack:
-        stack.enter_context(patch("master.work.twin_base.local_baseline", return_value={}))
-        stack.enter_context(patch.object(WC, "run", return_value=WC.Committed(task_id="a", stage="층1",
-            reason="동결 위반", layer1_violations=[FB_734_A])))
+        stack.enter_context(patch.object(TK, "commit", return_value=WC.Committed(
+            task_id="a", stage="변경 확인", reason="바뀐 파일이 없다")))
         stack.enter_context(patch("master.work.usage.record", return_value={"lane": "", "input_tokens": 0,
             "output_tokens": 0, "cost_known": False, "measured": False}))
         stack.enter_context(patch.object(I._MODE, "current", return_value=("codex", "test")))
         notice = stack.enter_context(patch.object(I, "_notify_blocked"))
-        result = I.commit_task(SimpleNamespace(usage_log=Path("/unused")), SimpleNamespace(host="old-owner"),
-            {"task_id": "a", "attempt_count": 2, "epoch": 7, "last_feedback": FB_734_A},
+        I.commit_task(SimpleNamespace(usage_log=Path("/unused")), SimpleNamespace(host="old-owner"),
+            {"task_id": "a", "ticket_id": 7, "attempt_count": 3, "epoch": 7},
             work_id="w", base="abc", want=[], branch="a", api=lambda *a: {"ok": False, "reason": "stale epoch"})
     check("epoch거절은 큐와다른성공증거 안바꿈", tasks == before and not _work(tasks).rework_required)
-    check("epoch거절 골조즉시고지없음", not notice.called)
+    check("epoch거절 즉시고지없음", not notice.called)
 
 
 def main() -> int:
     for fn in (test_state_mapping, test_reason_keys, test_kinds, test_skeleton_rule,
                test_decide_actions, test_round_filtering, test_work_from_record_and_load,
                test_failure_decisions, test_work_rework_after_other_tasks_finish,
-               test_parallel_continues_after_skeleton_failure, test_stale_skeleton_does_not_change_queue_or_success):
+               test_parallel_continues_after_failure, test_stale_failure_does_not_change_queue_or_success):
         fn()
     print(f"통과 {PASS} · 실패 {FAIL}")
     return 1 if FAIL else 0

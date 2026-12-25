@@ -236,7 +236,7 @@ def target_violations(project: str, files) -> list:
 def questions(project: str) -> list:
     """사람에게 **그대로 물을 문장들**. 표면이 문구를 지어내지 않게 여기서 준다.
 
-    [중요] **모델의 제안을 답으로 적립하지 않는다** — 골조 `questions` 와 같은 규약이다.
+    [중요] **모델의 제안을 답으로 적립하지 않는다**.
     초안을 보여 주는 것은 되지만, 저장되는 문장은 사람이 확정한 것이어야 한다.
     """
     m = measure(project)

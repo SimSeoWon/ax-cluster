@@ -45,7 +45,7 @@
 | | |
 |---|---|
 | `master/client/bundle.py` | 머신 프로브 · config 생성 · CLAUDE.md 병합 · SSH 배달 + **해시 대조** |
-| `master/client/skills/ax-work/`·`ax-infer/` | 워커가 받는 **작업 절차 스킬** (정본) — `ax-work` 는 하위 티켓을 읽고 태스크 브랜치에 커밋, `ax-infer` 는 더 쓰지 않는다(`#1518`) |
+| `master/client/skills/ax-work/` | 워커가 받는 **작업 절차 스킬** (정본) — `ax-work` 는 하위 티켓을 읽고 태스크 브랜치에 커밋 |
 | `master/client/payload/CLAUDE.md` | 체크아웃용 프로젝트 가이드 정본 (`/init` 산출, **머신 중립**) |
 | `master/client/__main__.py` | `probe\|plan\|deliver\|check <프로젝트>` · `update`(등록 프로젝트 전체 배달→대조) |
 | **`master/client/workshop/`** | [완료] **작업장 자산의 정본** (2026-08-20 · #226) — `agents/`·`skills/`·`rules/`·`hooks/` · `.claude/CLAUDE.md`(kind 별 변형 `CLAUDE.code.md`·`CLAUDE.index_only.md`). **요청자에게만** 배달된다(`bundle.WORKSHOP_ROLES`). [주의] 같은 디렉토리의 `README.md`·`mcp.json` 은 **배달물이 아니다**(`test_client_bundle.py` 가 지킨다). 개수는 `find master/client/workshop -type f` 로 센다 |
@@ -64,7 +64,7 @@
     <체크아웃>/.ax/config.json            경로·능력·백엔드의 **유일한 출처** (마스터 생성)
     <체크아웃>/.ax/work/<task_id>/        작업 부산물 — `.git/info/exclude` 로 무시
     <체크아웃>/CLAUDE.md                  정본 본문 + [중요] **머신별 AX 관리 블록**
-    <체크아웃>/.agents/skills/<스킬>/SKILL.md   프로젝트 로컬 Codex 정본 (`#699`) — `ax-work`·`ax-infer`
+    <체크아웃>/.agents/skills/<스킬>/SKILL.md   프로젝트 로컬 Codex 정본 (`#699`) — `ax-work`
     <체크아웃>/.codex/config.toml          프로젝트 Codex MCP 블록 (`#699`)
     <홈>/{.claude,.codex}/skills/<스킬>/  같은 스킬 한 벌을 도구별 자리에 (`spec.SKILL_HOMES`)
 

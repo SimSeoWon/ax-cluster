@@ -42,7 +42,7 @@ def test_single_table() -> None:
     # [중요] **값이 아니라 출처를 잰다.** 값만 대조하면 사본을 두고도 통과한다 — 그게
     #    지금 없애려는 상태다.
     src = (Path(__file__).resolve().parent / "client" / "bundle.py").read_text(encoding="utf-8")
-    for lit in ('"ax-work"', '"ax-infer"', '"ax-request"', '"ax-ontology"'):
+    for lit in ('"ax-work"', '"ax-request"', '"ax-ontology"'):
         # `SKILL_NAME = "ax-work"` 하나는 호환용 단수 참조로 남아 있다 — 그것까지 금지하면
         # 되돌릴 이유 없는 곳을 건드린다. 표 모양의 재정의만 잡는다.
         check(f"bundle 에 스킬 표가 다시 없다 {lit}",
@@ -76,9 +76,9 @@ def test_unchanged() -> None:
     check("MCP 엔트리 이름 불변", bundle.MCP_SERVER_NAME == "ax-client",
           bundle.MCP_SERVER_NAME)
     # 🔴 [중요] 정본 ⑸ (사용자 확정 2026-09-02) — 워커 계약은 **`ax-work`** 다. 라이브 파견이
-    #    `INSTRUCTION`(*"Follow the ax-work skill"*)을 쓰므로 **없으면 계약을 못 읽는다.**
-    check("워커 스킬 — `ax-work` 가 앞에 온다",
-          bundle.skills_for("worker") == ("ax-work", "ax-infer"),
+    #    지시문(*"Follow the ax-work skill"*)을 쓰므로 **없으면 계약을 못 읽는다.**
+    check("워커 스킬 — `ax-work` 하나다. `ax-infer` 는 지운다 (`#1519`)",
+          bundle.skills_for("worker") == ("ax-work",) and "ax-infer" in spec.removals_for("worker")["skills"],
           str(bundle.skills_for("worker")))
     # 🔴 2026-09-04 — `ax-advance` 추가 (정본 ⑺ 라운드 종결 · `ax-review` 와 다른 단계)
     # 🔴 2026-09-16 — `ax-fix` 추가 (`#630` · 리뷰·플랜 수정 항목)
@@ -109,7 +109,7 @@ def test_project_overlay() -> None:
     check("기본 표가 앞에 남는다",
           got[:4] == ("ax-request", "ax-ontology", "ax-advance", "ax-review"), str(got))
     check("[중요] 다른 역할은 영향 없다", bundle.skills_for("worker", init)
-          == ("ax-work", "ax-infer"), str(bundle.skills_for("worker", init)))
+          == ("ax-work",), str(bundle.skills_for("worker", init)))
 
     # 리스트로 주면 모든 역할 — 원전 표의 「무조건 등록」과 같은 결
     flat = spec.ProjectInit(extra_skills=spec._by_role(["ax-all"], "extra_skills"))
@@ -119,7 +119,7 @@ def test_project_overlay() -> None:
 
     check("중복은 접힌다",
           bundle.skills_for("worker", spec.ProjectInit(
-              extra_skills={"worker": ("ax-infer",)})) == ("ax-work", "ax-infer"))
+              extra_skills={"worker": ("ax-work",)})) == ("ax-work",))
 
 
 def test_overlay_from_config() -> None:
@@ -178,8 +178,8 @@ def test_removals() -> None:
     rm = spec.removals_for("requester")
     # [주의] `ax-work` 는 폐지가 아니다 — 정본 ⑸ 의 계약이라 되돌렸다 (2026-09-02)
     check("폐지 스킬이 제거 목록에 있다",
-          set(rm["skills"]) == {"distribute", "review-work", "cluster-selftest", "tdd-dryrun"},
-          str(rm["skills"]))                     # 뒤 둘은 2026-10-18 폐지(#232)
+          set(rm["skills"]) == {"distribute", "review-work", "cluster-selftest", "tdd-dryrun", "ax-infer"},
+          str(rm["skills"]))                     # 셋째·넷째는 2026-10-18(#232), `ax-infer` 는 `#1519`
     check("[주의] 폐지 MCP 목록은 비어 있다 (귀속 미결 #235)", rm["mcp"] == (), str(rm["mcp"]))
 
     # [중요] 배달과 제거가 같은 이름을 두고 싸우지 않는다 — 배달이 이긴다
@@ -981,15 +981,15 @@ def test_load_init_env() -> None:
 def test_delivered_skills_do_not_contradict_the_command_line() -> None:
     """[중요] **배달되는 스킬 문서와 마스터의 명령줄이 서로 모순되면 문서가 이긴다.**
 
-    실측 2026-09-02 00:02: 매니페스트를 없애고 `INFER_INSTRUCTION` 은 헤더 `[DOC]` 를 가리키게
-    고쳤는데, 배달되는 `ax-infer/SKILL.md` 에 *"읽을 것은 manifest.md 하나다. 없으면
+    실측 2026-09-02 00:02: 매니페스트를 없애고 명령줄은 헤더 `[DOC]` 를 가리키게
+    고쳤는데, 배달되던 `ax-infer/SKILL.md` 에 *"읽을 것은 manifest.md 하나다. 없으면
     RESULT: BLOCKED"* 가 남아 있었다. 워커 4/4 가 그 문구를 근거로 멈췄고("Per skill §2/§8"),
     비용 $0.65 를 쓰고 산출물 0건이었다.
 
     [중요] **코드엔 유닛이 있었지만 문서엔 없어서 통과했다.** 바꾼 것의 소비자를 전수로 세지
     않은 것이 원인이고, 이 검사가 그 자리를 결정적으로 막는다.
     """
-    from master.work import infer as I
+    from master.work import runner
 
     root = Path(__file__).parent / "client" / "skills"
     delivered = sorted({n for names in spec.SKILLS_BY_ROLE.values() for n in names})
@@ -1003,7 +1003,7 @@ def test_delivered_skills_do_not_contradict_the_command_line() -> None:
           str(spec.DEPRECATED_SKILLS))
 
     # [중요] 명령줄이 매니페스트를 안 가리키면, 배달되는 스킬도 그것을 **요구**해서는 안 된다.
-    instr = I.INFER_INSTRUCTION
+    instr = runner.WORK_TICKET_INSTRUCTION
     cmd_wants_manifest = "manifest" in instr.lower()
     check("명령줄은 매니페스트를 가리키지 않는다", not cmd_wants_manifest, instr[:120])
 
@@ -1064,8 +1064,7 @@ def test_code_kind_delivery():
           str(req))
     check("  색인 전용 요청자는 ax-issue 를 받지 않는다 (#884 T6)",
           "ax-issue" not in spec.skills_for("requester", idx), str(spec.skills_for("requester", idx)))
-    check("  ax-infer 는 뺐다 (사용자 결정) · ax-fix 는 #1180 에서 넣었다",
-          "ax-fix" in req and "ax-infer" not in spec.skills_for("worker", code))
+    check("  ax-fix 는 #1180 에서 넣었다", "ax-fix" in req)
     hooks = {h[2] for h in spec.managed_hooks_for("requester", code)}
     check("🔴 완료 알림·대기 고지 훅을 받는다",
           {".claude/hooks/work_completion.py", ".claude/hooks/pending_works.py"} <= hooks, str(hooks))

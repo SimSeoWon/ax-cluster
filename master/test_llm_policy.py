@@ -66,19 +66,6 @@ class PolicyTests(unittest.TestCase):
                                      excluded=["claude"], local_model="local"), None,
                          "claude 가 졌고 둘이 quota 여도 로컬은 세 클라우드 quota 조건")
 
-    def test_lane_failure_tag_roundtrip(self):
-        f = P.add_lane_failure([], "agy", "facts")
-        f = P.add_lane_failure(f, "codex:gpt-5", "format")
-        f = P.add_lane_failure(f, "agy", "format")            # 같은 클라우드는 한 번
-        f = P.add_lane_failure(f, "qwen2.5-coder:14b", "facts")  # 로컬은 나르지 않는다
-        f = P.add_lane_failure(f, "claude", "quota")          # 형식·사실만
-        tag = P.format_lane_failures(f)
-        self.assertEqual(tag, "[lane-fail:agy:facts,codex:format]")
-        self.assertEqual(P.parse_lane_failures(f"[fp:abc] [kind:code] {tag} 층2 이 막았다"), f)
-        self.assertEqual(P.parse_lane_failures("표지 없음"), [])
-        self.assertEqual(P.parse_lane_failures("[lane-fail:evil:facts,agy:quota,codex:facts]"),
-                         [{"lane": "codex", "kind": "facts"}])
-        self.assertEqual(P.format_lane_failures([]), "")
 
 class UnavailableTests(unittest.TestCase):
     """#1135 — 호출부가 제공하지 않는 계열은 「진 것」이 아니라 「없는 것」이다."""

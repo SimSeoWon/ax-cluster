@@ -212,7 +212,7 @@ from Redmine), never a scope narrowed to what got built.
 Distributed work runs on **child tickets** (`#1374`·`#1518`): the requester writes work items, the user confirms the
 ticket draft, and a registration without items is refused. The worker reads its ticket and commits to its task branch
 with **no check before the commit**; the result is compared with the ticket and checked once, merged, before the
-merge (`#1412`). The old skeleton gates (층1 · 층2 · 층3 per piece) remain in code only until the next cleanup.
+merge (`#1412`). A task without a child ticket is not sent to a worker (`#1519`).
 [완료] **Bodies are written through a lane chain, not a hardcoded `claude -p`** (`#346`,
 2026-09-04 · user's order: *"agy, 그다음 로컬로 배선하고, 클로드는 나중에 사용해"*).
 **The order lives in `work/lanes.py` `DEFAULT_LANES` — read it there, don't copy it here**
@@ -226,8 +226,7 @@ the evidence I cited (35B blocking two correct files) was **층2 = judgement**, 
 With `[DOC]`+`[PSEUDO]`+frozen headers spelling out the design, a 14B writes bodies that pass 층1.
 [주의] 층2 stays commercial — that measurement does hold for judgement.
 [주의] The lanes run **on the master** and hand back text, so the result is written into the
-worker's files (`bundle._remote_write`, scp + sha256) and `wcommit` then **re-reads from disk**
-before 층1 — **no gate was removed.**
+worker's files (`bundle._remote_write`, scp + sha256) and `wcommit` then commits it.
 [중요] **One hole remains and code cannot close it: this project has ZERO automation tests** (measured
 2026-08-12 — no `AUTOMATION_TEST`/`FunctionalTest`/spec anywhere in `Source/`). §4.3's measured
 *"hallucinations that compile"* (`Cast<IInteractable>`, `IsValid()` logic errors) are catchable
@@ -239,8 +238,8 @@ that reason. Local models are **not usable** for 층2: 35B blocked two correct f
 [중요] **Injection tests contracts, not reality.** Four separate real defects this session lived behind
 an injected seam while 63–96 unit checks passed. Put one live run behind every gate.
 Distribution buys **incremental progress, not throughput** (measured: 2 workers = 12% faster, 90% dearer).
-[중요] **A worker works by `ax-work`** — read the child ticket, commit to its task branch. `ax-infer` is no longer
-used and is removed in the next cleanup (`#1518`).
+[중요] **A worker works by `ax-work`** — read the child ticket, commit to its task branch. `ax-infer` was removed
+(`#1519`).
 [주의] **The requester now gets four skills** — `ax-request` · `ax-ontology` · **`ax-advance`** ·
 `ax-review`. The last two are **different stages** and I confused them once (2026-09-04): a round
 that just finished goes to **`ax-advance`** (show each ticket's result, drop the bad ones, merge the rest, ask
@@ -248,7 +247,7 @@ whether the user is satisfied); `main` only comes later, via `ax-review` (`ticke
 Each SKILL.md now points at the other so that utterance never lands in the wrong place.
 [중요] **Content travels as files in both directions, never on the command line or stdout.** `.2`'s
 console is CP949: the master→worker rule ("instructions ASCII, content by file") applies to
-worker→master too — responses land in `.ax/work/<task>/response.txt` and come back by `scp`.
+worker→master too.
 The integration worktree `ax-review-<work_id>` is pipeline-owned (`review.py` resets it) — never apply
 that reset to a human's or a worker's checkout. The pipeline never force-pushes.
 → `docs/5-master-orchestration.md` §5.2-E ④-1, §5.3 진행 현황
@@ -284,7 +283,7 @@ AXCluster의 통합 검사 정본 목록은 `tests/integration/checks.json`이�
 
 # 한 건만
 .venv/bin/python master/test_runner.py       # 워커 파견 — fail-closed 마커·계측
-.venv/bin/python master/test_batching.py     # 파일 불가분 (충돌 방지)
+.venv/bin/python master/test_work_tickets.py # 티켓 초안·발행
 .venv/bin/python master/test_ontology.py     # YAML 왕복·잠금 보존·사실 게이트
 python3 master/test_verdict.py               # venv 없이 도는 순수 로직
 ```

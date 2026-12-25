@@ -19,7 +19,8 @@ followup 이 큐에 없는 사유 키를 읽어 「사유 없음」만 찍던 �
 
 ## 실패 종류 — 큐의 사유 필드에서 **읽기만** 해서 가른다
 
-판정 순서는 `infer.commit_task` 와 같다: 인증 → 한도 → 환경 → 출력 반복 → (골조) → 상한 → 코드.
+판정 순서는 `infer.commit_task` 와 같다: 인증 → 한도 → 환경 → 출력 반복 → 상한 → 코드.
+`skeleton`·`verification` 은 새로 생기지 않는다(`#1519`). 큐에 남은 옛 기록을 읽을 때만 쓴다.
 표지 목록은 `revise.py` 의 것을 그대로 쓴다 — 여기서 다시 만들지 않는다.
 
     code         층1·층2 지적 — 피드백 재시도로 고칠 수 있다            → retry
@@ -109,29 +110,18 @@ class FailureDecision:
     auth_detail: str = ""
 
 
-def skeleton_evidence(task: dict, issues) -> str:
-    if not any(FROZEN_MARK in str(s) for s in issues):
-        return ""
-    if FROZEN_MARK in str(task.get("last_feedback") or ""):
-        return "이번 위반과 직전 피드백에 동결 위반이 기록돼 있다"
-    return ""
+def decide_failure(task: dict, *, issues, notes=(), summary: str = "", refused: str = "") -> FailureDecision:
+    """실패 하나의 처분을 정한다 — 거절 · 인증 · 한도 · 환경 · 같은 출력의 반복 · 상한 순서다 (#363 2단계).
 
-
-def decide_failure(task: dict, *, issues, notes=(), summary: str = "", stage: str = "",
-                   layer2_failure: str = "", refused: str = "") -> FailureDecision:
-    """원전 verifier.classify/revise 검출기를 사용한 순수 판단 (#363 2단계).
-
-    인증·한도·환경의 처분과 층2 검증 불가를 보존한다. 골조 증거는 출력 반복보다
-    우선한다. 이 태스크의 현재 실패와 직전 피드백만 판단하며, 다른 워커의
-    실행이나 할당은 제어하지 않는다. 형제 조각은 work 종료 때 종합한다.
+    이 태스크의 현재 실패와 직전 피드백만 본다.
     """
     if refused:
         return FailureDecision(_RV.REJECT, REFUSED, reason=refused)
     attempt = int(task.get("attempt_count") or 1)
     texts = list(notes) + [summary]
-    auth = "" if stage == "층2" else _RV.authentication_failure(texts)
-    quota = "" if auth or stage == "층2" else _RV.quota_exhausted(texts)
-    env = "" if auth or quota or stage == "층2" else _RV.environment_failure(texts)
+    auth = _RV.authentication_failure(texts)
+    quota = "" if auth else _RV.quota_exhausted(texts)
+    env = "" if auth or quota else _RV.environment_failure(texts)
     if auth:
         detail = next((n for n in notes if _RV.authentication_failure([n])), summary)
         return FailureDecision(_RV.REJECT, AUTH, auth, auth_detail=detail)
@@ -140,13 +130,6 @@ def decide_failure(task: dict, *, issues, notes=(), summary: str = "", stage: st
     if env:
         return FailureDecision(_RV.REJECT, ENVIRONMENT, env)
     fp = _RV.output_fingerprint(notes)
-    if layer2_failure:
-        # 기존 층2 실패도 지문 반복 판정을 수행했다.
-        kind = REPEAT if _RV.repeated_output(task.get("last_feedback") or "", fp) else VERIFICATION
-        return FailureDecision(_RV.REJECT, kind, fingerprint=fp, reason=layer2_failure)
-    why = skeleton_evidence(task, issues)
-    if why:
-        return FailureDecision(_RV.REJECT, SKELETON, fingerprint=fp, reason=why)
     if _RV.repeated_output(task.get("last_feedback") or "", fp):
         return FailureDecision(_RV.REJECT, REPEAT, fingerprint=fp)
     verdict = _RV.classify(issues, attempt)

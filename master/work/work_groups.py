@@ -129,10 +129,9 @@ def merge(g: Group):
     return replace(
         first, stem=f"{first.stem} 외 {len(g.specs) - 1}개", classes=union("classes"),
         contracts=order + (f"\n\n{keep}" if keep else ""), instruction=_sections(g.specs, "instruction"),
-        skeleton="\n\n".join(s.skeleton for s in g.specs if s.skeleton),
         target_file=g.files[0] if g.files else "", target_files=list(g.files), header_file="",
         depends_on=[], separate=[], requires=union("requires"), priority=max(s.priority for s in g.specs),
-        source_files=union("source_files"), depth_set=union("depth_set"),
+        source_files=union("source_files"),
         items=[d for _, items in parts for d in items])
 
 

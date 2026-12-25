@@ -10,14 +10,10 @@ AgentTest 의 `master_orchestrator` 는 **윈도우 UE5 프로젝트 루트에 �
 | 원본 등록부가 하던 일 | 여기 |
 |---|---|
 | 작업 브랜치 생성 | [실패] **작업장이 한다** |
-| 골조 파일 쓰기 · 커밋 | [실패] **작업장이 한다** — 마스터는 골조 *텍스트*만 실어 보낸다 |
 | 중복 검사 · work/task 큐 등록 | [완료] 마스터 |
 
-**이 경계가 §2.1 그대로다** — 마스터는 코드 뭉치를 조립해 건네는 데서 끝난다.
-
-**분해(decomposition)는 여기 없다.** 요청 하나를 클래스 단위 태스크 N개로 쪼개는 것은 §4.5 의
-주제이고 LLM 호출이 필요하다. 이 모듈은 **이미 쪼개진 명세를 받아 등록**한다 — 두 관심사를
-섞으면 등록을 테스트할 때마다 추론이 필요해진다.
+요청자가 작업 항목을 적은 명세를 받아 등록한다. 이어진 조각을 한 티켓으로 묶는 것은 `work_groups`, 티켓 초안과
+발행은 `work_tickets` 가 한다. 여기서는 LLM 을 부르지 않는다.
 """
 from __future__ import annotations
 
@@ -168,7 +164,6 @@ class TaskSpec:
     stem: str                                  # 조각 이름 (보통 클래스명)
     classes: list[str] = field(default_factory=list)
     contracts: str = ""                        # [중요] 동결 인터페이스 — 병렬 생성의 전제 (§4.5)
-    skeleton: str = ""                         # 골조 텍스트. 파일로 쓰는 것은 작업장 몫
     target_file: str = ""            # 큐 레코드용(단수) — 여러 개면 `target_files` 의 첫 번째
     # [중요] 한 태스크가 맡는 파일 전부 (#65).
     target_files: list = field(default_factory=list)
@@ -176,10 +171,8 @@ class TaskSpec:
     depends_on: list = field(default_factory=list)
     requires: list = field(default_factory=list)   # 예: ["ue5"] — 능력 라우팅 (§5.2-C)
     priority: int = 0
-    # [중요] 골조가 비어 있으면 등록 전에 **생성한다** (소 1.1.4). 그때 쓰는 재료가 아래 둘이다.
-    instruction: str = ""                      # 무엇을 만들라는 것인지 (사람의 말)
-    source_files: list = field(default_factory=list)   # 포팅 원본 — **읽기 전용** (소 1.3.5)
-    depth_set: list = field(default_factory=list)      # `[PSEUDO:N]` — 소 1.2.4 가 소비
+    instruction: str = ""                      # 무엇을 만들라는 것인지 (사람의 말) — 티켓의 「배경」
+    source_files: list = field(default_factory=list)   # 요청자 도구가 보낼 수 있는 칸. 여기서는 쓰지 않는다
     items: list = field(default_factory=list)          # 작업 항목 — 있으면 티켓을 만든다 (`work_tickets`)
     separate: list = field(default_factory=list)       # 이어진 파일이 있어도 따로 해도 되는 조각 이름 (`#1387`)
     opinion: str = ""                                  # 이 조각을 하게 된 사용자 의견 — 다음 사이클에서만 쓴다 (`#1422`)
@@ -214,15 +207,7 @@ class TaskResult:
 class Registered:
     work_id: str
     tasks: list[TaskResult]
-    generated: list = field(default_factory=list)   # 골조를 마스터가 만든 stem (소 1.1.4)
-    gates: list = field(default_factory=list)       # 골조 빌드 게이트 판정 (소 1.1.5)
     base_branch: str = ""                           # `#319` 작업 브랜치 — 조각이 갈라진 자리
-    # [중요] `#328` — 골조가 *"여기서 추측했다"* 고 말한 지점. **사람에게 닿아야 한다.**
-    #    종전에는 `_fill_skeletons` 가 이것을 **버렸다** — 물음이 나와도 볼 길이 없었고,
-    #    그래서 적립 루프가 한 번도 안 돌았다(적립 파일이 존재조차 안 했다).
-    #    [주의] 이것은 **모델의 물음**이지 휴리스틱이 아니다 — 적립되는 것은 사람의 답뿐이다.
-    questions: list = field(default_factory=list)   # [(stem, [Question, …])]
-    accrued: list = field(default_factory=list)     # 이번 호출로 적립된 휴리스틱 주제
     notices: list = field(default_factory=list)     # 티켓 작업의 묶음과 관계 확인에서 알릴 것 (`#1387`)
     # 🔴 라운드 — 등록은 1, 개선요청은 큐가 열어 준 값 (사용자 결정 2026-09-05)
     round: int = 1
@@ -239,11 +224,6 @@ class Registered:
                 "note": f"아직 아무것도 등록하지 않았다. 확정한 뒤 같은 내용에 draft 를 더해 다시 부르면 등록한다{root}"}
 
     @property
-    def gate_checked(self) -> bool:
-        """[중요] **미확인과 통과를 구분한다.** 게이트를 안 돌렸으면 빌드를 확인한 게 아니다."""
-        return bool(self.gates) and all(getattr(g, "ok", False) for g in self.gates)
-
-    @property
     def ok(self) -> bool:
         return bool(self.work_id) and all(t.ok for t in self.tasks)
 
@@ -253,32 +233,11 @@ class Registered:
 
     def summary(self) -> str:
         n_ok = sum(1 for t in self.tasks if t.ok)
-        # (아래에서 물음·적립을 덧붙인다 — `#328`)
         s = (f"work={self.work_id} 라운드 {self.round} "
              f"태스크 {n_ok}/{len(self.tasks)} 등록")
-        if self.generated:
-            s += f" · 골조 생성 {len(self.generated)}건"
-        # [주의] 빌드를 확인했는지 **말로 적는다** — 안 적으면 미확인이 통과처럼 읽힌다
-        s += (f" · 골조 빌드 [완료] {len(self.gates)}건" if self.gates
-              else " · [주의] 골조 빌드 미확인")
         if self.failed:
             s += f" · [중요] 실패 {len(self.failed)}건"
-        # [중요] `#328` — **물음이 있으면 크게 말한다.** 종전에는 버려져서 사람이 볼 길이
-        #    없었고, 그래서 적립 루프가 한 번도 안 돌았다. 안 보이면 없는 것과 같다.
-        n_q = sum(len(qs) for _stem, qs in self.questions)
-        if n_q:
-            s += f" · [중요] **골조가 물음 {n_q}건을 냈다 — 답해야 적립된다**"
-        if self.accrued:
-            s += f" · 휴리스틱 적립 {len(self.accrued)}건"
         return s + "".join(f" · [주의] {n}" for n in self.notices)
-
-    def question_lines(self) -> list:
-        """사람에게 보일 물음. [주의] **모델의 제안이지 답이 아니다** — 그대로 적립하지 않는다."""
-        out: list = []
-        for stem, qs in self.questions:
-            for q in qs:
-                out.append(f"{stem}: {getattr(q, 'summary', str(q))}")
-        return out
 
 
 def _post(url: str, payload: dict, *, token: str | None = None,
@@ -311,158 +270,15 @@ def _post(url: str, payload: dict, *, token: str | None = None,
         raise RegisterError(f"{url} → 연결 실패: {e.reason}") from e
 
 
-def _accrue(paths: ProjectPaths, heuristics) -> tuple:
-    """사람의 답을 적립한다 (`#328`). `(적립된 주제, once 답 목록)`.
-
-    [중요] **적립되는 것은 사람이 답한 것뿐이다** — 모델이 낸 물음(`Registered.questions`)은
-    반대 방향으로 나가고, 여기 들어오지 않는다. 그 구분이 자동 승급을 껐던 것과 같은 이유다:
-    모델의 제안을 적립하면 다음 골조가 **자기가 한 말을 근거로** 같은 선택을 반복한다.
-
-    [중요] **`scope=once` 는 적립하지 않는다** — 이번 골조에만 실린다(`SkeletonSpec.answers`).
-    적립하면 *"이번 스냅샷은 컴포넌트로"* 가 관계없는 다음 작업을 오염시킨다(사용자 지적
-    2026-08-11: *"저 질문들은 답변하면 모든 분산 작업에 적용되는거야?"*).
-
-    [주의] 적립 실패는 **등록을 막지 않는다** — 사유를 결과에 실어 올린다. 휴리스틱은 다음
-    골조를 좋게 하는 것이지 이번 등록의 전제가 아니다.
-    """
-    from . import heuristics as H
-    accrued: list = []
-    once: list = []
-    for item in (heuristics or []):
-        if not isinstance(item, dict):
-            accrued.append(f"[주의] 형식이 아니다 — 건너뜀: {str(item)[:60]}")
-            continue
-        h = H.Heuristic(topic=str(item.get("topic") or "").strip(),
-                        decision=str(item.get("decision") or "").strip(),
-                        why=str(item.get("why") or "").strip(),
-                        at=str(item.get("at") or "").strip(),
-                        scope=str(item.get("scope") or H.SCOPE_PROJECT).strip())
-        if not h.storable:
-            # 이번 골조에만 — 프롬프트에 실을 문장으로 넘긴다
-            once.append(f"{h.topic}: {h.decision}" if h.topic else h.decision)
-            accrued.append(f"(once) {h.topic or h.decision[:30]} — 적립하지 않는다")
-            continue
-        try:
-            H.add(paths, h)
-            accrued.append(f"{h.scope} · {h.topic}")
-        except (ValueError, OSError) as e:                   # noqa: BLE001
-            accrued.append(f"[주의] 적립 실패 — {h.topic or '(주제 없음)'}: {e}")
-    return accrued, once
-
-
-def _fill_skeletons(specs: list, *, paths: ProjectPaths, make_skeleton=None,
-                    gate=None, gate_results: list | None = None,
-                    questions_out: list | None = None,
-                    once_answers: list | None = None) -> list:
-    """골조가 빈 명세를 채운다 (소 1.1.4). **제자리에서 고치고** 생성한 stem 을 돌려준다.
-
-    [중요] **생성 조건은 하나다 — `instruction` 이 있고 `skeleton` 이 없을 때.** 둘 다 없는 명세는
-    **손대지 않는다**: 골조 없는 등록은 원래부터 정상 경로다(작업장이 골조를 쓰는 흐름).
-    골조를 필수로 만들면 기존 호출자가 전부 깨지는데, 그건 이 칸이 할 일이 아니다.
-
-    [중요] **동결 계약도 같이 채운다.** 골조만 있고 계약이 없으면 워커는 무엇이 동결됐는지 모르고
-    층1 은 대조할 원본이 없다 — 병렬이 성립하지 않는다(§4.5).
-
-    [중요] **생성한 골조가 골조가 아니면 등록하지 않는다.** `[PSEUDO]` 0개(=완성 파일)나 동결
-    선언 0개는 원전이 값을 치르고 배운 실패다 — 글루 파일이 워커 태스크로 등재되던 버그.
-    """
-    need = [s for s in specs
-            if not (s.skeleton or "").strip() and (s.instruction or "").strip()]
-    if not need:
-        return []
-    from . import skeleton as sk
-    # [중요] **`sk.build` 로 폴백하지 않는다** (사용자 결정 2026-08-30). 골조는 `.33` 이
-    #    만든다(`#317` ①·`#319` · `ax-request` §3.5) — 마스터에 「조용히 만드는」 경로를
-    #    남겨 두면 그 결정이 코드에서 다시 열린다. 실제로 그렇게 열려 있었고, 첫 실전 등재가
-    #    `claude:opus` 를 동시 2프로세스로 돌렸다.
-    #    [주의] 주입 없이 여기 오는 것은 **호출부의 버그**다 — 조용히 만들지 말고 말한다.
-    if make_skeleton is None:
-        raise RegisterError(
-            "골조 생성기가 주입되지 않았다 — 마스터는 골조를 만들지 않는다. "
-            "골조는 요청자가 `task/<work_id>/base` 에 실물로 커밋한다 (`#317` ①·`#319`)")
-    fn = make_skeleton
-    made: list = []
-    for s in need:
-        spec = sk.SkeletonSpec(stem=s.stem, files=list(s.target_files),
-                               classes=list(s.classes), instruction=s.instruction,
-                               source_files=list(s.source_files),
-                               # [중요] `#328` — `scope=once` 인 답은 **적립하지 않고 이 골조에만**
-                               #    실린다. 적립하면 *"이번 스냅샷은 컴포넌트로"* 가 관계없는
-                               #    다음 작업을 오염시킨다(사용자 지적 2026-08-11).
-                               answers=list(once_answers or []))
-        built = fn(paths, spec)
-        if not built.ok:
-            raise RegisterError(f"{s.stem}: 골조 생성 실패 — " + "; ".join(built.notes))
-        # [중요] **골조 빌드 게이트** (소 1.1.5) — 통과해야만 등재한다. 골조는 모든 조각의
-        #    base 라, 조각 하나가 깨지는 것과 값이 다르다: 깨진 골조는 **N개를 헛일로 만든다.**
-        #    원전이 빌드를 등재 *뒤*에 두었다가 정확히 그 사고를 냈다.
-        if gate is not None:
-            g = gate(built)
-            if gate_results is not None:
-                gate_results.append(g)
-            if not getattr(g, "ok", False):
-                raise RegisterError(f"{s.stem}: [중요] 골조 빌드 게이트 차단 — "
-                                    f"{getattr(g, 'summary', g)}")
-        # [중요] 파일로 쓰지 않는다. 텍스트로 실어 보낸다 (§2.1).
-        s.skeleton = "\n\n".join(f"=== FILE: {p} ===\n{t}"
-                                 for p, t in sorted(built.files.items()))
-        if not (s.contracts or "").strip():
-            s.contracts = built.contracts()
-        # [중요] `#328` — 물음을 **버리지 않고 올린다.** 사람이 답할 수 있어야 루프가 돈다.
-        if questions_out is not None and getattr(built, "questions", None):
-            questions_out.append((s.stem, list(built.questions)))
-        s.depth_set = built.depth_set
-        made.append(s.stem)
-    return made
-
-
-def _prepare_specs(specs, *, paths, make_skeleton, gate, heuristics) -> dict:
-    """명세 검증 · 답 적립 · (주입됐으면) 골조 생성 — **큐를 만지기 전에** 끝내는 것들.
-
-    [중요] **등재와 개선요청이 같은 준비를 쓴다.** 두 입구로 갈렸어도(사용자 결정
-    2026-09-05) 조각을 만드는 규칙은 하나여야 한다 — 갈라 두면 한쪽만 고치는 사고가 난다.
-    """
+def _prepare_specs(specs) -> None:
+    """명세를 검증한다 — **큐를 만지기 전에** 끝낸다. 등록과 다음 사이클이 같이 쓴다."""
     seen: set[str] = set()
     for s in specs:
         s.validate()
-    # [중요] **골조 생성은 큐를 만지기 전에 끝낸다.** 등록 도중 생성이 실패하면 반쪽 work 가
-    #    남고, 그건 사람이 치운다 — 위 검증 선행과 같은 이유다.
-    # ── `#328` 적립 루프 ────────────────────────────────────────────────
-    # [중요] **적립이 골조 생성보다 먼저다.** 순서를 뒤집으면 이번에 답한 것이 이번 프롬프트에
-    #    안 실린다 — 사람이 답했는데 아무것도 안 바뀌는 것으로 보인다.
-    # [주의] 들어오는 것은 **사람의 답**이다. 나가는 것(`Registered.questions`)은 모델의 물음이고,
-    #    둘은 **방향이 반대**다 — 그 구분이 이 저장소의 규칙이다(모델의 제안을 적립하지 않는다).
-    accrued, once_answers = _accrue(paths, heuristics)
-
-    gates: list = []
-    questions: list = []
-    # ── [중요] **마스터는 등재에서 골조를 만들지 않는다** (사용자 결정 2026-08-30) ──────────
-    #
-    # `#317` ①·`#319` 가 골조 제작을 **요청자(`.33`)** 로 옮겼다 — 골조는 `task/<work_id>/base`
-    # 에 **실물로** 커밋돼야 조각들이 같은 계약을 본다(`ax-request` §3.5). 그런데 `#319` 는
-    # 골조를 **나르는 것**만 없앴고(`register.py` 의 "골조 텍스트는 더 이상 실어 보내지 않는다"),
-    # **만드는 것**은 이 자리에 그대로 남아 있었다.
-    #
-    # [주의] 그래서 첫 실전 등재(2026-08-30 21:57)에서 **마스터가 `claude:opus` 로 골조를
-    # 생성하기 시작했다** — 조각 5개, 동시 2프로세스. 클라 타임아웃은 30초라 요청자는 이미
-    # 포기했고, 재시도가 겹쳐 같은 골조를 여러 번 만들 뻔했다. 사용자: *"골조를 니가 왜 만드는데?"*
-    #
-    # `#336` ①(require_base)과 **같은 부류**다 — 사용자 결정 둘이 다른 시점에 구현됐고
-    # 한쪽을 구현할 때 다른 쪽을 안 봤다.
-    #
-    # [주의] `make_skeleton` 을 **명시로 주입할 때만** 돈다 — 테스트가 그 자리를 쓴다.
-    #    기본값(=주입 없음)에서는 **LLM 을 부르지 않는다.**
-    generated: list = []
-    if make_skeleton is not None:
-        generated = _fill_skeletons(specs, paths=paths, make_skeleton=make_skeleton,
-                                    gate=gate, gate_results=gates,
-                                    questions_out=questions, once_answers=once_answers)
     for s in specs:
         if s.stem in seen:
             raise RegisterError(f"stem 이 중복이다: {s.stem} — 조각을 구별할 수 없다")
         seen.add(s.stem)
-    return {"generated": generated, "gates": gates,
-            "questions": questions, "accrued": accrued}
 
 
 def register_work(
@@ -478,16 +294,13 @@ def register_work(
     token: str | None = None,
     poster=None,
     patch=None,
-    make_skeleton=None,
-    gate=None,
     require_base: bool | None = None,
-    heuristics=None,
     worker_mode: str = "",
     # 🔴 **마일스톤** (`#652`) — 등재가 만드는 레드마인 이슈가 들어갈 버전 이름.
     #    [중요] 안 주면 **무버전**으로 떨어진다. 그 상태로 쌓인 것이 `ns` 24건 전부다
     #    (실측 2026-09-20). 없는 마일스톤이면 `redmine_create_version` 으로 먼저 만든다.
     fixed_version: str = "",
-    # [주의] **주입 자리를 둔 이유는 테스트다** — `poster`·`gate` 와 같은 관례다. 가짜
+    # [주의] **주입 자리를 둔 이유는 테스트다** — `poster` 와 같은 관례다. 가짜
     #    프로젝트 이름으로 등록 규칙을 검증하는 유닛이 여럿 있고, 그것들이 실물 프로필을
     #    요구하면 저장소의 **정본 디렉토리에 파일을 써야 한다**(그게 더 나쁘다).
     #    [중요] **기본은 실물이다** — 주입하지 않으면 실전 경로는 언제나 이 게이트를 탄다.
@@ -508,14 +321,6 @@ def register_work(
 
     [중요] **명세 검증을 먼저 전부 돌린다.** 절반 등록하고 실패하면 큐에 반쪽 work 가 남는데,
     그건 사람이 치워야 한다. 막을 수 있는 것은 미리 막는다.
-
-    `make_skeleton` 은 골조가 없는 명세를 위해 **등록 전에** 불린다 (소 1.1.4). 기본은
-    `skeleton.build` 이고, 골조를 이미 넘겨준 명세는 **건드리지 않는다**(하위 호환 — 사람이
-    직접 쓴 골조가 LLM 출력보다 낫다면 그쪽이 이긴다).
-
-    `gate(skeleton) -> GateResult` 를 주면 **골조를 세워 보고 통과해야만 등재한다**
-    (소 1.1.5, `skeleton_gate.run`). [주의] **게이트를 안 주는 것은 통과가 아니라 미확인이다** —
-    결과의 `gate_checked` 로 구분한다.
     """
     # 🔴 [중요] **등재는 최초 전용이다 — 개선요청은 다른 호출이다** (사용자 결정 2026-09-05:
     #    *"분산작업 등록과 라운드 값을 받는 분산작업 개선 요청으로 말이야"*).
@@ -541,7 +346,7 @@ def register_work(
     #    작업은 못 생기고, 이미 도는 라운드를 소급해 막으면 진행 중인 작업이 죽는다.
     _check = profile_blockers or _profile_blockers
     # [주의] `paths` 가 없으면 **판정할 프로젝트가 없다.** 실전 경로는 언제나 준다 —
-    #    바로 뒤 `_prepare_specs(paths=paths)` 가 곧장 쓴다. 여기서 막으면 유닛만 죽는다.
+    #    바로 뒤 `work_tickets.prepare(paths, …)` 가 곧장 쓴다. 여기서 막으면 유닛만 죽는다.
     _blocked = _check(paths.name) if getattr(paths, "name", "") else []
     if _blocked:
         raise RegisterError(
@@ -561,8 +366,7 @@ def register_work(
     with search_context(task_type="work_preparation", caller="work_register",
                         user_request=original_request or None,
                         user_request_source="provided" if original_request else "missing") as trace:
-        _prep = _prepare_specs(specs, paths=paths, make_skeleton=make_skeleton,
-                               gate=gate, heuristics=heuristics)
+        _prepare_specs(specs)
     request = original_request or title
     if parent_issue and poster is not None and redmine is None:
         raise RegisterError("시험용 큐에는 시험용 Redmine 을 함께 준다")
@@ -625,7 +429,7 @@ def register_work(
             return _register_after_create(
                 work_id, specs, paths=paths, target_branch=target_branch, queue_url=queue_url,
                 token=token, post=post, patcher=patcher,
-                require_base=require_base, ticket=ticket, **_prep)
+                require_base=require_base, ticket=ticket)
     except BaseException as e:                              # noqa: BLE001
         # [중요] **보상 취소는 「내가 만든 work」에만 한다** — 등재는 방금 만든 work 이라
         #    여기서 닫아도 남의 산출물이 죽지 않는다. 개선요청(`improve_work`)은 **닫지 않는다.**
@@ -647,10 +451,7 @@ def improve_work(
     token: str | None = None,
     poster=None,
     patch=None,
-    make_skeleton=None,
-    gate=None,
     require_base: bool | None = None,
-    heuristics=None,
     worker_mode: str = "",
     target_check=None,                  # `#695` — `register_work` 와 같은 게이트
     rework: bool = False,
@@ -727,8 +528,7 @@ def improve_work(
         rc, ancestor = review._git_rc(Path(paths.repo), "merge-base", decision["head"], base.commit)
         if rc != 0 or ancestor.strip() != decision["head"]:
             raise RegisterError("수정 골조는 재작업 통합 커밋을 조상으로 가져야 한다")
-    _prep = _prepare_specs(specs, paths=paths, make_skeleton=make_skeleton,
-                           gate=gate, heuristics=heuristics)
+    _prepare_specs(specs)
     post = poster or (lambda u, p: _post(u, p, token=token))
     if patch is not None:
         patcher = patch
@@ -744,7 +544,7 @@ def improve_work(
     if tickets:
         return _next_cycle(wid, specs, int(round), paths=paths, target_branch=target_branch, queue_url=queue_url,
                            token=token, poster=poster, post=post, patcher=patcher, getter=getter, redmine=redmine,
-                           draft=draft, worker_mode=worker_mode, prep=_prep)
+                           draft=draft, worker_mode=worker_mode)
 
     # ── ① 승격 (큐가 판정한다) ──────────────────────────────────────────────
     got = post(f"{queue_url}/api/v1/works/{wid}/reopen",
@@ -760,7 +560,7 @@ def improve_work(
         r = _register_after_create(
             wid, specs, paths=paths, target_branch=(target_branch.strip() or stored),
             queue_url=queue_url, token=token, post=post, patcher=patcher,
-            require_base=require_base, **_prep)
+            require_base=require_base)
     except BaseException as e:                              # noqa: BLE001
         raise RegisterError(
             f"{e}\n[중요] 라운드 {opened} 등재가 실패했다 — work {wid} 는 **그대로 둔다**"
@@ -770,7 +570,7 @@ def improve_work(
 
 
 def _next_cycle(wid: str, specs, no: int, *, paths, target_branch, queue_url, token, poster, post, patcher, getter,
-                redmine, draft: str, worker_mode: str, prep: dict) -> Registered:
+                redmine, draft: str, worker_mode: str) -> Registered:
     """티켓 작업의 다음 사이클 (`#1405`) — 초안을 보이고, 확정한 초안과 같을 때만 연다.
 
     도중에 끊기면 같은 요청을 다시 부른다. 이미 된 것은 건너뛴다.
@@ -797,7 +597,7 @@ def _next_cycle(wid: str, specs, no: int, *, paths, target_branch, queue_url, to
                 raise RegisterError(str(got.get("error") or got))
         rest = [s for s in plan.specs if s.stem not in plan.have]
         r = _register_after_create(wid, rest, paths=paths, target_branch=str(work.get("target_branch") or ""),
-                                   queue_url=queue_url, token=token, post=post, patcher=patcher, require_base=True, **prep)
+                                   queue_url=queue_url, token=token, post=post, patcher=patcher, require_base=True)
         r.round, r.notices, r.parent_issue = no, plan.notices, plan.parent
         if r.failed:
             raise RegisterError("조각을 등록하지 못했다 — " + " · ".join(f"{t.stem}: {t.error}" for t in r.failed))
@@ -828,8 +628,7 @@ def _abandon_work(work_id: str, *, paths, queue_url: str, patcher, reason: str) 
 
 
 def _register_after_create(work_id, specs, *, paths, target_branch, queue_url, token,
-                           post, patcher, require_base,
-                           generated, gates, questions, accrued, ticket=None):
+                           post, patcher, require_base, ticket=None):
     """work 생성 **뒤**의 단계들. 여기서 죽으면 호출부가 보상 취소한다."""
     # ── `#319` 작업 브랜치 ────────────────────────────────────────────────
     # [중요] **이름은 work_id 를 받은 뒤에야 만들어진다** — 생성 POST 에 실을 수 없어서
@@ -847,7 +646,7 @@ def _register_after_create(work_id, specs, *, paths, target_branch, queue_url, t
 
     if require_base and not ticket:     # 티켓 작업은 아래에서 직접 만든다
         # [중요] `#319` 완료 조건 2 — **없으면 시끄럽게 실패한다.** 조용히 main 으로 접으면
-        #    조각 N개가 각자 main 에서 나고 골조 동결이 약속으로만 남는다(옛 동작).
+        #    조각 N개가 각자 main 에서 나고 서로의 선언을 못 본다(옛 동작).
         #    [주의] 여기서 멈추면 큐에 **태스크 없는 work** 가 남는다 — 그건 사람이 치운다.
         #    반쪽 등록(태스크 절반)보다 낫다는 판단은 이 파일의 기존 관례와 같다.
         b = base_status(paths, work_id, branch=base_ref)
@@ -857,7 +656,7 @@ def _register_after_create(work_id, specs, *, paths, target_branch, queue_url, t
                 f"확인 실패는 통과가 아니다. work_id={work_id}")
         if not b.exists:
             raise RegisterError(
-                f"작업 브랜치 `{base_ref}` 가 원격에 없다 — 골조가 거기 실물로 있어야 조각이 "
+                f"작업 브랜치 `{base_ref}` 가 원격에 없다 — 시작 리비전이 거기 있어야 조각이 "
                 f"갈라진다(`#319`). 요청자가 먼저 만들 것:\n    {b.instruction}\n"
                 f"work_id={work_id}")
 
@@ -874,9 +673,8 @@ def _register_after_create(work_id, specs, *, paths, target_branch, queue_url, t
             work_tickets.open_branch(paths, base_ref, ticket["plan"].start_rev)
         except work_tickets.WorkTicketError as e:
             raise RegisterError(f"{e} · 이미 생긴 부모 일감 #{iid}") from e
-    return Registered(work_id=work_id, tasks=results, generated=generated,
-                      gates=gates, base_branch=base_ref,
-                      questions=questions, accrued=accrued, notices=ticket["plan"].notices if ticket else [],
+    return Registered(work_id=work_id, tasks=results, base_branch=base_ref,
+                      notices=ticket["plan"].notices if ticket else [],
                       parent_issue=iid if ticket else 0)
 
 
@@ -913,7 +711,7 @@ def create_work(title: str, *, paths: ProjectPaths, target_repo: str,
 
     [중요] **떼어 낸 이유**: 작업 브랜치 이름이 `task/<work_id>/base` 라서 **work_id 가 먼저**
     나와야 요청자가 브랜치를 만들 수 있다. 등록을 한 덩어리로 두면 그 사이에 사람이 낄 자리가
-    없다. 순서는 0) work 등재 → 1) 브랜치 생성 → 2) 골조 커밋·UHT·push → 3) 태스크 등재다.
+    없다. 순서는 0) work 등재 → 1) 브랜치 생성 → 2) 시작 리비전 push → 3) 태스크 등재다.
     """
     post = poster or (lambda u, p: _post(u, p, token=token))
     # 🔴 **지휘자 모드를 등재 시점에 스탬프한다** (`#389`, 사용자 결정 2026-09-09).
@@ -976,26 +774,9 @@ def base_status(paths: ProjectPaths, work_id: str, *, branch: str = "", runner=N
 
 def register_tasks(work_id: str, specs: list[TaskSpec], *, paths: ProjectPaths,
                    queue_url: str = DEFAULT_QUEUE, token: str | None = None,
-                   poster=None,
-                   heuristics=None, accrued_out: list | None = None) -> list[TaskResult]:
-    """이미 있는 work 아래에 태스크를 등록한다 — `#317` 미결 ① 순서의 3번.
-
-    [중요] 골조 텍스트는 **더 이상 실어 보내지 않는다** (`#319` 완료 조건 3) — 작업 브랜치에
-    실물로 있다. `task_data.skeleton` 은 **감사용 기록**으로만 남긴다(누가 무엇을 골조로
-    삼았는지는 나중에 물어볼 수 있어야 한다).
-    """
+                   poster=None) -> list[TaskResult]:
+    """이미 있는 work 아래에 태스크를 등록한다."""
     post = poster or (lambda u, p: _post(u, p, token=token))
-    # [중요] `#328` — `#319` 순서(0 등재 → 1 브랜치 → 2 **골조+질문·답** → 3 태스크 등재)에서
-    #    답이 나오는 시점과 마스터를 두드리는 시점이 **같은 순간**이다. 그래서 여기서도 받는다.
-    #    [주의] 골조는 이 함수가 만들지 않으므로 `once` 답은 쓸 자리가 없다 — 적립분만 본다.
-    #    [중요] `register_work` 는 **여기로 넘기지 않는다** — 그쪽이 이미 적립했다(이중 적립 방지).
-    if heuristics:
-        acc, once = _accrue(paths, heuristics)
-        if once:
-            acc.append(f"[주의] `once` 답 {len(once)}건은 이 표면에서 쓸 자리가 없다 — "
-                       f"골조를 만드는 호출에 실어야 한다")
-        if accrued_out is not None:
-            accrued_out.extend(acc)
     # ── [중요] `depends_on` 은 **stem 으로 받고 task_id 로 보낸다** (`#343`, 사용자 결정) ──────
     #
     # 등재 시점에는 **task_id 가 아직 없다** — 큐가 등록하면서 발급한다. 그래서 호출자가 쓸 수
@@ -1064,9 +845,6 @@ def register_tasks(work_id: str, specs: list[TaskSpec], *, paths: ProjectPaths,
                     "stem": spec.stem,
                     "classes": spec.classes,
                     "contracts": spec.contracts,
-                    # [주의] 감사용 사본이다 — **전송 수단이 아니다**(`#319`). 워커는 작업
-                    #    브랜치에서 골조를 읽는다.
-                    "skeleton": spec.skeleton,
                     **({"instruction": spec.instruction, "items": spec.items} if spec.items else {}),
                     **({"phase": spec.phase} if spec.phase else {}),
                 },

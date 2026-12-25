@@ -68,18 +68,6 @@ def test_read_only() -> None:
         check(f"[중요] {banned} 없음", banned not in src)
 
 
-def test_prompt_places_it_last() -> None:
-    """[중요] 베낄 텍스트가 지시에서 멀수록 모델은 기억에서 꺼낸다."""
-    import importlib
-    G = importlib.import_module("master.work.generate")   # 함수가 모듈을 가린다
-    p = G.build_prompt(context="MANIFEST-BODY", instruction="DO-THIS",
-                       target_file="a.h", declarations="DECL-BLOCK")
-    check("선언부가 매니페스트보다 뒤", p.index("DECL-BLOCK") > p.index("MANIFEST-BODY"), "순서")
-    check("[중요] 선언부가 TASK 앞", p.index("DECL-BLOCK") < p.index("DO-THIS"), "순서")
-    check("안 주면 안 넣는다",
-          "DECL" not in G.build_prompt(context="M", instruction="T"))
-
-
 def test_shared_ctx_attributes_are_not_followed() -> None:
     """`#834` — pyflakes 가 공유 ast ctx 싱글턴에 붙인 속성을 복사가 따라가지 않는다."""
     import ast
@@ -109,7 +97,7 @@ def test_shared_ctx_attributes_are_not_followed() -> None:
 
 def main() -> int:
     for fn in (test_render_states_the_rule, test_missing_is_never_silent, test_budget,
-               test_read_only, test_prompt_places_it_last,
+               test_read_only,
                test_shared_ctx_attributes_are_not_followed):
         fn()
     total = PASS + FAIL

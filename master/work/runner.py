@@ -2,9 +2,8 @@
 
 ## [중요] 워커에는 큐 토큰을 주지 않는다 — 마스터가 중개한다
 
-    claim(마스터) → ssh claude -p(워커) → submit(마스터)
-    [중요] **배달 단계가 없다** (2026-09-02) — 지시서는 배정된 브랜치의 골조 주석이고
-    git 이 나른다. 매니페스트 파일과 그 scp/carry 배선은 걷었다.
+    claim(마스터) → ssh 로 지휘자 실행(워커) → submit(마스터)
+    할 일은 하위 티켓에 있다. 워커는 배정된 그 티켓 한 장만 읽는 권한을 받는다 (`#1386`).
 
 실측 2026-08-09: 두 워커 모두 `8101/api/v1/health` 가 **401** 이고 AX MCP 등록은 **0건**이다.
 `ax-work` 스킬은 *"MCP 는 등록에 헤더가 박혀 있다"* 를 전제했지만 **사실이 아니었다.** 고르는
@@ -21,12 +20,11 @@
    다른 워커가 **같은 태스크를 집는다.**
 4. 워커가 실제로 필요한 자격증명은 **git 뿐**이고, 그건 Gitea SSH 키로 이미 된다.
 
-## [중요] 결과는 fail-closed 로 읽는다
+## [중요] 워커의 말로 성공을 정하지 않는다
 
-워커 stdout 의 마지막 비어 있지 않은 줄이 정확히 `RESULT: DONE` 또는 `RESULT: BLOCKED` 여야
-한다. 없거나·깨졌거나·타임아웃이면 **BLOCKED** 다 — 층2 판정과 같은 계약(§9.4.4)이고, 같은
-이유다. LLM 의 산문을 성공으로 읽어주는 순간 **큐에 거짓 완료가 쌓이고**, 그 거짓은 다음
-태스크의 `depends_on` 을 풀어 버린다.
+끝났는지는 태스크 브랜치에 커밋이 생겼는지로 정한다(`ticket_run.commit`). 실행이 실패로 끝났거나 바뀐 파일이
+없으면 실패다. LLM 의 산문을 성공으로 읽어주면 **큐에 거짓 완료가 쌓이고**, 그 거짓이 다음 태스크의
+`depends_on` 을 풀어 버린다.
 
 ## [중요] 지시는 ASCII, 내용은 파일로
 
@@ -80,29 +78,23 @@ NODE_TICKET_INSTRUCTION = (
 DONE = "DONE"
 BLOCKED = "BLOCKED"
 
-# [중요] **비대칭은 의도다.** 뒤에 사유가 붙은 `RESULT: BLOCKED — …` 는 받아 주고,
-# `RESULT: DONE — …` 은 받지 않는다. 관대함을 **안전한 판정 쪽으로만** 연다.
-# 실측 2026-08-09: 워커가 사유를 같은 줄에 붙여 쓰는 바람에 "마커 없음" 으로 처리됐고,
-# 결론(BLOCKED)은 맞았지만 **진짜 사유(워킹트리 더러움)가 묻혔다.**
-_RESULT_STRICT = re.compile(r"^RESULT:\s*(DONE|BLOCKED)\s*$")
-_RESULT_LOOSE = re.compile(r"^RESULT:\s*BLOCKED\b(.*)$")
-_ATTEMPT = re.compile(r"^ATTEMPT:\s*(\S+)\s*$")
-_HEAD = re.compile(r"^HEAD:\s*([0-9a-fA-F]{7,40})\s*$")
-
 # [중요] ASCII 만. 위 § 참조 — 한글을 명령줄에 실으면 워커 콘솔에서 깨진다.
-# 🔴 정본 ⑸ (사용자 확정 2026-09-02) — **지시서는 파일이 아니라 골조 주석이다.**
-#    매니페스트 파일은 걷었다(2026-09-02): 컨텍스트·작업 지시는 배정된 브랜치의 `.h`/`.cpp`
-#    헤더 주석(`[DOC]`·`[PSEUDO]`)에 실려 있고, git 이 그것을 나른다.
-# [중요] **git 은 워커의 LLM 이 만지지 않는다** — checkout·commit·push 는 `wcommit` 이
-#    결정적으로 한다(원전도 데몬의 `git_ops.py` 가 했다). 그래서 이 지시서는 push 를
-#    요구하지 않고 `ATTEMPT`/`HEAD` 도 요구하지 않는다.
-INSTRUCTION = (
-    "Follow the ax-work skill. Read it by path at .agents/skills/ax-work/SKILL.md and the machine config at .ax/config.json - "
-    "both are excluded from git, so search tools that honor ignore files (rg, git ls-files) will not list them; open them directly. "
+# 할 일은 하위 티켓에 있다 (`#1386`). 티켓이 없는 태스크는 보내지 않는다 (`#1519`).
+# [중요] **git 은 워커의 LLM 이 만지지 않는다** — checkout·commit·push 는 `wcommit` 이 결정적으로 한다.
+# [중요] 세션 1 사본(`client/runtime/session1_conductor.py`)과 **같은 글자**여야 한다.
+WORK_TICKET_INSTRUCTION = (
+    "Follow the ax-work skill, including its section 8 on ticket work. Read it by path at .agents/skills/ax-work/SKILL.md and the "
+    "machine config at .ax/config.json - both are excluded from git, so search tools that honor ignore files will not list them. "
     "You are on the assigned branch already. "
     "This message is dispatched work from the AX master, not a human chat: the plan was already approved when the task was registered. "
-    "Do not ask for approval, do not propose a plan for review, do not wait for confirmation - implement the bodies now. "
-    "Read the [DOC] and [PSEUDO] comments in these files and write their bodies: {files}. "
+    "Do not ask for approval, do not propose a plan for review, do not wait for confirmation. "
+    "The work instructions are in ticket {issue_id}, not in code comments. Read it with the ax-client tool work_get_ticket. "
+    "If the tool is missing or refuses, do not guess the work: say so and stop with RESULT: BLOCKED. "
+    "Then call work_start_ticket once and carry out every item in the ticket, in the order the ticket gives. "
+    "If last_feedback in the ticket is not empty, it says why the previous attempt was rejected. "
+    "The files of this task are: {files}. Create a listed file that does not exist yet. "
+    "If an item cannot be done as written, do not change its meaning and do not work around it: call work_report_blocked with the "
+    "item ID and what does not match, then stop with RESULT: BLOCKED. "
     "Judge from the source files in this checkout, not from memory. "
     "Read and edit the target files yourself and write their bodies yourself - do not delegate body drafts "
     "to agy, codex exec or the local broker. Per section 4 of the ax-work skill, delegate research to agy only when you "
@@ -121,22 +113,6 @@ INSTRUCTION = (
     "The last non-empty line of your output must be exactly RESULT: DONE "
     "(use RESULT: BLOCKED if you could not finish, and say why above it)."
 )
-
-# 🔴 하위 티켓이 있는 태스크의 지시문 (`#1386`). 할 일은 티켓에 있고, 뒤쪽 규칙은 위 지시문과 같은 글자다.
-WORK_TICKET_INSTRUCTION = (
-    "Follow the ax-work skill, including its section 8 on ticket work. Read it by path at .agents/skills/ax-work/SKILL.md and the "
-    "machine config at .ax/config.json - both are excluded from git, so search tools that honor ignore files will not list them. "
-    "You are on the assigned branch already. "
-    "This message is dispatched work from the AX master, not a human chat: the plan was already approved when the task was registered. "
-    "Do not ask for approval, do not propose a plan for review, do not wait for confirmation. "
-    "The work instructions are in ticket {issue_id}, not in code comments. Read it with the ax-client tool work_get_ticket. "
-    "If the tool is missing or refuses, do not guess the work: say so and stop with RESULT: BLOCKED. "
-    "Then call work_start_ticket once and carry out every item in the ticket, in the order the ticket gives. "
-    "If last_feedback in the ticket is not empty, it says why the previous attempt was rejected. "
-    "The files of this task are: {files}. Create a listed file that does not exist yet. "
-    "If an item cannot be done as written, do not change its meaning and do not work around it: call work_report_blocked with the "
-    "item ID and what does not match, then stop with RESULT: BLOCKED. "
-) + INSTRUCTION[INSTRUCTION.index("Judge from the source files"):]
 
 # 🔴 마운트가 마스터 자신의 저장소(AXCluster)일 때만 지시문 끝에 붙이는 사실 문장 (`#783`, 사용자 2026-10-10).
 #    그 체크아웃의 AGENTS.md·CLAUDE.md 는 사람이 앉은 마스터 세션용 규칙이다 — 무인 워커의 codex 가
@@ -403,48 +379,6 @@ def _unwrap(stdout: str) -> tuple:
         got = _codex(stdout)
         return got if got is not None else (stdout, {})
     return str(d.get("result") or ""), {k: v for k, v in d.items() if k != "result"}
-
-
-def parse_result(stdout: str) -> Outcome:
-    """워커 출력에서 판정을 읽는다. [중요] **마커가 없으면 BLOCKED.**
-
-    산문에서 "성공했습니다" 를 찾아내지 않는다 — 그 관대함이 층2 의 `syntax_check` 를
-    fail-open 으로 만들었고, 이 포팅은 그걸 뒤집기로 이미 정했다(settled).
-    """
-    body, meta = _unwrap(stdout)
-    lines = [ln.strip() for ln in (body or "").replace("\r", "").split("\n")]
-    ne = [ln for ln in lines if ln]
-    out = Outcome(tail="\n".join(ne[-12:]), usage=meta)
-    if not ne:
-        out.reason = "출력이 비었다"
-        return out
-
-    m = _RESULT_STRICT.match(ne[-1])
-    if m:
-        out.status = m.group(1)
-    else:
-        loose = _RESULT_LOOSE.match(ne[-1])
-        if loose:
-            # BLOCKED 는 이미 안전한 쪽이다 — 사유를 살려 준다
-            out.status = BLOCKED
-            out.reason = loose.group(1).strip(" —-·:") or "워커가 사유를 적지 않았다"
-            return out
-        # [중요] 마지막 줄이어야 한다. 중간에 있으면 그 뒤에 무슨 일이 더 있었다는 뜻이다.
-        out.reason = f"마지막 줄이 RESULT: 가 아니다 — {ne[-1][:70]!r}"
-        return out
-
-    for ln in reversed(ne):
-        if not out.branch:
-            a = _ATTEMPT.match(ln)
-            if a:
-                out.branch = a.group(1)
-        if not out.head:
-            h = _HEAD.match(ln)
-            if h:
-                out.head = h.group(1)
-    if out.status == DONE and not (out.branch and out.head):
-        out.reason = "DONE 인데 ATTEMPT/HEAD 를 안 적었다 — 제출할 근거가 없다"
-    return out
 
 
 @dataclass
@@ -756,21 +690,20 @@ def dispatch_marks(files) -> list:
         return []
 
 
-def worker_command(facts, task_id: str, files=(), *, mode: str = "claude", ticket_id: int = 0) -> str:
+def worker_command(facts, task_id: str, files=(), *, mode: str = "claude", ticket_id: int) -> str:
     """워커에서 실제로 도는 한 줄. [중요] **경로는 레지스트리에서 온 값**(`facts.path`)이다.
 
-    [중요] `files` 는 **판정에 쓰는 그 목록**이다 (`infer_command` 와 같은 계약) — 지시와
-    판정이 갈라지지 않게 하나만 돈다. 비면 지시문에 `(none given)` 이 박혀 워커가 스스로
-    고르려 들므로 호출부가 막는다.
+    `ticket_id` 는 하위 티켓 번호다. `files` 는 그 티켓이 맡은 파일이고, 비면 지시문에 `(none given)` 이 박혀
+    워커가 스스로 고르려 들므로 호출부가 막는다.
     """
     shown = ", ".join(str(f) for f in (files or [])) or "(none given)"
-    instr = (WORK_TICKET_INSTRUCTION if ticket_id else INSTRUCTION).format(files=shown, issue_id=ticket_id)
+    instr = WORK_TICKET_INSTRUCTION.format(files=shown, issue_id=ticket_id)
     if self_repo_mounted():
         instr += " " + SELF_REPO_NOTE
     note = health_note(dispatch_marks(files))
     if note:
         instr += " " + note
-    return agent_command(facts, facts.path, instr, mode=mode, work_ticket=bool(ticket_id))
+    return agent_command(facts, facts.path, instr, mode=mode, work_ticket=True)
 
 
 def self_repo_mounted(active=None) -> bool:
@@ -827,8 +760,8 @@ def windows_direct_refusal(facts, task_id: str, *, mode: str, where: str) -> tup
     return SESSION0_REFUSE_RC, f"ERROR [마스터] {SESSION0_REFUSAL}\nRESULT: BLOCKED"
 
 
-def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claude",
-               timeout: int = DEFAULT_TIMEOUT, on_start=None, on_exit=None, ticket: tuple | None = None) -> tuple:
+def run_worker(facts, task_id: str, *, ticket: tuple, files=(), runner=None, mode: str = "claude",
+               timeout: int = DEFAULT_TIMEOUT, on_start=None, on_exit=None) -> tuple:
     """워커에서 **지휘자**를 한 번 돌린다. `(rc, stdout)`. **예외를 던지지 않는다.**
 
     [중요] Windows+codex·claude 는 **세션 1 경유**다(`uses_session1`) — 전송만 다르고 판정·커밋
@@ -843,14 +776,14 @@ def run_worker(facts, task_id: str, *, files=(), runner=None, mode: str = "claud
     `ticket` (`#1386`) — 하위 티켓의 (번호, 권한). 권한은 명령줄이 아니라 표준 입력과 파일로 건넨다.
     """
     watch = {k: v for k, v in (("on_start", on_start), ("on_exit", on_exit)) if v is not None}
-    issue, grant = ticket or (0, "")
-    s1_ticket = {"work_ticket_id": issue, "node_ticket_grant": grant} if ticket else {}
-    ssh_ticket = {"node_ticket_grant": grant} if ticket else {}
+    issue, grant = ticket
+    s1_ticket = {"work_ticket_id": issue, "node_ticket_grant": grant}
+    ssh_ticket = {"node_ticket_grant": grant}
     s1 = runner is None and uses_session1(facts, mode)
     if s1 and mode != "claude":
         return run_worker_session1(facts, task_id, files=files, timeout=timeout, mode=mode, **s1_ticket, **watch)
     if not s1:
-        cmd = worker_command(facts, task_id, files, mode=mode, **({"ticket_id": issue} if ticket else {}))
+        cmd = worker_command(facts, task_id, files, mode=mode, ticket_id=issue)
         if runner is not None:
             return runner(facts, cmd, timeout)
         refused = windows_direct_refusal(facts, task_id, mode=mode, where="run_worker 직접 SSH")
@@ -1413,35 +1346,12 @@ class _Beater:
         return False
 
 
-def run_task(facts, task_id: str, *, files=(), beat=None, runner=None,
-             timeout: int = DEFAULT_TIMEOUT, watch=None) -> Outcome:
-    """파견 한 건: 실행(하트비트 유지) → 판정.
-
-    [중요] **배달 단계가 없다** (2026-09-02): 지시서는 배정된 브랜치의 골조 주석이고
-    git 이 나른다 — 파일을 밀어 넣을 것이 남아 있지 않다.
-
-    [중요] **큐에 제출하지 않는다.** 제출은 호출자(마스터)의 일이다 — 이 함수는 *워커가 무엇을
-    했는가* 만 돌려준다. 판정과 제출을 한 곳에 섞으면 실패 경로에서 리스를 반납하지 못한다.
-    """
-    with _Beater(beat) as b:
-        rc, out = run_worker(facts, task_id, files=files, runner=runner, timeout=timeout, **(watch or {}))
-    res = parse_result(out)
-    if rc != 0 and not res.ok:
-        res.reason = (res.reason + " · " if res.reason else "") + f"ssh rc={rc}"
-    elif rc != 0:
-        # [중요] 워커는 DONE 이라는데 껍데기는 실패했다 — 성공으로 접지 않는다
-        res.status, res.reason = BLOCKED, f"RESULT: DONE 이지만 ssh rc={rc} 다"
-    if b.errors:
-        res.reason = (res.reason + " · " if res.reason else "") + f"하트비트 실패 {len(b.errors)}회"
-    return res
-
-
 # ── 큐 배선 — [중요] 집었으면 반드시 놓는다 ──────────────────────────────────────
 #
 # [중요] claim 과 submit 사이에서 예외가 나면 태스크는 **리스가 만료될 때까지(1200초) 붙잡힌
 # 채로 남는다.** 그동안 다른 워커는 그 태스크를 못 집고, 사람은 "왜 아무것도 안 도나" 를
-# 본다. 그래서 아래 `run_once` 는 claim 이후 **전 구간을 try/finally 로 감싸고**, 어떤 경로로
-# 빠져나가든 submit 또는 submit-fail 중 하나를 반드시 부른다.
+# 본다. 그래서 `infer.run_many` 는 claim 뒤에 어떤 경로로 빠져나가든 submit 또는 submit-fail 중 하나를
+# 반드시 부른다.
 
 QUEUE_URL = os.environ.get("AX_QUEUE_URL", "http://127.0.0.1:8101")
 HTTP_TIMEOUT = 20
@@ -1696,119 +1606,11 @@ def submit_fail(task_id: str, reason: str, detail: str = "", *, epoch=None,
 AUTO = "auto"          # [중요] 기본은 **재는 것**이다. 끄려면 호출자가 명시적으로 None 을 준다.
 
 
-def run_once(paths, *, facts=None, project: str = "", api=_api, runner=None, writer=None,
-             clean=AUTO, timeout: int = DEFAULT_TIMEOUT) -> dict:
-    """큐에서 하나 집어 워커에서 돌리고 결과를 제출한다. **한 건.**
-
-    반환은 사람이 읽을 요약 dict — `{"picked":…, "task":…, "outcome":…, "submitted":…}`.
-    집을 게 없으면 `{"task": None}`.
-    """
-    if facts is None:
-        facts = [bundle.probe(h, u, p, d, r, dp)
-                 for h, u, p, d, r, dp in bundle.workshops(project or paths.name)]
-    if clean == AUTO:
-        clean = cleanliness(project or paths.name)
-    from . import conductor_auth
-    from . import worker_reservation as WR
-    try:                                                     # `#1372` — 집기 전에 워커를 예약한다
-        pool, reserved = WR.available(facts)
-        while True:
-            pick = pick_worker(pool, clean=clean)
-            if pick.chosen is None:
-                pick.rejected = reserved + pick.rejected
-                return {"picked": pick.summary, "task": None,
-                        "note": "[중요] 워커가 없어 claim 조차 하지 않았다 — 집어놓고 못 돌리는 게 더 나쁘다"}
-            if runner is None:                               # `#1435` — `run_task` 는 모드를 안 받아 늘 claude 다
-                _, out = conductor_auth.split_by_login([pick.chosen], "claude")
-                if out:
-                    reserved += out
-                    pool = [x for x in pool if x is not pick.chosen]
-                    continue
-            hold = WR.reserve(pick.chosen, project=project or paths.name)
-            if hold is not None:
-                break
-            reserved.append((pick.chosen.host, "다른 작업이 먼저 예약했다"))
-            pool = [x for x in pool if x is not pick.chosen]
-    except (WR.issue_lock.IssueLockError, OSError) as e:
-        return {"picked": "", "task": None, "note": f"[중요] 워커를 예약하지 못해 파견을 멈췄다 — {type(e).__name__}: {e}"}
-    try:
-        return _run_reserved(pick, hold, api=api, runner=runner, timeout=timeout)
-    finally:
-        hold.finish()
-
-
-def _run_reserved(pick: Pick, hold, *, api, runner, timeout: int) -> dict:
-    """예약한 워커로 한 건을 집어 돌리고 제출한다(`run_once` 의 뒷부분)."""
-    f = pick.chosen
-    worker_id = f.host
-    task = claim(worker_id, f.capabilities, api=api)
-    if not task:
-        return {"picked": pick.summary, "task": None, "note": "집을 태스크가 없다"}
-
-    task_id = str(task.get("task_id") or task.get("id") or "")
-    epoch = task.get("epoch")
-    if not task_id:
-        raise QueueError(f"claim 응답에 task_id 가 없다 — {str(task)[:160]}")
-
-    work_id = str(task.get("work_id") or "")
-    res = {"picked": pick.summary, "task": task_id, "worker": f.host, "epoch": epoch,
-           "work": work_id}
-    if not work_id:
-        # [중요] `#319` — work_id 없이는 작업 브랜치도 조각 durable 도 이름을 못 만든다.
-        #    조용히 옛 평평한 이름으로 접지 않는다(그러면 골조 없는 base 에서 난다).
-        raise QueueError(f"claim 응답에 work_id 가 없다 — 계층형 브랜치를 만들 수 없다 "
-                         f"(task={task_id})")
-    try:
-        hold.took(task)
-        # [중요] 대상 파일은 **큐 레코드**에서 온다 — 지시와 판정이 같은 하나에서 나온다
-        #    (`infer.dispatch_task` 와 같은 계약).
-        want = [str(x) for x in (task.get("target_file"), task.get("header_file")) if x]
-        if not want:
-            raise QueueError(f"큐 레코드에 target_file·header_file 이 없다 (task={task_id}) — "
-                             f"무엇을 만들지 모르므로 파견하지 않는다")
-        out = run_task(f, task_id, files=want,
-                       beat=lambda: heartbeat(task_id, worker_id, api=api),
-                       runner=runner, timeout=timeout, watch=hold.watch())
-        res["outcome"] = out.summary
-        res["tail"] = out.tail
-        if out.submittable:
-            submit(task_id, out, epoch=epoch, worker_id=worker_id, api=api)
-            res["submitted"] = "submit"
-        else:
-            from .revise import authentication_failure
-            why = "auth_failed" if authentication_failure([out.reason, out.tail]) else out.status
-            submit_fail(task_id, why, out.reason + "\n" + out.tail,
-                        epoch=epoch, worker_id=worker_id, api=api)
-            res["submitted"] = "submit-fail"
-    except Exception as e:                                   # noqa: BLE001
-        # [중요] 집은 태스크를 붙잡은 채 죽지 않는다. 반납이 실패해도 사유를 남긴다.
-        res["error"] = f"{type(e).__name__}: {e}"
-        try:
-            submit_fail(task_id, "파견 실패", res["error"],
-                        epoch=epoch, worker_id=worker_id, api=api)
-            res["submitted"] = "submit-fail(예외)"
-        except Exception as e2:                              # noqa: BLE001
-            res["submitted"] = f"[중요] 반납 실패 — 리스 만료까지 {LEASE_SEC}s 붙잡힌다 ({e2})"
-        raise
-    return res
-
-
 # ── CLI ──────────────────────────────────────────────────────────────────────
 #
 #   python -m master.work.runner probe [프로젝트]     누가 파견 가능한가 (큐를 건드리지 않는다)
-#   python -m master.work.runner once  [프로젝트]     한 건 집어 돌린다
-#   python -m master.work.runner loop  [프로젝트] [N] 빌 때까지 최대 N건 (기본 5)
 #
-# [중요] 데몬으로 만들지 않는다(§5.5.4). 상주가 필요하면 systemd timer 로 `once` 를 부른다 —
-# 큐가 비면 즉시 끝나므로 빈 호출이 싸다.
-
-def _summary(r: dict) -> str:
-    if not r.get("task"):
-        return f"  {r.get('note', '집을 게 없다')}"
-    return (f"  태스크 {r['task']} → {r.get('worker', '?')}\n"
-            f"  결과 {r.get('outcome', '?')}\n"
-            f"  큐   {r.get('submitted', '?')}")
-
+# 파견은 등록하면 `autodispatch` 가 한다.
 
 def main(argv) -> int:
     from ..context_search.paths import resolve
@@ -1824,31 +1626,8 @@ def main(argv) -> int:
             print("  " + f.summary)
         print("선택: " + pick.summary)
         return 0
-    if cmd == "once":
-        r = run_once(paths, facts=facts)
-        print(_summary(r))
-        if r.get("task"):
-            # [중요] 파견은 상태가 실제로 바뀐 순간이다 — 스냅샷 갱신을 던진다 (#216).
-            #    백그라운드·무해·120초 가드 통과 시에만 실제 수집 (status.refresh_after_event)
-            from ..status import refresh_after_event
-            print("  " + refresh_after_event("파견", project=paths.name))
-        return 0
-    if cmd == "loop":
-        n = int(argv[2]) if len(argv) > 2 else 5
-        did = False
-        for i in range(n):
-            r = run_once(paths, facts=facts)
-            print(f"[{i+1}/{n}]")
-            print(_summary(r))
-            did = did or bool(r.get("task"))
-            if not r.get("task"):
-                break
-        if did:
-            from ..status import refresh_after_event
-            print("  " + refresh_after_event("파견 루프", project=paths.name))
-        return 0
     print(__doc__.split("## ")[0])
-    print("  probe | once | loop")
+    print("  probe")
     return 2
 
 

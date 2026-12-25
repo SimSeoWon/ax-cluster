@@ -192,22 +192,15 @@ ax-cluster/
 │   │   │                          **git 으로 실린 컨텍스트가 실제로 읽혔다**는 증명이 된다
 │   │   ├── conventions.py      [중요] UE 금지사항(개명·상속변경·모듈이동 — 블루프린트 에셋이 깨진다) +
 │   │   │                          `repo/CLAUDE.md § Code conventions` 를 **읽어** 매니페스트에 싣는다
-│   │   ├── skeleton.py         [중요] 골조 생성 + **인터페이스 동결**(결정적, LLM 0). 텍스트만 낸다
-│   │   ├── skeleton_gate.py    [중요] **등재 전에 세워 본다** — 빌드 통과해야 등재
-│   │   ├── decompose.py        분해 — 의존 순서·파일 불가분·`[PSEUDO:N]` 뎁스
-│   │   ├── heuristics.py       [중요] 대화형 휴리스틱 — **사람이 답한 것만**, 범위(project/domain/once)
+│   │   ├── skeleton.py         헤더의 동결 선언 읽기와 대조 (결정적, LLM 0)
+│   │   ├── skeleton_gate.py    언리얼 빌드 타깃 이름·`Build.bat` 경로 유도
 │   │   ├── infer.py            [중요] **추론 파견** — 워커 지휘자 실행·조각 커밋·결과 회수
 │   │   ├── mode.py             워커 모드·출처·영속 상태 — 기존 work 스탬프가 전역보다 우선
 │   │   ├── conductor.py        마스터 담당 기록·워커 준비 검사·모드 전환의 정본
-│   │   ├── layer1.py           [중요] **층1** — 동결·잔재·`[FEEDBACK]`. 수락·적용 **양쪽**에서 돈다
+│   │   ├── layer1.py           **층1** — 동결·잔재. 로컬 모델이 쓴 본문을 다시 볼 때 쓴다
 │   │   ├── review.py           요청자의 전진·finalize — 사람 게이트를 거쳐 통합·검사
-│   │   ├── failures.py         실패 카탈로그 — 판정 원문을 다음 골조로 되먹인다
-│   │   ├── porting.py          포팅 원본 대응 — [중요] 경로만·읽기 전용. 실측 동명 9 → 정규화 21쌍
-│   │   ├── distribute.py       `/distribute` 입구 — [중요] plan→register→dispatch, 단계마다 사람이 끊는다
 │   │   ├── runner.py           워커 선택·파견·응답 회수와 조각 커밋 주기
-│   │   ├── batching.py         [중요] 파일 불가분 묶음 — 열쇠는 **모듈+경로+stem**(basename 아님)
 │   │   ├── declarations.py     헤더 선언 주입 — 실측 환각 2 → 0
-│   │   ├── norms.py            도메인 규범(invariants 중심) 부착
 │   │   └── cleanup.py          찌꺼기 정리 — [중요] 병합된 것만. 원격은 `remote` 서브커맨드만(병합 확인분)
 │   ├── transfer.py             상태 익스포트/임포트 — [중요] 두 벌(compat·full) · 임포트는 **병합**
 │   ├── broker/                 ← 추론 브로커 (Ollama 호환, 노드 라우팅·핀 유지)
@@ -300,7 +293,6 @@ ax-cluster/
 # 분산 작업 — 스킬 distribute 가 티켓 초안 → 확정 → 등록으로 안내한다. 결과 확인과 머지:
 .venv/bin/python -m master.work.prefill_close show <work_id> --repo <정본 체크아웃>   # 티켓마다 결과를 보인다
 .venv/bin/python -m master.work.main_apply show <work_id> --repo <운영 저장소>         # 메인 브랜치와 합쳐 본다
-.venv/bin/python -m master.work.porting  pairs      # 포팅 원본↔대상 대응 (실측 9 → 정규화 21쌍)
 
 # 워커에 일 시키기
 AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client probe <프로젝트>    # 머신 실측
@@ -312,7 +304,6 @@ AX_PROJECTS_ROOT=$PWD .venv/bin/python -m master.client update              # �
 .venv/bin/python -m master.work.infer run-p <프로젝트> 4 # 병렬 파견; 워커가 자기 조각을 커밋
 .venv/bin/python -m master.work.infer spool <work> # 응답 스풀 — 어디까지 진행됐나
 # 전진·finalize는 요청자의 ax-advance 스킬과 ax-projects MCP; 승인 게이트를 따른다
-.venv/bin/python -m master.work.runner once <프로젝트> # 워커 한 조각의 실행 주기
 .venv/bin/python -m master.work.cleanup plan       # [중요] 먼저 본다 — 아무것도 안 지운다
 .venv/bin/python -m master.work.cleanup apply      # 병합된 브랜치·끝난 부산물만 삭제
 
@@ -526,17 +517,13 @@ AXCluster 통합 검사의 명시 목록은 `tests/integration/checks.json`이�
 |---|---|
 | `test_verdict.py` | 층2 판정 계약 — [중요] venv 없이 도는 **순수 로직** |
 | `test_work.py` · `test_runner.py` | 작업 루프 · 워커 파견(fail-closed 마커·계측) |
-| `test_skeleton.py` | 골조 · [중요] **동결**(추가는 허용, 변경·삭제는 위반) · 태그 계약 |
-| `test_skeleton_gate.py` | [중요] **fail-closed** — 미확인은 통과가 아니다 |
-| `test_decompose.py` | 의존 순서 · [중요] **묶음(동시) vs 뎁스(순차)** 구분 |
-| `test_heuristics.py` | [중요] 사람이 답한 것만 · **범위**(project/domain/once) |
+| `test_skeleton.py` | [중요] **동결 선언** — 추가는 허용, 변경·삭제는 위반 |
+| `test_skeleton_gate.py` | 언리얼 빌드 타깃 이름·`Build.bat` 경로 유도 |
 | `test_infer.py` | [중요] **fail-closed 파견 판정** — 마커+응답파일 둘 다 · 스풀 재사용 · 선행 실패 차단 |
 | `test_no_integrator.py` | 삭제된 통합자 코드와 호출 경로의 부활을 차단 |
 | `test_viewer.py` | [중요] **자격증명 분리 양방향** · 경로 화이트리스트 · 읽기 전용 · 낡음 배너 |
 | `test_status.py` | [중요] 읽기 전용 명령만 · 주기 가드 · 상태는 색만으로 전달하지 않는다 |
 | `test_layer1.py` | [중요] 휘발 태그·`[FEEDBACK]` 잔재 · 동결 의미(추가 허용/변경 위반) · fail-closed |
-| `test_porting.py` | [중요] 못 찾으면 **붙이지 않는다** · 원본이 대상 목록으로 **새지 않는다** |
-| `test_batching.py` | [중요] **파일 불가분** — `.h`/`.cpp` 는 붙이고 **다른 모듈의 동명 파일은 가른다** |
 | `test_ontology.py` | YAML 왕복 보존(PyYAML 의존 0) · 잠금 보존 · 사실 게이트 |
 | `test_transfer.py` | 익스포트 두 벌 · [중요] 임포트는 **병합**(보호 필드 이월) |
 | `test_context_synth.py` | σ.7 게이트 · 사실 게이트 · 서킷브레이커 |

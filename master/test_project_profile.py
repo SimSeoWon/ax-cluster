@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 _REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REPO))
@@ -238,8 +239,8 @@ def test_code_kind(tmp):
             check("🔴 개선요청도 같은 게이트를 탄다", "kind: code" in str(e), str(e)[:160])
         # `.py` 만이면 이 게이트는 통과하고 다음 단계로 넘어간다 — 다음 단계의 거절은 이 게이트가 아니다
         try:
-            register_work("제목", [ok_spec], paths=_Paths(), target_repo="x",
-                          make_skeleton=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("다음 단계")))
+            with patch("master.work.register._prepare_specs", side_effect=RuntimeError("다음 단계")):
+                register_work("제목", [ok_spec], paths=_Paths(), target_repo="x")
         except RegisterError as e:
             check("  .py 만이면 확장자 게이트는 통과한다", "kind: code" not in str(e), str(e)[:160])
         except Exception:                                            # noqa: BLE001

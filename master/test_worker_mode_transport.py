@@ -33,7 +33,7 @@ class TransportTests(unittest.TestCase):
             sent.append((url, body))
             return {"ok": True, "round": 2}
         plan = SimpleNamespace(opened=False, specs=[], have={}, notices=[], parent=1)
-        with patch.object(R, "_prepare_specs", return_value={}), patch.object(R, "_check_targets"), patch.object(
+        with patch.object(R, "_prepare_specs"), patch.object(R, "_check_targets"), patch.object(
                 R.work_tickets, "prepare_next", return_value=({}, plan)), patch.object(
                 R.work_tickets, "draft", return_value=SimpleNamespace(id="d")), patch.object(
                 R.work_tickets, "add_cycle"), patch.object(

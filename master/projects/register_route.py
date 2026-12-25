@@ -12,7 +12,7 @@
 
     ⓐ 8103 `/mcp` 를 요청자에게 연다   스코프는 **경로 단위**라 도구별로 못 가른다 —
                                       열면 온톨로지 쓰기·프로젝트 등록까지 전부 열린다
-    ⓒ 큐(8101)로 등재를 옮긴다        등재는 트윈·검색기·골조·매니페스트를 만진다.
+    ⓒ 큐(8101)로 등재를 옮긴다        등재는 트윈·검색기·Redmine·저장소를 만진다.
                                       큐는 「단일 writer」로 상태만 갖는다 — 층이 흐려진다
 
 ## [중요] 경로가 `/api/v1/` 밖인 것이 의도다
@@ -23,7 +23,7 @@
 
 ## [주의] 이 모듈은 판단하지 않는다
 
-`register_work` 를 그대로 부른다. 분해·골조·게이트는 전부 그쪽 몫이고,
+`register_work` 를 그대로 부른다. 묶기·초안·티켓은 전부 그쪽 몫이고,
 여기는 **HTTP 를 파이썬 호출로 바꾸는 얇은 층**이다. 실패는 사유를 실어 200 + `ok:false` 로
 낸다 — 이 저장소의 거절 관례다(*"거부도 200 + ok:false 로 말한다"*).
 """
@@ -138,9 +138,8 @@ def _run(payload: dict, *, improve: bool = False) -> dict:
     #    깊은 곳에서 터지는 것보다 **입구에서 사유를 말하고 거절하는 것**이 낫다.
     import dataclasses as _dc
     _TYPES = {f.name: f.type for f in _dc.fields(TaskSpec)}
-    _STR = {"stem", "contracts", "skeleton", "target_file", "header_file", "instruction", "opinion"}
-    _LIST = {"classes", "target_files", "depends_on", "requires", "source_files", "depth_set", "items",
-             "separate"}
+    _STR = {"stem", "contracts", "target_file", "header_file", "instruction", "opinion"}
+    _LIST = {"classes", "target_files", "depends_on", "requires", "source_files", "items", "separate"}
 
     specs = []
     for i, s in enumerate(raw_specs):

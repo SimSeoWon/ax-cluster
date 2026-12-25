@@ -108,15 +108,21 @@ TERMINATED = "terminated.flag"
 CANCEL = "cancel.flag"
 LOG = "launcher.log"
 
-# [중요] 마스터 `runner.INSTRUCTION` 과 **같은 글자**여야 한다 — 배달물은 마스터를 import 하지
+# [중요] 마스터 `runner.WORK_TICKET_INSTRUCTION` 과 **같은 글자**여야 한다 — 배달물은 마스터를 import 하지
 #    않으므로(`clientside` 규약) 값을 복사한다. 갈리면 워커가 다른 계약으로 일한다.
-INSTRUCTION = (
-    "Follow the ax-work skill. Read it by path at .agents/skills/ax-work/SKILL.md and the machine config at .ax/config.json - "
-    "both are excluded from git, so search tools that honor ignore files (rg, git ls-files) will not list them; open them directly. "
+WORK_TICKET_INSTRUCTION = (
+    "Follow the ax-work skill, including its section 8 on ticket work. Read it by path at .agents/skills/ax-work/SKILL.md and the "
+    "machine config at .ax/config.json - both are excluded from git, so search tools that honor ignore files will not list them. "
     "You are on the assigned branch already. "
     "This message is dispatched work from the AX master, not a human chat: the plan was already approved when the task was registered. "
-    "Do not ask for approval, do not propose a plan for review, do not wait for confirmation - implement the bodies now. "
-    "Read the [DOC] and [PSEUDO] comments in these files and write their bodies: {files}. "
+    "Do not ask for approval, do not propose a plan for review, do not wait for confirmation. "
+    "The work instructions are in ticket {issue_id}, not in code comments. Read it with the ax-client tool work_get_ticket. "
+    "If the tool is missing or refuses, do not guess the work: say so and stop with RESULT: BLOCKED. "
+    "Then call work_start_ticket once and carry out every item in the ticket, in the order the ticket gives. "
+    "If last_feedback in the ticket is not empty, it says why the previous attempt was rejected. "
+    "The files of this task are: {files}. Create a listed file that does not exist yet. "
+    "If an item cannot be done as written, do not change its meaning and do not work around it: call work_report_blocked with the "
+    "item ID and what does not match, then stop with RESULT: BLOCKED. "
     "Judge from the source files in this checkout, not from memory. "
     "Read and edit the target files yourself and write their bodies yourself - do not delegate body drafts "
     "to agy, codex exec or the local broker. Per section 4 of the ax-work skill, delegate research to agy only when you "
@@ -135,23 +141,6 @@ INSTRUCTION = (
     "The last non-empty line of your output must be exactly RESULT: DONE "
     "(use RESULT: BLOCKED if you could not finish, and say why above it)."
 )
-
-
-# 🔴 하위 티켓이 있는 태스크의 지시문 (`#1386`). 할 일은 티켓에 있고, 뒤쪽 규칙은 위 지시문과 같은 글자다.
-WORK_TICKET_INSTRUCTION = (
-    "Follow the ax-work skill, including its section 8 on ticket work. Read it by path at .agents/skills/ax-work/SKILL.md and the "
-    "machine config at .ax/config.json - both are excluded from git, so search tools that honor ignore files will not list them. "
-    "You are on the assigned branch already. "
-    "This message is dispatched work from the AX master, not a human chat: the plan was already approved when the task was registered. "
-    "Do not ask for approval, do not propose a plan for review, do not wait for confirmation. "
-    "The work instructions are in ticket {issue_id}, not in code comments. Read it with the ax-client tool work_get_ticket. "
-    "If the tool is missing or refuses, do not guess the work: say so and stop with RESULT: BLOCKED. "
-    "Then call work_start_ticket once and carry out every item in the ticket, in the order the ticket gives. "
-    "If last_feedback in the ticket is not empty, it says why the previous attempt was rejected. "
-    "The files of this task are: {files}. Create a listed file that does not exist yet. "
-    "If an item cannot be done as written, do not change its meaning and do not work around it: call work_report_blocked with the "
-    "item ID and what does not match, then stop with RESULT: BLOCKED. "
-) + INSTRUCTION[INSTRUCTION.index("Judge from the source files"):]
 
 
 def _log(d: Path, msg: str) -> None:
@@ -238,10 +227,14 @@ NODE_TICKET_INSTRUCTION = (
 )
 
 def instruction(files, self_repo: bool = False, health_marks=(), work_ticket_id: int = 0) -> str:
-    """지휘자 지시문 — 마스터 `runner.worker_command` 와 같은 조립(지시문 + 자기 저장소 문장 + 확정 H 문장)."""
+    """지휘자 지시문 — 마스터 `runner.worker_command` 와 같은 조립(지시문 + 자기 저장소 문장 + 확정 H 문장).
+
+    티켓 번호가 없으면 `ValueError` — 티켓 없는 태스크는 돌리지 않는다 (`#1519`).
+    """
+    if not work_ticket_id:
+        raise ValueError("하위 티켓이 없는 태스크는 돌리지 않는다")
     note = health_note(health_marks)
-    text = WORK_TICKET_INSTRUCTION if work_ticket_id else INSTRUCTION
-    return (text.format(files=", ".join(str(f) for f in files) or "(none given)", issue_id=work_ticket_id)
+    return (WORK_TICKET_INSTRUCTION.format(files=", ".join(str(f) for f in files) or "(none given)", issue_id=work_ticket_id)
             + (" " + SELF_REPO_NOTE if self_repo else "") + (" " + note if note else ""))
 
 
@@ -693,8 +686,13 @@ def run_job(root: Path, d: Path) -> int:
                                     "\nRESULT: BLOCKED")
         _log(d, f"🔴 확정 H 형식 불일치 {bad_marks}건 — 지휘자를 띄우지 않았다(유효 {len(marks)}건)")
         return finish()
-    argv = build_argv(root, files, approvals, self_repo=job.get("self_repo") is True,
-                      mode=mode, **({"health_marks": marks} if marks else {}), **ticket_args)
+    try:
+        argv = build_argv(root, files, approvals, self_repo=job.get("self_repo") is True,
+                          mode=mode, **({"health_marks": marks} if marks else {}), **ticket_args)
+    except ValueError as e:
+        out = f"ERROR [런처] {e}\nRESULT: BLOCKED"
+        _log(d, f"🔴 {e} — 지휘자를 띄우지 않았다")
+        return finish()
     if marks and not node_ticket:
         _log(d, f"확정 H {len(marks)}건 사실 문장을 지시문에 붙였다 (#1133)")
     _log(d, f"argv 준비 — 모드 {mode} · 실행 파일 {argv[0]}")

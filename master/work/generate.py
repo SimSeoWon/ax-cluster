@@ -1,22 +1,6 @@
-"""코드 생성 — 이 모듈은 생성까지 맡는다 (PLAN §4.2 ②③).
-
-    작업장 ① 요청
-       ↓
-    마스터 ② 골조 주석·선언부로 프롬프트 조립 → 브로커로 라우팅
-       ↓
-    추론 노드 ③ 로컬 LLM 이 코드 생성 (무료)
-       ↓
-    마스터 ④ 층2 검증은 `wcommit`(#696)에서 수행한다
-       ↓
-    작업장 ⑤ 적용 · 빌드 · 테스트 (마스터는 파일을 만지지 않는다)
-
-[중요] **모토** (§4.3): 작성은 **무료 로컬 LLM**, 검증은 **상용 모델**. 값은 검증이라는
-고레버리지 지점에만 쓴다. 이 모듈은 브로커(무료)로 코드를 생성한다.
-층2 검증과 통과 여부에 따른 커밋 게이트는 `wcommit`(#696)의 몫이다.
+"""브로커(8102)로 로컬 모델을 부른다 — 호출 · 모델 회수 · 펜스 벗기기.
 
 [중요] **추론은 stateless 다** (§4.2). Ollama 의 `context` 필드를 **의도적으로 재사용하지 않는다.**
-라운드 간 누적은 git 이 운반한다(git-as-feedback-bus) — 프롬프트로 다시 넣으면 인바운드
-토큰이 라운드마다 폭증한다. 두 경로를 섞지 말 것.
 
 [주의] **마크다운 펜스는 파이프라인이 지운다.** §4.4 실측에서 `qwen2.5-coder:14b` 의 유일한
 결함이 이것이었다 — 코드 품질은 좋은데 ```cpp 로 감싸서 준다. 모델을 탓하지 말고 여기서 벗긴다.
@@ -28,10 +12,8 @@ import re
 import sys
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
 
 from ..auth import auth_headers
-from ..context_search.paths import ProjectPaths
 
 DEFAULT_BROKER = "http://localhost:8102"
 CODER = "qwen2.5-coder:14b"          # §4.4 — UE5 C++ 생성용으로 확정
@@ -46,78 +28,10 @@ class GenerateError(Exception):
     pass
 
 
-@dataclass
-class Generated:
-    task_id: str
-    code: str
-    model: str = ""
-    raw_len: int = 0
-    stripped_fence: bool = False
-    prompt_chars: int = 0
-
-    @property
-    def empty(self) -> bool:
-        return not self.code.strip()
-
-
-# [DOC] #734: `Dispatch`·`dispatch` 는 요청자가 골조에서 걷었다 — 층2 의 실전 입구는 `wcommit`(#696) 하나다.
-#       이 모듈은 이제 **생성까지**만 한다. 아래 PSEUDO 는 남은 정리다.
-
-
 def strip_fence(text: str) -> tuple[str, bool]:
     """전체를 감싼 마크다운 펜스를 벗긴다. `(코드, 벗겼는지)`."""
     m = _FENCE.match(text or "")
     return (m.group(1), True) if m else ((text or "").strip(), False)
-
-
-def build_prompt(*, context: str, instruction: str, target_file: str = "",
-                 declarations: str = "") -> str:
-    """생성 프롬프트. **컨텍스트를 그대로 싣는다** — 워커가 재검색하지 않게 (§4.2).
-
-    [중요] `context` 는 **골조의 `[DOC]` 주석과 base 커밋의 선언부**다 (2026-09-02 정본).
-    종전에는 매니페스트 파일 본문이었고, 그 파일은 걷었다 — 지시서가 소스 주석으로 갔다.
-
-    [중요] 인터페이스 동결을 명시한다. 클래스 단위 병렬 생성이 성립하려면 선언이 안 바뀌어야
-    한다(§4.5) — 조각끼리 시그니처를 다르게 가정하면 컴파일에서야 드러난다.
-    """
-    parts = [
-        "You are writing production Unreal Engine 5 C++ for an existing project.",
-        "",
-        "RULES — violating any of these makes the output unusable:",
-        "1. The declarations you are given are FROZEN. Do not change signatures, "
-        "class names, UPROPERTY/UFUNCTION specifiers, or the header layout.",
-        "2. Fill in implementations only. Replace [PSEUDO] markers with real code.",
-        "3. Output ONLY the file contents. No markdown fences, no commentary, "
-        "no explanation before or after.",
-        "4. Follow the conventions visible in the context below — this is an existing "
-        "codebase, not a greenfield.",
-        # [중요] 원전 리뷰 프롬프트의 금지 3종 (소 3.5.7 · `#183`). 이유가 **UE 특유**라 리뷰뿐
-        #    아니라 생성에도 그대로 걸린다: Blueprint 에셋이 C++ 상속과 UPROPERTY **이름**을
-        #    직렬화해 들고 있어서, 이름·상속이 바뀌면 **에셋이 깨진다.** 그리고 그 의존은
-        #    코드에 없다 — 원전 원문: *"LLM 은 코드만 분석 가능 — UE5 에셋 의존 관계
-        #    (Blueprint 상속·데이터테이블 참조)는 파악 불가."*
-        # [주의] 룰 1(선언 동결)이 리네이밍을 **일부** 막지만 상속 변경·모듈 간 이동은 못 막는다.
-        "5. NEVER rename classes, components, functions, or UPROPERTY members — "
-        "Blueprint assets serialize these names and renaming BREAKS the assets. "
-        "You cannot see those assets from the code.",
-        "6. NEVER change a class's inheritance (base class, added/removed parents). "
-        "Blueprint classes derive from these and will break.",
-        "7. NEVER move code between modules. It breaks build dependencies and asset "
-        "references. If code looks misplaced, leave it exactly where it is.",
-        "",
-        "=== CONTEXT COLLECTED BY THE SERVER (read this; do not search) ===",
-        context.strip(),
-        "=== END CONTEXT ===",
-        "",
-    ]
-    # [중요] **선언부는 TASK 바로 앞에 둔다** (레드마인 #26). 베껴야 할 텍스트가 지시에서 멀수록
-    #    모델은 기억에서 꺼낸다 — 실측된 실패가 정확히 그것이었다(`CurrentStep` vs 실제 `Step`).
-    if declarations.strip():
-        parts += [declarations.strip(), ""]
-    if target_file:
-        parts.append(f"Write the complete contents of: {target_file}")
-    parts += ["", "TASK:", instruction.strip(), ""]
-    return "\n".join(parts)
 
 
 def call_broker(prompt: str, *, model: str = CODER, broker: str = DEFAULT_BROKER,
@@ -219,31 +133,3 @@ def unload_model(model: str, *, broker: str = DEFAULT_BROKER,
         raise GenerateError(f"모델 회수 실패: {e}") from e
 
 
-def generate(paths: ProjectPaths, task_id: str, *, instruction: str, context: str,
-             target_file: str = "", classes: list | None = None,
-             model: str = CODER, **kw) -> Generated:
-    """컨텍스트를 실어 코드를 생성한다. **컨텍스트가 비면 거부한다.**
-
-    없는 채로 진행하면 로컬 LLM 이 grounding 0 으로 짜게 되고, 그건 §4.3 이 실측한
-    환각(없는 API 호출)이 나오는 조건 그대로다. 조용히 진행하지 않는다.
-
-    [중요] `context` 는 호출자가 준다 (2026-09-02) — 골조의 `[DOC]` 주석과 base 커밋
-    선언부다(`declarations.from_commit`). 매니페스트 파일을 읽던 자리이고, 그 파일은 걷었다.
-    """
-    if not (context or "").strip():
-        raise GenerateError(
-            "컨텍스트가 비었다 — grounding 없이 생성하지 않는다 (§4.3). "
-            "골조 헤더의 `[DOC]` 와 base 커밋 선언부를 실어 줄 것")
-    # [중요] 대상 클래스를 주면 **헤더 선언을 프롬프트에 싣는다** (#26) — 규범만으로는
-    #    한 글자 차이 철자 환각이 남는다는 것이 실측됐다.
-    decls = ""
-    if classes:
-        from . import declarations as decl_mod
-        d = decl_mod.collect(paths, list(classes))
-        decls = d.render()
-    prompt = build_prompt(context=context, instruction=instruction, declarations=decls,
-                          target_file=target_file)
-    raw = call_broker(prompt, model=model, **kw)
-    code, stripped = strip_fence(raw)
-    return Generated(task_id=task_id, code=code, model=model, raw_len=len(raw),
-                     stripped_fence=stripped, prompt_chars=len(prompt))

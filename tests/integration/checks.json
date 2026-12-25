@@ -215,11 +215,6 @@
     "timeout": 180
   },
   {
-    "path": "master/test_batching.py",
-    "count_pattern": "(?m)^OK test_batching: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
-    "timeout": 180
-  },
-  {
     "path": "master/test_bm25_diagnose.py",
     "count_pattern": "(?m)^OK test_bm25_diagnose: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180
@@ -325,11 +320,6 @@
     "timeout": 180
   },
   {
-    "path": "master/test_decompose.py",
-    "count_pattern": "(?m)^OK test_decompose: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
-    "timeout": 180
-  },
-  {
     "path": "master/test_descriptions.py",
     "count_pattern": "(?m)^통과 (?P<count>\\d+) · 실패 (?P<failed>\\d+)$",
     "timeout": 180
@@ -347,11 +337,6 @@
   {
     "path": "master/test_dispatch_records.py",
     "count_pattern": "(?m)^(?P<count>\\d+)/(?P<total>\\d+) 통과$",
-    "timeout": 180
-  },
-  {
-    "path": "master/test_distribute.py",
-    "count_pattern": "(?m)^OK test_distribute: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180
   },
   {
@@ -445,16 +430,6 @@
     "timeout": 180
   },
   {
-    "path": "master/test_heuristic_loop.py",
-    "count_pattern": "(?m)^OK test_heuristic_loop: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
-    "timeout": 180
-  },
-  {
-    "path": "master/test_heuristics.py",
-    "count_pattern": "(?m)^OK test_heuristics: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
-    "timeout": 180
-  },
-  {
     "path": "master/test_history_gen.py",
     "count_pattern": "(?m)^OK test_history_gen: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180
@@ -530,11 +505,6 @@
     "timeout": 180
   },
   {
-    "path": "master/test_norms.py",
-    "count_pattern": "(?m)^OK test_norms: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
-    "timeout": 180
-  },
-  {
     "path": "master/test_onboard.py",
     "count_pattern": "(?m)^OK test_onboard: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180
@@ -582,11 +552,6 @@
   {
     "path": "master/test_planner.py",
     "count_pattern": "(?m)^OK test_planner: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
-    "timeout": 180
-  },
-  {
-    "path": "master/test_porting.py",
-    "count_pattern": "(?m)^OK test_porting: (?P<count>\\d+)/(?P<total>\\d+) 통과$",
     "timeout": 180
   },
   {

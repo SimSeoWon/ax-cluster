@@ -1,6 +1,6 @@
 """티켓이 있는 태스크의 파견 (`#1386`) — 워커가 코드 주석 대신 하위 티켓을 읽고 일한다.
 
-태스크 레코드의 `ticket_id` 가 기준이다. 없으면 이 모듈의 어느 것도 쓰이지 않는다.
+태스크 레코드의 `ticket_id` 가 기준이다. 없으면 워커에 보내지 않는다(`infer.dispatch_task`).
 
     워커의 AI (claude · codex)   티켓 권한을 받아 도구로 직접 읽고, 착수와 「할 수 없다」를 직접 알린다
     레인                         글을 만드는 AI 가 마스터에서 돌아 도구가 없다 — 마스터가 읽어 지시문에 넣는다
@@ -31,7 +31,6 @@ def commit(facts, task, *, work_id: str, base_commit: str, want, llm, log, ssh=N
     결과는 마스터가 되읽지 않는다. 머지하기 전에 커밋된 것을 티켓과 대조한다(`prefill_close`).
     """
     def cycle(task_id, c, base, do_ssh, _do_read):
-        c.read = False
         if wcommit.write_body(facts, task_id, c, llm) is None:
             return c
         c.stage = "커밋"
@@ -114,7 +113,7 @@ def sources(paths, commit: str, files) -> dict[str, str]:
 def dispatch(paths, facts, task, *, work_id: str, order: int, api, mode: str, timeout: int, **hooks):
     """집어 둔 태스크 하나를 티켓대로 시키고 스풀에 남긴다 → `infer.Response`.
 
-    골조로 하는 준비(짝 채우기 · `[PSEUDO]` 세기 · 골조 검사)는 하지 않는다. 할 일은 티켓의 항목이다.
+    할 일은 티켓의 항목이다.
     """
     from . import infer, subbranch, twin_base                 # noqa: PLC0415
     task_id, want = str(task["task_id"]), infer.task_targets(task)

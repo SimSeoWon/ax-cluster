@@ -1243,8 +1243,6 @@ def test_feedback_prefix_single_source_in_branch_names():
     check("#805 revise 는 정본을 재수출한다(같은 객체)",
           RV.FEEDBACK_COMMIT_PREFIX is BN.FEEDBACK_COMMIT_PREFIX)
     check("#805 review 도 같은 객체를 쓴다", R.FEEDBACK_COMMIT_PREFIX is BN.FEEDBACK_COMMIT_PREFIX)
-    check("#805 writer(revise.embed)는 그 이름을 읽는다",
-          "FEEDBACK_COMMIT_PREFIX" in RV.embed.__code__.co_names)
     check("#805 reader(_rework_result_commit)는 그 이름을 읽는다",
           "FEEDBACK_COMMIT_PREFIX" in R._rework_result_commit.__code__.co_names)
     rel = [n.module for n in ast.walk(ast.parse(inspect.getsource(R)))

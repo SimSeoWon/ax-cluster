@@ -11,7 +11,6 @@ from master.context_search import domain_index, search_log
 from master.context_search.paths import ProjectPaths
 from master.context_search.index import ContextIndex
 from master.context_synth import synth
-from master.work import norms
 from master.work import register
 
 
@@ -114,19 +113,6 @@ class RagCallerTests(unittest.TestCase):
         self.assertEqual(seen[0][1]["task_type"], "context_synthesis")
         self.assertNotIn("user_request", seen[0][1])
         self.assertEqual(search_log.current_context(), {})
-
-    def test_work_preparation_preserves_genuine_original(self):
-        seen = []
-
-        def search(paths, query, **kwargs):
-            seen.append(search_log.current_context())
-            return []
-
-        with search_log.search_context(request_id="work-request", user_request="검색 개선해"):
-            norms.attach(self.paths, classes=["Worker"], search=search)
-        self.assertEqual(seen[0]["task_type"], "work_preparation")
-        self.assertEqual(seen[0]["request_id"], "work-request")
-        self.assertEqual(seen[0]["user_request"], "검색 개선해")
 
     def vector_index(self):
         index = object.__new__(ContextIndex)

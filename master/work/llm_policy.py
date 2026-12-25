@@ -67,36 +67,3 @@ def next_lane(attempts, *, local_model: str = "", allow_local: bool = True,
         if eligible(lane, attempts, allow_local=allow_local, excluded=excluded, unavailable=unavailable):
             return lane
     return None
-
-
-# ── #840 ② — 재시도를 넘어 「진 클라우드」를 나르는 표지 ─────────────────────────────
-#    큐는 실패 detail 의 앞 600자를 `last_feedback` 으로 남기고 다음 시도의 task 에 싣는다.
-#    표지는 **누적**이다 — 시도 N 이 앞 시도들의 것까지 다시 적는다(last_feedback 은 덮어쓴다).
-LANE_FAIL_RE = re.compile(r"\[lane-fail:([a-z0-9_.,:-]*)\]")
-FAULT_KINDS = ("format", "facts")
-
-
-def parse_lane_failures(text) -> list:
-    """`[lane-fail:agy:facts,codex:format]` → `[{lane, kind}]`. 없거나 모르는 값은 버린다."""
-    m = LANE_FAIL_RE.search(str(text or ""))
-    out = []
-    for item in (m.group(1).split(",") if m else ()):
-        lane, _, kind = item.partition(":")
-        if family(lane) in CLOUD_LANES and kind in FAULT_KINDS and \
-                all(family(o["lane"]) != family(lane) for o in out):
-            out.append({"lane": family(lane), "kind": kind})
-    return out
-
-
-def format_lane_failures(failures) -> str:
-    items = [f"{f['lane']}:{f['kind']}" for f in failures or ()]
-    return f"[lane-fail:{','.join(items)}]" if items else ""
-
-
-def add_lane_failure(failures, lane: str, kind: str) -> list:
-    """누적 목록에 이번 실패를 더한다. 클라우드·형식/사실만, 같은 클라우드는 한 번."""
-    out = [dict(f) for f in failures or ()]
-    name = family(lane)
-    if name in CLOUD_LANES and kind in FAULT_KINDS and all(f["lane"] != name for f in out):
-        out.append({"lane": name, "kind": kind})
-    return out

@@ -8,13 +8,11 @@ from .branch_names import (
     BranchNameError, attempt_branch, attempt_glob, base_branch, durable_branch,
     is_attempt, is_base, is_durable, parse_attempt, parse_base, parse_durable, work_glob,
 )
-from .generate import (
-    CODER, GenerateError, Generated, generate, strip_fence,
-)
+from .generate import CODER, GenerateError, strip_fence
 
 __all__ = [
     "BranchNameError", "attempt_branch", "attempt_glob", "base_branch", "durable_branch",
     "is_attempt", "is_base", "is_durable", "parse_attempt", "parse_base", "parse_durable",
     "work_glob",
-    "CODER", "GenerateError", "Generated", "generate", "strip_fence",
+    "CODER", "GenerateError", "strip_fence",
 ]

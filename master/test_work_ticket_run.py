@@ -21,7 +21,7 @@ from master import cycle_block as CB                # noqa: E402
 from master import redmine                          # noqa: E402
 from master import ticket_block as TB               # noqa: E402
 from master.client import bundle                    # noqa: E402
-from master.work import followup, infer, lanes, layer1, runner, wcommit  # noqa: E402
+from master.work import followup, infer, lanes, layer1, runner  # noqa: E402
 from test_work_tickets import Redmine, item         # noqa: E402
 
 PASS = FAIL = 0
@@ -140,7 +140,7 @@ def test_no_check():
 
     made = {"a": "def a(count):\n    return count\n", "c": "def c(:\n", "n": "from pkg.a import a\n"}
     with running() as (rig, rm), patch.object(layer1, "check", never), \
-            patch("master.work.declarations.from_commit", never), patch.object(wcommit, "_cycle", never):
+            patch("master.work.declarations.from_commit", never):
         wid = register(rig, rm, one("a"), one("c"), new("n"))
         read, notes = [], []
 
@@ -334,8 +334,15 @@ def test_instruction():
                              checkout_ok=True)
     check("런처와 같은 글자", S1.WORK_TICKET_INSTRUCTION == runner.WORK_TICKET_INSTRUCTION
           and runner.WORK_TICKET_INSTRUCTION.isascii())
-    check("뒤쪽 규칙이 같다", runner.WORK_TICKET_INSTRUCTION.endswith(
-        runner.INSTRUCTION[runner.INSTRUCTION.index("Do not run any git command"):]))
+    check("git 금지와 끝 표시가 있다", "Do not run any git command" in runner.WORK_TICKET_INSTRUCTION
+          and "RESULT: DONE" in runner.WORK_TICKET_INSTRUCTION)
+    for refused in (lambda: S1.build_argv(Path("/t"), ["pkg/a.py"], mode="codex"),
+                    lambda: runner.worker_command(facts, "t", ["pkg/a.py"], mode="codex")):
+        try:
+            refused()
+            check("티켓 번호 없이는 지시를 만들지 않는다", False, "만들었다")
+        except (ValueError, TypeError):
+            check("티켓 번호 없이는 지시를 만들지 않는다", True)
     cmd = runner.worker_command(facts, "t", ["pkg/a.py"], mode="codex", ticket_id=7)
     check("codex 는 티켓 도구만 승인", all(f".tools.{t}.approval_mode" in cmd for t in bundle.WORK_TICKET_TOOLS)
           and cmd.count("approval_mode") == len(bundle.WORK_TICKET_TOOLS), cmd)

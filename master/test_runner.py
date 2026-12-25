@@ -52,45 +52,6 @@ def _facts(host="192.168.0.43", *, role="worker", os_="linux", claude="2.1",
     return f
 
 
-# ── 판정 읽기 — fail-closed ──────────────────────────────────────────────────
-
-def test_parse() -> None:
-    good = "작업했다\nATTEMPT: attempt/t1/bc250/20260809\nHEAD: " + SHA + "\nRESULT: DONE\n"
-    r = R.parse_result(good)
-    check("정상 판정을 읽는다", r.ok and r.submittable, r.summary)
-    check("브랜치를 싣는다", r.branch == "attempt/t1/bc250/20260809", r.branch)
-    check("커밋을 싣는다", r.head == SHA, r.head)
-
-    check("CRLF 도 읽는다", R.parse_result(good.replace("\n", "\r\n")).submittable)
-
-    # [중요] 산문을 성공으로 읽어주면 큐에 거짓 완료가 쌓인다
-    prose = "다 했습니다! 성공적으로 완료했습니다. SUCCESS\n"
-    p = R.parse_result(prose)
-    check("[중요] 산문은 성공이 아니다", not p.ok and p.status == R.BLOCKED, p.summary)
-    check("왜 떨어졌는지 말한다", "RESULT" in p.reason, p.reason)
-
-    check("[중요] 빈 출력은 BLOCKED", not R.parse_result("").ok)
-    check("빈 출력 사유를 적는다", "비었다" in R.parse_result("").reason)
-
-    # [중요] 마지막 줄이 아니면 그 뒤에 무슨 일이 더 있었다는 뜻이다
-    late = "RESULT: DONE\n그런데 push 에 실패했습니다\n"
-    check("[중요] RESULT 가 마지막 줄이 아니면 BLOCKED", not R.parse_result(late).ok,
-          R.parse_result(late).summary)
-
-    # [중요] DONE 인데 제출할 근거가 없다
-    bare = "RESULT: DONE\n"
-    b = R.parse_result(bare)
-    check("[중요] ATTEMPT/HEAD 없는 DONE 은 제출 불가", b.ok and not b.submittable, b.summary)
-    check("그 사유를 적는다", "근거가 없다" in b.reason, b.reason)
-
-    blk = "이유: 컴파일 툴체인이 없다\nRESULT: BLOCKED\n"
-    r2 = R.parse_result(blk)
-    check("BLOCKED 를 그대로 읽는다", r2.status == R.BLOCKED and not r2.ok)
-    check("꼬리를 남긴다 (사람이 볼 근거)", "툴체인" in r2.tail, r2.tail[:40])
-
-    check("소문자 result 는 안 받는다", not R.parse_result("result: done\n").ok)
-
-
 # ── 워커 선택 ────────────────────────────────────────────────────────────────
 
 def test_pick() -> None:
@@ -122,22 +83,21 @@ def test_pick() -> None:
 
 def test_command() -> None:
     # [중요] 한글을 명령줄에 실으면 워커 콘솔 cp949 에서 깨진다 (리포트 11 실측)
-    check("[중요] 지시문은 ASCII 다", R.INSTRUCTION.isascii(), R.INSTRUCTION[:60])
+    check("[중요] 지시문은 ASCII 다", R.WORK_TICKET_INSTRUCTION.isascii(), R.WORK_TICKET_INSTRUCTION[:60])
 
-    c = R.worker_command(_facts(), "t1")
+    c = R.worker_command(_facts(), "t1", ticket_id=7)
     check("체크아웃으로 이동한다", "/home/sim/trunk/ModularStage" in c, c)
     check("스킬을 지목한다", "ax-work" in c)
-    # 🔴 정본 ⑸ (2026-09-02) — 지시서는 파일이 아니라 **골조 주석**이고, git 은 워커의 LLM 이
-    #    만지지 않는다(`wcommit` 이 결정적으로 한다). 그래서 셋을 잰다:
+    # 지시서는 하위 티켓이고, git 은 워커의 LLM 이 만지지 않는다(`wcommit` 이 결정적으로 한다)
     check("[중요] 매니페스트 경로를 주지 않는다", "manifest.md" not in c, c)
-    check("[중요] 골조 주석을 읽으라고 한다", "[DOC]" in c and "[PSEUDO]" in c, c)
+    check("[중요] 티켓을 읽으라고 한다", "ticket 7," in c and "work_get_ticket" in c and "[PSEUDO]" not in c, c)
     check("[중요] git 을 금지한다", "Do not run any git command" in c, c)
     check("판정 마커를 요구한다", "RESULT: DONE" in c, c)
     check("승인을 연다 (사용자 결정)", "--dangerously-skip-permissions" in c)
     check("명령 전체가 ASCII", c.isascii(), c[:80])
 
     cw = R.worker_command(_facts("192.168.0.2", os_="windows",
-                                        path="C:\\Users\\janus\\ModularStage"), "t1")
+                                        path="C:\\Users\\janus\\ModularStage"), "t1", ticket_id=7)
     check("윈도우는 cd /d 를 쓴다", "cd /d" in cw, cw[:50])
     # [중요] 경로를 코드에 박으면 예전처럼 '다른 머신 경로' 사고가 난다
     check("[중요] 경로는 레지스트리 값이다", "C:\\Users\\janus\\ModularStage" in cw, cw[:60])
@@ -151,7 +111,7 @@ def test_codex_windows_sandbox() -> None:
     로만 보인다. 라이브에서 `.2` 조각 2건이 그렇게 죽었다(`.43` 은 같은 파견에서 2/2).
     """
     win = R.worker_command(_facts("192.168.0.2", os_="windows",
-                                  path="C:\\trunk\\NS"), "t1", mode="codex")
+                                  path="C:\\trunk\\NS"), "t1", mode="codex", ticket_id=7)
     check("🔴 윈도우 워커는 샌드박스를 못 박는다",
           'windows.sandbox="unelevated"' in win, win[:160])
     check("  stdin 을 막는다 (tty 가 없다)", "< NUL" in win, win[-40:])
@@ -159,7 +119,7 @@ def test_codex_windows_sandbox() -> None:
     check("  네트워크는 연다 (레인 위임이 브로커 HTTP 다)",
           "sandbox_workspace_write.network_access=true" in win, win[:160])
 
-    lin = R.worker_command(_facts("192.168.0.43"), "t1", mode="codex")
+    lin = R.worker_command(_facts("192.168.0.43"), "t1", mode="codex", ticket_id=7)
     # [주의] Linux 도 같은 스키마로 파싱은 하지만 **쓰지 않는다** — 안 쓰는 손잡이는 안 보낸다
     check("[주의] 리눅스 워커에는 안 싣는다", "windows.sandbox" not in lin, lin[:160])
     check("  리눅스는 /dev/null 로 막는다", "< /dev/null" in lin, lin[-40:])
@@ -174,7 +134,7 @@ def test_codex_linux_agy_writable_root() -> None:
     root = 'sandbox_workspace_write.writable_roots=["/home/sim/.gemini/antigravity-cli"]'
     f = _facts("192.168.0.43", path="/t/NS")
     f.home = "/home/sim/"
-    lin = R.worker_command(f, "t1", mode="codex")
+    lin = R.worker_command(f, "t1", mode="codex", ticket_id=7)
     check("🔴 리눅스 + home → agy 상태 폴더를 writable_roots 로 연다 (끝 / 정리)",
           f"-c '{root}'" in lin, lin[:400])
     check("  쓰기는 여전히 작업공간으로 묶는다", "-s workspace-write" in lin, lin[:160])
@@ -184,16 +144,16 @@ def test_codex_linux_agy_writable_root() -> None:
 
     fw = _facts("192.168.0.2", os_="windows", path="C:\\trunk\\NS")
     fw.home = "C:\\Users\\janus"
-    win = R.worker_command(fw, "t1", mode="codex")
+    win = R.worker_command(fw, "t1", mode="codex", ticket_id=7)
     check("[주의] 윈도우는 싣지 않는다 (#764 세션 1 중계)", "writable_roots" not in win, win[:300])
     check("  윈도우 unelevated 못박기는 그대로", 'windows.sandbox="unelevated"' in win)
 
     f0 = _facts("192.168.0.43", path="/t/NS")
     f0.home = ""
-    lin0 = R.worker_command(f0, "t1", mode="codex")
+    lin0 = R.worker_command(f0, "t1", mode="codex", ticket_id=7)
     check("[주의] home 을 모르면 경로를 지어내지 않는다", "writable_roots" not in lin0, lin0[:300])
 
-    cl = R.worker_command(f, "t1", mode="claude")
+    cl = R.worker_command(f, "t1", mode="claude", ticket_id=7)
     check("[중요] claude 모드에는 영향이 없다", "writable_roots" not in cl, cl[:200])
 
 
@@ -274,62 +234,17 @@ def test_beater() -> None:
     check("beat 가 없으면 스레드를 안 띄운다", True)
 
 
-# ── 전체 한 건 ───────────────────────────────────────────────────────────────
-
-def test_run_task() -> None:
-    good = f"ATTEMPT: attempt/t1/bc250/1\nHEAD: {SHA}\nRESULT: DONE\n"
-    calls = []
-
-    def writer(facts, rel, content, *, base="home"):
-        calls.append(("write", rel))
-        return rel
-
-    def runner(facts, cmd, timeout):
-        calls.append(("run", timeout))
-        return 0, good
-
-    r = R.run_task(_facts(), "t1", runner=runner, timeout=77)
-    # [중요] 배달 단계가 없어졌다 (매니페스트 철거 2026-09-02) — 실행 한 번만 돈다
-    check("실행만 돈다 (배달 없음)", [c[0] for c in calls] == ["run"], str(calls))
-    check("타임아웃을 넘긴다", calls[0][1] == 77)
-    check("성공을 제출 가능으로 본다", r.submittable, r.summary)
-
-    # [중요] 워커는 DONE 이라는데 껍데기가 실패했다
-    r2 = R.run_task(_facts(), "t1", runner=lambda f, c, t: (255, good))
-    check("[중요] ssh 실패면 DONE 이라도 BLOCKED", not r2.ok and "rc=255" in r2.reason, r2.summary)
-
-    r3 = R.run_task(_facts(), "t1", runner=lambda f, c, t: (255, "죽었다"))
-    check("실패 + 마커 없음도 BLOCKED", not r3.ok, r3.summary)
-    check("두 사유가 다 남는다", "rc=255" in r3.reason and "RESULT" in r3.reason, r3.reason)
-
-
-
-
-# ── 큐 배선 — [중요] 집었으면 반드시 놓는다 ──────────────────────────────────────
+# ── 큐 배선 ──────────────────────────────────────
 
 class _Api:
-    """큐를 흉내낸다. 부른 순서를 남긴다 — 순서가 계약의 일부다."""
+    """큐를 흉내낸다. 부른 것을 남긴다."""
 
-    def __init__(self, task=None, fail_on=""):
-        self.task, self.fail_on, self.calls = task, fail_on, []
+    def __init__(self):
+        self.calls = []
 
     def __call__(self, method, path, payload=None, *, timeout=20):
         self.calls.append((method, path, payload))
-        if self.fail_on and self.fail_on in path:
-            raise R.QueueError("큐가 거부했다")
-        if path.endswith("/claim"):
-            return self.task
         return {"ok": True}
-
-    @property
-    def paths(self):
-        return [p for _, p, _ in self.calls]
-
-
-def _paths_stub():
-    class P:
-        name = "ModularStage"
-    return P()
 
 
 def test_queue_calls() -> None:
@@ -340,7 +255,7 @@ def test_queue_calls() -> None:
     R.claim("w1", ["ue5"], work_id="W1", api=api)
     check("지정 work 를 claim 에 전달한다", api.calls[-1][2]["work_id"] == "W1")
 
-    out = R.parse_result(f"ATTEMPT: a/b\nHEAD: {SHA}\nRESULT: DONE\n")
+    out = R.Outcome(status=R.DONE, branch="a/b", head=SHA, tail="다 했다")
     R.submit("t1", out, epoch=7, api=api)
     body = api.calls[-1][2]
     check("submit 이 브랜치·커밋을 싣는다", body["branch"] == "a/b" and body["head_commit"] == SHA)
@@ -357,83 +272,10 @@ def test_queue_calls() -> None:
 
     # [중요] 근거 없는 결과를 제출하려 하면 막는다
     try:
-        R.submit("t1", R.parse_result("RESULT: DONE\n"), api=api)
+        R.submit("t1", R.Outcome(status=R.DONE), api=api)
         check("[중요] 제출 불가한 결과는 막는다", False, "그대로 보냈다")
     except R.QueueError as e:
         check("[중요] 제출 불가한 결과는 막는다", "제출 불가" in str(e), str(e)[:50])
-
-
-def test_run_once_happy() -> None:
-    if True:
-        api = _Api(task={"task_id": "t1", "work_id": "w1", "epoch": 3, "target_file": "Source/X.cpp", "header_file": "Source/X.h"})
-        good = f"ATTEMPT: attempt/t1/bc250/1\nHEAD: {SHA}\nRESULT: DONE\n"
-        r = R.run_once(_paths_stub(), clean=None, facts=[_facts()], api=api,
-                       runner=lambda f, c, t: (0, good))
-        check("한 건이 끝까지 간다", r["submitted"] == "submit", str(r))
-        check("claim → submit 순서",
-              api.paths[0].endswith("/claim") and api.paths[-1].endswith("/submit"), str(api.paths))
-        check("태스크 id 를 들고 나온다", r["task"] == "t1")
-
-
-def test_run_once_returns_the_task() -> None:
-    if True:
-        # BLOCKED — 반납해야 한다
-        api = _Api(task={"task_id": "t2", "work_id": "w1", "epoch": 1, "target_file": "Source/X.cpp", "header_file": "Source/X.h"})
-        r = R.run_once(_paths_stub(), clean=None, facts=[_facts()], api=api,
-                       runner=lambda f, c, t: (0, "RESULT: BLOCKED\n"))
-        check("[중요] BLOCKED 는 반납한다", r["submitted"] == "submit-fail", str(r))
-        check("submit-fail 로 갔다", api.paths[-1].endswith("/submit-fail"), str(api.paths))
-
-        # [중요] 파견 도중 예외 — 집은 채로 죽으면 리스 1200초를 태운다
-        api2 = _Api(task={"task_id": "t3", "work_id": "w1", "epoch": 1, "target_file": "Source/X.cpp", "header_file": "Source/X.h"})
-        try:
-            R.run_once(_paths_stub(), clean=None, facts=[_facts()], api=api2,
-                       runner=lambda f, c, t: (_ for _ in ()).throw(RuntimeError("SSH 폭발")))
-            check("[중요] 예외는 삼키지 않는다", False, "조용히 넘어갔다")
-        except RuntimeError:
-            check("[중요] 예외는 삼키지 않는다", True)
-        check("[중요] 예외가 나도 태스크를 반납한다",
-              any(p.endswith("/submit-fail") for p in api2.paths), str(api2.paths))
-
-
-def test_run_once_guards() -> None:
-    from unittest.mock import patch
-
-    # [중요] 워커가 없으면 claim 조차 하지 않는다 — 집어놓고 못 돌리는 게 더 나쁘다
-    api = _Api(task={"task_id": "t4", "work_id": "w1", "target_file": "Source/X.cpp", "header_file": "Source/X.h"})
-    r = R.run_once(_paths_stub(), clean=None, facts=[_facts(role="requester")], api=api)
-    check("[중요] 워커가 없으면 claim 하지 않는다", not api.calls and r["task"] is None, str(api.paths))
-    check("왜 안 했는지 말한다", "집어놓고" in r.get("note", ""), r.get("note", ""))
-
-    api2 = _Api(task=None)
-    with patch("master.work.conductor_auth.check_claude_auth", return_value={"ok": True, "reason": ""}):
-        r2 = R.run_once(_paths_stub(), clean=None, facts=[_facts()], api=api2)
-    check("집을 게 없으면 조용히 끝난다", r2["task"] is None and "없다" in r2["note"], str(r2))
-
-    # `#1435` — 로그인이 풀린 워커뿐이면 집지 않는다
-    api3 = _Api(task={"task_id": "t5", "work_id": "w1", "target_file": "Source/X.cpp"})
-    with patch("master.work.conductor_auth.check_claude_auth", return_value={"ok": False, "reason": "로그인 필요"}):
-        r3 = R.run_once(_paths_stub(), clean=None, facts=[_facts()], api=api3)
-    check("로그인이 풀린 워커에는 맡기지 않는다", not api3.calls and "로그인 필요" in r3["picked"], str(r3))
-
-
-
-def test_result_asymmetry() -> None:
-    """[중요] 관대함은 **안전한 판정 쪽으로만** 연다 (실측 2026-08-09)."""
-    r = R.parse_result("작업 중단\nRESULT: BLOCKED — 워킹트리가 더럽다\n")
-    check("사유가 붙은 BLOCKED 는 받는다", r.status == R.BLOCKED and not r.ok, r.summary)
-    check("[중요] 그 사유를 살려낸다", "워킹트리가 더럽다" in r.reason, r.reason)
-
-    # [중요] 반대 방향으로는 열지 않는다 — 거짓 완료가 큐에 쌓인다
-    d = R.parse_result(f"ATTEMPT: a/b\nHEAD: {SHA}\nRESULT: DONE — 아마 됐을 것이다\n")
-    check("[중요] 사유가 붙은 DONE 은 받지 않는다", not d.ok, d.summary)
-
-    bare = R.parse_result("RESULT: BLOCKED\n")
-    check("맨 BLOCKED 도 여전히 받는다", bare.status == R.BLOCKED)
-
-    noreason = R.parse_result("RESULT: BLOCKED —\n")
-    check("사유가 비면 그렇게 적는다", "적지 않았다" in noreason.reason, noreason.reason)
-
 
 
 def test_pick_skips_dirty() -> None:
@@ -463,26 +305,23 @@ def test_json_usage() -> None:
     """[중요] 계측이 없는 것과 작업이 실패한 것은 다르다 (--output-format json)."""
     import json as _j
     blob = _j.dumps({
-        "result": f"ATTEMPT: a/b\nHEAD: {SHA}\nRESULT: DONE",
+        "result": "RESULT: DONE",
         "total_cost_usd": 0.42, "num_turns": 7, "duration_api_ms": 1234,
         "usage": {"input_tokens": 11, "output_tokens": 22,
                   "cache_creation_input_tokens": 3000, "cache_read_input_tokens": 4000}})
-    r = R.parse_result(blob)
-    check("json 안의 마커를 읽는다", r.submittable, r.summary)
+    body, meta = R._unwrap(blob)
+    r = R.Outcome(usage=meta)
+    check("json 안의 본문을 읽는다", body == "RESULT: DONE", body)
     check("비용을 잡는다", abs(r.cost_usd - 0.42) < 1e-9, str(r.cost_usd))
     # [중요] 캐시가 비용을 지배한다 — 뭉치지 않고 넷으로 본다
     check("토큰을 넷으로 나눠 준다", r.tokens == (11, 22, 3000, 4000), str(r.tokens))
     check("턴 수도 남는다", r.usage.get("num_turns") == 7, str(r.usage)[:60])
 
-    # [중요] 텍스트로 떨어져도 판정은 그대로 — 계측만 비는 것이다
-    txt = R.parse_result(f"ATTEMPT: a/b\nHEAD: {SHA}\nRESULT: DONE\n")
-    check("[중요] json 이 아니어도 실패가 아니다", txt.submittable, txt.summary)
-    check("계측만 빈다", txt.usage == {} and txt.cost_usd == 0.0, str(txt.usage))
+    # [중요] 텍스트로 떨어져도 본문은 그대로 — 계측만 비는 것이다
+    for raw in ("RESULT: DONE", '{"result": 이건깨진json'):
+        check(f"json 이 아니면 계측만 빈다: {raw}", R._unwrap(raw) == (raw, {}), str(R._unwrap(raw)))
 
-    bad = R.parse_result('{"result": 이건깨진json')
-    check("깨진 json 은 텍스트로 다룬다", not bad.ok and bad.usage == {}, bad.summary)
-
-    cmd = R.worker_command(_facts(), "t1")
+    cmd = R.worker_command(_facts(), "t1", ticket_id=7)
     check("[중요] 명령에 --output-format json 이 있다", "--output-format json" in cmd, cmd[:90])
 
 
@@ -502,23 +341,22 @@ def test_codex_mcp_approval() -> None:
     for host, win in (("192.168.0.2", True), ("192.168.0.43", False)):
         cmd = R.worker_command(_facts(host, os_=("windows" if win else "linux"),
                                       path=("C:\\trunk\\NS" if win else "/t/NS")),
-                               "t1", mode="codex")
-        check(f"  {host}: 도구마다 승인 플래그가 실린다",
-              all(f".tools.{n}.approval_mode" in cmd for n in names if n not in B.WORK_TICKET_TOOLS)
-              and cmd.count("approval_mode") == len(names) - len(B.WORK_TICKET_TOOLS), str(cmd.count("approval_mode")))
-        check(f"  {host}: 티켓 없는 파견에는 티켓 도구 승인이 안 실린다 (#1386 명령 길이)",
-              set(B.WORK_TICKET_TOOLS) < set(names) and not any(n in cmd for n in B.WORK_TICKET_TOOLS))
+                               "t1", mode="codex", ticket_id=7)
+        check(f"  {host}: 티켓 도구마다 승인 플래그가 실리고 다른 도구는 안 실린다 (#1386 명령 길이)",
+              set(B.WORK_TICKET_TOOLS) < set(names)
+              and all(f".tools.{n}.approval_mode" in cmd for n in B.WORK_TICKET_TOOLS)
+              and cmd.count("approval_mode") == len(B.WORK_TICKET_TOOLS), str(cmd.count("approval_mode")))
         check(f"  {host}: 종전 플래그가 살아 있다 (network_access)",
               "network_access=true" in cmd)
         # [주의] `--approve-for-me` 는 승인 경로에 LLM 자동 검토를 넣는다 — 결정론 원칙과 어긋난다
         check(f"  {host}: `--approve-for-me` 를 쓰지 않는다", "--approve-for-me" not in cmd)
 
     win_cmd = R.worker_command(_facts("192.168.0.2", os_="windows", path="C:\\trunk\\NS"),
-                               "t1", mode="codex")
+                               "t1", mode="codex", ticket_id=7)
     check("🔴 [주의] Windows 의 `unelevated` 못박기가 승인 플래그에 밀려나지 않았다",
           'windows.sandbox="unelevated"' in win_cmd)
     # lane/claude 모드는 MCP 승인과 무관하다 — 섞이면 안 된다
-    cl = R.worker_command(_facts("192.168.0.43", path="/t/NS"), "t1", mode="claude")
+    cl = R.worker_command(_facts("192.168.0.43", path="/t/NS"), "t1", mode="claude", ticket_id=7)
     check("[중요] claude 모드에는 codex 승인 플래그가 안 붙는다", "approval_mode" not in cl)
 
 
@@ -543,19 +381,19 @@ def test_dispatch_is_not_a_consent_prompt() -> None:
 
     🔴 그래서 원천은 **지시문 하나뿐이다** — 마스터가 만들고, 파견마다 나가고, 모델이 무조건 읽는다.
     """
-    check("[중요] 파견임을 지시문이 선언한다", "dispatched work" in R.INSTRUCTION, R.INSTRUCTION)
-    check("[중요] 승인이 이미 났다고 말한다", "already approved" in R.INSTRUCTION)
-    check("[중요] 묻지 말라고 말한다", "Do not ask for approval" in R.INSTRUCTION)
-    check("계획 제출도 막는다", "do not propose a plan" in R.INSTRUCTION)
+    check("[중요] 파견임을 지시문이 선언한다", "dispatched work" in R.WORK_TICKET_INSTRUCTION, R.WORK_TICKET_INSTRUCTION)
+    check("[중요] 승인이 이미 났다고 말한다", "already approved" in R.WORK_TICKET_INSTRUCTION)
+    check("[중요] 묻지 말라고 말한다", "Do not ask for approval" in R.WORK_TICKET_INSTRUCTION)
+    check("계획 제출도 막는다", "do not propose a plan" in R.WORK_TICKET_INSTRUCTION)
 
-    c = R.worker_command(_facts(), "t1")
+    c = R.worker_command(_facts(), "t1", ticket_id=7)
     check("실제 명령줄에 실린다", "Do not ask for approval" in c, c[:120])
 
 
 def test_instruction_forbids_python_runs() -> None:
     """🔴 `#695` P4 — Python 조각도 서버·프로그램·테스트를 돌리지 않는다(UE 빌드 금지와 같은 문장)."""
     for s in ("do not start servers", "run the program or run tests", "Do not run UE5 builds"):
-        check(f"지시문이 말한다: {s}", s in R.INSTRUCTION, R.INSTRUCTION[:80])
+        check(f"지시문이 말한다: {s}", s in R.WORK_TICKET_INSTRUCTION, R.WORK_TICKET_INSTRUCTION[:80])
 
 
 def test_session1_instruction_matches() -> None:
@@ -570,11 +408,11 @@ def test_session1_instruction_matches() -> None:
     ns: dict = {}
     exec(compile(ast.Module(body=[n for n in ast.parse(src.read_text()).body
                                   if isinstance(n, ast.Assign)
-                                  and getattr(n.targets[0], "id", "") == "INSTRUCTION"],
+                                  and getattr(n.targets[0], "id", "") == "WORK_TICKET_INSTRUCTION"],
                             type_ignores=[]), str(src), "exec"), ns)
-    check("[중요] 세션1 런처가 지시문을 갖는다", "INSTRUCTION" in ns, sorted(ns))
-    check("🔴 [중요] 마스터 지시문과 글자까지 같다", ns.get("INSTRUCTION") == R.INSTRUCTION,
-          f"launcher={ns.get('INSTRUCTION', '')[:80]!r}\nmaster={R.INSTRUCTION[:80]!r}")
+    check("[중요] 세션1 런처가 지시문을 갖는다", "WORK_TICKET_INSTRUCTION" in ns, sorted(ns))
+    check("🔴 [중요] 마스터 지시문과 글자까지 같다", ns.get("WORK_TICKET_INSTRUCTION") == R.WORK_TICKET_INSTRUCTION,
+          f"launcher={ns.get('WORK_TICKET_INSTRUCTION', '')[:80]!r}\nmaster={R.WORK_TICKET_INSTRUCTION[:80]!r}")
 
 
 def test_self_repo_note() -> None:
@@ -595,9 +433,9 @@ def test_self_repo_note() -> None:
     orig = R.self_repo_mounted
     try:
         R.self_repo_mounted = lambda active=None: True
-        on = R.worker_command(_facts(), "t1", ["a.py"])
+        on = R.worker_command(_facts(), "t1", ["a.py"], ticket_id=7)
         R.self_repo_mounted = lambda active=None: False
-        off = R.worker_command(_facts(), "t1", ["a.py"])
+        off = R.worker_command(_facts(), "t1", ["a.py"], ticket_id=7)
     finally:
         R.self_repo_mounted = orig
     check("  자기 저장소면 지시문에 들어간다", "AX master's own repository" in on)
@@ -605,8 +443,8 @@ def test_self_repo_note() -> None:
     import importlib.util
     spec = importlib.util.spec_from_file_location("_s1", src)
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-    a_on = m.build_argv(Path("."), ["a.py"], (), self_repo=True)[-1]
-    a_off = m.build_argv(Path("."), ["a.py"], ())[-1]
+    a_on = m.build_argv(Path("."), ["a.py"], (), self_repo=True, work_ticket_id=7)[-1]
+    a_off = m.build_argv(Path("."), ["a.py"], (), work_ticket_id=7)[-1]
     check("  세션1 런처도 self_repo 참일 때만 붙인다",
           a_on.endswith(R.SELF_REPO_NOTE) and "own repository" not in a_off)
 
@@ -761,10 +599,10 @@ def test_worker_does_not_build() -> None:
     `.2` 의 codex 지휘자가 본문을 채운 직후 스스로 `Build.bat NSEditor …` 를 돌렸고, 샌드박스 안에서
     UnrealBuildTool 이 시작하자마자 두 번 죽어 오류 창이 7분을 붙잡았다. 원전 워커는 빌드하지 않는다.
     """
-    check("🔴 [중요] 지시문이 빌드를 금지한다", "Do not run UE5 builds" in R.INSTRUCTION, R.INSTRUCTION)
-    check("  빌드 판정이 누구 몫인지 말한다", "done later by the requester" in R.INSTRUCTION)
-    check("  [중요] ASCII 만이다 (워커 콘솔에서 깨지지 않는다)", R.INSTRUCTION.isascii())
-    c = R.worker_command(_facts(), "t1")
+    check("🔴 [중요] 지시문이 빌드를 금지한다", "Do not run UE5 builds" in R.WORK_TICKET_INSTRUCTION, R.WORK_TICKET_INSTRUCTION)
+    check("  빌드 판정이 누구 몫인지 말한다", "done later by the requester" in R.WORK_TICKET_INSTRUCTION)
+    check("  [중요] ASCII 만이다 (워커 콘솔에서 깨지지 않는다)", R.WORK_TICKET_INSTRUCTION.isascii())
+    c = R.worker_command(_facts(), "t1", ticket_id=7)
     check("실제 명령줄에 실린다", "Do not run UE5 builds" in c, c[:160])
 
     # [중요] **`.2` 의 실제 출력이다** (조각 ed833ab2 · out.txt). 지어낸 문자열이 아니다.
@@ -1313,11 +1151,11 @@ def test_instruction_asks_delegation() -> None:
                "file size is not a reason to delegate", "not delegating is not a failure",
                "write their bodies yourself - do not delegate body drafts",
                ".agents/skills/ax-work/SKILL.md", ".ax/config.json",
-               "will not list them; open them directly",
+               "will not list them",
                "list what you delegated", ".agy-work/out/"):
-        check(f"지시문이 말한다: {s_}", s_ in R.INSTRUCTION, R.INSTRUCTION[:80])
-    check("  여전히 ASCII", R.INSTRUCTION.isascii())
-    check("  본문 초안 위임 문장이 없다 (#784)", "Delegate bulk body drafts" not in R.INSTRUCTION)
+        check(f"지시문이 말한다: {s_}", s_ in R.WORK_TICKET_INSTRUCTION, R.WORK_TICKET_INSTRUCTION[:80])
+    check("  여전히 ASCII", R.WORK_TICKET_INSTRUCTION.isascii())
+    check("  본문 초안 위임 문장이 없다 (#784)", "Delegate bulk body drafts" not in R.WORK_TICKET_INSTRUCTION)
 
 
 def test_delegation_failure_blocks() -> None:
@@ -1328,10 +1166,10 @@ def test_delegation_failure_blocks() -> None:
                "if every backend you tried fails, do not do that work yourself",
                "keep the raw response files in .agy-work/out/", "state each backend, exit code and error",
                "stop with RESULT: BLOCKED", "not enabled in .ax/config.json is not a failure"):
-        check(f"지시문이 말한다: {s_}", s_ in R.INSTRUCTION, R.INSTRUCTION[:80])
+        check(f"지시문이 말한다: {s_}", s_ in R.WORK_TICKET_INSTRUCTION, R.WORK_TICKET_INSTRUCTION[:80])
     check("[중요] 옛 「직접 하라」 문구가 없다",
-          "do that work yourself - it is not a reason to stop" not in R.INSTRUCTION)
-    check("  여전히 ASCII", R.INSTRUCTION.isascii())
+          "do that work yourself - it is not a reason to stop" not in R.WORK_TICKET_INSTRUCTION)
+    check("  여전히 ASCII", R.WORK_TICKET_INSTRUCTION.isascii())
     src = (Path(__file__).resolve().parents[1] / "client" / "runtime"
            / "session1_conductor.py").read_text(encoding="utf-8")
     check("[중요] 세션1 사본도 같은 문구다", "stop with RESULT: BLOCKED" in src
@@ -1622,7 +1460,7 @@ def test_claude_auth_runtime() -> None:
     raw = "Failed to authenticate: OAuth session expired and could not be refreshed"
     with patch("master.work.conductor_auth.check_claude_auth", return_value={"ok": False, "reason": "검사 저장 경로 확인 필요"}), \
          patch.object(R.bundle, "_ssh") as ssh:
-        rc, out = R.run_worker(_facts(), "t1")
+        rc, out = R.run_worker(_facts(), "t1", ticket=(7, "g"))
         check("인증 사전 검사 실패는 실제 실행을 막는다", rc == 1 and not ssh.called)
         check("검사 실패 원인과 고정 표식 보존", "AX_CLAUDE_AUTH_FAILED" in out and "저장 경로" in out)
     for process_rc, output in ((1, raw), (1, '{"result":"' + raw + '"}' + "x" * 500),
@@ -1630,41 +1468,41 @@ def test_claude_auth_runtime() -> None:
         with patch("master.work.conductor_auth.check_claude_auth", return_value={"ok": True}), \
              patch("master.work.conductor_auth.invalidate_claude_auth", return_value={"ok": False}) as invalidate, \
              patch.object(R, "_ssh_stoppable", return_value=(process_rc, output)) as ssh:
-            rc, out = R.run_worker(_facts(), "t1")
+            rc, out = R.run_worker(_facts(), "t1", ticket=(7, "g"))
             check("실제 OAuth 실패는 정상 캐시를 무효화", rc == 1 and invalidate.call_count == 1)
             check("stderr 회수와 마지막300자 인증 표식 보존",
                   ssh.call_args.args[2].endswith(" 2>&1") and "AX_CLAUDE_AUTH_FAILED" in out[-300:])
     with patch("master.work.conductor_auth.check_claude_auth", return_value={"ok": True}), \
          patch("master.work.conductor_auth.invalidate_claude_auth") as invalidate, \
          patch.object(R, "_ssh_stoppable", return_value=(0, "authenticate 기능 구현\nRESULT: DONE")):
-        rc, out = R.run_worker(_facts(), "t1")
+        rc, out = R.run_worker(_facts(), "t1", ticket=(7, "g"))
         check("일반 인증 코드 설명은 오탐 없음", rc == 0 and not invalidate.called)
     with patch("master.work.conductor_auth.check_claude_auth") as check_auth:
-        R.run_worker(_facts(), "t1", runner=lambda *a: (0, "RESULT: DONE"))
+        R.run_worker(_facts(), "t1", runner=lambda *a: (0, "RESULT: DONE"), ticket=(7, "g"))
         check("주입 runner는 실 워커 인증 경로 호출 없음", not check_auth.called)
     check("실측 OAuth 오류는 agent notes에 추출", any(raw in note for note in R.agent_report(raw, rc=1)))
 
 
 # 🔴 `#832` — 리눅스 워커(`.43`)는 **바이트까지 그대로**여야 한다 (사용자 2026-10-18).
-#    아래 해시는 `#832` 변경 **전** 의 `worker_command` 출력에서 잰 값이다(파일 2 · 승인 플래그 고정).
-#    지시문(`INSTRUCTION`) 자체를 고치는 일감이면 이 값도 함께 갱신한다 — 그 외의 이유로 깨지면 회귀다.
+#    아래 해시는 옛 지시문을 지우기 **전**(`6eb2878f`) 코드의 티켓 태스크 명령에서 잰 값이다(`#1519` · 파일 2 ·
+#    승인 플래그 고정). 지시문(`WORK_TICKET_INSTRUCTION`) 자체를 고치는 일감이면 이 값도 함께 갱신한다 — 그 외의 이유로 깨지면 회귀다.
 LINUX_PINNED = {
-    ("claude", "/home/sim", False): "8b297ab67bd15726eb7388072155413eab9430290987f98c1149073a3a1045af",
-    ("claude", "/home/sim", True):  "79772a6f92a2d41a9e0944ab86a33adf4e0294ae6e57dba60b256d87597f39a1",
-    ("codex",  "/home/sim", False): "7b082f032f4d6b4a2945df1af83222b7de5428343efd3eff484ac20d5b2515bf",
-    ("codex",  "/home/sim", True):  "9650c94e13c66bc60af9e2fd23043053e74948f1ba8c13176f7755f1b3f97972",
-    ("claude", "", False):          "8b297ab67bd15726eb7388072155413eab9430290987f98c1149073a3a1045af",
-    ("claude", "", True):           "79772a6f92a2d41a9e0944ab86a33adf4e0294ae6e57dba60b256d87597f39a1",
-    ("codex",  "", False):          "3e7b4bf1bd2349dbd4ab4e1ecccb1a479d6b542c5e56d4126baaa58636b82e3b",
-    ("codex",  "", True):           "8ca174e3891bacebc528370ad765b78b7f607593be2c5c480cb037197a46aebe",
+    ("claude", "/home/sim", False): "56415ea12d2a67a62edf6fc0a8842e291238051a9a86237827b5ab44c8be5777",
+    ("codex", "/home/sim", False): "f4b9456e3a5f9004e914ecd4c3f21d0f49907cc0a8982d0e668ce0f47f634ed3",
+    ("claude", "/home/sim", True): "775332cd485b7a145949cb7d5ab8962cf03ece7c2799d3236e2be65dfc2845d0",
+    ("codex", "/home/sim", True): "bd9cd6f8e3729c98aeb0d584891676c27f82f1e8a5ad5755d98571c0e1e0ecc8",
+    ("claude", "", False): "56415ea12d2a67a62edf6fc0a8842e291238051a9a86237827b5ab44c8be5777",
+    ("codex", "", False): "021bc29669acc295c681306a361138b5ba8f8b7b316a352a05473862c8832cb7",
+    ("claude", "", True): "775332cd485b7a145949cb7d5ab8962cf03ece7c2799d3236e2be65dfc2845d0",
+    ("codex", "", True): "c9da3b28a49ed25a68e5ad085d69443c3ff5455435e0d3fe0729736e5e6a106e",
 }
 LINUX_PREFIX = {
     "claude": ('cd "/home/sim/trunk/ModularStage" && claude -p --output-format json '
-               '--dangerously-skip-permissions "Follow the ax-work skill.'),
+               '--dangerously-skip-permissions "Follow the ax-work skill, including its section 8'),
     "codex": ('cd "/home/sim/trunk/ModularStage" && codex exec --json -s workspace-write '
               '-c sandbox_workspace_write.network_access=true '
               '-c \'sandbox_workspace_write.writable_roots=["/home/sim/.gemini/antigravity-cli"]\' '
-              '-c FIXED_APPR -C "/home/sim/trunk/ModularStage" "Follow the ax-work skill.'),
+              '-c FIXED_APPR -C "/home/sim/trunk/ModularStage" "Follow the ax-work skill, including its section 8'),
 }
 
 
@@ -1678,7 +1516,7 @@ def test_linux_commands_pinned() -> None:
         for (mode, home, self_repo), want in LINUX_PINNED.items():
             f = SimpleNamespace(windows=False, path="/home/sim/trunk/ModularStage", home=home)
             with patch.object(R, "self_repo_mounted", lambda active=None, v=self_repo: v):
-                cmd = R.worker_command(f, "t1", files, mode=mode)
+                cmd = R.worker_command(f, "t1", files, mode=mode, ticket_id=7)
             got = hashlib.sha256(cmd.encode()).hexdigest()
             check(f"🔴 리눅스 {mode} 명령 바이트 동일 (home={home!r} · self_repo={self_repo})",
                   got == want, f"{got} {cmd[:200]!r}")
@@ -1701,9 +1539,9 @@ def test_linux_commands_pinned() -> None:
          patch.object(R, "_ssh_stoppable", return_value=(0, "RESULT: DONE")) as ssh:
         for mode in ("claude", "codex"):
             ssh.reset_mock()
-            rc, out = R.run_worker(lf, "t1", files=files, mode=mode)
+            rc, out = R.run_worker(lf, "t1", files=files, mode=mode, ticket=(7, "g"))
             sent = ssh.call_args.args[2]
-            want = R.worker_command(lf, "t1", files, mode=mode) + (" 2>&1" if mode == "claude" else "")
+            want = R.worker_command(lf, "t1", files, mode=mode, ticket_id=7) + (" 2>&1" if mode == "claude" else "")
             check(f"🔴 리눅스 run_worker {mode} — SSH 로 같은 명령", rc == 0 and sent == want, sent[-60:])
             check(f"  리눅스 {mode} 는 세션 1 을 부르지 않는다", not s1.called)
             check(f"  리눅스 {mode} SSH 대상 그대로", ssh.call_args.args[:2] == ("192.168.0.43", "sim"))
@@ -1735,7 +1573,7 @@ def test_session1_claude_master() -> None:
     with patch("master.work.conductor_auth.check_claude_auth",
                return_value={"ok": False, "reason": "캐시 실패"}), \
          patch.object(R, "run_worker_session1") as s1, patch.object(R.bundle, "_ssh") as ssh:
-        rc, out = R.run_worker(wf, "t1", files=["A.cpp"], mode="claude")
+        rc, out = R.run_worker(wf, "t1", files=["A.cpp"], mode="claude", ticket=(7, "g"))
         check("🔴 Windows claude 사전 검사 실패는 런처를 깨우지 않는다",
               rc == 1 and not s1.called and not ssh.called and "AX_CLAUDE_AUTH_FAILED" in out, out)
 
@@ -1745,42 +1583,39 @@ def test_session1_claude_master() -> None:
              patch("master.work.conductor_auth.invalidate_claude_auth", return_value={"ok": False}) as inv, \
              patch.object(R, "run_worker_session1", return_value=(prc, pout)) as s1, \
              patch.object(R.bundle, "_ssh") as ssh:
-            rc, out = R.run_worker(wf, "t1", files=["A.cpp"], mode="claude")
+            rc, out = R.run_worker(wf, "t1", files=["A.cpp"], mode="claude", ticket=(7, "g"))
             check(f"🔴 세션 1 claude OAuth 실패 판독 (rc={prc})",
                   rc == 1 and inv.call_count == 1 and "AX_CLAUDE_AUTH_FAILED" in out[-300:], out)
             check("  세션 1 에 mode=claude 로 간다 · SSH 직접 실행 없음",
                   s1.call_args.kwargs.get("mode") == "claude" and not ssh.called, str(s1.call_args))
 
-    # 정상 — 봉투 + 꼬리에서도 RESULT 를 읽는다
+    # 정상 — 봉투 + 꼬리에서도 본문을 읽는다
     env = _json.dumps({"type": "result", "is_error": False, "result": "구현했다\nRESULT: DONE",
                        "usage": {"input_tokens": 1}})
     with patch("master.work.conductor_auth.check_claude_auth", return_value={"ok": True}), \
          patch("master.work.conductor_auth.invalidate_claude_auth") as inv, \
          patch.object(R, "run_worker_session1", return_value=(0, env + tail)):
-        rc, out = R.run_worker(wf, "t1", files=["A.cpp"], mode="claude")
+        rc, out = R.run_worker(wf, "t1", files=["A.cpp"], mode="claude", ticket=(7, "g"))
         check("정상 claude 결과는 그대로 돌아온다", rc == 0 and out == env + tail and not inv.called)
-    o = R.parse_result(env + tail)
-    check("🔴 봉투 뒤 세션1 꼬리가 있어도 RESULT: DONE 을 읽는다", o.status == R.DONE, o.reason)
-    check("  계측(usage)도 읽는다", (o.usage or {}).get("usage") == {"input_tokens": 1}, str(o.usage))
-    o2 = R.parse_result(_json.dumps({"result": "x\nRESULT: BLOCKED"}) + tail)
-    check("  BLOCKED 도 읽는다", o2.status == R.BLOCKED, o2.reason)
+    body, meta = R._unwrap(env + tail)
+    check("🔴 봉투 뒤 세션1 꼬리가 있어도 본문을 읽는다", body == "구현했다\nRESULT: DONE", body)
+    check("  계측(usage)도 읽는다", meta.get("usage") == {"input_tokens": 1}, str(meta))
     known, calls = R.delegation_calls(env + tail)
     check("  중계 이벤트는 원문에 남아 위임 계측이 읽는다", bool(calls), str(calls))
     check("  오류 창 줄은 agent_report 가 뽑는다",
           any("오류 창 감지" in l for l in R.agent_report(env + tail, rc=0)))
-    o3 = R.parse_result(_json.dumps({"result": "RESULT: DONE"}) + "\nsomething else")
-    check("[주의] 꼬리가 세션1 줄이 아니면 봉투로 인정하지 않는다 (종전 판독)",
-          o3.status != R.DONE, o3.reason)
+    raw3 = _json.dumps({"result": "RESULT: DONE"}) + "\nsomething else"
+    check("[주의] 꼬리가 세션1 줄이 아니면 봉투로 인정하지 않는다 (종전 판독)", R._unwrap(raw3) == (raw3, {}))
 
     # codex 는 claude 인증을 거치지 않는다 — 종전 그대로
     with patch("master.work.conductor_auth.check_claude_auth") as ca, \
          patch.object(R, "run_worker_session1", return_value=(0, "RESULT: DONE")) as s1:
-        R.run_worker(wf, "t1", files=["A.cpp"], mode="codex")
+        R.run_worker(wf, "t1", files=["A.cpp"], mode="codex", ticket=(7, "g"))
         check("Windows codex — 세션 1 에 mode=codex · claude 인증 없음",
               s1.call_args.kwargs.get("mode") == "codex" and not ca.called, str(s1.call_args))
     with patch("master.work.conductor_auth.check_claude_auth") as ca, \
          patch.object(R, "run_worker_session1") as s1:
-        R.run_worker(wf, "t1", mode="claude", runner=lambda *a: (0, "RESULT: DONE"))
+        R.run_worker(wf, "t1", mode="claude", runner=lambda *a: (0, "RESULT: DONE"), ticket=(7, "g"))
         check("주입 runner 는 세션 1·인증 경로를 안 탄다", not s1.called and not ca.called)
 
 
@@ -1830,9 +1665,9 @@ def test_session1_launcher_claude_argv() -> None:
     try:
         for self_repo in (False, True):
             R.self_repo_mounted = lambda active=None, v=self_repo: v
-            cmd = R.worker_command(wf, "t1", ["Source/A.cpp", "Source/A.h"], mode="claude")
+            cmd = R.worker_command(wf, "t1", ["Source/A.cpp", "Source/A.h"], mode="claude", ticket_id=7)
             argv = L.build_argv(Path("E:/trunk/NS"), ["Source/A.cpp", "Source/A.h"],
-                                ["X=1"], self_repo=self_repo, mode="claude")
+                                ["X=1"], self_repo=self_repo, mode="claude", work_ticket_id=7)
             want = (f'cd /d "{wf.path}" && claude -p --output-format json '
                     f'--dangerously-skip-permissions "{argv[-1]}"')
             check(f"🔴 claude argv 의 플래그·지시문이 마스터 명령과 같다 (self_repo={self_repo})",
@@ -1841,15 +1676,15 @@ def test_session1_launcher_claude_argv() -> None:
                                                      "--dangerously-skip-permissions"] and len(argv) == 6,
                   str(argv[:5]))
             check("  지시문 = INSTRUCTION 조립 그대로",
-                  argv[-1] == L.INSTRUCTION.format(files="Source/A.cpp, Source/A.h")
+                  argv[-1] == L.WORK_TICKET_INSTRUCTION.format(files="Source/A.cpp, Source/A.h", issue_id=7)
                   + (" " + L.SELF_REPO_NOTE if self_repo else ""))
     finally:
         R.self_repo_mounted = orig
-    c_default = L.build_argv(Path("."), ["a.py"], ["X=1"])
-    c_codex = L.build_argv(Path("."), ["a.py"], ["X=1"], mode="codex")
+    c_default = L.build_argv(Path("."), ["a.py"], ["X=1"], work_ticket_id=7)
+    c_codex = L.build_argv(Path("."), ["a.py"], ["X=1"], mode="codex", work_ticket_id=7)
     check("기본(모드 없음) argv 는 codex 와 같다", c_default == c_codex and "exec" in c_codex, str(c_codex[:3]))
     check("  claude 는 codex 승인 -c 를 싣지 않는다",
-          "X=1" not in L.build_argv(Path("."), ["a.py"], ["X=1"], mode="claude"))
+          "X=1" not in L.build_argv(Path("."), ["a.py"], ["X=1"], mode="claude", work_ticket_id=7))
     try:
         L.build_argv(Path("."), ["a.py"], mode="lane")
         check("모르는 모드는 ValueError", False)
@@ -1956,9 +1791,8 @@ def test_session1_launcher_mode_and_session0() -> None:
 def test_master_windows_direct_refused() -> None:
     """`#832` ② — 마스터는 Windows 워커에 에이전트를 SSH 로 직접 보내지 않는다(세션 0).
 
-    세션 1 이 아닌 갈래(`run_worker`)와 `ax-infer` 의 기본 러너 둘 다 SSH 를 열기 전에 거절한다.
+    세션 1 이 아닌 갈래(`run_worker`)는 SSH 를 열기 전에 거절한다.
     리눅스는 종전대로 SSH 를 연다."""
-    from master.work import infer as I
     calls = []
     keep = R.bundle._ssh
     R.bundle._ssh = lambda host, user, cmd, timeout=0: (calls.append((host, cmd)) or (0, "RAN"))
@@ -1968,29 +1802,25 @@ def test_master_windows_direct_refused() -> None:
         keep_s1 = R.uses_session1
         R.uses_session1 = lambda f, m: False
         try:
-            rc, out = R.run_worker(win, "t832", files=["a.py"], mode="claude", timeout=5)
+            rc, out = R.run_worker(win, "t832", files=["a.py"], mode="claude", timeout=5, ticket=(7, "g"))
         finally:
             R.uses_session1 = keep_s1
         check("Windows · 세션 1 라우팅이 빠져도 → 거절 rc 3", rc == R.SESSION0_REFUSE_RC, str(rc))
         check("  출력이 BLOCKED 와 사유", "RESULT: BLOCKED" in out and "#832" in out, out)
         check("  SSH 를 열지 않았다", calls == [], str(calls))
-        rc2, out2 = I._default_runner(win, "t832", 5, ["a.py"], mode="claude")
-        check("ax-infer 기본 러너도 Windows 거절", rc2 == R.SESSION0_REFUSE_RC
-              and "RESULT: BLOCKED" in out2, out2)
-        check("  SSH 를 열지 않았다(infer)", calls == [], str(calls))
         seam = R.run_worker(win, "t832", files=["a.py"], mode="codex", timeout=5,
-                            runner=lambda f, c, t: (0, "INJECTED"))
+                            runner=lambda f, c, t: (0, "INJECTED"), ticket=(7, "g"))
         check("주입 러너는 SSH 가 아니라 가드 대상 밖", seam == (0, "INJECTED"), str(seam))
         lin = _facts()
         keep_stoppable = R._ssh_stoppable
         R._ssh_stoppable = lambda host, user, cmd, **kw: (calls.append((host, cmd)) or (0, "RAN"))
         try:
-            rc3, out3 = R.run_worker(lin, "t832", files=["a.py"], mode="codex", timeout=5)
+            rc3, out3 = R.run_worker(lin, "t832", files=["a.py"], mode="codex", timeout=5, ticket=(7, "g"))
         finally:
             R._ssh_stoppable = keep_stoppable
         check("리눅스는 종전대로 SSH", (rc3, out3) == (0, "RAN") and len(calls) == 1, str(calls))
         check("  보낸 명령은 리눅스 worker_command 그대로",
-              calls and calls[0][1] == R.worker_command(lin, "t832", ["a.py"], mode="codex"))
+              calls and calls[0][1] == R.worker_command(lin, "t832", ["a.py"], mode="codex", ticket_id=7))
         check("거절 함수 — 리눅스는 None",
               R.windows_direct_refusal(lin, "t", mode="codex", where="x") is None)
     finally:
@@ -2038,9 +1868,9 @@ def test_node_ticket_self_repo_note() -> None:
           n_on == launcher.NODE_TICKET_INSTRUCTION.format(issue_id=1064) + " " + R.SELF_REPO_NOTE)
     check("#1067 Windows 노드: 거짓이면 종전 지시문 그대로",
           n_off == launcher.NODE_TICKET_INSTRUCTION.format(issue_id=1064))
-    g_on = launcher.build_argv(Path("."), ["a.py"], self_repo=True)[-1]
+    g_on = launcher.build_argv(Path("."), ["a.py"], self_repo=True, work_ticket_id=7)[-1]
     check("#1067 일반 파견 argv 는 불변(문장 한 번만)",
-          g_on == launcher.instruction(["a.py"], True) and g_on.count(R.SELF_REPO_NOTE) == 1)
+          g_on == launcher.instruction(["a.py"], True, work_ticket_id=7) and g_on.count(R.SELF_REPO_NOTE) == 1)
 
 
 def test_wayfinder_ticket_transport_dry_run() -> None:
@@ -2103,7 +1933,7 @@ def test_wayfinder_ticket_transport_dry_run() -> None:
               "-s danger-full-access" in calls[0][-1] and "workspace-write" not in calls[0][-1]
               and observed["argv"][observed["argv"].index("-s") + 1] == "danger-full-access"
               and "workspace-write" not in observed["argv"], str(observed["argv"]))
-        plain = launcher.build_argv(root, ["a.cpp"], mode="codex")
+        plain = launcher.build_argv(root, ["a.cpp"], mode="codex", work_ticket_id=7)
         check("#1066 일반 조각 파견은 종전대로 workspace-write",
               plain[plain.index("-s") + 1] == "workspace-write"
               and "-s workspace-write" in R.agent_command(_facts(), "/repo", "x", mode="codex"), str(plain))
@@ -2126,7 +1956,7 @@ def test_remote_exit_1372() -> None:
             return SimpleNamespace(returncode=returncode, communicate=lambda **_kw: ("", ""), kill=lambda: None)
         with patch.object(R, "_POPEN", popen), patch.object(R, "_ssh_log"):
             R.run_worker(_facts(), "t1", mode="codex", on_start=lambda run: events.append(("start", run)),
-                         on_exit=lambda: events.append(("exit", None)), **kw)
+                         on_exit=lambda: events.append(("exit", None)), **kw, ticket=(7, "g"))
         return events
 
     ok = ssh_run(0)
@@ -2138,7 +1968,7 @@ def test_remote_exit_1372() -> None:
     refused = []
     with patch.object(R, "uses_session1", lambda f, m: False), patch.object(R, "_ssh_log"), \
             patch.object(R, "worker_command", lambda *a, **k: "x"):
-        got = R.run_worker(win, "t1", mode="codex", on_start=refused.append, on_exit=lambda: refused.append("exit"))
+        got = R.run_worker(win, "t1", mode="codex", on_start=refused.append, on_exit=lambda: refused.append("exit"), ticket=(7, "g"))
     check("#1372 사전 거절은 아무것도 띄우지 않았다 — 둘 다 부르지 않는다", refused == [] and got[0] != 0, str(got)[:200])
 
     def s1_run(terminated):
@@ -2154,7 +1984,7 @@ def test_remote_exit_1372() -> None:
                 patch.object(R, "stop_requested", lambda *a: False):
             R.run_worker(win, "t1", mode="codex",
                          on_start=lambda run: (state.update(id=run["run_id"]), events.append(("start", run))),
-                         on_exit=lambda: events.append(("exit", None)))
+                         on_exit=lambda: events.append(("exit", None)), ticket=(7, "g"))
         return events
 
     got = s1_run(True)
@@ -2229,14 +2059,14 @@ def test_health_note_1133() -> None:
     check("#1133 비거나 비ASCII 면 빈 글", R.health_note([]) == L.health_note([{"file": "가.py", "label": "H1"}]) == "")
     with patch.object(R, "self_repo_mounted", lambda active=None: False):
         with patch.object(R, "dispatch_marks", lambda files: []):
-            off = R.worker_command(_facts(), "t", ["pkg/a.py"], mode="codex")
+            off = R.worker_command(_facts(), "t", ["pkg/a.py"], mode="codex", ticket_id=7)
         with patch.object(R, "dispatch_marks", lambda files: marks):
-            on = R.worker_command(_facts(), "t", ["pkg/a.py"], mode="codex")
-    check("#1133 Linux: 확정 없으면 종전 글자", "damaged code" not in off and R.INSTRUCTION.split("{")[0][:40] in off)
+            on = R.worker_command(_facts(), "t", ["pkg/a.py"], mode="codex", ticket_id=7)
+    check("#1133 Linux: 확정 없으면 종전 글자", "damaged code" not in off and R.WORK_TICKET_INSTRUCTION.split("{")[0][:40] in off)
     check("#1133 Linux: 확정 있으면 문장", R.health_note(marks) in on, on[-200:])
-    g = L.build_argv(Path("."), ["pkg/a.py"], health_marks=marks)[-1]
-    check("#1133 Windows 일반: 런처가 같은 문장", g == L.instruction(["pkg/a.py"], False, marks) and g.endswith(R.health_note(marks)))
-    check("#1133 Windows 일반: 없으면 종전", L.build_argv(Path("."), ["pkg/a.py"])[-1] == L.instruction(["pkg/a.py"]))
+    g = L.build_argv(Path("."), ["pkg/a.py"], health_marks=marks, work_ticket_id=7)[-1]
+    check("#1133 Windows 일반: 런처가 같은 문장", g == L.instruction(["pkg/a.py"], False, marks, work_ticket_id=7) and g.endswith(R.health_note(marks)))
+    check("#1133 Windows 일반: 없으면 종전", L.build_argv(Path("."), ["pkg/a.py"], work_ticket_id=7)[-1] == L.instruction(["pkg/a.py"], work_ticket_id=7))
     n = L.build_argv(Path("."), [], node_issue_id=7, health_marks=marks)[-1]
     check("#1133 노드 지시문엔 안 붙는다(티켓 응답으로 간다)", "damaged code" not in n)
     jobs = []
@@ -2284,11 +2114,11 @@ def test_health_marks_mismatch_blocks_1167() -> None:
 
 
 def main() -> int:
-    for fn in (test_health_note_1133, test_health_marks_mismatch_blocks_1167, test_master_windows_direct_refused, test_parse, test_pick, test_command, test_codex_windows_sandbox,
+    for fn in (test_health_note_1133, test_health_marks_mismatch_blocks_1167, test_master_windows_direct_refused, test_pick, test_command, test_codex_windows_sandbox,
                test_codex_linux_agy_writable_root,
-               test_agent_report, test_codex_error_report, test_beater, test_run_task,
-               test_queue_calls, test_run_once_happy, test_run_once_returns_the_task,
-               test_run_once_guards, test_result_asymmetry, test_pick_skips_dirty,
+               test_agent_report, test_codex_error_report, test_beater, 
+               test_queue_calls, 
+               test_pick_skips_dirty,
                test_json_usage,
                test_codex_mcp_approval,
                test_dispatch_is_not_a_consent_prompt,
