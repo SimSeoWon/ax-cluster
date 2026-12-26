@@ -1,0 +1,10 @@
+kind: code
+language: Python · ComfyUI 워크플로 JSON
+notes: overview 는 2026-12-26 사용자 확인 초안과 발화
+overview: ComfyUI에 쓰는 노드와 워크플로 모음. 컨셉 아트, 스프라이트, 2.5D 몬스터 시트를 만들며 BoomerShooter의 리소스
+  제작에 쓰인다. .33과 .2에서 리소스를 병렬로 생성하는 공용 인프라로 쓰려고 한다.
+purpose: tool
+test_pattern: test_*.py
+test_start_dir: tests
+work_exts:
+- .py
