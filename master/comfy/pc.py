@@ -1,4 +1,4 @@
-"""PC 한 대의 ComfyUI — 켜고 끄고, 한 장 만들고, 출력 폴더에 넣고 지운다 (`#1530`).
+"""PC 한 대의 ComfyUI — 켜고 끄고, 워크플로를 돌리고, 출력 폴더에 넣고 지운다 (`#1530`).
 
 ComfyUI 는 그 PC 의 127.0.0.1 로만 열려 있어 SSH 통로로 부른다. 끄는 것은 이 기능이 켠 것뿐이다:
 예약 작업으로 켠 ComfyUI 의 명령에는 `--disable-auto-launch` 가 있고, 사용자가 켠 것에는 없다(`#1528` 실측).
@@ -169,8 +169,8 @@ class PC:
 
     # ── 만들기와 파일 ─────────────────────────────────────────────────────
 
-    def make(self, prompt: dict) -> bytes:
-        """워크플로를 돌려 나온 그림 한 장."""
+    def make(self, prompt: dict) -> dict[str, list[bytes]]:
+        """워크플로를 돌린다 → 저장 노드마다 나온 파일들."""
         job = json.loads(self.call("/prompt", {"prompt": prompt}))["prompt_id"]
         until = time.monotonic() + MAKE_SEC
         while not (entry := json.loads(self.call(f"/history/{job}")).get(job)):
@@ -181,14 +181,16 @@ class PC:
             time.sleep(1)
         if entry["status"]["status_str"] != "success":
             raise PCError(f"{self.name}: {json.dumps(entry['status']['messages'][-1:], ensure_ascii=False)[:500]}")
-        made = [f for o in entry["outputs"].values() for f in o.get("images", []) if f.get("type") == "output"]
-        if len(made) != 1:
-            raise PCError(f"{self.name}: 그림이 한 장이 아니라 {len(made)}장이다")
-        query = urllib.parse.urlencode({k: made[0][k] for k in ("filename", "subfolder", "type")})
+        return {node: [self._view(f) for files in out.values() for f in files
+                       if isinstance(f, dict) and f.get("type") == "output"]
+                for node, out in entry["outputs"].items()}
+
+    def _view(self, made: dict) -> bytes:
+        query = urllib.parse.urlencode({k: made[k] for k in ("filename", "subfolder", "type")})
         return self.call(f"/view?{query}", timeout=120)
 
     def _assets(self, folder: str) -> list[dict]:
-        """출력 폴더 안 `folder` 의 그림, 화면처럼 새것부터. 파일 이름이 폴더 이름으로 시작하는 것을 전제한다."""
+        """출력 폴더 안 `folder` 의 파일, 화면처럼 새것부터. 파일 이름이 폴더 이름으로 시작하는 것을 전제한다."""
         query = urllib.parse.urlencode({"include_tags": "output", "limit": 500, "name_contains": folder.split("/")[-1]})
         found = json.loads(self.call(f"/api/assets?{query}"))["assets"]
         return [a for a in found if a["display_name"].startswith(folder + "/")]
@@ -196,14 +198,14 @@ class PC:
     def listed(self, folder: str) -> list[str]:
         return [a["name"] for a in self._assets(folder)]
 
-    def put(self, folder: str, name: str, png: bytes) -> None:
-        """그림 한 장을 출력 폴더의 `folder` 에 넣는다."""
+    def put(self, folder: str, name: str, data: bytes) -> None:
+        """그림이나 모델 파일 하나를 출력 폴더의 `folder` 에 넣는다. 내용까지 같은 파일이 있으면 그대로 둔다."""
         mark = uuid.uuid4().hex
         fields = "".join(f'--{mark}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
                          for k, v in (("type", "output"), ("subfolder", folder)))
         head = (f'{fields}--{mark}\r\nContent-Disposition: form-data; name="image"; filename="{name}"\r\n'
-                "Content-Type: image/png\r\n\r\n")
-        self.call("/upload/image", head.encode() + png + f"\r\n--{mark}--\r\n".encode(),
+                f"Content-Type: {'image/png' if name.endswith('.png') else 'application/octet-stream'}\r\n\r\n")
+        self.call("/upload/image", head.encode() + data + f"\r\n--{mark}--\r\n".encode(),
                   headers={"Content-Type": f"multipart/form-data; boundary={mark}"})
 
     def drop(self, folder: str) -> int:

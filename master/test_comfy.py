@@ -1,9 +1,10 @@
-"""master.comfy — 번호 나누기·다시 하기·멈추기·정리·거절 규칙 (`#1530`). PC 와 ComfyUI 는 가짜다.
+"""master.comfy — 나누기·이어받기·정리·거절(`#1530`)과 고치기·고르기·모델링(`#1531`)의 규칙. PC 와 ComfyUI 는 가짜다.
 
     .venv/bin/python master/test_comfy.py
 """
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
@@ -12,12 +13,16 @@ import time
 import unittest
 from pathlib import Path
 
+from PIL import Image
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from master.comfy import request as R  # noqa: E402
 from master.comfy.pc import PC, PCError  # noqa: E402
 
-PNG = b"\x89PNG fake"
+_out = io.BytesIO()
+Image.new("RGB", (8, 8), "red").save(_out, "PNG")
+PNG = _out.getvalue()
 FLOW = {"1": {"class_type": "RandomNoise", "inputs": {"noise_seed": 21}},
         "2": {"class_type": "EmptyFlux2LatentImage", "inputs": {"batch_size": 4}},
         "3": {"class_type": "SaveImage", "inputs": {"filename_prefix": "monsters/concept"}},
@@ -25,11 +30,21 @@ FLOW = {"1": {"class_type": "RandomNoise", "inputs": {"noise_seed": 21}},
         "5": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "style"}, "_meta": {"title": "공통 화풍"}}}
 
 
+EDIT = {**{k: FLOW[k] for k in "123"},
+        "4": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "a"}, "_meta": {"title": "고칠 내용 (여기를 바꾼다)"}},
+        "6": {"class_type": "LoadImage", "inputs": {"image": "example.png"}}}
+MODEL = {"6": {"class_type": "LoadImage", "inputs": {"image": "example.png"}},
+         "7": {"class_type": "PrimitiveInt", "inputs": {"value": 42}, "_meta": {"title": "시드 (모양이 어색하면 바꾼다)"}},
+         "8": {"class_type": "SaveImage", "inputs": {"filename_prefix": "m/c"}, "_meta": {"title": "여덟 방향 색"}},
+         "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "m/m"}, "_meta": {"title": "여덟 방향 금속"}},
+         "10": {"class_type": "SaveGLB", "inputs": {"filename_prefix": "m/g"}}}
+
+
 class Fake(PC):
     """일을 적어 두는 가짜 PC. `fails` 는 만들다 실패할 횟수, `why` 는 바쁜 까닭."""
 
     def __init__(self, name: str, quit: str, *, running: bool = False, **kw):
-        super().__init__(name, "u@h", ["concept"], "C:\\c", "T", 8188, quit, ["UnrealEditor"])
+        super().__init__(name, "u@h", ["concept", "model"], "C:\\c", "T", 8188, quit, ["UnrealEditor"])
         self.why, self.fails, self.did, self.prompts, self.up = "", 0, [], [], running
         self.shelf: dict[str, list[str]] = {}
         self.bad: set[str] = set()
@@ -50,16 +65,19 @@ class Fake(PC):
         if not self.up:
             self.up = self.started = True
 
-    def make(self, prompt: dict) -> bytes:
+    def make(self, prompt: dict) -> dict[str, list[bytes]]:
         self.prompts.append(prompt)
         time.sleep(0.03)
         if self.fails:
             self.fails -= 1
             raise PCError("메모리 부족")
-        return PNG
+        if "10" in prompt:
+            return {"8": [PNG] * 8, "9": [PNG] * 8, "10": [b"glTF model"]}
+        return {"3": [PNG]}
 
-    def put(self, folder: str, name: str, png: bytes) -> None:
+    def put(self, folder: str, name: str, data: bytes) -> None:
         self._note("put")
+        self.sent = getattr(self, "sent", []) + [f"{folder}/{name}"]
         self.shelf.setdefault(folder, []).insert(0, name)
 
     def listed(self, folder: str) -> list[str]:
@@ -86,9 +104,11 @@ class ComfyTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        (self.root / "flow.json").write_text(json.dumps(FLOW), encoding="utf-8")
+        self.flows = {"concept": self.root / "concept.json", "edit": self.root / "edit.json", "model": self.root / "model.json"}
+        for path, flow in zip(self.flows.values(), (FLOW, EDIT, MODEL)):
+            path.write_text(json.dumps(flow), encoding="utf-8")
         self.a, self.b = Fake("win33", "asked"), Fake("win2", "done")
-        self.cfg = R.Config(self.root / "keep", "win33", "ax", self.root / "flow.json", [self.a, self.b])
+        self.cfg = R.Config(self.root / "keep", "win33", "ax", 2, self.flows, [self.a, self.b])
 
     def make(self, count: int = 4, name: str = "wolf") -> dict:
         return R.make(self.cfg, name, "붉은 늑대", count)
@@ -126,7 +146,7 @@ class ComfyTest(unittest.TestCase):
                     if len(seen) >= 2 and seed not in list(seen)[:2]:
                         raise PCError("메모리 부족")
                     seen[seed] = pc.name
-                return PNG
+                return {"3": [PNG]}
             return make
 
         self.a.make, self.b.make = broken(self.a), broken(self.b)
@@ -193,7 +213,7 @@ class ComfyTest(unittest.TestCase):
         with self.assertRaises(R.Refused):
             self.make(1)
         self.assertFalse((self.cfg.keep / "wolf").exists())
-        self.cfg.concept.write_text(json.dumps({k: v for k, v in FLOW.items() if k != "1"}), encoding="utf-8")
+        self.flows["concept"].write_text(json.dumps({k: v for k, v in FLOW.items() if k != "1"}), encoding="utf-8")
         with self.assertRaisesRegex(R.Refused, "RandomNoise"):
             self.make(1)
 
@@ -203,6 +223,85 @@ class ComfyTest(unittest.TestCase):
         self.a.started = self.a.up = False
         self.assertEqual(R.remove(self.cfg, "wolf"), 2)
         self.assertEqual((self.a.shelf, self.a.did[-3:], len(self.kept())), ({}, ["drop", "ax/wolf", "stop"], 2))
+
+
+    # ── #1531 ──
+
+    def test_few_images_stay_on_one_pc(self):
+        self.cfg.share_from = 11
+        self.make(10)
+        self.assertEqual((len(self.a.prompts), self.b.prompts), (10, []))
+        self.make(11, "bear")
+        self.assertTrue(self.b.prompts)
+        self.assertEqual(len(self.a.prompts) + len(self.b.prompts), 21)
+
+    def test_other_pc_takes_over_the_rest_once(self):
+        self.cfg.share_from = 11
+        self.a.make = lambda prompt: (_ for _ in ()).throw(PCError("메모리 부족"))
+        made = self.make(3)
+        self.assertEqual((made["problems"], {i["pc"] for i in made["images"].values()}), ([], {"win2"}))
+        self.b.fails = 9
+        made = self.make(3, "bear")
+        self.assertEqual((len(made["problems"]), len(self.b.prompts)), (1, 4))
+
+    def test_edit_adds_the_next_number(self):
+        self.make(2)
+        n, made = R.edit(self.cfg, "wolf", 1, " 갑옷을 금색으로 ")
+        self.assertEqual((n, made["problems"], made["shown"]), (3, [], True))
+        self.assertEqual({k: made["images"]["3"][k] for k in ("from", "edit")}, {"from": 1, "edit": "갑옷을 금색으로"})
+        self.assertEqual(self.kept(), ["wolf_1.png", "wolf_2.png", "wolf_3.png"])
+        self.assertEqual(self.a.shelf["ax/wolf"], ["wolf_3.png", "wolf_1.png", "wolf_2.png"])
+        prompt = self.a.prompts[-1]
+        self.assertEqual((prompt["4"]["inputs"]["value"], prompt["2"]["inputs"]["batch_size"]), ("갑옷을 금색으로", 1))
+        laid = prompt["6"]["inputs"]["image"]
+        self.assertEqual(laid, "ax/_work/wolf/wolf_from_wolf_1.png [output]")
+        self.assertIn(laid.removesuffix(" [output]"), self.a.sent)
+
+    def test_last_pick_becomes_the_model(self):
+        self.make(2)
+        self.a.did.clear()
+        R.pick(self.cfg, "wolf", 1, "자세가 좋다")
+        made = R.pick(self.cfg, "wolf", 2, "갑옷이 낫다")
+        self.assertEqual([(p["image"], p["why"]) for p in made["picks"]], [(1, "자세가 좋다"), (2, "갑옷이 낫다")])
+        self.assertEqual(self.a.did, [])            # 적기만 하고 PC 는 켜지 않는다
+        k, first = R.model(self.cfg, "wolf")
+        again, made = R.model(self.cfg, "wolf")
+        self.assertEqual((k, again, made["problems"], made["models"]["2"]["image"]), (1, 2, [], 2))
+        self.assertNotEqual(made["models"]["1"]["seed"], made["models"]["2"]["seed"])
+        self.assertEqual(made["models"]["1"], first["models"]["1"])
+        self.assertEqual(self.a.shelf["ax/wolf"][:4],
+                         ["wolf_model2.png", "wolf_model2.glb", "wolf_model1.png", "wolf_model1.glb"])
+        box = self.cfg.keep / "wolf"
+        with Image.open(box / "wolf_model1.png") as sheet:
+            self.assertEqual(sheet.size, (32, 16))
+        self.assertEqual(len(list((box / "model1").glob("*.png"))), 16)
+
+    def test_refused_without_touching_pcs(self):
+        self.make(1)
+        self.a.did.clear()
+        self.b.did.clear()
+        for do in (lambda: R.model(self.cfg, "wolf"), lambda: R.pick(self.cfg, "wolf", 9, "x"),
+                   lambda: R.pick(self.cfg, "wolf", 1, " "), lambda: R.edit(self.cfg, "wolf", 9, "x"),
+                   lambda: R.edit(self.cfg, "wolf", 1, " "), lambda: R.model(self.cfg, "bear"),
+                   lambda: R.edit(self.cfg, "../wolf", 1, "x")):
+            with self.assertRaises(R.Refused):
+                do()
+        self.assertEqual((self.a.did, self.b.did), ([], []))
+
+    def test_failed_step_keeps_what_was_there(self):
+        self.make(2)
+        R.pick(self.cfg, "wolf", 1, "좋다")
+        self.a.fails = self.b.fails = 1
+        _, made = R.model(self.cfg, "wolf")
+        self.assertEqual((len(made["problems"]), made["models"], len(made["images"]), len(made["picks"])), (1, {}, 2, 1))
+        self.a.fails = self.b.fails = 1
+        _, made = R.edit(self.cfg, "wolf", 1, "x")
+        self.assertEqual((len(made["images"]), self.kept()), (2, ["wolf_1.png", "wolf_2.png"]))
+        self.assertEqual(self.a.shelf["ax/wolf"], ["wolf_1.png", "wolf_2.png"])
+        self.a.bad = {"open"}
+        k, made = R.model(self.cfg, "wolf")
+        self.assertIn("넣지 못했다", made["problems"][0])
+        self.assertTrue((self.cfg.keep / "wolf" / f"wolf_model{k}.glb").is_file())
 
 
 class RealPCTest(unittest.TestCase):
@@ -264,7 +363,9 @@ class RealPCTest(unittest.TestCase):
     def test_shipped_config(self):
         cfg = R.load()
         self.assertEqual({p.name: p.quit for p in cfg.pcs}, {"win33": "asked", "win2": "done"})
-        self.assertEqual(cfg.screen.name, "win33")
+        self.assertEqual((cfg.screen.name, cfg.share_from), ("win33", 11))
+        for flow in cfg.flows.values():
+            self.assertTrue(flow.is_file(), flow)
 
 
 if __name__ == "__main__":

@@ -3,9 +3,13 @@
 keep: ~/ax-state/comfy              # 마스터 보관 위치. <요청>/ 폴더마다 그림과 request.json
 show: win33                         # 결과를 보여 줄 PC
 folder: ax                          # 그 PC 의 ComfyUI output 안에서 이 기능이 쓰는 폴더
-concept: /home/sim/ax-cluster/ax-comfy/repo/api/monster_concept.json    # 컨셉 그림 워크플로 (읽기만)
+share_from: 11                      # 이 장수부터 두 PC 가 나눠 만든다. 적으면 한 PC 가 더 빠르다 (#1531)
+flows:                              # ax-comfy 의 워크플로 (읽기만)
+  concept: /home/sim/ax-cluster/ax-comfy/repo/api/monster_concept.json
+  edit: /home/sim/ax-cluster/ax-comfy/repo/api/monster_concept_edit.json
+  model: /home/sim/ax-cluster/ax-comfy/repo/api/monster_model.json
 
-# can       맡길 수 있는 일
+# can       맡길 수 있는 일. concept 는 그림 만들기와 고치기, model 은 3D 모델, shoot 은 촬영
 # comfy     main.py 가 있는 폴더
 # task      ComfyUI 를 켜고 끄는 예약 작업. 로그인한 세션이 있어야 켜진다
 # quit      done = 일이 끝나면 바로 끈다 · asked = 사용자가 다 봤다고 할 때 끈다

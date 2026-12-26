@@ -1,6 +1,6 @@
 """`#1530` K1 — 네 장을 부탁하면 두 PC 가 나눠 만들고 .33 에 순서대로 모이며, 뒤가 깨끗한가.
 
-보관 위치만 실행 기록 폴더로 바꾼 설정으로 `python -m master.comfy` 를 돌린다. 끝나면 시험 그림을 지우고 두 PC 를 끈다.
+보관 위치를 실행 기록 폴더로, 나누는 기준을 두 장으로 바꾼 설정으로 `python -m master.comfy` 를 돌린다(`#1531`). 끝나면 시험 그림을 지우고 두 PC 를 끈다.
 한쪽이라도 ComfyUI 가 켜져 있거나 양보할 프로그램이 있으면 건드리지 않고 멈춘다.
 """
 from __future__ import annotations
@@ -43,7 +43,7 @@ def comfy(config: Path, *args: str) -> tuple[int, str]:
 def run(name: str, count: int, change=None) -> dict:
     """`count` 장을 부탁하고, 모인 모습을 본 뒤 지우고 끈다 → 모은 값. `change` 는 시험 설정을 고친다."""
     box = Path(os.environ[live_test.CHILD])
-    raw = yaml.safe_load(request.CONFIG.read_text(encoding="utf-8")) | {"keep": str(box / "keep")}
+    raw = yaml.safe_load(request.CONFIG.read_text(encoding="utf-8")) | {"keep": str(box / "keep"), "share_from": 2}
     cfg = request.load()
     before = {p.name: {**p.state(), "files": files(p)} for p in cfg.pcs}
     out: dict = {"idle": not any(s["busy"] or s["port"] for s in before.values()), "why": "",
