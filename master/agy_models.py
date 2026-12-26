@@ -18,6 +18,9 @@ from pathlib import Path
 DEFAULT_MODEL = "gemini-4-neon-medium"
 CATALOG_TTL = 300
 COOLDOWN_SECONDS = 600
+# `#1523` — 긴 대기 중에도 이 간격마다 실제 작업 호출 하나를 통과시켜 한도가 일찍 풀렸는지 본다.
+#    2026-12-25 「Resets in 62h1m17s」 를 저장한 뒤 한도가 먼저 풀렸는데 하루 넘게 부르지 않았다.
+PROBE_SECONDS = 3600
 _PARSER_LOCK = threading.Lock()
 
 
@@ -128,6 +131,48 @@ def _limited(text: str) -> bool:
     return bool(_LIMIT_RE.search(text))
 
 
+def _log(msg: str) -> None:
+    print(f"[agy] {msg}", file=sys.stderr, flush=True)
+
+
+def _cooldown_gate(data: dict, model: str, now: float) -> str:
+    """대기 중이면 건너뛸 사유, 불러도 되면 빈 문자열 (`#1523`).
+
+    확인할 때가 됐으면 다음 확인 시각을 먼저 미루고 통과시킨다. `_state` 잠금 안에서 불러야 동시에 하나만 나간다.
+    확인 시각이 없는 긴 대기는 `#1523` 전 기록이라 바로 확인한다. 짧은 대기는 초기화 시각까지 기다린다.
+    """
+    until = float(data.setdefault("cooldowns", {}).get(model, 0))
+    left = until - now
+    if left <= 0:
+        return ""
+    probes = data.setdefault("probes", {})
+    due = float(probes.get(model, now if left > PROBE_SECONDS else until))
+    if due > now:
+        note = f" · 다음 확인 {due - now:.0f}s 뒤" if due < until else ""
+        return f"{model}: model cooldown {left:.0f}s{note}"
+    probes[model] = now + PROBE_SECONDS
+    _log(f"{model} 한도 확인 호출 — 대기 {left:.0f}s 남음, 이번 작업으로 풀렸는지 본다")
+    return ""
+
+
+def _set_cooldown(data: dict, model: str, until: float, now: float) -> None:
+    """한도 대기를 적는다. 확인 시각은 대기가 확인 간격보다 길 때만 둔다 (`#1523`)."""
+    data.setdefault("cooldowns", {})[model] = until
+    probes = data.setdefault("probes", {})
+    if until - now > PROBE_SECONDS:
+        probes[model] = now + PROBE_SECONDS
+    else:
+        probes.pop(model, None)
+
+
+def _clear_cooldown(data: dict, model: str, now: float) -> None:
+    """성공한 모델의 대기와 확인 시각을 지운다. 일찍 풀렸으면 로그를 남긴다 (`#1523`)."""
+    until = data.setdefault("cooldowns", {}).pop(model, None)
+    data.setdefault("probes", {}).pop(model, None)
+    if until is not None and float(until) > now:
+        _log(f"{model} 대기 해제 — 응답을 받았다(저장된 초기화보다 {float(until) - now:.0f}s 일찍)")
+
+
 def execute(exe, build_command, runner, *, timeout, model="",
             fallback_models=(), state_path=None, catalog_runner=None,
             clock=time.time) -> AgyResult:
@@ -166,9 +211,9 @@ def execute(exe, build_command, runner, *, timeout, model="",
         for selected in models:
             result.requested_model = selected
             with _state(path) as data:
-                until = float(data.setdefault("cooldowns", {}).get(selected, 0))
-            if until > clock():
-                result.why = f"{selected}: model cooldown {until - clock():.0f}s"
+                skip = _cooldown_gate(data, selected, clock())
+            if skip:
+                result.why = skip
                 result.attempts.append({"requested_model": selected, "skipped": result.why})
                 continue
             remaining = deadline - time.monotonic()
@@ -211,12 +256,12 @@ def execute(exe, build_command, runner, *, timeout, model="",
                                     "model_source": source, "raw": raw or out,
                                     "rc": rc, "why": failure, "seconds": elapsed})
             with _state(path) as data:
-                cooldowns = data.setdefault("cooldowns", {})
                 if (failure and not mismatch and not unknown and _limited(evidence)
                         and not trace["recovered"]):
-                    cooldowns[selected] = reset_deadline(evidence, clock())
+                    now = clock()
+                    _set_cooldown(data, selected, reset_deadline(evidence, now), now)
                 elif not failure:
-                    cooldowns.pop(selected, None)
+                    _clear_cooldown(data, selected, clock())
             if not failure:
                 return result
             # Unknown failures, unknown models and alias mismatches are not hidden by model fallback.

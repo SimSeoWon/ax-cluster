@@ -274,6 +274,82 @@ assert "cooldown" in r.why, r
         self.assertEqual(result.actual_model, "gemini-neon-low")
         self.assertEqual(len(self.calls), 1)
 
+    # #1523 — 긴 대기 중에도 1시간마다 실제 호출 하나로 한도가 풀렸는지 본다
+    LONG = ("RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your "
+            "subscription to increase your limits. Resets in 62h1m17s")
+
+    def saved(self):
+        return json.loads(self.state.read_text())
+
+    def exhaust(self):
+        self.answers = [{"rc": 3, "why": self.LONG}]
+        self.assertTrue(self.run_model().why)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_long_cooldown_probes_hourly_and_success_clears(self):
+        self.exhaust()
+        self.now += A.PROBE_SECONDS - 1
+        why = self.run_model().why
+        self.assertIn("model cooldown", why)
+        self.assertIn("다음 확인 1s 뒤", why)
+        self.assertEqual(len(self.calls), 1)
+        self.now += 1
+        self.assertFalse(self.run_model().why)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual((self.saved()["cooldowns"], self.saved()["probes"]), ({}, {}))
+        self.assertFalse(self.run_model().why)
+        self.assertEqual(len(self.calls), 3)
+
+    def test_probe_still_limited_waits_another_hour(self):
+        self.exhaust()
+        self.now += A.PROBE_SECONDS
+        self.answers = [{"rc": 3, "why": self.LONG.replace("62h1m17s", "61h")}]
+        self.assertIn("RESOURCE_EXHAUSTED", self.run_model().why)
+        self.assertEqual(self.saved()["cooldowns"][A.DEFAULT_MODEL], self.now + 61 * 3600)
+        self.assertIn("model cooldown", self.run_model().why)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_probe_other_failure_keeps_cooldown(self):
+        self.exhaust()
+        until = self.saved()["cooldowns"][A.DEFAULT_MODEL]
+        self.now += A.PROBE_SECONDS
+        self.answers = [{"rc": 1, "why": "connection closed"}]
+        self.assertIn("connection closed", self.run_model().why)
+        self.assertEqual(self.saved()["cooldowns"][A.DEFAULT_MODEL], until)
+        self.assertIn("model cooldown", self.run_model().why)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_probe_passes_only_one_concurrent_call(self):
+        self.exhaust()
+        self.now += A.PROBE_SECONDS
+        inner = []
+        runner = self.runner
+
+        def during(cmd, *, timeout):
+            if not inner:
+                inner.append(self.run_model().why)     # 확인 호출이 도는 동안 들어온 다른 작업
+            return runner(cmd, timeout=timeout)
+        self.runner = during
+        self.assertFalse(self.run_model().why)
+        self.assertIn("model cooldown", inner[0])
+        self.assertEqual(len(self.calls), 2)
+
+    def test_old_record_without_probe_time_is_checked_at_once(self):
+        self.state.write_text(json.dumps({"cooldowns": {A.DEFAULT_MODEL: self.now + 62 * 3600}}))
+        self.assertFalse(self.run_model().why)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.saved()["cooldowns"], {})
+
+    def test_short_cooldown_waits_until_reset(self):
+        self.answers = [{"rc": 3, "why": self.LONG.replace("62h1m17s", "50m")}]
+        self.run_model()
+        self.now += 50 * 60 - 1
+        why = self.run_model().why
+        self.assertTrue(why.endswith("model cooldown 1s"), why)
+        self.assertEqual(len(self.calls), 1)
+        self.now += 1
+        self.assertFalse(self.run_model().why)
+
     def test_reset_units_and_bounded_unknown(self):
         self.assertEqual(A.reset_deadline("Resets in ~150h", 10), 540010)
         self.assertEqual(A.reset_deadline("Resets in 1h 20m 3s", 10), 4813)
