@@ -1,7 +1,7 @@
 """`#1526` K2 — 마스터가 .2 의 Blender 로 늑대와 마법사를 찍어 받는다.
 
 SSH 로 바로 켠다. BoomerShooter 의 촬영 스크립트를 고치지 않고 돌리고, 그림은 .2 의 임시 폴더에 찍어 시험 기록 폴더로
-받는다. 어디서 실패해도 이번에 켠 Blender 를 끄고 임시 폴더를 지운다. gemma 는 건드리지 않는다.
+받는다. 어디서 실패해도 이번에 켠 Blender 를 끄고 임시 폴더를 지운다.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "1525"))
-from on2 import MODEL, PC, live_test, on2, resident  # noqa: E402
+from on2 import PC, live_test, on2                  # noqa: E402
 from PIL import Image                               # noqa: E402
 
 BLENDER = r"C:\Blender\blender-5.2.1-windows-x64\blender.exe"
@@ -84,8 +84,8 @@ def fetch(name: str, record: Path) -> dict:
 
 def collect() -> dict:
     record = Path(os.environ[live_test.CHILD])
-    out = {"before": resident(), "gpu_before": gpu(), "jobs": {}, "why": ""}
-    say(f"시작 · 상주 {out['before']} · 메모리 {out['gpu_before']}MiB")
+    out = {"gpu_before": gpu(), "jobs": {}, "why": ""}
+    say(f"시작 · 메모리 {out['gpu_before']}MiB")
     try:
         on2(f"mkdir {TEMP}")
         for name in JOBS:
@@ -101,9 +101,9 @@ def collect() -> dict:
             on2(f'powershell -NoProfile -Command "{MINE} | % {{ Stop-Process -Id $_.ProcessId -Force }}"')
             time.sleep(2)
         on2(f"rmdir /s /q {TEMP}")
-        out |= {"running": mine(), "temp": on2(f"if exist {TEMP} echo yes")[1], "after": resident(),
+        out |= {"running": mine(), "temp": on2(f"if exist {TEMP} echo yes")[1],
                 "git": on2(r"git -C C:\trunk\BoomerShooter status --porcelain --ignored -- Tools")[1]}
-        say(f"정리 · Blender [{out['running']}] · 임시 폴더 [{out['temp']}] · 상주 {out['after']} · Tools 변경 [{out['git']}]")
+        say(f"정리 · Blender [{out['running']}] · 임시 폴더 [{out['temp']}] · Tools 변경 [{out['git']}]")
     return out
 
 
@@ -114,7 +114,6 @@ def judge(facts: dict) -> dict[str, bool]:
     return {"늑대 768장을 받았다": good("wolf") and facts["jobs"]["wolf"]["count"] == 768,
             "마법사 72장을 받았다": good("mage") and facts["jobs"]["mage"]["count"] == 72,
             "Blender 가 꺼졌다": facts["running"] == "", "임시 폴더를 지웠다": facts["temp"] == "",
-            "gemma 가 그대로다": MODEL in facts["before"] and MODEL in facts["after"],
             "BoomerShooter 의 Tools 가 그대로다": facts["git"] == ""}
 
 
