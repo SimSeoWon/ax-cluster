@@ -1,0 +1,31 @@
+# 두 PC 의 ComfyUI 공용 설정 (#1530). 지금 켜져 있는지와 메모리 여유는 적지 않는다 — 쓸 때마다 확인한다.
+
+keep: ~/ax-state/comfy              # 마스터 보관 위치. <요청>/ 폴더마다 그림과 request.json
+show: win33                         # 결과를 보여 줄 PC
+folder: ax                          # 그 PC 의 ComfyUI output 안에서 이 기능이 쓰는 폴더
+concept: /home/sim/ax-cluster/ax-comfy/repo/api/monster_concept.json    # 컨셉 그림 워크플로 (읽기만)
+
+# can       맡길 수 있는 일
+# comfy     main.py 가 있는 폴더
+# task      ComfyUI 를 켜고 끄는 예약 작업. 로그인한 세션이 있어야 켜진다
+# quit      done = 일이 끝나면 바로 끈다 · asked = 사용자가 다 봤다고 할 때 끈다
+# yield_to  켜져 있으면 만드는 일을 맡기지 않는 프로그램 (이름 앞부분)
+pcs:
+  - name: win33
+    ssh: user@192.168.0.33
+    can: [concept, model, shoot]
+    comfy: C:\ComfyUI\ComfyUI_windows_portable\ComfyUI
+    blender: C:\Program Files\Blender Foundation\Blender 5.2\blender.exe
+    task: AxComfyUI
+    port: 8188
+    quit: asked
+    yield_to: [UnrealEditor, UnrealBuildTool, blender]
+  - name: win2
+    ssh: janus@192.168.0.2
+    can: [concept, model, shoot]
+    comfy: C:\ComfyUI\ComfyUI_windows_portable\ComfyUI
+    blender: C:\Blender\blender-5.2.1-windows-x64\blender.exe
+    task: AxComfyUI
+    port: 8188
+    quit: done
+    yield_to: [UnrealEditor, UnrealBuildTool, blender]
