@@ -2738,6 +2738,31 @@ def _live_update_with_dirty_start():
         client_cli._master_dirty = real_dirty
 
 
+def test_code_entry_docs() -> None:
+    """🔴 `kind: code` 의 맨 위 문서 — UE 이야기 없이 검사와 규칙을 싣는다 (`#1535`)."""
+    from unittest.mock import patch
+
+    from master.projects import profile as PF
+    got = {"kind": "code", "language": "Python", "purpose": "tool", "overview": "시험용", "work_exts": [".py"],
+           "test_start_dir": "tests", "test_pattern": "test_*.py"}
+    with patch.object(PF, "load", lambda _p: got):
+        for role in ("requester", "worker"):
+            block = bundle.managed_block("ax-comfy", _facts(role=role))
+            low = block.lower()
+            check(f"안내문에 UE 내용이 없다 [{role}]",
+                  not any(w in low for w in ("uproject", "ue5", "uasset", "build.bat", "unreal")), block)
+            check(f"  검사 방법을 말한다 [{role}]", "discover -s tests -p 'test_*.py'" in block, block)
+            check(f"  마커가 온전하다 [{role}]",
+                  block.startswith(bundle.MD_BEGIN) and block.endswith(bundle.MD_END), block[-80:])
+        f = _facts(role="requester")
+        doc = bundle.merge_claude_md("", "ax-comfy", f)
+        check("[중요] ax-comfy 문서에 정한 규약과 안내문이 함께 있다",
+              "nodes/*_core.py" in doc and "{PROJECT_LINE}" not in doc and bundle.MD_END in doc, doc[:200])
+        agents = bundle.codex_entry_text("", doc, "ax-comfy", f)
+        check("  AGENTS.md 는 제 이름으로 시작한다", agents.startswith("# AGENTS.md"), agents[:40])
+        check("  정체성 문구를 모두 찾았다", bundle.apply_codex_identity(doc)[1] == (), str(bundle.apply_codex_identity(doc)[1]))
+
+
 def test_index_only_delivery() -> None:
     """🔴 색인 전용 배달 (`#693`) — **커밋된 사람 파일을 쓰지 않는다.**
 
@@ -3057,7 +3082,7 @@ def main() -> int:
                test_update_head_round_trip_is_reported,
                test_update_live_shaped_in_temp_repo,
                test_shadow_skills_are_reported,
-               test_index_only_delivery,
+               test_code_entry_docs, test_index_only_delivery,
                test_code_drift_blocks_stale_delivery, test_code_drift_docs_only_868,
                test_service_entry_imports_bundle_at_start_869):
         fn()

@@ -713,6 +713,10 @@ CLAUDE_MD_PAYLOAD = "payload"    # payload/claude_md/<프로젝트>.md — 저�
 CLAUDE_MD_GENERATED = "generated"  # [주의] **결정이 아니다** — 골격 + 실측
 
 
+CODE_DOC_LEAD = ("This file provides guidance to Claude Code (claude.ai/code) when working with code in"
+                 " this repository.")
+
+
 def claude_md_source(project: str):
     """본문이 어디서 오는가. `(종류, 경로|None)` — 경로가 `None` 이면 생성될 것이다.
 
@@ -760,6 +764,12 @@ def claude_md_body(project: str) -> str:
         return src.read_text(encoding="utf-8").replace(
             "{PROJECT_LINE}", _profile.project_line(project))
 
+    if is_code(project):
+        # `#1535` — 골격은 UE 전제라 쓰지 않는다. 규약이 비었다는 사실만 적고 온보딩이 「남음」으로 알린다.
+        from ..projects import profile as _profile
+        return (f"# CLAUDE.md\n\n{CODE_DOC_LEAD}\n\n{_profile.project_line(project)}\n\n"
+                f"## {spec.DEFAULT_CONVENTION_SECTIONS[0]}\n\n아직 정하지 않았다. 추측으로 채우지 않는다. "
+                f"사용자가 정하면 `ax-cluster` 의 `master/client/payload/claude_md/{project}.md` 에 적는다.\n")
     f = _uproject_facts(project)
     # 🔴 [중요] **첫 문단은 사람의 답에서 온다** (`#650`). 종전에는 *"Unreal Engine 프로젝트"*
     #    한 줄이 전부였고, 「무슨 게임인가·왜 존재하는가」는 **어디에도 없었다**. 그 공백을
@@ -845,8 +855,46 @@ def _project_facts_rows(project: str) -> list:
     return rows + [""]
 
 
+def _code_managed_block(project: str, facts: HostFacts) -> str:
+    """`kind: code` 의 AX 블록 — UE 빌드·에셋 이야기 없이 이 프로젝트의 검사와 규칙만 적는다 (`#1535`)."""
+    from ..projects import profile as _profile                       # noqa: PLC0415
+    got = _profile.load(project)
+    start, pattern = got.get("test_start_dir"), got.get("test_pattern")
+    tests = (f"`python -m unittest discover -s {start} -p '{pattern}'`" if start and pattern
+             else "프로필에 적혀 있지 않다")
+    skills = " · ".join(f"`{n}`" for n in skills_for(facts.role, spec.ProjectInit(index_only=True, code=True)))
+    lines = [
+        MD_BEGIN, "",
+        "## AX 클러스터 — 이 머신의 역할 (마스터 생성)", "",
+        "이 절은 배달할 때마다 마스터가 다시 만든다. 여기를 고쳐도 다음 배달에 덮인다.", "",
+        "| | |", "|---|---|",
+        f"| 이 체크아웃 | `{facts.path}` |",
+        f"| 호스트 | `{facts.host}` · 계정 `{facts.user}` · {facts.os} |",
+        f"| 역할 | {'요청자 — 일감을 정하고 결과를 확인해 머지한다' if facts.role == 'requester' else '워커 — 배정받은 조각을 구현해 커밋한다'} |",
+        f"| 설정 | `./{CONFIG_REL}` — 경로·능력·백엔드의 출처 |",
+        f"| 검사 | {tests} |",
+        f"| 분산 작업이 받는 파일 | {', '.join(_profile.work_exts(project)) or '없음'} |",
+        f"| 마스터 | `{MASTER_HOST}` — 8101 큐 · 8102 브로커 · 8103 MCP(`ax-projects`) |", "",
+        f"- 절차는 스킬에 있다: {skills}",
+        "- 판단 기준은 소스 파일이다. 검색 결과와 컨텍스트 문서는 어느 파일을 볼지 찾는 데까지 쓴다.",
+    ]
+    if facts.role == "requester":
+        lines += [
+            "- 작업할 클래스가 둘 이상이면 플랜을 마친 다음 분산 작업으로 할지 사용자에게 묻는다. 하나면 여기서 처리한다.",
+            "- 사람이 편집 중인 폴더다. `git clean`·`reset --hard`·`main` 강제 push 를 하지 않는다.",
+            "- 코드 작업을 마치고 사용자가 승인하면 `log_writer_signal`, 중요한 결정 뒤에는 `log_history` 를 남긴다."]
+    else:
+        lines += [
+            "- 파견된 조각(`ax-work`)은 티켓을 등록할 때 이미 승인됐다. 티켓이 이름으로 지정한 파일은 묻지 않고 고친다."
+            " 그 밖의 파일은 고치지 않는다.",
+            "- 배정받은 태스크 브랜치에만 커밋한다. `main` 에 push 하지 않는다."]
+    return "\n".join(lines + ["", MD_END])
+
+
 def managed_block(project: str, facts: HostFacts) -> str:
     """머신별 AX 블록. **실측값만 들어간다.**"""
+    if is_code(project):
+        return _code_managed_block(project, facts)
     caps = ", ".join(facts.capabilities) or "(없음)"
     build = (f"[완료] `{facts.ue5}`" if facts.ue5
              else "[실패] 없음")
@@ -1932,8 +1980,8 @@ def workshop_files(role: str, project: str = "", init=None) -> tuple:
                 if f.is_file() and not is_build_residue(f):
                     out[f".claude/{f.relative_to(root).as_posix()}"] = f
     if init is not None and getattr(init, "code", False):
-        # `kind: code`(`#695` P6)는 훅 스크립트 전부 — 선언은 `spec.CODE_WORKSHOP` 하나다
-        out = {k: v for k, v in out.items() if k in spec.CODE_WORKSHOP}
+        # `kind: code`(`#695` P6)는 훅 스크립트 전부와 UE 전제가 없는 스킬(`#1535`) — 선언은 `spec` 에 있다
+        out = {k: v for k, v in out.items() if spec.in_code_workshop(k)}
     elif init is not None and getattr(init, "index_only", False):
         # 색인 전용(`#693`)은 검색 힌트 훅만 — 선언은 `spec.INDEX_ONLY_WORKSHOP` 하나다
         out = {k: v for k, v in out.items() if k in spec.INDEX_ONLY_WORKSHOP}
@@ -2248,7 +2296,7 @@ def _deliver(project: str, facts: HostFacts, *, dry_run: bool = False,
         # 🔴 색인 전용(`#693`)은 **커밋된 진입 파일을 쓰지 않는다** — 사람의 작업 트리가 더러워진다
         "claude_md": (_remote_write(facts, "CLAUDE.md", merged, base="checkout")
                       if spec.entry_docs_for(pinit)
-                      else "건너뜀 — 색인 전용: 루트 CLAUDE.md 는 사람 것(커밋된 파일)"),
+                      else f"건너뜀 — {spec.entry_docs_skip_why(pinit)}"),
         # 🔴 [중요] **도구마다 자동 로드 경로가 다르다** — 선언은 `spec.SKILL_HOMES` 하나다
         #    (`#385`, 실측 2026-09-08: codex 는 `~/.claude/skills/` 를 안 본다. 읽기는 되지만
         #    스킬로 안 잡혀서 지시문의 *"Follow the ax-work skill"* 이 빈 참조가 됐고,
@@ -2303,13 +2351,13 @@ def _deliver(project: str, facts: HostFacts, *, dry_run: bool = False,
     #    없으면 그냥 안 읽힐 뿐이고, `spec.GIT_EXCLUDES` 가 워킹트리 오염을 막는다.
     agents_prev = _remote_read(facts, (f"{facts.path}\\{spec.CODEX_ENTRY_REL}" if facts.windows
                                        else f"{facts.path}/{spec.CODEX_ENTRY_REL}"))
-    if not spec.entry_docs_for(pinit):
-        written["agents_md"] = "건너뜀 — 색인 전용: AGENTS.md 는 사람 것(커밋된 파일)"
+    if not spec.entry_docs_for(pinit, spec.CODEX_ENTRY_REL):
+        written["agents_md"] = f"건너뜀 — {spec.entry_docs_skip_why(pinit)}"
     else:
         written["agents_md"] = _remote_write(
             facts, spec.CODEX_ENTRY_REL,
             codex_entry_text(agents_prev, merged, project, facts), base="checkout")
-    if spec.entry_docs_for(pinit) and not (agents_prev or "").strip():
+    if spec.entry_docs_for(pinit, spec.CODEX_ENTRY_REL) and not (agents_prev or "").strip():
         _missed = apply_codex_identity(merged)[1]
         if _missed:
             # [중요] 조용한 생략 금지 — 정본 머리글이 바뀌면 사람이 알아야 한다

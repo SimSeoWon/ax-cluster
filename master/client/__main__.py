@@ -151,13 +151,13 @@ def cmd_plan(project: str, *, only: str = "") -> int:
                       "[로컬 스코프 — .mcp.json 은 안 건드림 · #693]")
         else:
             print(f"   → {f.path}/.mcp.json — 엔트리 {', '.join(mcp) or '(없음 — 이 역할은 받지 않는다)'}")
-        if not spec.entry_docs_for(init):
-            print(f"   → {f.path}/CLAUDE.md · {spec.CODEX_ENTRY_REL} — [건너뜀] 색인 전용: "
-                  "커밋된 사람 파일이라 관리 블록을 쓰지 않는다 (#693)")
+        for _tool, rel in spec.ENTRY_DOCS:
+            if not spec.entry_docs_for(init, rel):
+                print(f"   → {f.path}/{rel} — [건너뜀] {spec.entry_docs_skip_why(init)} (#693)")
         # [중요] **codex 몫도 계획에 찍는다** (`#402`). 선언은 `spec.ENTRY_DOCS` ·
         #    `spec.codex_mcp_for` 하나씩이고, 안 찍으면 스킬 때(`#385`)와 같은 일이 난다 —
         #    배달은 정상인데 도구가 그것을 못 보는 상태가 **아무 표면에도 안 나타난다.**
-        if spec.entry_docs_for(init):
+        if spec.entry_docs_for(init, spec.CODEX_ENTRY_REL):
             print(f"   → {f.path}/{spec.CODEX_ENTRY_REL} — codex 진입 문서 "
                   f"[블록만 교체 · 없으면 CLAUDE.md 시드]")
         cmcp = spec.codex_mcp_for(f.role, init)
@@ -575,14 +575,21 @@ def cmd_check(project: str, *, only: str = "", stats: dict | None = None) -> int
         _csep = chr(92) if f.windows else "/"
         raw_a = bundle._remote_read(f, f"{f.path}{_csep}{spec.CODEX_ENTRY_REL}")
         want_block = bundle.managed_block(project, f)
-        if not spec.entry_docs_for(init):
-            codex_note = f" · {spec.CODEX_ENTRY_REL} 건너뜀(색인 전용 — 사람 파일)"
+        if not spec.entry_docs_for(init, spec.CODEX_ENTRY_REL):
+            codex_note = f" · {spec.CODEX_ENTRY_REL} 건너뜀({spec.entry_docs_skip_why(init)})"
         elif not (raw_a or "").strip():
             ok_codex = False
             codex_note = f" · [실패] {spec.CODEX_ENTRY_REL} 이 없다 (codex 는 CLAUDE.md 를 안 읽는다)"
         elif want_block not in raw_a:
             ok_codex = False
             codex_note = f" · [실패] {spec.CODEX_ENTRY_REL} 의 AX 블록이 낡았다"
+        # `#1535` — `code` 는 맨 위 문서가 통째로 빠진 채 통과했다. `CLAUDE.md` 도 함께 본다.
+        if init.code and spec.entry_docs_for(init):
+            if want_block not in (bundle._remote_read(f, f"{f.path}{_csep}CLAUDE.md") or ""):
+                ok_codex = False
+                codex_note += " · [실패] CLAUDE.md 가 없거나 AX 블록이 낡았다"
+            elif ok_codex:
+                codex_note += " · 맨 위 문서 일치"
         # [중요] **codex 가 실제로 보는 것**을 묻는다 — 파일을 보는 것이 아니다.
         #    🔴 rc 로 판정하지 않는다: 없는 이름에도 `codex mcp get` 은 rc=0 이다(실측).
         for n in spec.codex_mcp_for(f.role, init):

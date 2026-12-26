@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -1050,6 +1051,22 @@ def test_clone_dir() -> None:
         check("깨진 config.yaml 은 예외", True)
 
 
+def test_committed_entry_docs():
+    print("\n🔴 커밋된 맨 위 문서를 알아본다 (`#1535`)")
+    import subprocess
+    tmp = Path(tempfile.mkdtemp(prefix="ax-docs-"))
+    try:
+        check("git 저장소가 아니면 둘 다 커밋된 것으로 본다 — 모르는 채 쓰지 않는다",
+              spec.committed_entry_docs(tmp) == ("CLAUDE.md", "AGENTS.md"), str(spec.committed_entry_docs(tmp)))
+        subprocess.run(["git", "init", "-q", str(tmp)], check=True)
+        (tmp / "CLAUDE.md").write_text("x", encoding="utf-8")
+        check("  파일만 있고 추적하지 않으면 커밋된 것이 아니다", spec.committed_entry_docs(tmp) == ())
+        subprocess.run(["git", "-C", str(tmp), "add", "CLAUDE.md"], check=True)
+        check("  추적하는 것만 이름으로 답한다", spec.committed_entry_docs(tmp) == ("CLAUDE.md",))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_code_kind_delivery():
     print("\n🔴 `kind: code` 배달 — 스킬·훅·config tests (`#695` P6)")
     code = spec.ProjectInit(index_only=True, code=True)
@@ -1071,10 +1088,18 @@ def test_code_kind_delivery():
     check("  등록 훅의 스크립트는 전부 배달 목록 안이다 (없는 스크립트 등록 금지)",
           hooks <= set(spec.CODE_WORKSHOP), str(hooks - set(spec.CODE_WORKSHOP)))
     assets = {k for k, _ in bundle.workshop_files("requester", project="", init=code)}
-    check("  작업장 자산은 훅 스크립트만 (UE 에이전트·룰 없음)", assets <= set(spec.CODE_WORKSHOP), str(assets))
+    rest = assets - set(spec.CODE_WORKSHOP)
+    check("  그 밖의 작업장 자산은 UE 전제가 없는 스킬 7종뿐이다 (#1535 — 에이전트·룰·계약 테스트 없음)",
+          {k.split("/")[2] for k in rest} == set(spec.CODE_WORKSHOP_SKILLS) and len(spec.CODE_WORKSHOP_SKILLS) == 7
+          and all(k.startswith(".claude/skills/") for k in rest), str(rest))
     check("  pending_works 가 import 하는 editor_mcp 도 간다", ".claude/hooks/editor_mcp.py" in assets, str(assets))
-    check("[중요] 「UE 가 아닌 배달」 규약은 그대로 — 진입 파일 안 씀 · MCP 로컬",
-          spec.entry_docs_for(code) is False and spec.mcp_scope_for(code) == "local")
+    held = spec.ProjectInit(index_only=True, code=True, committed_docs=("CLAUDE.md",))
+    check("🔴 맨 위 문서는 커밋돼 있지 않을 때만 쓴다 (#1535) · MCP 는 로컬",
+          spec.entry_docs_for(code) and spec.entry_docs_for(code, "AGENTS.md")
+          and not spec.entry_docs_for(held) and spec.entry_docs_for(held, "AGENTS.md")
+          and spec.mcp_scope_for(code) == "local")
+    check("  색인 전용은 여전히 쓰지 않는다",
+          not spec.entry_docs_for(idx) and not spec.entry_docs_for(idx, "AGENTS.md"))
     check("  UE(기본)는 종전 그대로",
           spec.skills_for("worker") == spec.SKILLS_BY_ROLE["worker"]
           and spec.managed_hooks_for("requester") == spec.MANAGED_HOOKS)
@@ -1113,7 +1138,7 @@ if __name__ == "__main__":
                test_server_steps,
                test_load_init_env,
                test_delivered_skills_do_not_contradict_the_command_line,
-               test_clone_dir, test_code_kind_delivery):
+               test_clone_dir, test_committed_entry_docs, test_code_kind_delivery):
         fn()
     # [중요] 형식 A(`N/M 통과`)로 찍는다 — 러너가 읽는 두 형식 중 하나여야 합계에
     #    들어간다. 안 맞으면 "수치 못 읽음"으로 **조용히 분모에서 빠진다**.

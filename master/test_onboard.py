@@ -318,6 +318,52 @@ def test_conventions_step_is_the_manifest_source() -> None:
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_conventions_step_covers_code_projects() -> None:
+    """🔴 `kind: code` 도 규약 단계를 거친다 — 색인 전용만 해당 없음이다 (`#1535`, ax-comfy 에서 드러남)."""
+    import subprocess
+    from unittest.mock import patch
+
+    from master.context_search.paths import ProjectPaths
+    from master.projects import onboard as O
+    from master.projects import profile as PF
+
+    print("\n[컨벤션] 코드 프로젝트 (#1535)")
+    tmp = _sandbox()
+    p = ProjectPaths(name="정본없는코드", root=tmp / "T")
+    p.repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(p.repo)], check=True)
+
+    def step(kind: str):
+        done = lambda *_a: (True, "")                                 # noqa: E731
+        probes = {k: done for k in O.PROBES} | {"conventions": O._probe_conventions}
+        with patch.object(PF, "kind_of", lambda _p: kind), patch.object(O, "PROBES", probes), \
+                patch("master.context_search.paths.resolve", lambda *_a, **_k: p):
+            return next(s for s in O.probe_server(p.name, registry=object()) if s.key == "conventions")
+
+    got = step("code")
+    check("[중요] 규약을 정하지 않은 코드 프로젝트는 남음이다",
+          not got.done and not got.not_applicable, str(got.to_dict()))
+    check("  무엇을 어디에 정할지 말한다",
+          "payload/claude_md/정본없는코드.md" in got.detail and "Code conventions" in got.detail, got.detail)
+    check("  색인 전용은 종전대로 해당 없음", bool(step("index_only").not_applicable))
+    with patch.object(PF, "kind_of", lambda _p: "code"):
+        O.do_conventions(p)
+    text = (p.repo / "CLAUDE.md").read_text(encoding="utf-8")
+    check("  정본이 없으면 비었다고 적고 UE 골격을 쓰지 않는다",
+          "아직 정하지 않았다" in text and "uproject" not in text and "Source/" not in text, text)
+    check("  그래도 남음이다 — 빈 절은 결정이 아니다", not step("code").done, step("code").detail)
+
+    (p.repo / "CLAUDE.md").write_text("# 사람 문서\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(p.repo), "add", "-f", "CLAUDE.md"], check=True)
+    got = step("code")
+    check("🔴 커밋된 CLAUDE.md 가 정본이라 통과한다 (AXCluster)", got.done and "커밋된" in got.detail, got.detail)
+    with patch.object(PF, "kind_of", lambda _p: "code"):
+        O.do_conventions(p)
+    check("  그 문서는 한 글자도 바뀌지 않는다",
+          (p.repo / "CLAUDE.md").read_text(encoding="utf-8") == "# 사람 문서\n")
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_lfs_skip_persists_in_config() -> None:
     """🔴 LFS skip 은 **클론 순간의 환경변수가 아니라 config** 여야 한다 (`#376`).
 
@@ -544,7 +590,7 @@ def test_index_watermark_waits_for_synth() -> None:
 if __name__ == "__main__":
     for fn in (test_step_source_is_spec, test_uninitialized, test_registered_only,
                test_guard_step_is_the_write_surface, test_synth_stamps_commit, test_live_modularstage,
-               test_conventions_step_is_the_manifest_source, test_lfs_skip_persists_in_config,
+               test_conventions_step_is_the_manifest_source, test_conventions_step_covers_code_projects, test_lfs_skip_persists_in_config,
                test_full_run_delivers_and_checks_clients, test_index_watermark_waits_for_synth,
                test_run_lock_and_final_verdict):
         fn()

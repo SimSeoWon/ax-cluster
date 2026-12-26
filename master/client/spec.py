@@ -44,6 +44,7 @@
 """
 from __future__ import annotations
 
+import subprocess
 from dataclasses import dataclass, field, replace
 
 # ─────────────────────────────────────────────────────────────────────
@@ -189,8 +190,8 @@ INDEX_ONLY_SKILLS = {"worker": (), "requester": ("ax-ontology", "ax-gemini")}
 INDEX_ONLY_WORKSHOP = (".claude/hooks/domain_hint.py", ".claude/hooks/hook_paths.py")
 
 # 🔴 **`kind: code` 의 배달** (`#695` P6 · 사용자 결정 2026-09-30). 분산 작업이 **있으므로**
-#    등재·전진·검수 스킬과 워커의 `ax-work` 가 필요하다. 색인 전용과 같은 것은 「UE 가 아닌
-#    배달」 규약이다 — 커밋된 진입 파일을 안 쓰고 MCP 는 로컬 스코프(`index_only` 플래그가 그 뜻).
+#    등재·전진·검수 스킬과 워커의 `ax-work` 가 필요하다. 색인 전용과 같은 것은 MCP 로컬 스코프다
+#    (`index_only` 플래그가 그 뜻). 맨 위 문서는 다르다 — 커밋돼 있지 않으면 쓴다(`#1535`, `entry_docs_for`).
 #    `ax-fix` 는 P6 에서 「자동 리뷰가 UE 전제」라 뺐다가 `#1180`(사용자 결정 2026-12-06)에서 넣었다 —
 #    자동 리뷰가 비UE(AXCluster)에도 돌고 R 번호·리뷰 대응 일감(`#1177`)이 생겨 그 전제가 사라졌다.
 #    `ax-issue`(`#884` T6)는 받는다 — git·Redmine·트윈 잠금만 쓰고 UE 전제가 없다. 색인 전용은 안 받는다
@@ -211,6 +212,16 @@ CODE_WORKSHOP = INDEX_ONLY_WORKSHOP + (".claude/hooks/pending_works.py",
                                        ".claude/hooks/source_guard.py",
                                        ".claude/hooks/guard_shell.py",
                                        ".claude/hooks/guard_ledger.py")
+# `#1535` — `code` 의 요청자가 받는 작업장 스킬. UE 전제가 없는 것만 고른다(`generate-contract-test` 는
+#    UE 테스트를 만들고, 에이전트·룰은 UE·C++ 기준이라 뺀다). 사용자 결정 2026-12-26.
+CODE_WORKSHOP_SKILLS = ("audit-context", "cleanup-drift", "debate", "manage-domain", "manage-task",
+                        "ontology-register", "refresh-ontology")
+
+
+def in_code_workshop(rel: str) -> bool:
+    """`.claude/…` 자산이 `kind: code` 의 배달 대상인가."""
+    return rel in CODE_WORKSHOP or rel.startswith(
+        tuple(f".claude/skills/{n}/" for n in CODE_WORKSHOP_SKILLS))
 
 # 폐지된 스킬 — 배달 대상에서 지우는 것만으로는 **이미 놓인 기계가 정리되지 않는다**.
 # `plan` 이 제거 항목으로 들고, `deliver` 가 지운다.
@@ -591,9 +602,32 @@ def managed_hooks_for(role: str, init: "ProjectInit | None" = None) -> tuple:
     return MANAGED_HOOKS
 
 
-def entry_docs_for(init: "ProjectInit | None" = None) -> bool:
-    """루트 `CLAUDE.md`·`AGENTS.md` 에 관리 블록을 쓰는가. 색인 전용이면 **아니다** (`#693`)."""
-    return not (init or EMPTY_INIT).index_only
+def entry_docs_for(init: "ProjectInit | None" = None, rel: str = "CLAUDE.md") -> bool:
+    """맨 위 문서 `rel`(`CLAUDE.md`·`AGENTS.md`)을 배달이 쓰는가.
+
+    색인 전용이면 아니다(`#693`). `code` 는 저장소에 커밋돼 있지 않을 때만 쓴다(`#1535`) — 커밋된 것은
+    사람의 문서라 쓰면 작업 트리가 더러워진다.
+    """
+    _i = init or EMPTY_INIT
+    if _i.code:
+        return rel not in _i.committed_docs
+    return not _i.index_only
+
+
+def entry_docs_skip_why(init: "ProjectInit | None" = None) -> str:
+    """맨 위 문서를 쓰지 않은 까닭 — 배달·계획·검사가 같은 말을 한다."""
+    return "저장소에 커밋된 사람 문서" if (init or EMPTY_INIT).code else "색인 전용 — 사람 파일"
+
+
+def committed_entry_docs(repo) -> tuple:
+    """저장소에 커밋된 맨 위 문서 이름. **git 이 답하지 못하면 전부로 본다** — 모르는 채 쓰지 않는다."""
+    names = tuple(rel for _tool, rel in ENTRY_DOCS)
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "ls-files", "--", *names],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return names
+    return tuple(n for n in names if n in r.stdout.split()) if r.returncode == 0 else names
 
 
 def mcp_scope_for(init: "ProjectInit | None" = None) -> str:
@@ -673,6 +707,8 @@ class ProjectInit:
     # 🔴 `kind: code` (`#695` P6) — `index_only` 와 **함께** 선다(「UE 가 아닌 배달」 규약은 같다).
     #    다른 것은 분산 작업이 있다는 것 하나 — 스킬·훅 표가 `CODE_*` 로 간다.
     code: bool = False
+    # `#1535` — 저장소에 커밋돼 있어 배달이 쓰지 않는 맨 위 문서. `load_init` 이 미러에서 읽는다(`code` 만).
+    committed_docs: tuple = ()
 
     @classmethod
     def from_config(cls, cfg) -> "ProjectInit":
@@ -840,4 +876,6 @@ def load_init(project: str = "", *, registry=None) -> ProjectInit:
     # [주의] 플래그 이름은 `#693` 그대로다 — 뜻은 「UE 가 아닌 배달」(`#695`: `code` 도 같은 배달)
     if not _pf.is_non_unreal(paths.name):
         return base
-    return replace(base, index_only=True, code=(_pf.kind_of(paths.name) == "code"))
+    code = _pf.kind_of(paths.name) == "code"
+    return replace(base, index_only=True, code=code,
+                   committed_docs=committed_entry_docs(paths.repo) if code else ())

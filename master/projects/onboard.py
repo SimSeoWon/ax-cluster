@@ -72,7 +72,7 @@ class StepState:
         return out
 
 
-# 색인 전용 프로젝트(`#693`)에 **없는** 서버 단계 — 선언은 여기 하나다.
+# 색인 전용 프로젝트(`#693`)에 **없는** 서버 단계 — 선언은 여기 하나다. `kind: code` 는 해당하지 않는다(`#1535`).
 #    conventions: 워커 매니페스트의 규약 원천이다. 파견이 없으니 읽을 워커가 없다.
 INDEX_ONLY_NA = {"conventions": "색인 전용 — 워커 매니페스트가 없어 규약 원천이 필요 없다"}
 
@@ -337,6 +337,12 @@ def _probe_profile(paths) -> tuple:
                   f"용도 {got.get('purpose')} · 서술 {len(str(got.get('overview') or ''))}자{tail}")
 
 
+def _committed_doc(paths) -> bool:
+    """`kind: code` 저장소가 `CLAUDE.md` 를 커밋해 두었나 — 그러면 배달도 이 단계도 그 문서를 쓰지 않는다 (`#1535`)."""
+    from . import profile as _pf
+    return _pf.kind_of(paths.name) == "code" and "CLAUDE.md" in spec.committed_entry_docs(paths.repo)
+
+
 def _probe_conventions(paths) -> tuple:
     """미러의 `CLAUDE.md` 에 컨벤션 절이 있는가 (`#294`).
 
@@ -346,9 +352,14 @@ def _probe_conventions(paths) -> tuple:
     from ..work import conventions as C
     from ..client.spec import DEFAULT_CONVENTION_SECTIONS
 
+    if _committed_doc(paths):
+        return True, "저장소에 커밋된 CLAUDE.md 가 정본이다"
     doc = paths.repo / "CLAUDE.md"
     if not doc.is_file():
-        return False, f"미러에 CLAUDE.md 가 없다 — 워커 매니페스트의 컨벤션이 빈다: {doc}"
+        from ..client.bundle import claude_md_source, CLAUDE_MD_GENERATED
+        ask = (f" · 규약을 사용자와 정해 `master/client/payload/claude_md/{paths.name}.md` 의 `## {C.WANTED_SECTIONS[0]}` 에 적는다"
+               if claude_md_source(paths.name)[0] == CLAUDE_MD_GENERATED else "")
+        return False, f"미러에 CLAUDE.md 가 없다 — 워커 매니페스트의 컨벤션이 빈다: {doc}{ask}"
     text, note = C.project_doc(paths.repo)
     if note:
         return False, note
@@ -437,7 +448,7 @@ def probe_server(name: str, *, registry: Registry | None = None) -> list:
                                  blocked="clone 이 아직이다 — 이 단계는 잴 수 없다"))
             continue
         from . import profile as _pf
-        if step.key in INDEX_ONLY_NA and _pf.is_non_unreal(name):      # `#695` — `code` 포함
+        if step.key in INDEX_ONLY_NA and _pf.is_index_only(name):
             out.append(StepState(step.key, step.what, True, "",
                                  not_applicable=INDEX_ONLY_NA[step.key]))
             continue
@@ -616,6 +627,8 @@ def do_conventions(paths, *, project: str = "") -> str:
     """
     from ..client.bundle import claude_md_body
 
+    if _committed_doc(paths):
+        return "저장소에 커밋된 CLAUDE.md 가 정본이다 — 건드리지 않는다"
     name = project or paths.name
     doc = paths.repo / "CLAUDE.md"
     if doc.is_file():
