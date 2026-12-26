@@ -11,10 +11,9 @@ Each machine's `~/CLAUDE.md` (the file Claude Code auto-loads at session start) 
 | [`win-main-33.md`](win-main-33.md) | Windows **main work PC** (192.168.0.33, account `user`) | [중요] **copy** → `C:\Users\USER\CLAUDE.md` (no `AGENTS.md` — not created on the human's PC) |
 
 **192.168.0.33** now has its own guide — [`win-main-33.md`](win-main-33.md) — because SSH
-(account **`user`**) and Ollama came up on 2026-08-08 and there is real operating detail to carry:
-the Store-stub Python trap, the UE5 checkout path, and its model limits: the coder model does not
-fit (7.6 GiB free VRAM < 9.0 GB), while `gemma4:e4b` is resident since the user approved it on
-2026-10-03. It is a **copy**, like `.2`.
+(account **`user`**) came up on 2026-08-08 and there is real operating detail to carry:
+the Store-stub Python trap and the UE5 checkout path. It is a **copy**, like `.2`. Neither Windows
+PC serves local LLMs (user 2026-12-26, `#1529`).
 
 [중요] **`.2` and `.33` are not interchangeable.** `.2` is a workshop the master may drive freely;
 `.33` is the human's own machine, so the master is a guest — read-only by preference, dirty check

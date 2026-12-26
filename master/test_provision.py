@@ -95,10 +95,8 @@ def main() -> int:
     st = check_node(n_disk, getter=fake_get(tags=[], ps=[]))
     check_("아예 없으면 missing", st.missing == [CODER] and not st.ok)
 
-    print("\n[3c] .33 은 승인된 e4b만 상주 허용한다 (#753)")
-    ws = next(n for n in NODES if n.name == "rtx3080")
-    check_("14b 보유와 e4b 보유를 모두 요구", ws.want == [CODER, SYNTH])
-    check_("e4b만 명시 허용", ws.resident is False and ws.resident_models == frozenset({SYNTH}))
+    print("\n[3c] 일부 모델만 상주를 허용할 수 있다 (#753)")
+    ws = Node("mixed", "10.0.0.4:11434", want=[CODER, SYNTH], resident=False, resident_models=frozenset({SYNTH}))
     for loaded, violations in [([SYNTH], []), ([CODER], [CODER]),
                                ([CODER, SYNTH], [CODER]), (["unknown:latest"], ["unknown:latest"])]:
         g = fake_get(tags=ws.want, ps=loaded)
@@ -128,13 +126,15 @@ def main() -> int:
     policy.add(CODER)
     check_("Node 입력목록 스냅샷", snapshot_node.resident_models == frozenset({SYNTH}))
     check_("NodeStatus 입력목록 스냅샷", snapshot_st.violating_models == [CODER])
+
+    print("\n[3e] 추론 노드는 .43 하나고 브로커 설정과 같다 (#1529)")
     with patch.dict("os.environ", {"AX_BROKER_CONFIG": ""}):
         from master.broker.config import load_endpoints
         eps, pins = load_endpoints()
-    broker_ws = next(ep for ep in eps if ep.name == ws.name)
-    check_("브로커 기본 pin이 보유/상주 정책과 일치",
-           pins[ws.name] == SYNTH and pins[ws.name] in ws.want and pins[ws.name] in ws.resident_models)
-    check_("브로커 .33 prefer도 합성만", broker_ws.prefer == [SYNTH])
+    check_("윈도우 PC 가 없다", [n.host for n in NODES] == ["192.168.0.43:11434"], str(NODES))
+    check_("브로커 노드와 같다", [(e.name, e.host) for e in eps] == [(n.name, n.host) for n in NODES])
+    check_("브로커가 맡기는 모델을 모두 보유 대상으로 둔다",
+           all(set(e.prefer) | {pins[e.name]} <= set(n.want) for e, n in zip(eps, NODES)))
 
     print("\n[4] want 중 없는 것을 보고한다")
     st = check_node(N_INF, getter=fake_get(tags=["gemma4:e4b"], ps=[]))

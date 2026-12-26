@@ -3,9 +3,9 @@
 마스터가 각 기계의 Ollama 를 HTTP 로 점검하고 필요한 모델을 원격 설치한다.
 **모델을 올리지(load) 않는다** — 상주 관리는 브로커가 담당한다.
 
-`.33`(메인 작업 PC)의 14b 상주 금지는 유지하되, 2026-10-03 승인된 합성 모델
-`gemma4:e4b` 상주는 허용한다 (#753). 보유 여부(`/api/tags`)와 상주 정책(`/api/ps`)은
-별도로 점검한다. 이 모듈은 위반을 보고할 뿐 모델을 올리거나 내리지 않는다.
+추론 노드는 `.43` 하나다. 윈도우 PC 에서는 로컬 LLM 을 쓰지 않는다 (#1529, 사용자 2026-12-26).
+보유 여부(`/api/tags`)와 상주 정책(`/api/ps`)은 별도로 점검한다. 이 모듈은 위반을 보고할 뿐
+모델을 올리거나 내리지 않는다.
 
 [중요] **"됐다" 를 믿지 않는다.** `~/CLAUDE.md` 하드룰이기도 하다 — pull 이 성공했다고 보고해도
 `/api/tags` 에 실제로 나타나는지 **다시 확인**한다. 상태가 아니라 산출물을 검증한다.
@@ -23,13 +23,13 @@ PULL_TIMEOUT = 3600
 
 # §4.4 가 확정한 모델 배정. 여기가 **의도**이고, `check()` 가 실제와 대조한다.
 CODER = "qwen2.5-coder:14b"          # UE5 C++ 생성
-SYNTH = "gemma4:e4b"                # .33 승인된 합성 모델
+SYNTH = "gemma4:e4b"                # 컨텍스트 합성
 
 
 @dataclass
 class Node:
     name: str
-    host: str                        # "192.168.0.2:11434"
+    host: str                        # "192.168.0.43:11434"
     want: list[str] = field(default_factory=list)   # 있어야 하는 모델
     resident: bool = True            # 모델별 목록이 없을 때 전체 상주 허용/금지
     note: str = ""
@@ -42,13 +42,8 @@ class Node:
 
 NODES: list[Node] = [
     # 35B 는 뺐다 — 상주 해제(2026-08-17, #105) 뒤에도 남아 매번 「없음」으로 보고됐다
-    Node("bc250", "192.168.0.43:11434", want=[CODER],
-         note="추론 엔드포인트 #1 — e4b 핀"),
-    Node("rtx3060", "192.168.0.2:11434", want=[CODER],
-         note="추론 엔드포인트 #2 겸 작업장 — e4b 핀 · 14b 보유"),
-    Node("rtx3080", "192.168.0.33:11434", want=[CODER, SYNTH], resident=False,
-         note="[중요] 메인 작업 PC. e4b 상주 허용 · 14b는 보유만, 상주 금지",
-         resident_models=frozenset({SYNTH})),
+    Node("bc250", "192.168.0.43:11434", want=[CODER, SYNTH],
+         note="추론 엔드포인트 — e4b 핀 · 14b 는 불릴 때만"),
 ]
 
 

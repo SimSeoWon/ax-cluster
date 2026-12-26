@@ -60,11 +60,8 @@
 | **GPU** | **NVIDIA GeForce RTX 3060 (12GB)** |
 | **Checkouts** | `E:\trunk\` — ModularStage · NS · KimodoMotion_WebUI · AXCluster (code) — see § Unreal projects |
 
-This box is **two things at once**, which is the thing to keep straight:
-
-1. **A workshop** — it owns UE5 project files, runs the engine, builds, `RunTests`, registers code.
-2. **Inference endpoint #2** — Ollama on `:11434`, `gemma4:e4b` pinned (user 2026-10-03),
-   serving the master broker (`:8102`). The 14b performance figures below are historical.
+This box is **a workshop** — it owns UE5 project files, runs the engine, builds, `RunTests`,
+registers code. It serves no inference (user 2026-12-26, `#1529`).
 
 Both Windows PCs are reachable over SSH; Codex worker execution uses the interactive `/IT` conductor.
 See [`../docs/windows-codex-remote.md`](../docs/windows-codex-remote.md) for required flags and verification. Full cluster inventory: `machines/sim-desktop.md`.
@@ -164,22 +161,10 @@ exists here (`LyraStarterGame`, unrelated to us) — new checkouts default there
 **어느 작업에 유리한지·환각이 있었는지는 [`llm-fitness.md`](llm-fitness.md) 에 실측으로 기록한다** — 모델 적합도는 머신 속성이 아니라 모델 속성이라 한 곳에 모았다. 여기(이 문서)는 **무엇이 설치돼 있는지**까지다.
 
 
-### Local — Ollama `:11434` (7 models, measured 2026-08-08)
+### Local — none in use (user 2026-12-26, `#1529`)
 
-| Model | Size | Quant |
-|---|---|---|
-| **`qwen2.5-coder:14b`** | 8.37 GiB | Q4_K_M | ← historical pin (2026-08-08); current pin is gemma4:e4b |
-| `gemma4:e4b` | 8.95 GiB | Q4_K_M |
-| `gemma3:12b` | 7.59 GiB | Q4_K_M |
-| `qwen3:8b` | 4.87 GiB | Q4_K_M |
-| `llama3.1:latest` | 4.58 GiB | Q4_K_M |
-| `llama3:latest` | 4.34 GiB | Q4_0 |
-| `gemma2:2b` | 1.52 GiB | Q4_0 |
-
-[중요] **`MAX_LOADED_MODELS=1`** — one resident model at a time. Swapping costs ~36s for 14b.
-Anything premised on several models resident here at once does not hold.
-[중요] **Don't repin the endpoint casually** — the master's broker pins gemma4:e4b (2026-10-03)
-(`master/broker/config.py`).
+Ollama is installed but the user turned it off. The broker has no node here. Do not start it again;
+local inference runs on `.43` only.
 
 ### Commercial CLIs
 

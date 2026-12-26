@@ -129,7 +129,7 @@ units had been added. Same recurrence as report 14 §26.4 (*"README 둘이 또 �
 [중요] **Exit code 4 means "paused by the in-progress gate", not a failure** — both `ax-indexer` and
 `ax-batch` use it with `SuccessExitStatus=4`. *"늘 빨간 유닛은 유닛이 아니다."*
 
-**Two inference endpoints:** BC-250 #1 (35B pinned) and the RTX 3060 Windows PC (14b pinned).
+**One inference endpoint:** BC-250 #1 (`gemma4:e4b` pinned). The Windows PCs serve no local LLM (`#1529`).
 All three now require `Authorization: Bearer <token>` (`~/.config/ax-cluster/token`, 0600);
 only `/livez` is open. **Still never widen the ufw rules to `Anywhere`** — the token is a
 second layer, not a replacement for the first.

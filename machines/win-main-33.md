@@ -7,7 +7,7 @@ Cluster-wide rules live in [`sim-desktop.md`](sim-desktop.md); repo rules in
 > [중요] **This is the human's machine.** Everything below follows from that one fact. `.2` is a
 > workshop the master may drive freely; `.33` is where the user actually works, so the master
 > is a **guest** here — it checks before acting and never takes resources the user needs.
-> Probed 2026-08-08; AXCluster and inference authorization updated 2026-10-03.
+> Probed 2026-08-08; AXCluster authorization updated 2026-10-03; local LLM turned off 2026-12-26.
 > AXCluster uses this PC as a worker in `C:\trunk\AXCluster` while mounted; game requester roles are separate.
 > Remote Codex settings and live evidence: [`../docs/windows-codex-remote.md`](../docs/windows-codex-remote.md).
 >
@@ -88,20 +88,11 @@ Official 0.159.3 completed actual apply_patch, readback and result recovery; see
 검색은 이 머신에서 **`ax-client` MCP 의 `search_context`** 한 입구로만 간다 (시소러스 경유).
 다른 경로로 돌면 한국어 질의가 조용히 나빠진다 — 절차 본문은 `ax-request` 스킬에 있다.
 
-## Resident inference — user authorization 2026-10-03
+## Local LLM — off (user 2026-12-26, `#1529`)
 
-The old 2026-08-08 measurements and prohibition were superseded by the user's request to
-install/configure a resident model. Current official `gemma4:e4b` was pulled (6,583,656,505 bytes
-on disk), loaded with context 8192 and `keep_alive=-1`; response `AX_READY` and `/api/ps` verified.
-Do not infer exact VRAM use from disk size or aggregate nvidia-smi measurements.
-
-`AX_Ollama33` runs the installed Ollama server using S4U/Limited/AtStartup, independent of
-interactive login. Current listener and LAN API were verified; reboot persistence is untested.
-This task is separate from the Codex `/IT` conductor. Third broker endpoint was activated by broker restart on 2026-10-03; three simultaneous requests
-were routed to three distinct nodes and completed. The source changes for that work were later
-committed and deployed — check current HEAD rather than this note.
-Historical provisioning flags (`resident=False`) are not evidence of today's live residency.
-This remains the human's machine: workload competes with UE5 and must respect available resources.
+This host serves no inference. The `AX_Ollama33` task (S4U, at startup) is **disabled**, the server is
+stopped, and the broker has no node here. The Ollama program and its models stay on disk. Do not turn
+it back on; GPU memory belongs to UE5 and the user's own tools. Local inference runs on `.43` only.
 
 ## Can / cannot — same session-0 boundary as `.2`
 
@@ -116,7 +107,6 @@ session. This is a Windows boundary, not a permissions one — no flag works aro
 | `UnrealEditor-Cmd` — commandlets, build, `RunTests` | Headless; session 0 is fine. [주의] **Not yet run here** — proven on `.2`, not on `.33` |
 | Read/write files, inspect state | |
 | `claude`, `agy`, `node` | All present, see § LLMs |
-| Ollama check / `pull` | Over HTTP, no SSH needed |
 
 ### [실패] The master CANNOT do these
 
@@ -181,19 +171,9 @@ in-progress work — and correctly refused to dispatch. That is the behaviour we
 **어느 작업에 유리한지·환각이 있었는지는 [`llm-fitness.md`](llm-fitness.md) 에 실측으로 기록한다** — 모델 적합도는 머신 속성이 아니라 모델 속성이라 한 곳에 모았다. 여기(이 문서)는 **무엇이 설치돼 있는지**까지다.
 
 
-### Local — Ollama `:11434`
+### Local — none in use
 
-| Model | Size | Quant | |
-|---|---|---|---|
-| `gemma4:e4b` | (re-pulled 2026-10-03) | Q4_K_M | **resident** — broker pin (`master/broker/config.py`), see § Resident inference |
-| `qwen2.5-coder:14b` | 9.0 GB | Q4_K_M | ← installed remotely by the master, 2026-08-08; on disk, not pinned |
-
-[주의] **Superseded 2026-10-03:** the old rule "neither is pinned — keep on disk, never load"
-was replaced by the user's authorization of a resident `gemma4:e4b` (§ Resident inference).
-`master/provision.py` still declares this host `want=[CODER]`, `resident=False` — that code
-**disagrees with the live state and the broker pin**; the mismatch is tracked as Redmine
-**#753**. Until it is resolved, do not read a provisioning "should not be loaded" flag as a fault
-on this host. `/api/tags` answers "do we have it", `/api/ps` answers "is it loaded".
+Ollama is installed but off (§ Local LLM). On disk: `gemma4:e4b`, `qwen2.5-coder:14b`.
 
 ### Commercial CLIs
 

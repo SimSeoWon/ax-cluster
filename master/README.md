@@ -46,7 +46,7 @@ MCP가 없으면 같은 정본 `work.conductor.snapshot()`·`set_worker()`를 �
 | `broker/` | **추론 브로커** (Ollama API 호환). [완료] **가동 중** — `ax-broker.service` `:8102` |
 | `projects/` | **프로젝트 레지스트리 MCP** — 등록·마운트 전환 + **워크숍 체크아웃**(경로·`driven`) + 더티 체크. [완료] **가동 중** — `ax-projects.service` `:8103`. 도구 수는 `master/test_mcp_servers.py` 가 고정한다(세지 말고 거기서 읽는다) + `role`(worker/requester). 도구 정의는 `projects/mcp_tools/` 의 도메인별 파일(registry·search·ontology·conductor·plan·health·wayfinder·issue, 모두 `mcp_tools/app.py` 의 `mcp` 하나에 등록)이고 `projects/mcp_server.py` 는 진입·재수출·반환 규약(새 도구는 dict·맨 위 `ok`)만 둔다(`#1279`). 등록 뒤 남은 단계는 `projects/onboard.py`(`python -m master.projects.onboard <P>` — 계획, `--confirm` 실행, `#259`·`#227`) |
 | `events/` | 이벤트 스풀 + **색인기**. Gitea `post-receive` → 스풀 → `ax-indexer.path`(inotify) → 재색인. [중요] 폴링 아님 |
-| `provision.py` | Ollama 노드 **점검·원격 설치**. 모델을 올리거나 내리지 않고 상주 정책 위반만 알린다. `.33`(메인 작업 PC)은 `gemma4:e4b` 만 상주를 허용한다(`#753`). `python -m master.provision check` |
+| `provision.py` | Ollama 노드 **점검·원격 설치**. 모델을 올리거나 내리지 않고 상주 정책 위반만 알린다. 노드는 `.43` 하나다(`#1529`). `python -m master.provision check` |
 | `work/` | 워크플로우 — 정본 7단계(사용자 확정 2026-09-02). 요청자가 작업 항목을 적고 **티켓 초안을 사용자가 확정**하면, 마스터가 **하위 티켓 발행 → 조각마다 태스크 브랜치(`task/<work>/<조각>`, 사이클 N 은 `task/<work>/r<N>/<조각>`) → 파견**하고, 워커가 티켓을 읽고 **자기 태스크 브랜치에 커밋**하고, 요청자가 ⑺ 에서 결과를 보고 분산작업 브랜치 `task/<work>/base` 에 머지한다. 작업 항목 없는 등록은 거절한다(`#1518`). 헤더 선언(`declarations.py`). [주의] 「쓰는 주체는 서버 하나」는 **원전 오인용**이었다 — 원전의 *"durable 단일 writer"* 는 검증 워커와 epoch 펜싱을 말한다(저장소 `CLAUDE.md`). 통합자·매니페스트·마스터측 attempt 배선은 걷혔다(2026-09-02~04, `#327`). `coordinator.py`는 현행 검수·정리의 공용 Git 헬퍼만 유지하며, selftest와 옛 2-tier 실행부는 #234에서 제거했다. 지도는 `docs/4-work-loop.md` §4.5·§4.7, 권한은 `docs/8-git-authority.md` §8.4 |
 | `work/skeleton.py` | **헤더의 동결 선언 읽기와 대조** — 결정적이고 LLM 을 쓰지 않는다. 로컬 모델이 쓴 본문을 클라우드로 다시 볼 때 `layer1` 이 쓴다. 실제 헤더 857개로 회귀: 동결 12,719 · 본문 채움 시뮬 714건 **오탐 0**. 골조를 만들던 코드는 `#1519` 에서 지웠다 |
 | `work/skeleton_gate.py` | **언리얼 빌드의 타깃 이름과 `Build.bat` 경로 유도** — `plan_build` 와 `build_local` 이 같은 규칙을 쓴다. 등록 전에 골조를 빌드하던 게이트는 `#1519` 에서 지웠다 |
@@ -204,7 +204,7 @@ if v.blocked:
 - **컨텍스트 조립** — RAG·온톨로지·클래스그래프에서 관련된 것을 찾아 건넨다.
   워커의 할 일은 **하위 티켓**으로 나눠 발행한다
 - **추론 브로커** — 엔드포인트 라우팅·헬스체크·페일오버. [완료] **구현됨**(`broker/`, `:8102`).
-  [주의] 엔드포인트는 **BC-250 만이 아니다** — RTX 3060 윈도우 PC 가 #2 다. 추론 노드를 호출하는 것은 마스터뿐이라는 원칙은 그대로
+  [주의] 엔드포인트는 **BC-250 하나**다 — 윈도우 PC 에서는 로컬 LLM 을 쓰지 않는다(`#1529`). 추론 노드를 호출하는 것은 마스터뿐이라는 원칙은 그대로
 - **task_queue** — 잡 분배 + **능력 기반 라우팅**(`requires: ue5` 는 윈도우가 claim).
   [완료] **구현·실측 완료(2026-08-08)** — `requires ⊆ capabilities` 부분집합 매칭, fail-closed
 - **층2 검증 호출** — 상용 모델 문법·API 검사(`agy` → Claude 폴백). [완료] **구현됨** — 위 `layer2_verify.py`

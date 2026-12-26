@@ -88,9 +88,7 @@ def render() -> str:
 ③폴백 순으로 노드를 고른다.
 <div class="callrow" style="margin-top:.5rem">
   <code>.43</code><span><span class="badge local">{html.escape(LOCAL_MODEL)} 상주</span>
-    평소 여기로 간다 — 이미 올라가 있어 <b>적재 0초</b></span>
-  <code>.2</code><span><span class="badge">{html.escape(LOCAL_MODEL)} 보유</span>
-    <b><code>.43</code> 이 죽으면 받는다</b> — 재적재를 물지만 응답은 된다</span>
+    여기로 간다 — 이미 올라가 있어 <b>적재 0초</b>. 로컬 LLM 은 이 기계 하나다</span>
 </div></div>
 
 <h2>합성 순서 — 제미나이 1차, 실패하면 대체 사슬</h2>
