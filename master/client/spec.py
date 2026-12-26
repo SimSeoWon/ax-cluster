@@ -623,11 +623,11 @@ def committed_entry_docs(repo) -> tuple:
     """저장소에 커밋된 맨 위 문서 이름. **git 이 답하지 못하면 전부로 본다** — 모르는 채 쓰지 않는다."""
     names = tuple(rel for _tool, rel in ENTRY_DOCS)
     try:
-        r = subprocess.run(["git", "-C", str(repo), "ls-files", "--", *names],
+        r = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "--", *names],
                            capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return names
-    return tuple(n for n in names if n in r.stdout.split()) if r.returncode == 0 else names
+    return tuple(n for n in names if n in r.stdout.split("\0")) if r.returncode == 0 else names
 
 
 def mcp_scope_for(init: "ProjectInit | None" = None) -> str:
