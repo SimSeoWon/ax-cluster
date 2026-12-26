@@ -176,6 +176,8 @@ def test_next_cycle():
         got = me.call("improve_work", **more, draft=shown["draft"])
         check("③ 확정하면 사이클이 열린다", got.get("ok") is True and rig.work(wid)["round"] == 2
               and got.get("wait") == f"wait {wid} 2", str(got))
+        signals = [f.name for f in (rig.tmp / "dispatch").glob("*.json")]
+        check("#1524 파견 신호는 틀의 임시 폴더에 생긴다", signals == [f"{wid}.json"], str(signals))
 
 
 def close_cycle(rig, rm, wid: str, end: str, root: int = 101) -> None:

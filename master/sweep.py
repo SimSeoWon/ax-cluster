@@ -91,7 +91,9 @@ def run_file(path: Path, root: Path, *, python: str, timeout: float, runner=None
     t0 = time.monotonic()
     # `#970` T10 — 파일마다 전용 TMPDIR. 검사가 지우지 않은 임시 디렉터리가 /tmp 에 쌓이지 않게 끝나면 지운다
     tmp = tempfile.mkdtemp(prefix="ax-sweep-tmp-")
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=tmp)
+    # `#1524` — 파견 신호도 그 안에 쓰게 한다. 검사가 운영 파견 서비스를 깨우지 않는다
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TMPDIR=tmp,
+               AX_DISPATCH_SPOOL=os.path.join(tmp, "ax-dispatch"))
     try:
         proc = run([python, "-B", str(path)], cwd=str(root), capture_output=True, text=True,
                    encoding="utf-8", errors="replace", timeout=timeout, env=env)

@@ -171,6 +171,20 @@ class IntegrationChecksTests(unittest.TestCase):
         self.assertIn("ax-integration-check-", made)
         self.assertFalse(Path(made).exists(), made)
 
+    def test_child_dispatch_spool_is_isolated_1524(self):
+        """`#1524` — 검사가 쓰는 파견 신호는 격리 루트 안에 남고, 부모가 지정한 폴더로 가지 않는다."""
+        code = ("import os\nfrom pathlib import Path\nd = Path(os.environ['AX_DISPATCH_SPOOL'])\n"
+                "d.mkdir(parents=True, exist_ok=True)\n(d / 'w.json').write_text('{}')\n"
+                "print('SPOOL', d)\nprint('CHECKS 1')\n")
+        parent = self.root / "parent-spool"
+        with patch.dict(os.environ, AX_DISPATCH_SPOOL=str(parent)):
+            result = run_check(self.root, self.entry(code))
+        self.assertTrue(result["ok"], result)
+        used = next(ln.split(" ", 1)[1] for ln in result["stdout"].splitlines() if ln.startswith("SPOOL "))
+        self.assertIn("ax-integration-check-", used)
+        self.assertFalse(Path(used).exists(), used)
+        self.assertFalse(parent.exists())
+
     def test_parallel_jobs_config_env_and_bad_values(self):
         """`#965` — 파일 값 · 환경변수 덮어쓰기 · 1=순차 · 잘못된 값은 사유와 함께 1."""
         cfg = self.root / "tests/test-parallel.json"

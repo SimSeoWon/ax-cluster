@@ -175,6 +175,7 @@ def run_check(root: Path, entry: dict, python: str = sys.executable, runner=None
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
                        AX_PROJECTS_ROOT=str(isolated / "projects"),
                        AX_GITEA_REPO_ROOT=str(isolated / "gitea"),
+                       AX_DISPATCH_SPOOL=str(isolated / "dispatch"),      # `#1524` — 운영 파견 서비스를 깨우지 않는다
                        TMPDIR=str(isolated / "tmp"))
             proc = run([python, "-B", str((root / check["path"]).resolve())], cwd=str(root),
                        shell=False, capture_output=True, text=True, encoding="utf-8", errors="replace",

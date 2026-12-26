@@ -105,6 +105,7 @@ class Rig:
                 patch.object(profile, "blockers", lambda project: []), \
                 patch.object(profile, "target_violations", lambda project, files: []), \
                 patch.object(autodispatch, "LOCK_DIR", self.tmp / "locks"), \
+                patch.object(autodispatch, "TRIGGER_DIR", self.tmp / "dispatch"), \
                 patch.object(autodispatch, "hold_active", lambda: (False, "")):
             attempt.install_hook(self.paths())
             self.graph()

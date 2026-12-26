@@ -167,6 +167,21 @@ def test_child_tmpdir_is_isolated_and_removed_970() -> None:
     check("T10 요약 로그에 정리 건수", any("임시 정리" in m for m in logs), "\n".join(logs[-3:]))
 
 
+def test_child_dispatch_spool_is_isolated_1524() -> None:
+    """`#1524` — 검사가 쓰는 파견 신호는 그 파일의 임시 폴더에 남고, 부모가 지정한 폴더로 가지 않는다."""
+    root = _fixture({"test_signal.py": "import os\nfrom pathlib import Path\n"
+                                       "d = Path(os.environ['AX_DISPATCH_SPOOL'])\n"
+                                       "d.mkdir(parents=True, exist_ok=True)\n(d / 'w.json').write_text('{}')\n"
+                                       "print('SPOOL', d)\nprint('1/1 통과')\n"})
+    parent = root / "parent-spool"
+    with patch.dict(os.environ, AX_DISPATCH_SPOOL=str(parent)):
+        r = S.sweep(root, jobs=1, python=sys.executable, timeout=60, log=lambda m: None)["results"][0]
+    used = next((ln.split(" ", 1)[1] for ln in r["tail"].splitlines() if ln.startswith("SPOOL ")), "")
+    check("#1524 신호 폴더는 검사별 임시 폴더 안이다", r["ok"] and "ax-sweep-tmp-" in used, r["tail"])
+    check("#1524 끝나면 신호 폴더도 지워진다", used and not Path(used).exists(), used)
+    check("#1524 부모가 지정한 폴더에는 쓰지 않는다", not parent.exists(), str(parent))
+
+
 def test_cli_projects_root_warning() -> None:
     warning = "[sweep] [주의] AX_PROJECTS_ROOT 미설정 — 운영 루트에 기대는 검사(예 test_sandbox)가 실패할 수 있다"
     for value in (None, "", " \t\n", " C:/ax-root "):
@@ -333,6 +348,7 @@ def test_changed_files_odd_paths_1303() -> None:
 def main() -> int:
     for t in (test_changed_files_odd_paths_1303, test_parse_counts, test_sweep_real_children, test_listed_verdict_1466, test_parallel_is_actually_parallel,
               test_timeout_and_child_env, test_unittest_ok_variants_and_timeout_bytes_970, test_child_tmpdir_is_isolated_and_removed_970,
+              test_child_dispatch_spool_is_isolated_1524,
               test_cli_projects_root_warning, test_cli_setting_source, test_changed_selection_1205,
               test_cli_changed_1205):
         t()
