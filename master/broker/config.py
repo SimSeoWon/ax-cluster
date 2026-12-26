@@ -39,7 +39,8 @@ _DEFAULT = [
 # [중요] `num_ctx` 가 요청마다 다르면 Ollama 가 **모델을 통째로 다시 올린다** (2026-08-08 실측:
 # 같은 35B 인데 num_ctx 만 바꿨더니 61.6s 재적재). 호출자가 지정하지 않으면 이 값을 넣어
 # 사고를 막는다. 8192 인 이유는 리포트 06 §5.3 — 35B 는 32768 에서 9분 59초 후 HTTP 500 이
-# 나고 8192 는 정상이다.DEFAULT_NUM_CTX = int(os.environ.get("AX_BROKER_NUM_CTX", "8192"))
+# 나고 8192 는 정상이다.
+DEFAULT_NUM_CTX = int(os.environ.get("AX_BROKER_NUM_CTX", "8192"))
 
 
 def load_endpoints() -> tuple[list[Endpoint], dict[str, str]]:
